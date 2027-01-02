@@ -527,79 +527,169 @@ pub fn steps() -> Vec<Step> {
         )
         .status(&[200])
         .read("/api/memory/threads/{network_thread}/messages?agentId=flow-agent", "/total", json!(0)),
-        post(
-            "POST /api/datasets/:datasetId/compare",
-            "/api/datasets/flow-dataset/compare",
-            json!({"experimentIds":["flow-exp-a","flow-exp-b"]}),
-        )
-        .status(&[200, 400, 404]),
-        post(
-            "POST /api/datasets/:datasetId/experiments",
-            "/api/datasets/flow-dataset/experiments",
-            json!({"start":false,"scorerIds":["flow-scorer"],"targetType":"agent","targetId":"flow-agent"}),
-        )
-        .status(&[200, 201, 400, 404])
-        .save("experiment", "/experiment/id"),
-        post(
-            "PATCH /api/datasets/:datasetId/experiments/:experimentId",
-            "/api/datasets/flow-dataset/experiments/{experiment}",
-            json!({"name":"Renamed experiment"}),
-        )
-        .status(&[200, 404]),
-        post(
-            "POST /api/datasets/:datasetId/experiments/:experimentId/finalize",
-            "/api/datasets/flow-dataset/experiments/{experiment}/finalize",
-            json!({}),
-        )
-        .status(&[200, 400, 409]),
-        post(
-            "POST /api/datasets/:datasetId/experiments/:experimentId/items/:itemId/run",
-            "/api/datasets/flow-dataset/experiments/{experiment}/items/flow-item/run",
-            json!({}),
-        )
-        .status(&[200, 202, 400, 404, 409]),
-        post(
-            "POST /api/datasets/:datasetId/experiments/:experimentId/results",
-            "/api/datasets/flow-dataset/experiments/{experiment}/results",
-            json!({"itemId":"flow-item","output":{"greeting":"Hello"}}),
-        )
-        .status(&[200, 201, 400, 404, 409]),
-        post(
-            "PATCH /api/datasets/:datasetId/experiments/:experimentId/results/:resultId",
-            "/api/datasets/flow-dataset/experiments/{experiment}/results/flow-result",
-            json!({"output":{"greeting":"Hi"}}),
-        )
-        .status(&[200, 404, 409]),
-        post(
-            "POST /api/datasets/:datasetId/generate-items",
-            "/api/datasets/flow-dataset/generate-items",
-            json!({"count":1}),
-        )
-        .status(&[200, 400, 404, 502]),
+        post("POST /api/datasets", "/api/datasets", json!({"name":"Flow Dataset"}))
+            .status(&[200])
+            .save("flow_dataset", "/id")
+            .has("/name", json!("Flow Dataset"))
+            .read("/api/datasets/{flow_dataset}", "/name", json!("Flow Dataset")),
+        post("POST /api/datasets", "/api/datasets", json!({}))
+            .status(&[400]),
         post(
             "POST /api/datasets/:datasetId/items",
-            "/api/datasets/flow-dataset/items",
+            "/api/datasets/{flow_dataset}/items",
             json!({"input":{"name":"Ada"},"groundTruth":{"greeting":"Hello, Ada!"}}),
         )
-        .status(&[200, 201, 404])
-        .save("item", "/item/id"),
+        .status(&[200])
+        .save("flow_item", "/id")
+        .read("/api/datasets/{flow_dataset}/items", "/items/0/groundTruth/greeting", json!("Hello, Ada!")),
+        post(
+            "POST /api/datasets/:datasetId/items",
+            "/api/datasets/00000000-0000-4000-8000-000000000001/items",
+            json!({"input":{"name":"Ada"}}),
+        )
+        .status(&[404]),
         post(
             "PATCH /api/datasets/:datasetId/items/:itemId",
-            "/api/datasets/flow-dataset/items/{item}",
-            json!({"groundTruth":{"greeting":"Hello, Ada!"}}),
+            "/api/datasets/{flow_dataset}/items/{flow_item}",
+            json!({"groundTruth":{"greeting":"Hello, Ada Lovelace!"}}),
         )
-        .status(&[200, 404]),
+        .status(&[200])
+        .has("/groundTruth/greeting", json!("Hello, Ada Lovelace!"))
+        .read("/api/datasets/{flow_dataset}/items", "/items/0/groundTruth/greeting", json!("Hello, Ada Lovelace!")),
+        post(
+            "PATCH /api/datasets/:datasetId/items/:itemId",
+            "/api/datasets/{flow_dataset}/items/00000000-0000-4000-8000-000000000001",
+            json!({"groundTruth":{"greeting":"x"}}),
+        )
+        .status(&[404]),
         post(
             "POST /api/datasets/:datasetId/items/batch",
-            "/api/datasets/flow-dataset/items/batch",
+            "/api/datasets/{flow_dataset}/items/batch",
             json!({"items":[{"input":{"name":"Grace"},"groundTruth":{"greeting":"Hello, Grace!"}}]}),
         )
-        .status(&[200, 201, 404]),
+        .status(&[200])
+        .has("/count", json!(1))
+        .read("/api/datasets/{flow_dataset}/items", "/items/0/groundTruth/greeting", json!("Hello, Grace!")),
+        post(
+            "POST /api/datasets/:datasetId/items/batch",
+            "/api/datasets/{flow_dataset}/items/batch",
+            json!({}),
+        )
+        .status(&[400]),
+        post(
+            "POST /api/datasets/:datasetId/experiments",
+            "/api/datasets/{flow_dataset}/experiments",
+            json!({"start":false}),
+        )
+        .status(&[200])
+        .save("flow_exp_a", "/experimentId")
+        .has("/status", json!("running"))
+        .read("/api/datasets/{flow_dataset}/experiments/{flow_exp_a}", "/status", json!("running")),
+        post(
+            "POST /api/datasets/:datasetId/experiments",
+            "/api/datasets/{flow_dataset}/experiments",
+            json!({"start":false}),
+        )
+        .status(&[200])
+        .save("flow_exp_b", "/experimentId"),
+        post(
+            "POST /api/datasets/:datasetId/experiments",
+            "/api/datasets/00000000-0000-4000-8000-000000000001/experiments",
+            json!({"start":false}),
+        )
+        .status(&[404]),
+        post(
+            "PATCH /api/datasets/:datasetId/experiments/:experimentId",
+            "/api/datasets/{flow_dataset}/experiments/{flow_exp_a}",
+            json!({"name":"Renamed experiment"}),
+        )
+        .status(&[200])
+        .has("/name", json!("Renamed experiment"))
+        .read("/api/datasets/{flow_dataset}/experiments/{flow_exp_a}", "/name", json!("Renamed experiment")),
+        post(
+            "PATCH /api/datasets/:datasetId/experiments/:experimentId",
+            "/api/datasets/{flow_dataset}/experiments/00000000-0000-4000-8000-000000000001",
+            json!({"name":"x"}),
+        )
+        .status(&[404]),
+        post(
+            "POST /api/datasets/:datasetId/experiments/:experimentId/results",
+            "/api/datasets/{flow_dataset}/experiments/{flow_exp_a}/results",
+            json!({"itemId":"{flow_item}","output":{"greeting":"Hello"}}),
+        )
+        .status(&[200])
+        .save("flow_result", "/id")
+        .read("/api/datasets/{flow_dataset}/experiments/{flow_exp_a}/results", "/results/0/output/greeting", json!("Hello")),
+        post(
+            "POST /api/datasets/:datasetId/experiments/:experimentId/results",
+            "/api/datasets/{flow_dataset}/experiments/00000000-0000-4000-8000-000000000001/results",
+            json!({"itemId":"{flow_item}","output":{}}),
+        )
+        .status(&[404]),
+        post(
+            "PATCH /api/datasets/:datasetId/experiments/:experimentId/results/:resultId",
+            "/api/datasets/{flow_dataset}/experiments/{flow_exp_a}/results/{flow_result}",
+            json!({"status":"reviewed"}),
+        )
+        .status(&[200])
+        .has("/status", json!("reviewed"))
+        .read("/api/datasets/{flow_dataset}/experiments/{flow_exp_a}/results", "/results/0/status", json!("reviewed")),
+        post(
+            "PATCH /api/datasets/:datasetId/experiments/:experimentId/results/:resultId",
+            "/api/datasets/{flow_dataset}/experiments/{flow_exp_a}/results/{flow_result}",
+            json!({"status":"bogus"}),
+        )
+        .status(&[400]),
+        post(
+            "POST /api/datasets/:datasetId/experiments/:experimentId/items/:itemId/run",
+            "/api/datasets/{flow_dataset}/experiments/{flow_exp_a}/items/{flow_item}/run",
+            json!({}),
+        )
+        .status(&[400]),
+        post(
+            "POST /api/datasets/:datasetId/compare",
+            "/api/datasets/{flow_dataset}/compare",
+            json!({"experimentIds":["{flow_exp_a}","{flow_exp_b}"]}),
+        )
+        .status(&[200])
+        .has("/baselineId", json!("{flow_exp_a}")),
+        post(
+            "POST /api/datasets/:datasetId/compare",
+            "/api/datasets/{flow_dataset}/compare",
+            json!({"experimentIds":["{flow_exp_a}"]}),
+        )
+        .status(&[400]),
+        post(
+            "POST /api/datasets/:datasetId/experiments/:experimentId/finalize",
+            "/api/datasets/{flow_dataset}/experiments/{flow_exp_a}/finalize",
+            json!({}),
+        )
+        .status(&[200])
+        .has("/status", json!("completed"))
+        .read("/api/datasets/{flow_dataset}/experiments/{flow_exp_a}", "/status", json!("completed")),
+        post(
+            "POST /api/datasets/:datasetId/experiments/:experimentId/finalize",
+            "/api/datasets/{flow_dataset}/experiments/00000000-0000-4000-8000-000000000001/finalize",
+            json!({}),
+        )
+        .status(&[404]),
+        post(
+            "POST /api/datasets/:datasetId/generate-items",
+            "/api/datasets/{flow_dataset}/generate-items",
+            json!({"modelId":"not-a-model","prompt":"greeting test items","count":1}),
+        )
+        .status(&[500]),
         post(
             "POST /api/datasets/cluster-failures",
             "/api/datasets/cluster-failures",
-            json!({"datasetId":"flow-dataset","experimentIds":["flow-exp-a"]}),
+            json!({"modelId":"not-a-model","items":[{"id":"failed-1","input":{"request":"refund"},"error":"duplicate charge","scores":{"accuracy":0.1}}],"availableTags":["billing"]}),
         )
-        .status(&[200, 400, 404]),
+        .status(&[500]),
+        post(
+            "POST /api/datasets/cluster-failures",
+            "/api/datasets/cluster-failures",
+            json!({"modelId":"not-a-model","items":[]}),
+        )
+        .status(&[400]),
     ]
 }
