@@ -14,7 +14,12 @@ fn metric_label(metric: Metric) -> &'static str {
 
 /// Never rounds up to a target or to 100% that was not reached.
 pub(super) fn percent(value: f64) -> String {
-    let tenths = (value * 10.0).floor() / 10.0;
+    let mut scaled = (value * 10.0).floor();
+    // The multiplication can round up at a decimal tenth boundary.
+    if scaled / 10.0 > value {
+        scaled -= 1.0;
+    }
+    let tenths = scaled / 10.0;
     format!("{tenths}%")
 }
 
@@ -92,5 +97,37 @@ mod tests {
         assert_eq!(percent(99.99), "99.9%");
         assert_eq!(percent(80.0), "80%");
         assert_eq!(percent(200.0 / 3.0), "66.6%");
+    }
+
+    #[test]
+    fn adjacent_unmet_tenths_stay_below_the_target() {
+        for tenth in 1..=1_000u32 {
+            let target = f64::from(tenth) / 10.0;
+            let value = target.next_down();
+            assert!(value.is_finite() && value >= 0.0 && value < target);
+            let expected = format!("{}%", f64::from(tenth - 1) / 10.0);
+            assert_eq!(percent(value), expected, "target {target}, value {value}");
+        }
+    }
+
+    #[test]
+    fn goal_percent_preserves_exact_target_and_unmet_boundary() {
+        let target = 59.2_f64;
+        assert_eq!(percent(target), "59.2%");
+        assert_eq!(percent(target.next_down()), "59.1%");
+    }
+
+    #[test]
+    fn count_derived_percent_does_not_round_up_at_tenth_boundary() {
+        let cards = scarlett_core::goals::CardPublishes {
+            started: 281_474_976_710_674,
+            published: 166_633_186_212_719,
+            unaided: 166_633_186_212_719,
+        };
+        assert_eq!(cards.unaided_percent(), Some(59.2_f64.next_down()));
+        assert_eq!(
+            cards.unaided_percent().map(percent),
+            Some("59.1%".to_owned())
+        );
     }
 }
