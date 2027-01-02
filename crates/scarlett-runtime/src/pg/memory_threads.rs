@@ -93,6 +93,68 @@ pub async fn save_thread(
     Ok(saved)
 }
 
+pub async fn save_thread_for_project(
+    pool: &PgPool,
+    thread: NewMemoryThread<'_>,
+    project_id: uuid::Uuid,
+) -> Result<MemoryThread, MemoryThreadError> {
+    let mut tx = pool.begin().await?;
+    let sql = format!(
+        r#"INSERT INTO {THREADS} (id, "resourceId", project_id, title, metadata,
+               "createdAt", "createdAtZ", "updatedAt", "updatedAtZ")
+           VALUES ($1, $2, $3, $4, $5,
+               ($6::timestamptz AT TIME ZONE 'UTC'), $6::timestamptz,
+               ($7::timestamptz AT TIME ZONE 'UTC'), $7::timestamptz)
+           ON CONFLICT (id) DO UPDATE SET
+               title = EXCLUDED.title,
+               metadata = EXCLUDED.metadata,
+               "updatedAt" = EXCLUDED."updatedAt",
+               "updatedAtZ" = EXCLUDED."updatedAtZ"
+           WHERE {THREADS}."resourceId" = EXCLUDED."resourceId"
+               AND {THREADS}.project_id = EXCLUDED.project_id
+           RETURNING {THREAD_COLUMNS}"#
+    );
+    let row = sqlx::query(&sql)
+        .bind(thread.id)
+        .bind(thread.resource_id)
+        .bind(project_id)
+        .bind(thread.title)
+        .bind(thread.metadata.cloned())
+        .bind(thread.created_at)
+        .bind(thread.updated_at)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(|| MemoryThreadError::ResourceMismatch {
+            thread_id: thread.id.to_owned(),
+        })?;
+    let saved = thread_from_row(&row)?;
+    tx.commit().await?;
+    Ok(saved)
+}
+
+pub async fn get_thread_for_project(
+    pool: &PgPool,
+    thread_id: &str,
+    project_id: uuid::Uuid,
+) -> Result<Option<MemoryThread>, MemoryThreadError> {
+    let sql = format!("SELECT {THREAD_COLUMNS} FROM {THREADS} WHERE id = $1 AND project_id = $2");
+    let row = sqlx::query(&sql)
+        .bind(thread_id)
+        .bind(project_id)
+        .fetch_optional(pool)
+        .await?;
+    row.as_ref().map(thread_from_row).transpose()
+}
+
+pub async fn thread_exists(pool: &PgPool, thread_id: &str) -> Result<bool, MemoryThreadError> {
+    Ok(sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS (SELECT 1 FROM public.scarlett_threads WHERE id = $1)",
+    )
+    .bind(thread_id)
+    .fetch_one(pool)
+    .await?)
+}
+
 pub async fn get_thread_by_id(
     pool: &PgPool,
     thread_id: &str,
@@ -189,22 +251,63 @@ pub async fn delete_thread(pool: &PgPool, thread_id: &str) -> Result<(), MemoryT
         .bind(thread_id)
         .fetch_optional(&mut *tx)
         .await?;
+    sweep_thread(&mut tx, thread_id).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+pub async fn delete_thread_for_project(
+    pool: &PgPool,
+    thread_id: &str,
+    resource_id: Option<&str>,
+    project_id: uuid::Uuid,
+) -> Result<bool, MemoryThreadError> {
+    let mut tx = pool
+        .begin_with("BEGIN ISOLATION LEVEL READ COMMITTED")
+        .await?;
+    let sql = format!(
+        r#"SELECT "resourceId" FROM {THREADS} WHERE id = $1 AND project_id = $2 FOR UPDATE"#
+    );
+    let locked = sqlx::query_scalar::<_, Option<String>>(&sql)
+        .bind(thread_id)
+        .bind(project_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+    let Some(owner) = locked else {
+        tx.rollback().await?;
+        return Ok(false);
+    };
+    if let (Some(caller), Some(owner)) = (resource_id, owner.as_deref())
+        && !owner.is_empty()
+        && caller != owner
+    {
+        tx.rollback().await?;
+        return Err(MemoryThreadError::ResourceDenied);
+    }
+    sweep_thread(&mut tx, thread_id).await?;
+    tx.commit().await?;
+    Ok(true)
+}
+
+async fn sweep_thread(
+    tx: &mut Transaction<'_, Postgres>,
+    thread_id: &str,
+) -> Result<(), MemoryThreadError> {
     let sql = format!("DELETE FROM {THREADS} WHERE id = $1");
-    sqlx::query(&sql).bind(thread_id).execute(&mut *tx).await?;
+    sqlx::query(&sql).bind(thread_id).execute(&mut **tx).await?;
     let sql = format!("DELETE FROM {MESSAGES} WHERE thread_id = $1");
-    sqlx::query(&sql).bind(thread_id).execute(&mut *tx).await?;
+    sqlx::query(&sql).bind(thread_id).execute(&mut **tx).await?;
     sqlx::query("DELETE FROM public.scarlett_thread_state WHERE \"threadId\" = $1")
         .bind(thread_id)
-        .execute(&mut *tx)
+        .execute(&mut **tx)
         .await?;
-    for table in vector_tables(&mut tx).await? {
+    for table in vector_tables(tx).await? {
         let sql = format!(
             "DELETE FROM public.{} WHERE metadata->>'thread_id' = $1",
             quote_ident(&table)
         );
-        sqlx::query(&sql).bind(thread_id).execute(&mut *tx).await?;
+        sqlx::query(&sql).bind(thread_id).execute(&mut **tx).await?;
     }
-    tx.commit().await?;
     Ok(())
 }
 
@@ -232,21 +335,7 @@ pub async fn delete_thread_locked(
         tx.rollback().await?;
         return Err(MemoryThreadError::ResourceDenied);
     }
-    let sql = format!("DELETE FROM {THREADS} WHERE id = $1");
-    sqlx::query(&sql).bind(thread_id).execute(&mut *tx).await?;
-    let sql = format!("DELETE FROM {MESSAGES} WHERE thread_id = $1");
-    sqlx::query(&sql).bind(thread_id).execute(&mut *tx).await?;
-    sqlx::query("DELETE FROM public.scarlett_thread_state WHERE \"threadId\" = $1")
-        .bind(thread_id)
-        .execute(&mut *tx)
-        .await?;
-    for table in vector_tables(&mut tx).await? {
-        let sql = format!(
-            "DELETE FROM public.{} WHERE metadata->>'thread_id' = $1",
-            quote_ident(&table)
-        );
-        sqlx::query(&sql).bind(thread_id).execute(&mut *tx).await?;
-    }
+    sweep_thread(&mut tx, thread_id).await?;
     tx.commit().await?;
     Ok(true)
 }

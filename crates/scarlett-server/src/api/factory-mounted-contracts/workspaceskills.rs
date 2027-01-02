@@ -557,3 +557,37 @@ async fn mounted_workspace_search_ranks_skill_metadata_and_preserves_content_wit
     assert_eq!(status, StatusCode::BAD_REQUEST, "{bad_traversal}");
     Ok(())
 }
+
+#[tokio::test]
+async fn workspace_skills_path_query_rejects_escape() -> TestResult {
+    let fixture = Fixture::new().await?;
+    fixture.publish().await?;
+    let (status, response) = fixture
+        .send(Method::GET, &format!("{KEY}/skills/demo?path=../secret"), None)
+        .await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{response}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn workspace_skills_directory_where_file_expected_is_missing() -> TestResult {
+    let fixture = Fixture::new().await?;
+    fixture.publish().await?;
+    let skill_dir = fixture.checkout.join(".agents/skills/dir-skill");
+    fs::create_dir_all(skill_dir.join("SKILL.md"))?;
+    let (status, response) = fixture
+        .send(Method::GET, &format!("{KEY}/skills/dir-skill"), None)
+        .await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{response}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn workspace_skills_other_tenant_is_not_found() -> TestResult {
+    let fixture = Fixture::for_owner("other").await?;
+    fixture.publish().await?;
+    let (status, response) = fixture.send(Method::GET, &format!("{KEY}"), None).await?;
+    assert_eq!(status, StatusCode::OK, "{response}");
+    assert_eq!(response, json!({"isWorkspaceConfigured": false}));
+    Ok(())
+}

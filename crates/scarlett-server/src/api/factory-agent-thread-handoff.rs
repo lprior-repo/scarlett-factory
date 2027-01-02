@@ -1,6 +1,5 @@
 #![forbid(unsafe_code)]
 
-#[cfg(test)]
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -47,7 +46,6 @@ pub(super) struct DeferredThreadWork {
     ticket: u64,
     new_run_id: String,
     model: String,
-    #[cfg(test)]
     signal_id: String,
     sender: oneshot::Sender<Result<RunPermit, ThreadRunError>>,
 }
@@ -254,7 +252,6 @@ pub(super) fn reserve_thread_work(
             ticket,
             new_run_id: new_run_id.to_owned(),
             model: selected_model.clone(),
-            #[cfg(test)]
             signal_id: signal_id.to_owned(),
             sender,
         });
@@ -484,7 +481,40 @@ async fn abort_active(
         })
 }
 
-#[cfg(test)]
+pub(super) async fn abort_run(
+    storage_instance: usize,
+    agent_id: &str,
+    run_id: &str,
+) -> Result<Option<bool>, ThreadRunError> {
+    let active = {
+        let channels = hub()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut found = None;
+        for (key, channel) in channels.iter() {
+            if key.storage_instance != storage_instance || key.agent_id != agent_id {
+                continue;
+            }
+            let Some(active) = channel
+                .active_run
+                .as_ref()
+                .filter(|active| active.run_id == run_id)
+            else {
+                continue;
+            };
+            if found.is_some() {
+                return Err(ThreadRunError::AmbiguousRunTarget);
+            }
+            found = Some((active.cancel.clone(), active.acknowledged.clone()));
+        }
+        found
+    };
+    match active {
+        Some(active) => abort_active(Some(active)).await.map(Some),
+        None => Ok(None),
+    }
+}
+
 pub(super) fn cancel_queued(
     storage_instance: usize,
     agent_id: &str,
@@ -499,13 +529,31 @@ pub(super) fn cancel_queued(
     let Some(channel) = channels.get_mut(&key) else {
         return Vec::new();
     };
+    let requested = |id: &str| signal_ids.iter().any(|requested| requested == id);
     let mut canceled = Vec::new();
+    channel.idle_pending.retain(|follow_up| {
+        let id = follow_up.signal["id"].as_str().unwrap_or_default();
+        if requested(id) {
+            canceled.push(id.to_owned());
+            false
+        } else {
+            true
+        }
+    });
+    if let Some(active) = channel.active_run.as_mut() {
+        active.inbox.pending.retain(|follow_up| {
+            let id = follow_up.signal["id"].as_str().unwrap_or_default();
+            if requested(id) {
+                canceled.push(id.to_owned());
+                false
+            } else {
+                true
+            }
+        });
+    }
     let mut retained = VecDeque::new();
     while let Some(work) = channel.deferred.pop_front() {
-        let matches_signal = signal_ids
-            .iter()
-            .any(|signal_id| signal_id == &work.signal_id);
-        if matches_signal {
+        if requested(&work.signal_id) {
             let _ = work.sender.send(Err(ThreadRunError::ReservationCanceled));
             canceled.push(work.signal_id);
         } else {
@@ -514,7 +562,13 @@ pub(super) fn cancel_queued(
     }
     channel.deferred = retained;
     prune_if_idle(&mut channels, &key);
-    canceled
+    let mut ordered = Vec::new();
+    for id in signal_ids {
+        if canceled.iter().any(|cancelled| cancelled == id) && !ordered.contains(id) {
+            ordered.push(id.clone());
+        }
+    }
+    ordered
 }
 
 fn next_epoch() -> Result<u64, ThreadRunError> {

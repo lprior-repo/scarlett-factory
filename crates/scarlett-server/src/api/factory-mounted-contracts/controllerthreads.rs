@@ -801,3 +801,155 @@ async fn controller_thread_clone_owner_delete_and_relist_lifecycle() -> TestResu
 
     Ok(())
 }
+
+#[tokio::test]
+async fn ma06_op11_clone_copies_messages_and_binds_the_new_thread() -> TestResult {
+    let fx = fixture().await?;
+    let router = router_for(&fx).await?;
+    let session = "**redacted**";
+    let source = "ma06-op11-clone-source";
+    let (status, created) = send(
+        &router,
+        Method::POST,
+        "/api/agent-controller/code/sessions",
+        Some(json!({"sessionId":session,"resourceId":"local","threadId":source})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    sqlx::query(
+        r#"INSERT INTO scarlett_messages (id, thread_id, content, role, type, "createdAt", "createdAtZ", "resourceId")
+           VALUES ('ma06-op11-message', $1, '{"format":2,"parts":[]}', 'user', 'text', now(), now(), 'local')"#,
+    )
+    .bind(source)
+    .execute(&fx.pool)
+    .await?;
+
+    let (status, cloned) = send(
+        &router,
+        Method::POST,
+        &format!("/api/agent-controller/code/sessions/{session}/threads/clone"),
+        Some(json!({})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{cloned}");
+    let clone = cloned["id"].as_str().ok_or("clone omitted id")?;
+    assert_ne!(clone, source);
+    let (status, overview) = send(
+        &router,
+        Method::GET,
+        &format!("/api/agent-controller/code/sessions/{session}"),
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{overview}");
+    assert_eq!(overview["threadId"], clone);
+    let copied: i64 = sqlx::query_scalar("SELECT count(*) FROM scarlett_messages WHERE thread_id = $1")
+        .bind(clone)
+        .fetch_one(&fx.pool)
+        .await?;
+    assert_eq!(copied, 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn ma06_op10_rename_switches_to_a_noncurrent_thread() -> TestResult {
+    let fx = fixture().await?;
+    let router = router_for(&fx).await?;
+    let session = "**redacted**";
+    let current = "ma06-op10-rename-current";
+    let other = "ma06-op10-rename-other";
+    let (status, created) = send(
+        &router,
+        Method::POST,
+        "/api/agent-controller/code/sessions",
+        Some(json!({"sessionId":session,"resourceId":"local","threadId":current})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    sqlx::query(
+        r#"INSERT INTO scarlett_threads (id, "resourceId", title, metadata, "createdAt", "updatedAt")
+           VALUES ($1, 'local', 'Other', '{}', now(), now())"#,
+    )
+    .bind(other)
+    .execute(&fx.pool)
+    .await?;
+
+    let (status, renamed) = send(
+        &router,
+        Method::PUT,
+        &format!("/api/agent-controller/code/sessions/{session}/threads/{other}"),
+        Some(json!({"title":"Renamed other"})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{renamed}");
+    assert_eq!(renamed, json!({"ok":true}));
+    let (status, overview) = send(
+        &router,
+        Method::GET,
+        &format!("/api/agent-controller/code/sessions/{session}"),
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{overview}");
+    assert_eq!(overview["threadId"], other);
+    let title: String = sqlx::query_scalar("SELECT title FROM scarlett_threads WHERE id = $1")
+        .bind(other)
+        .fetch_one(&fx.pool)
+        .await?;
+    assert_eq!(title, "Renamed other");
+    Ok(())
+}
+
+#[tokio::test]
+async fn ma06_op22_switch_updates_current_thread_and_rejects_missing() -> TestResult {
+    let fx = fixture().await?;
+    let router = router_for(&fx).await?;
+    let session = "**redacted**";
+    let current = "ma06-op22-switch-current";
+    let other = "ma06-op22-switch-other";
+    let (status, created) = send(
+        &router,
+        Method::POST,
+        "/api/agent-controller/code/sessions",
+        Some(json!({"sessionId":session,"resourceId":"local","threadId":current})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    sqlx::query(
+        r#"INSERT INTO scarlett_threads (id, "resourceId", title, metadata, "createdAt", "updatedAt")
+           VALUES ($1, 'local', 'Other', '{}', now(), now())"#,
+    )
+    .bind(other)
+    .execute(&fx.pool)
+    .await?;
+
+    let (status, switched) = send(
+        &router,
+        Method::POST,
+        &format!("/api/agent-controller/code/sessions/{session}/thread"),
+        Some(json!({"threadId":other})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{switched}");
+    assert_eq!(switched, json!({"ok":true}));
+    let (status, overview) = send(
+        &router,
+        Method::GET,
+        &format!("/api/agent-controller/code/sessions/{session}"),
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{overview}");
+    assert_eq!(overview["threadId"], other);
+
+    let (status, missing) = send(
+        &router,
+        Method::POST,
+        &format!("/api/agent-controller/code/sessions/{session}/thread"),
+        Some(json!({"threadId":"ma06-op22-missing"})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{missing}");
+    assert_eq!(missing, json!({"error":"Thread not found: ma06-op22-missing"}));
+    Ok(())
+}

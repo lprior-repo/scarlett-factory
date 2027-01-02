@@ -15,15 +15,17 @@ pub(super) fn reply(finished: Value, headers: &HeaderMap) -> Response {
     let fields = response.headers_mut();
     fields.insert(
         header::CONTENT_TYPE,
-        HeaderValue::from_static("text/event-stream"),
+        HeaderValue::from_static("text/event-stream; charset=utf-8"),
     );
     fields.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    fields.insert(header::CONNECTION, HeaderValue::from_static("keep-alive"));
+    fields.insert("x-accel-buffering", HeaderValue::from_static("no"));
     response
 }
 
 fn sequence(finished: Value) -> String {
     let mut stream = String::new();
-    let mut number = 0_u64;
+    let mut number = 1_u64;
     let mut send = |kind: &str, mut event: Value| {
         event["type"] = json!(kind);
         event["sequence_number"] = json!(number);
@@ -86,7 +88,7 @@ fn sequence(finished: Value) -> String {
                 (
                     "response.output_text.delta",
                     "response.output_text.done",
-                    json!({"text":part[field],"logprobs":[]}),
+                    json!({"text":part[field]}),
                 )
             };
             send(delta, event(json!({"delta":part[field]})));
@@ -98,12 +100,7 @@ fn sequence(finished: Value) -> String {
             json!({"output_index":output_index,"item":item}),
         );
     }
-    let last = if finished["status"] == "incomplete" {
-        "response.incomplete"
-    } else {
-        "response.completed"
-    };
-    send(last, json!({"response":finished}));
+    send("response.completed", json!({"response":finished}));
     stream
 }
 
@@ -160,8 +157,9 @@ mod tests {
             ]
         );
         for (index, event) in events.iter().enumerate() {
-            assert_eq!(event["sequence_number"], index);
+            assert_eq!(event["sequence_number"], index + 1);
         }
+        assert!(events[5].get("logprobs").is_none());
         assert_eq!(events[0]["response"]["status"], "in_progress");
         assert_eq!(events[0]["response"]["output"], json!([]));
         assert_eq!(events[0]["response"]["usage"], Value::Null);
@@ -182,6 +180,24 @@ mod tests {
             "incomplete",
             json!({"type":"output_text","text":"par"}),
         ));
-        assert_eq!(cut[8]["type"], "response.incomplete");
+        assert_eq!(cut[8]["type"], "response.completed");
+        assert_eq!(cut[8]["response"]["status"], "incomplete");
+    }
+
+    #[test]
+    fn reply_uses_the_upstream_stream_headers() {
+        let response = super::reply(
+            finished("completed", json!({"type":"output_text","text":"done"})),
+            &axum::http::HeaderMap::new(),
+        );
+        assert_eq!(
+            response.headers()[axum::http::header::CONTENT_TYPE],
+            "text/event-stream; charset=utf-8"
+        );
+        assert_eq!(
+            response.headers()[axum::http::header::CONNECTION],
+            "keep-alive"
+        );
+        assert_eq!(response.headers()["x-accel-buffering"], "no");
     }
 }

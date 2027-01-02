@@ -20,7 +20,7 @@ use super::super::{
     factory_scarlett_api_agent_generate as generate,
     factory_scarlett_api_agents::agent_is_registered,
     factory_scarlett_api_stored_agents::{
-        get_resolved,
+        get_resolved_in,
         tool_policy::{ToolPolicy, ToolSupport},
     },
 };
@@ -97,6 +97,7 @@ pub(super) fn older_failure(target: &Value) -> &'static str {
 
 pub(super) async fn create(
     pool: &PgPool,
+    scope: Option<&super::super::parity::mastra::stored_scope::StoredScope>,
     body: &Map<String, Value>,
     agent_id: &str,
     caller: &RequestAuth,
@@ -111,7 +112,7 @@ pub(super) async fn create(
             "Registered agent has no standalone scheduled executor",
         );
     }
-    let config = match get_resolved(pool, agent_id, "published").await {
+    let config = match get_resolved_in(pool, scope, agent_id, "published").await {
         Ok(Some(config)) if visible(&config, caller) => config,
         Ok(_) => {
             return native_json(
@@ -440,6 +441,7 @@ async fn take(pool: &PgPool) -> sqlx::Result<(Option<Claim>, bool)> {
         r#"
         WITH pending AS (
             SELECT id FROM public.scarlett_schedule_triggers WHERE outcome='native-agent-pending'
+              AND (org_id IS NULL OR project_id IS NULL)
             ORDER BY actual_fire_at, id LIMIT 1 FOR UPDATE SKIP LOCKED
         )
         UPDATE public.scarlett_schedule_triggers t SET outcome='native-agent-running',
@@ -458,6 +460,7 @@ async fn reap_abandoned(tx: &mut PgTransaction<'_>) -> sqlx::Result<bool> {
         r#"
         SELECT id, outcome='native-agent-running' FROM public.scarlett_schedule_triggers
         WHERE outcome IN ('native-agent-running', 'native-agent-detached-running')
+          AND (org_id IS NULL OR project_id IS NULL)
           AND actual_fire_at < (extract(epoch FROM transaction_timestamp()) * 1000)::bigint - $1
         ORDER BY actual_fire_at, id LIMIT 1 FOR UPDATE SKIP LOCKED
     "#,
