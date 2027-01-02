@@ -343,7 +343,7 @@ impl Tasks {
         let task = self.one(&key, None).await?;
         let tasks = self.clone();
         let path = format!("{base}/start?runId={run_id}");
-        tokio::spawn(async move {
+        crate::units::background_tasks::spawn(async move {
             let Some(error) = refusal(tasks.invoker.invoke(path, Some(start.body)).await) else {
                 return;
             };

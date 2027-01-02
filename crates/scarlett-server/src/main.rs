@@ -1023,6 +1023,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         custom_provider_result,
         dispatch_result,
         terminal_result,
+        _background_tasks,
     ) = tokio::join!(
         drain_dispatch_worker("notification", notifications, Duration::from_secs(5)),
         drain_dispatch_worker("GitHub backlog", github_backlog, Duration::from_secs(5)),
@@ -1053,6 +1054,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         tokio::time::timeout(Duration::from_secs(5), custom_providers.drain()),
         drain_dispatch_worker("dispatch", Some(dispatcher), Duration::from_secs(5)),
         terminals.drain(),
+        units::background_tasks::drain(Duration::from_secs(10)),
     );
     // Turns call the router, so it stops after the workers.
     let router_result = match model_router {

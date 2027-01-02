@@ -450,7 +450,7 @@ where
     F: Future + Send + 'static,
     F::Output: Send + 'static,
 {
-    tokio::spawn(future)
+    crate::units::background_tasks::spawn(future)
 }
 
 pub(in crate::units::factory_scarlett_api_workflows) async fn handle(

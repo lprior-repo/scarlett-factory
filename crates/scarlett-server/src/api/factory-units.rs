@@ -18,6 +18,8 @@ use scarlett_runtime::adapters::{
     skill_overrides_write as factory_skill_overrides_write,
     source_control_settings_write as factory_source_control_settings_write,
 };
+#[path = "factory-background-tasks.rs"]
+pub(crate) mod background_tasks;
 #[path = "fabro/definitions.rs"]
 pub mod fabro_definitions;
 #[cfg(test)]

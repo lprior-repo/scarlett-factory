@@ -113,7 +113,7 @@ pub(super) async fn handle(
     });
     let pool = pool.clone();
     let auth = auth.clone();
-    tokio::spawn(async move {
+    crate::units::background_tasks::spawn(async move {
         factory_stored_judge_runtime::execute_trace_scoring(pool, scorer, auth, targets, permit)
             .await;
     });
