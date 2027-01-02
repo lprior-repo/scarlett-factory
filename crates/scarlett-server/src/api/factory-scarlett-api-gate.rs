@@ -34,6 +34,7 @@ pub(super) async fn handle(mut request: Request, next: Next) -> Response {
     let mut response = if let Some(refusal) = super::fabro::terminal::foreign_origin(&request) {
         refusal
     } else if !is_options
+        && !request.uri().path().starts_with("/api/auth/")
         && !is_public_route(request.method(), request.uri().path())
         && !super::factory_request_gate::local_request(&request)
         && !native_flow_read
