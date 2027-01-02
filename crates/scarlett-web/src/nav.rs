@@ -431,6 +431,21 @@ mod tests {
         Ok(())
     }
     #[test]
+    fn unknown_features_hide_only_their_gated_entries() {
+        let loading = None;
+        let failed = Some(Err(crate::api::ApiError::Http {
+            status: 503,
+            message: None,
+        }));
+        for flags in [&loading, &failed] {
+            let labels = labels(true, flags);
+            assert!(!labels.contains(&"Go to Knowledge"));
+            assert!(labels.contains(&"Go to Attention"));
+            assert!(labels.contains(&"Go to Settings"));
+        }
+    }
+
+    #[test]
     fn every_navigation_entry_resolves_to_a_declared_route() -> Result<(), serde_json::Error> {
         assert!(!NAV.is_empty());
         for entry in NAV {

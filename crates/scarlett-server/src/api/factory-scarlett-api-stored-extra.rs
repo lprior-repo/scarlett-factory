@@ -36,7 +36,10 @@ pub(super) async fn toggle_favorite(
     let (entity_type, table) = match resource {
         StoredResource::Agents => ("agent", "scarlett_agents"),
         StoredResource::Skills => ("skill", "scarlett_skills"),
-        StoredResource::Workspaces => {
+        StoredResource::Workspaces
+        | StoredResource::McpClients
+        | StoredResource::PromptBlocks
+        | StoredResource::Scorers => {
             return Err(sqlx::Error::Protocol(
                 "unsupported favorite entity type".to_owned(),
             ));
