@@ -1,15 +1,14 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use axum::Json;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use jiff::Timestamp;
-use serde::Serialize;
 use ulid::Ulid;
 use uuid::Uuid;
 
 use super::git::GitWorkspace;
+use crate::api::parity::error::ApiError;
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct RunId(Ulid);
@@ -206,31 +205,13 @@ impl ArtifactError {
     }
 }
 
-#[derive(Serialize)]
-struct ErrorEnvelope<'a> {
-    errors: [ErrorEntry<'a>; 1],
-}
-
-#[derive(Serialize)]
-struct ErrorEntry<'a> {
-    status: String,
-    title: &'a str,
-    detail: &'a str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    code: Option<&'a str>,
-}
-
 impl IntoResponse for ArtifactError {
     fn into_response(self) -> Response {
-        let body = ErrorEnvelope {
-            errors: [ErrorEntry {
-                status: self.status.as_u16().to_string(),
-                title: self.status.canonical_reason().unwrap_or("Unknown"),
-                detail: &self.detail,
-                code: self.code,
-            }],
+        let error = match self.code {
+            Some(code) => ApiError::with_code(self.status, self.detail, code),
+            None => ApiError::new(self.status, self.detail),
         };
-        (self.status, Json(body)).into_response()
+        error.encode_fabro(None)
     }
 }
 
