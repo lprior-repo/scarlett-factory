@@ -31,7 +31,10 @@ pub(super) async fn handle(mut request: Request, next: Next) -> Response {
     }
     let is_options = request.method() == Method::OPTIONS;
     let headers = request.headers().clone();
-    let mut response = if !is_options
+    let mut response = if let Some(refusal) = super::fabro::terminal::foreign_origin(&request) {
+        refusal
+    } else if !is_options
+        && !request.uri().path().starts_with("/api/auth/")
         && !is_public_route(request.method(), request.uri().path())
         && !super::factory_request_gate::local_request(&request)
         && !native_flow_read
@@ -244,7 +247,8 @@ mod tests {
         response::Response,
     };
 
-    use super::head_response;
+    use super::{DEFAULT_BODY_LIMIT, OBSERVABILITY_BODY_LIMIT, body_limit, head_response};
+    use axum::http::Method;
 
     async fn catalog_request(
         method: &str,
@@ -637,6 +641,41 @@ mod tests {
             assert_eq!(response.status(), axum::http::StatusCode::UNAUTHORIZED);
         }
         Ok(())
+    }
+
+    #[test]
+    fn registry_rows_keep_their_declared_body_limit_outside_observability() {
+        assert_eq!(
+            body_limit(&Method::POST, "/api/v1/runs/run/petri/platform-records"),
+            Some(268_435_456)
+        );
+        assert_eq!(
+            body_limit(&Method::POST, "/api/v1/runs/run/petri/logs/build/records"),
+            Some(268_435_456)
+        );
+        assert_eq!(
+            body_limit(
+                &Method::PUT,
+                "/api/v1/runs/run/artifacts/content/sha256:abc"
+            ),
+            Some(10_485_760)
+        );
+        assert_eq!(
+            body_limit(&Method::POST, "/api/v1/workflow-versions"),
+            Some(2_097_152)
+        );
+        assert_eq!(
+            body_limit(&Method::POST, "/api/v1/responses"),
+            Some(DEFAULT_BODY_LIMIT)
+        );
+        assert_eq!(
+            body_limit(&Method::POST, "/api/observability/traces/delete"),
+            Some(OBSERVABILITY_BODY_LIMIT)
+        );
+        assert_eq!(
+            body_limit(&Method::POST, "/api/v1/not-a-registered-row"),
+            Some(DEFAULT_BODY_LIMIT)
+        );
     }
 
     #[tokio::test]
