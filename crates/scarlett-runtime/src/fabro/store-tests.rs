@@ -338,3 +338,84 @@ fn link_wire_format_matches_fabro_and_rejects_legacy_fields() {
         .is_err()
     );
 }
+
+#[tokio::test]
+async fn merge_intent_is_recorded_once_and_completes_idempotently() {
+    let store = store().await;
+    let run = scope("merge-project", 41);
+    assert_eq!(store.read_merge(&run).await.unwrap(), None);
+    let first = store.request_merge(&run, "squash", at(20)).await.unwrap();
+    assert_eq!(first.status, MergeStatus::Pending);
+    assert_eq!(first.method, "squash");
+    let replay = store.request_merge(&run, "rebase", at(21)).await.unwrap();
+    assert_eq!(replay, first);
+    store.complete_merge(&run, at(22)).await.unwrap();
+    let merged = store.read_merge(&run).await.unwrap().unwrap();
+    assert_eq!(merged.status, MergeStatus::Merged);
+    assert_eq!(merged.error, None);
+    assert_eq!(merged.requested_at, at(20));
+    assert_eq!(merged.updated_at, at(22));
+    let still_merged = store.request_merge(&run, "merge", at(23)).await.unwrap();
+    assert_eq!(still_merged.status, MergeStatus::Merged);
+    assert_eq!(
+        store.read_merge(&scope("merge-project", 42)).await.unwrap(),
+        None
+    );
+}
+
+#[tokio::test]
+async fn failed_merge_intent_records_the_error_and_allows_a_retry() {
+    let store = store().await;
+    let run = scope("merge-project", 43);
+    store.request_merge(&run, "merge", at(30)).await.unwrap();
+    store
+        .fail_merge(&run, "GitHub unavailable", at(31))
+        .await
+        .unwrap();
+    let failed = store.read_merge(&run).await.unwrap().unwrap();
+    assert_eq!(failed.status, MergeStatus::Failed);
+    assert_eq!(failed.error.as_deref(), Some("GitHub unavailable"));
+    let retry = store.request_merge(&run, "merge", at(32)).await.unwrap();
+    assert_eq!(retry.status, MergeStatus::Failed);
+    store.complete_merge(&run, at(33)).await.unwrap();
+    let merged = store.read_merge(&run).await.unwrap().unwrap();
+    assert_eq!(merged.status, MergeStatus::Merged);
+    assert_eq!(merged.error, None);
+}
+
+#[tokio::test]
+async fn merge_intent_rejects_unknown_methods_and_is_run_scoped() {
+    let store = store().await;
+    let run = scope("merge-project", 44);
+    let error = store
+        .request_merge(&run, "fastforward", at(40))
+        .await
+        .unwrap_err();
+    assert!(matches!(error, StoreError::InvalidInput(_)));
+    assert_eq!(store.read_merge(&run).await.unwrap(), None);
+    store.request_merge(&run, "merge", at(41)).await.unwrap();
+    assert_eq!(
+        store.read_merge(&scope("merge-project", 45)).await.unwrap(),
+        None
+    );
+    assert_eq!(
+        store.read_merge(&scope("other-project", 44)).await.unwrap(),
+        None
+    );
+}
+
+#[test]
+fn merge_status_wire_format_is_snake_case() {
+    assert_eq!(
+        serde_json::to_value(MergeStatus::Pending).unwrap(),
+        serde_json::json!("pending")
+    );
+    assert_eq!(
+        serde_json::to_value(MergeStatus::Merged).unwrap(),
+        serde_json::json!("merged")
+    );
+    assert_eq!(
+        serde_json::to_value(MergeStatus::Failed).unwrap(),
+        serde_json::json!("failed")
+    );
+}
