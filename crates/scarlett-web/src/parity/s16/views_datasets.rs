@@ -174,12 +174,20 @@ fn confirmed_import_count(body: &Value) -> Option<usize> {
         .or_else(|| body.get("items").and_then(Value::as_array).map(Vec::len))
 }
 
-async fn batch_add_items(project_id: &str, dataset_id: &str, items: &[NewItem]) -> Result<Option<usize>, LoadError> {
+async fn batch_add_items(
+    project_id: &str,
+    dataset_id: &str,
+    items: &[NewItem],
+) -> Result<Option<usize>, LoadError> {
     let body = super::api_transport::post_accepted(
         project_id,
-        &format!("/api/datasets/{}/items/batch", api_transport_encode(dataset_id)),
+        &format!(
+            "/api/datasets/{}/items/batch",
+            api_transport_encode(dataset_id)
+        ),
         &json!({"items": items}),
-    ).await?;
+    )
+    .await?;
     Ok(body.as_ref().and_then(confirmed_import_count))
 }
 
@@ -614,8 +622,8 @@ pub fn dataset_detail(ctx: ScreenContext) -> Element {
                             option { value: "", "Latest" }
                             if let Some(version) = version { option { value: "{version}", "v{version}" } }
                         }
-                        if version.is_some_and(|selected| selected < dataset.version) {
-                            p { role: "status", "You are seeing v{version.unwrap()}, which is an older version of the dataset" }
+                        if let Some(selected) = version.filter(|selected| *selected < dataset.version) {
+                            p { role: "status", "You are seeing v{selected}, which is an older version of the dataset" }
                             Link { to: detail_path.clone(), "Return to latest" }
                         }
                         ItemRows { ctx: ctx.clone(), items: items.clone(), search: search() }
@@ -1084,8 +1092,8 @@ pub fn dataset_versions(ctx: ScreenContext) -> Element {
                     }
                     if ids.len() < 2 {
                         EmptyState { message: "Select at least two versions to compare.".to_owned() }
-                    } else {
-                        VersionComparison { ctx: ctx.clone(), left: left_version.unwrap(), right: right_version.unwrap(), left_items: left.read().clone(), right_items: right.read().clone(), retry: move |_| refresh += 1 }
+                    } else if let (Some(left_version), Some(right_version)) = (left_version, right_version) {
+                        VersionComparison { ctx: ctx.clone(), left: left_version, right: right_version, left_items: left.read().clone(), right_items: right.read().clone(), retry: move |_| refresh += 1 }
                     }
                 },
                 Some(Err(message)) => rsx! { ErrorView { error: message.clone(), title: "Could not load the versions.".to_owned(), retry: { let mut refresh = refresh; move |_| refresh += 1 } } },
@@ -1150,13 +1158,14 @@ fn VersionComparison(
     right_items: Option<Result<Option<Vec<DatasetItem>>, LoadError>>,
     retry: EventHandler<()>,
 ) -> Element {
-    if let Some(Err(error)) = left_items.as_ref().or(right_items.as_ref()) {
+    if let Some(Err(error)) = left_items.as_ref() {
         return rsx! { ErrorView { error: error.clone(), title: "Failed to load items".to_owned(), retry } };
     }
     if let Some(Err(error)) = right_items.as_ref() {
         return rsx! { ErrorView { error: error.clone(), title: "Failed to load items".to_owned(), retry } };
     }
-    let (Some(Ok(Some(left_items))), Some(Ok(Some(right_items)))) = (left_items, right_items) else {
+    let (Some(Ok(Some(left_items))), Some(Ok(Some(right_items)))) = (left_items, right_items)
+    else {
         return rsx! { Loading { label: "Loading items".to_owned() } };
     };
     let mut ids = left_items
@@ -1209,7 +1218,10 @@ mod tests {
         let items = csv_items(&table, &fields).unwrap();
         assert_eq!(items[0].input, json!({"question":"q","context":"c"}));
         assert_eq!(items[0].ground_truth, Some(json!("a")));
-        assert_eq!(items[0].metadata.as_ref().unwrap().get("source"), Some(&json!("s")));
+        assert_eq!(
+            items[0].metadata.as_ref().unwrap().get("source"),
+            Some(&json!("s"))
+        );
     }
 
     #[test]
@@ -1234,7 +1246,10 @@ mod tests {
     fn new_selection_and_dismiss_rearm_import_after_an_unknown_outcome() {
         let mut state = ImportState::default();
         state.unknown_outcome(&LoadError::Failed("connection reset".to_owned()));
-        assert!(state.uncertain, "an unknown outcome must block a blind re-import");
+        assert!(
+            state.uncertain,
+            "an unknown outcome must block a blind re-import"
+        );
         assert!(state.error.is_some());
 
         state.reset();

@@ -2,7 +2,7 @@ use dioxus::prelude::*;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use crate::{ErrorNotice, Route, api};
+use crate::{api, routes::Route, shell::ErrorNotice};
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 struct Stamp {

@@ -126,7 +126,7 @@ pub fn registration() -> Registration {
     }
 }
 
-pub use url::query_pairs;
+pub use url::{first, query_pairs};
 pub use views_datasets::{CsvField, csv_items, initial_csv_fields};
 
 #[component]

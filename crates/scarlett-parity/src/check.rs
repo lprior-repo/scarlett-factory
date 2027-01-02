@@ -1,9 +1,11 @@
-use crate::extract::SourceSet;
+use crate::exclusions::Exclusions;
+use crate::extract::Extraction;
 use crate::manifest::Manifest;
+use crate::results::{Outcome, RunResults};
 use crate::row::{Row, Status};
 use crate::source::SOURCES;
-use crate::text::count_in;
-use crate::tests_index::{PassedTests, TestInventory};
+use crate::tests_index::TestInventory;
+use crate::text::{before, count_in};
 use std::collections::{BTreeMap, HashSet};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -13,23 +15,29 @@ pub struct Violation {
     pub detail: String,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ActualPins {
-    pub fabro: Option<String>,
-    pub mastra: Option<String>,
+pub struct Checkout<'a> {
+    pub name: &'static str,
+    pub head: String,
+    pub clean: bool,
+    pub pin: &'a str,
 }
 
 pub struct CheckInput<'a> {
     pub rows: &'a [Row],
     pub manifest: &'a Manifest,
-    pub live: &'a [SourceSet],
-    pub reference_sha256: &'a str,
+    pub live: &'a Extraction,
+    pub design_sha256: &'a str,
     pub inventory: &'a TestInventory,
-    pub passed: Option<&'a PassedTests>,
+    pub results: &'a RunResults,
+    pub exclusions: &'a Exclusions,
 }
 
-fn violation(kind: &'static str, id: &str, detail: impl Into<String>) -> Violation {
-    Violation { kind, id: id.to_string(), detail: detail.into() }
+pub fn violation(kind: &'static str, id: &str, detail: impl Into<String>) -> Violation {
+    Violation {
+        kind,
+        id: id.to_string(),
+        detail: detail.into(),
+    }
 }
 
 pub fn check(input: &CheckInput) -> Vec<Violation> {
@@ -37,40 +45,95 @@ pub fn check(input: &CheckInput) -> Vec<Violation> {
     duplicate_ids(input.rows, &mut found);
     manifest_counts(input, &mut found);
     live_sources(input, &mut found);
+    unknown_exclusions(input, &mut found);
     for row in input.rows {
         row_rules(row, input, &mut found);
     }
     found
 }
 
-pub fn check_pins(manifest: &Manifest, pins: &ActualPins) -> Vec<Violation> {
+pub fn check_checkouts(checkouts: &[Checkout]) -> Vec<Violation> {
     let mut found = Vec::new();
-    let expected = [
-        ("fabro", pins.fabro.as_deref(), manifest.fabro_pin.as_str()),
-        ("mastra", pins.mastra.as_deref(), manifest.mastra_pin.as_str()),
-    ];
-    for (name, actual, pin) in expected {
-        if let Some(actual) = actual
-            && actual != pin
-        {
-            found.push(violation("source-pin", name, format!("checkout is at {actual}, manifest pins {pin}")));
+    for Checkout {
+        name,
+        head,
+        clean,
+        pin,
+    } in checkouts
+    {
+        if head != pin {
+            found.push(violation(
+                "source-pin",
+                name,
+                format!("checkout is at {head}, manifest pins {pin}"),
+            ));
+        }
+        if !clean {
+            found.push(violation(
+                "dirty-checkout",
+                name,
+                "checkout has uncommitted files",
+            ));
         }
     }
     found
+}
+
+pub fn check_run(results: &RunResults, head: &str, clean: bool) -> Vec<Violation> {
+    let mut found = Vec::new();
+    for (path, commit) in results.commits() {
+        if commit != head {
+            found.push(violation(
+                "stale-results",
+                &path.display().to_string(),
+                format!("recorded at {commit}, repository is at {head}"),
+            ));
+        }
+    }
+    if !clean {
+        found.push(violation(
+            "dirty-checkout",
+            "repository",
+            "uncommitted files are not covered by the recorded run",
+        ));
+    }
+    found
+}
+
+fn unknown_exclusions(input: &CheckInput, found: &mut Vec<Violation>) {
+    let ledger: HashSet<&str> = input.rows.iter().map(|row| row.id.as_str()).collect();
+    for id in input.exclusions.row_ids().filter(|id| !ledger.contains(id)) {
+        found.push(violation(
+            "unknown-exclusion",
+            id,
+            "excluded row is not in the ledger",
+        ));
+    }
 }
 
 fn duplicate_ids(rows: &[Row], found: &mut Vec<Violation>) {
     let mut seen = HashSet::new();
     for row in rows {
         if !seen.insert(row.id.as_str()) {
-            found.push(violation("duplicate-id", &row.id, "id appears more than once"));
+            found.push(violation(
+                "duplicate-id",
+                &row.id,
+                "id appears more than once",
+            ));
         }
     }
 }
 
 fn manifest_counts(input: &CheckInput, found: &mut Vec<Violation>) {
-    if input.manifest.reference_sha256 != input.reference_sha256 {
-        found.push(violation("reference-checksum", "mastra-reference", format!("manifest {} but snapshot is {}", input.manifest.reference_sha256, input.reference_sha256)));
+    if input.manifest.design_sha256 != input.design_sha256 {
+        found.push(violation(
+            "design-checksum",
+            "design",
+            format!(
+                "manifest {} but document is {}",
+                input.manifest.design_sha256, input.design_sha256
+            ),
+        ));
     }
     let mut actual: BTreeMap<_, usize> = BTreeMap::new();
     for row in input.rows {
@@ -80,24 +143,51 @@ fn manifest_counts(input: &CheckInput, found: &mut Vec<Violation>) {
         let have = count_in(&actual, &source);
         let want = count_in(&input.manifest.counts, &source);
         if have != want {
-            found.push(violation("count-mismatch", source.name(), format!("ledger has {have} rows, manifest expects {want}")));
+            found.push(violation(
+                "count-mismatch",
+                source.name(),
+                format!("ledger has {have} rows, manifest expects {want}"),
+            ));
         }
     }
 }
 
 fn live_sources(input: &CheckInput, found: &mut Vec<Violation>) {
     let ledger: HashSet<&str> = input.rows.iter().map(|row| row.id.as_str()).collect();
-    for set in input.live {
+    for set in input.live.rows.iter().chain(&input.live.witnesses) {
         let expected = count_in(&input.manifest.counts, &set.source);
         if set.rows.len() != expected {
-            found.push(violation("count-mismatch", set.source.name(), format!("source has {} rows, manifest expects {expected}", set.rows.len())));
+            found.push(violation(
+                "count-mismatch",
+                set.source.name(),
+                format!(
+                    "source has {} rows, manifest expects {expected}",
+                    set.rows.len()
+                ),
+            ));
         }
-        let upstream: HashSet<String> = set.rows.iter().map(|row| format!("{}:{}", set.source.name(), row.key)).collect();
+        let upstream: HashSet<String> = set
+            .rows
+            .iter()
+            .map(|row| format!("{}:{}", set.source.name(), row.key))
+            .collect();
         for id in upstream.iter().filter(|id| !ledger.contains(id.as_str())) {
-            found.push(violation("missing-row", id, "upstream row has no ledger row"));
+            found.push(violation(
+                "missing-row",
+                id,
+                "upstream row has no ledger row",
+            ));
         }
-        for row in input.rows.iter().filter(|row| row.source == set.source && !upstream.contains(&row.id)) {
-            found.push(violation("removed-upstream", &row.id, "ledger row has no upstream row"));
+        for row in input
+            .rows
+            .iter()
+            .filter(|row| row.source == set.source && !upstream.contains(&row.id))
+        {
+            found.push(violation(
+                "removed-upstream",
+                &row.id,
+                "ledger row has no upstream row",
+            ));
         }
     }
 }
@@ -105,9 +195,26 @@ fn live_sources(input: &CheckInput, found: &mut Vec<Violation>) {
 fn row_rules(row: &Row, input: &CheckInput, found: &mut Vec<Violation>) {
     match row.status {
         Status::Pending => found.push(violation("pending", &row.id, "not yet covered")),
-        Status::ProposedExclusion => found.push(violation("unapproved-exclusion", &row.id, "exclusion is only proposed")),
+        Status::ProposedExclusion => found.push(violation(
+            "unapproved-exclusion",
+            &row.id,
+            "exclusion is only proposed",
+        )),
         Status::Defect => found.push(violation("defect", &row.id, row.notes.to_string())),
-        Status::ApprovedExclusion if row.notes.is_empty() => found.push(violation("exclusion-without-reason", &row.id, "approved exclusion needs notes")),
+        Status::ApprovedExclusion if row.notes.is_empty() => found.push(violation(
+            "exclusion-without-reason",
+            &row.id,
+            "approved exclusion needs notes",
+        )),
+        Status::ApprovedExclusion
+            if input.exclusions.user_ruling(&row.id) != Some(before(&row.notes, " ")) =>
+        {
+            found.push(violation(
+                "unapproved-exclusion",
+                &row.id,
+                "notes must begin with the user ruling that excludes this row",
+            ));
+        }
         Status::ApprovedExclusion => {}
         Status::Covered => covered_rules(row, input, found),
     }
@@ -115,14 +222,21 @@ fn row_rules(row: &Row, input: &CheckInput, found: &mut Vec<Violation>) {
 
 fn covered_rules(row: &Row, input: &CheckInput, found: &mut Vec<Violation>) {
     if row.tests.is_empty() {
-        found.push(violation("covered-without-test", &row.id, "covered row lists no test"));
+        found.push(violation(
+            "covered-without-test",
+            &row.id,
+            "covered row lists no test",
+        ));
     }
     for test in &row.tests {
-        if !input.inventory.contains(test) {
-            found.push(violation("missing-test", &row.id, test.to_string()));
-        } else if input.passed.is_some_and(|passed| !passed.contains(test)) {
-            found.push(violation("test-not-passed", &row.id, test.to_string()));
-        }
+        let kind = match input.results.outcome(test) {
+            Some(Outcome::Passed) => continue,
+            Some(Outcome::Failed) => "failed-test",
+            Some(Outcome::Ignored) => "ignored-test",
+            None if input.inventory.contains(test) => "test-not-run",
+            None => "unknown-test",
+        };
+        found.push(violation(kind, &row.id, test.to_string()));
     }
 }
 

@@ -5,8 +5,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::ui::{Actions, Button, Field, Icon, SectionHeader};
 use crate::{
-    ErrorNotice,
     api::{self, ApiError},
+    shell::ErrorNotice,
 };
 
 mod builtin_providers;

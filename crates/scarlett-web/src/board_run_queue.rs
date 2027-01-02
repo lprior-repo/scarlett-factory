@@ -5,7 +5,7 @@ use js_sys::Date;
 use serde::Deserialize;
 use wasm_bindgen::JsCast;
 
-use crate::{api, board_route};
+use crate::{api, routes::board_route};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -171,7 +171,12 @@ impl QueuedRun {
     fn label(&self) -> &str {
         if self.is_reply() {
             "Reply from a person"
-        } else if let Some(name) = self.skill_name.as_deref().filter(|name| !name.is_empty()) {
+        } else if let Some(name) = self
+            .skill_name
+            .as_deref()
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+        {
             name
         } else {
             match self.kind.as_str() {
@@ -308,6 +313,30 @@ mod tests {
         MAX_LISTED_RUNS, MAX_SAFE_QUEUE_COUNT, QueueCount, QueuePosition, RunQueue, SlotCount,
         render_with_now,
     };
+
+    #[test]
+    fn queue_display_label_uses_nonblank_name_or_kind_fallback() {
+        let mut run = super::QueuedRun {
+            decision_id: "fixture".into(),
+            kind: "sendMessage".into(),
+            lane: "automated".into(),
+            skill_name: Some("   ".into()),
+            queued_since: "2027-01-01T00:00:00Z".into(),
+            position: None,
+            work_item: None,
+        };
+        assert_eq!(run.label(), "Message to the session");
+        run.kind = "signalActivity".into();
+        assert_eq!(run.label(), "Pull request activity");
+        run.skill_name = Some("  Friendly name  ".into());
+        assert_eq!(run.label(), "Friendly name");
+        run.skill_name = None;
+        run.kind = "other".into();
+        assert_eq!(run.label(), "Prompt run");
+        run.lane = "interactive".into();
+        run.skill_name = Some("Friendly name".into());
+        assert_eq!(run.label(), "Reply from a person");
+    }
 
     #[derive(Clone, PartialEq, Props)]
     struct QueueFixtureProps {
