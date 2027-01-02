@@ -1,6 +1,7 @@
 mod agent_turn_admission;
 mod controller_turn_budget;
 mod controller_turn_messages;
+mod cost_control;
 mod dataset_items;
 mod dispatch_latency;
 mod factory_dispatch_cycle_atomic;
