@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::RecvTimeoutError;
 use std::time::Duration;
 
-use tokio::sync::Semaphore;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use reqwest::header::{HeaderName, HeaderValue};
 use serde_json::Value;
@@ -13,7 +13,7 @@ use crate::turn::controller_chat::{
     TurnFuture,
 };
 use crate::turn::http_transport::{
-    HttpTransport, MAX_SSE_EVENT_BYTES, ResponseBody, StreamBody, TransportError,
+    HttpResponse, HttpTransport, MAX_SSE_EVENT_BYTES, ResponseBody, StreamBody, TransportError,
 };
 use crate::turn::provider_endpoint::SCARLETT_USER_AGENT;
 use crate::turn::{FactoryError, ResolvedEndpoint};
@@ -115,17 +115,13 @@ impl AsyncChatProvider for HttpChatProvider {
             let payload = serde_json::to_string(body)
                 .map_err(|error| FactoryError::new(format!("request body: {error}")))?;
             let transport = self.transport.clone();
-            let endpoint = self.endpoint.clone();
+            let url = self.endpoint.url().clone();
+            let headers = self.endpoint.headers().clone();
             let provider_cancel = Arc::new(AtomicBool::new(false));
             let mut request_guard = RequestCancelGuard::new(Arc::clone(&provider_cancel));
             let request_cancel = Arc::clone(&provider_cancel);
             let request = tokio::task::spawn_blocking(move || {
-                let response = transport.post(
-                    endpoint.url().clone(),
-                    endpoint.headers().clone(),
-                    &payload,
-                    Some(request_cancel),
-                );
+                let response = transport.post(url, headers, &payload, Some(request_cancel));
                 (response, provider_cancel, permit)
             });
             let result = tokio::select! {
@@ -137,76 +133,106 @@ impl AsyncChatProvider for HttpChatProvider {
             };
             request_guard.disarm();
             let (response, provider_cancel, permit) = result;
-            let cancel_bridge = CancelBridge::new(Arc::clone(cancel), Arc::clone(&provider_cancel));
-            if cancel.load(Ordering::Relaxed) {
-                provider_cancel.store(true, Ordering::Relaxed);
-            }
-            let response = match response {
-                Ok(response) => response,
-                Err(TransportError::Cancelled) => {
-                    drop(permit);
-                    return Ok(empty_async_chat_stream());
-                }
-                Err(error) => {
-                    drop(permit);
-                    return Err(error.into_factory_error());
-                }
-            };
-            if cancel.load(Ordering::Relaxed) {
-                drop(permit);
-                return Ok(empty_async_chat_stream());
-            }
-            let status = response.status;
-            let headers = response.headers;
-            match response.body {
-                ResponseBody::Stream(stream) => {
-                    let chunks = SseChunks::new(stream, Arc::clone(&provider_cancel));
-                    let (sender, receiver) = tokio::sync::mpsc::channel(1);
-                    tokio::task::spawn_blocking(move || {
-                        for item in chunks {
-                            if sender.blocking_send(item).is_err() {
-                                break;
-                            }
-                        }
-                    });
-                    let stream = futures::stream::unfold(
-                        (
-                            receiver,
-                            permit,
-                            cancel_bridge,
-                            CancelOnDrop(Arc::clone(&provider_cancel)),
-                        ),
-                        |(mut receiver, permit, bridge, cancel_on_drop)| async move {
-                            tokio::select! {
-                                item = receiver.recv() => item.map(|item| {
-                                    (item, (receiver, permit, bridge, cancel_on_drop))
-                                }),
-                                _ = wait_for_cancel(&bridge.caller) => {
-                                    bridge.provider.store(true, Ordering::Relaxed);
-                                    None
-                                }
-                            }
-                        },
-                    );
-                    let stream: ChatChunkStream = Box::pin(stream);
-                    Ok(AsyncChatReply::Stream(stream))
-                }
-                ResponseBody::Text(body) => {
-                    drop(permit);
-                    if (200..300).contains(&status) {
-                        Err(FactoryError::new("transport: expected streaming response"))
-                    } else {
-                        Ok(AsyncChatReply::Status {
-                            status,
-                            url: self.endpoint.redacted_url(),
-                            headers,
-                            body,
-                        })
-                    }
-                }
-            }
+            async_reply(&self.endpoint, cancel, response, provider_cancel, permit)
         })
     }
+}
+
+fn async_reply(
+    endpoint: &ResolvedEndpoint,
+    cancel: &CancelFlag,
+    response: Result<HttpResponse, TransportError>,
+    provider_cancel: Arc<AtomicBool>,
+    permit: OwnedSemaphorePermit,
+) -> Result<AsyncChatReply, FactoryError> {
+    let cancel_bridge = CancelBridge::new(Arc::clone(cancel), Arc::clone(&provider_cancel));
+    if cancel.load(Ordering::Relaxed) {
+        provider_cancel.store(true, Ordering::Relaxed);
+    }
+    let response = match response {
+        Ok(response) => response,
+        Err(TransportError::Cancelled) => {
+            drop(permit);
+            return Ok(empty_async_chat_stream());
+        }
+        Err(error) => {
+            drop(permit);
+            return Err(error.into_factory_error());
+        }
+    };
+    if cancel.load(Ordering::Relaxed) {
+        drop(permit);
+        return Ok(empty_async_chat_stream());
+    }
+    let status = response.status;
+    let headers = response.headers;
+    match response.body {
+        ResponseBody::Stream(stream) => Ok(stream_async_reply(
+            stream,
+            provider_cancel,
+            permit,
+            cancel_bridge,
+        )),
+        ResponseBody::Text(body) => {
+            drop(permit);
+            buffered_async_reply(endpoint, status, headers, body)
+        }
+    }
+}
+
+fn buffered_async_reply(
+    endpoint: &ResolvedEndpoint,
+    status: u16,
+    headers: std::collections::BTreeMap<String, String>,
+    body: String,
+) -> Result<AsyncChatReply, FactoryError> {
+    if (200..300).contains(&status) {
+        return Err(FactoryError::new("transport: expected streaming response"));
+    }
+    Ok(AsyncChatReply::Status {
+        status,
+        url: endpoint.redacted_url(),
+        headers,
+        body,
+    })
+}
+
+fn stream_async_reply(
+    stream: StreamBody,
+    provider_cancel: Arc<AtomicBool>,
+    permit: OwnedSemaphorePermit,
+    cancel_bridge: CancelBridge,
+) -> AsyncChatReply {
+    let chunks = SseChunks::new(stream, Arc::clone(&provider_cancel));
+    let (sender, receiver) = tokio::sync::mpsc::channel(1);
+    tokio::task::spawn_blocking(move || {
+        for item in chunks {
+            if sender.blocking_send(item).is_err() {
+                break;
+            }
+        }
+    });
+    let stream = futures::stream::unfold(
+        (
+            receiver,
+            permit,
+            cancel_bridge,
+            CancelOnDrop(provider_cancel),
+        ),
+        |(mut receiver, permit, bridge, cancel_on_drop)| async move {
+            tokio::select! {
+                item = receiver.recv() => item.map(|item| {
+                    (item, (receiver, permit, bridge, cancel_on_drop))
+                }),
+                _ = wait_for_cancel(&bridge.caller) => {
+                    bridge.provider.store(true, Ordering::Relaxed);
+                    None
+                }
+            }
+        },
+    );
+    let stream: ChatChunkStream = Box::pin(stream);
+    AsyncChatReply::Stream(stream)
 }
 
 fn empty_chat_stream() -> ChatReply {
@@ -310,7 +336,10 @@ impl SseChunks {
             return Some(event_value(&event));
         }
         if let Some(value) = text.strip_prefix("data:") {
-            let value = value.strip_prefix(' ').unwrap_or(value);
+            let value = match value.strip_prefix(' ') {
+                Some(stripped) => stripped,
+                None => value,
+            };
             match self.data.as_mut() {
                 Some(joined) => {
                     joined.push('\n');

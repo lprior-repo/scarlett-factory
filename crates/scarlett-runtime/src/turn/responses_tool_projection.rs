@@ -20,19 +20,30 @@ fn arguments_input(call: &ToolCall) -> Result<Value, FactoryError> {
 }
 
 fn response_id(value: &Value) -> &str {
-    value["id"].as_str().unwrap_or_default()
+    match value.get("id").and_then(Value::as_str) {
+        Some(id) => id,
+        None => "",
+    }
+}
+
+fn token_count(value: Option<&Value>) -> u64 {
+    match value.and_then(Value::as_u64) {
+        Some(count) => count,
+        None => 0,
+    }
 }
 
 fn usage_of(response: &Value) -> Value {
-    let input = response["usage"]["input_tokens"].as_u64().unwrap_or(0);
-    let output = response["usage"]["output_tokens"].as_u64().unwrap_or(0);
-    let total = response["usage"]["total_tokens"].as_u64().unwrap_or(0);
-    let cached = response["usage"]["input_tokens_details"]["cached_tokens"]
-        .as_u64()
-        .unwrap_or(0);
-    let reasoning = response["usage"]["output_tokens_details"]["reasoning_tokens"]
-        .as_u64()
-        .unwrap_or(0);
+    let usage = response.get("usage");
+    let field = |key: &str| usage.and_then(|usage| usage.get(key));
+    let input = token_count(field("input_tokens"));
+    let output = token_count(field("output_tokens"));
+    let total = token_count(field("total_tokens"));
+    let cached =
+        token_count(field("input_tokens_details").and_then(|details| details.get("cached_tokens")));
+    let reasoning = token_count(
+        field("output_tokens_details").and_then(|details| details.get("reasoning_tokens")),
+    );
     json!({
         "cachedInputTokens": cached,
         "inputTokens": input,
@@ -48,16 +59,25 @@ fn usage_of(response: &Value) -> Value {
                 "text": output.saturating_sub(reasoning),
                 "total": output,
             },
-            "raw": response["usage"],
+            "raw": usage,
         },
         "reasoningTokens": reasoning,
         "totalTokens": total,
     })
 }
 
+fn merge_into(target: &mut serde_json::Map<String, Value>, updates: &mut Value) {
+    if let Some(updates) = updates.as_object_mut() {
+        target.append(updates);
+    }
+}
+
 fn sum_usage(usages: &[Value]) -> Value {
-    let sum = |key: &str| -> u64 { usages.iter().map(|u| u[key].as_u64().unwrap_or(0)).sum() };
-    let mut total = usages.first().cloned().unwrap_or(Value::Null);
+    let sum = |key: &str| -> u64 { usages.iter().map(|usage| token_count(usage.get(key))).sum() };
+    let mut total = match usages.first() {
+        Some(first) => first.clone(),
+        None => Value::Null,
+    };
     if !total.is_object() {
         return total;
     }
@@ -65,31 +85,53 @@ fn sum_usage(usages: &[Value]) -> Value {
     let input = sum("inputTokens");
     let output = sum("outputTokens");
     let reasoning = sum("reasoningTokens");
-    total["cachedInputTokens"] = json!(cached);
-    total["inputTokens"] = json!(input);
-    total["outputTokens"] = json!(output);
-    total["reasoningTokens"] = json!(reasoning);
-    total["totalTokens"] = json!(sum("totalTokens"));
-    if let Some(raw_input) = total
+    let mut fields = json!({
+        "cachedInputTokens": cached,
+        "inputTokens": input,
+        "outputTokens": output,
+        "reasoningTokens": reasoning,
+        "totalTokens": sum("totalTokens"),
+    });
+    if let Some(target) = total.as_object_mut() {
+        merge_into(target, &mut fields);
+    }
+    let mut raw_input = json!({
+        "cacheRead": cached,
+        "noCache": input.saturating_sub(cached),
+        "total": input,
+    });
+    if let Some(target) = total
         .pointer_mut("/raw/inputTokens")
         .and_then(Value::as_object_mut)
     {
-        raw_input.insert("cacheRead".to_owned(), json!(cached));
-        raw_input.insert("noCache".to_owned(), json!(input.saturating_sub(cached)));
-        raw_input.insert("total".to_owned(), json!(input));
+        merge_into(target, &mut raw_input);
     }
-    if let Some(raw_output) = total
+    let mut raw_output = json!({
+        "reasoning": reasoning,
+        "text": output.saturating_sub(reasoning),
+        "total": output,
+    });
+    if let Some(target) = total
         .pointer_mut("/raw/outputTokens")
         .and_then(Value::as_object_mut)
     {
-        raw_output.insert("reasoning".to_owned(), json!(reasoning));
-        raw_output.insert("text".to_owned(), json!(output.saturating_sub(reasoning)));
-        raw_output.insert("total".to_owned(), json!(output));
+        merge_into(target, &mut raw_output);
     }
     total
 }
 
-fn call_and_result(call: &ToolCall, metadata: &Value, input: &Value) -> (Value, Value) {
+fn call_output(call: &ToolCall) -> Value {
+    match &call.result {
+        Err(error) => json!({"type": "error-text", "value": error}),
+        Ok(value) => json!({"type": "json", "value": value}),
+    }
+}
+
+fn call_and_result(
+    call: &ToolCall,
+    metadata: Option<&Value>,
+    input: Option<&Value>,
+) -> (Value, Value) {
     let call_part = json!({
         "input": input,
         "providerOptions": metadata,
@@ -97,35 +139,48 @@ fn call_and_result(call: &ToolCall, metadata: &Value, input: &Value) -> (Value, 
         "toolName": call.name,
         "type": "tool-call",
     });
-    let mut result_part = json!({
+    let result_part = json!({
         "input": input,
         "toolCallId": call.call_id,
         "toolName": call.name,
         "type": "tool-result",
+        "output": call_output(call),
+        "providerOptions": metadata,
     });
-    result_part["output"] = match &call.result {
-        Err(error) => json!({"type": "error-text", "value": error}),
-        Ok(value) => json!({"type": "json", "value": value}),
-    };
     (call_part, result_part)
 }
 
-fn db_part(call: &ToolCall, created_at: &str) -> Result<Value, FactoryError> {
-    let mut invocation = json!({
-        "args": arguments_input(call)?,
-        "toolCallId": call.call_id,
-        "toolName": call.name,
-    });
-    if let Err(error) = &call.result {
-        invocation["errorText"] = json!(error);
-        invocation["state"] = json!("output-error");
-    } else {
-        invocation["result"] = json!(call.result.as_ref().ok());
-        invocation["state"] = json!("result");
-    }
+fn db_part(
+    call: &ToolCall,
+    created_at: &str,
+    estimate: Option<fn(&Value) -> Value>,
+) -> Result<Value, FactoryError> {
+    let invocation = match &call.result {
+        Err(error) => json!({
+            "args": arguments_input(call)?,
+            "toolCallId": call.call_id,
+            "toolName": call.name,
+            "errorText": error,
+            "state": "output-error",
+        }),
+        Ok(value) => json!({
+            "args": arguments_input(call)?,
+            "toolCallId": call.call_id,
+            "toolName": call.name,
+            "result": value,
+            "state": "result",
+        }),
+    };
+    let provider_metadata = match estimate {
+        Some(estimate) => json!({
+            "openai": {"itemId": call.item_id},
+            "scarlett": estimate(&invocation),
+        }),
+        None => json!({"openai": {"itemId": call.item_id}}),
+    };
     Ok(json!({
         "createdAt": created_at,
-        "providerMetadata": {"openai": {"itemId": call.item_id}},
+        "providerMetadata": provider_metadata,
         "toolInvocation": invocation,
         "type": "tool-invocation",
         "updatedAt": created_at,
@@ -133,20 +188,27 @@ fn db_part(call: &ToolCall, created_at: &str) -> Result<Value, FactoryError> {
 }
 
 fn ui_part(call: &ToolCall, db: &Value) -> Value {
-    let mut part = json!({
-        "callProviderMetadata": db["providerMetadata"],
-        "input": db["toolInvocation"]["args"],
-        "toolCallId": call.call_id,
-        "type": format!("tool-{}", call.name),
-    });
-    if let Err(error) = &call.result {
-        part["errorText"] = json!(error);
-        part["state"] = json!("output-error");
-    } else {
-        part["output"] = db["toolInvocation"]["result"].clone();
-        part["state"] = json!("output-available");
+    let metadata = db.get("providerMetadata");
+    let invocation = db.get("toolInvocation");
+    let input = invocation.and_then(|invocation| invocation.get("args"));
+    match &call.result {
+        Err(error) => json!({
+            "callProviderMetadata": metadata,
+            "input": input,
+            "toolCallId": call.call_id,
+            "type": format!("tool-{}", call.name),
+            "errorText": error,
+            "state": "output-error",
+        }),
+        Ok(_) => json!({
+            "callProviderMetadata": metadata,
+            "input": input,
+            "toolCallId": call.call_id,
+            "type": format!("tool-{}", call.name),
+            "output": invocation.and_then(|invocation| invocation.get("result")),
+            "state": "output-available",
+        }),
     }
-    part
 }
 
 type AssistantParts = (Vec<Value>, Vec<Value>, Vec<usize>, Vec<usize>, Vec<usize>);
@@ -159,19 +221,12 @@ fn assistant_parts(steps: &Steps, ctx: &Context<'_>) -> Result<AssistantParts, F
     let mut ends = Vec::with_capacity(steps.count());
     for (index, step) in steps.iter().enumerate() {
         if index > 0 {
-            let mut start = json!({"createdAt":ctx.created_at, "type":"step-start"});
-            if ctx.estimate.is_some() {
-                start["model"] = format!("openai/{}", ctx.model_id).into();
-            }
-            db.push(start.clone());
-            ui.push(start);
+            db.push(step_start(ctx));
+            ui.push(step_start(ctx));
         }
         starts.push(ui.len());
         for call in &step.calls {
-            let mut part = db_part(call, ctx.created_at)?;
-            if let Some(estimate) = ctx.estimate {
-                part["providerMetadata"]["scarlett"] = estimate(&part["toolInvocation"]);
-            }
+            let part = db_part(call, ctx.created_at, ctx.estimate)?;
             ui.push(ui_part(call, &part));
             db.push(part);
         }
@@ -183,6 +238,14 @@ fn assistant_parts(steps: &Steps, ctx: &Context<'_>) -> Result<AssistantParts, F
         ends.push(ui.len());
     }
     Ok((db, ui, starts, call_ends, ends))
+}
+
+fn step_start(ctx: &Context<'_>) -> Value {
+    let model = match ctx.estimate {
+        Some(_) => Some(format!("openai/{}", ctx.model_id)),
+        None => None,
+    };
+    json!({"createdAt":ctx.created_at, "type":"step-start", "model":model})
 }
 
 fn model_metadata(ctx: &Context<'_>) -> Value {
@@ -199,28 +262,30 @@ fn ui_message(ctx: &Context<'_>, parts: &[Value]) -> Value {
 }
 
 fn db_message(ctx: &Context<'_>, parts: &[Value]) -> Value {
-    let mut message = json!({
-        "content": {
-            "format": 2,
-            "metadata": {"modelId": ctx.model_id, "provider": "openai"},
-            "parts": parts,
-        },
-        "createdAt": ctx.created_at,
-        "id": ctx.message_id,
-        "role": "assistant",
-    });
     let invocations: Vec<_> = parts
         .iter()
         .filter_map(|part| part.get("toolInvocation"))
-        .filter(|call| call["state"] == "result")
+        .filter(|call| matches!(call.get("state"), Some(Value::String(state)) if state == "result"))
         .collect();
-    if !invocations.is_empty() {
-        message["content"]["toolInvocations"] = json!(invocations);
-    }
-    if let Some(text) = parts.last().and_then(|part| part.get("text")) {
-        message["content"]["content"] = text.clone();
-    }
-    message
+    let tool_invocations = if invocations.is_empty() {
+        None
+    } else {
+        Some(json!(invocations))
+    };
+    let content_text = parts.last().and_then(|part| part.get("text"));
+    let content = json!({
+        "format": 2,
+        "metadata": {"modelId": ctx.model_id, "provider": "openai"},
+        "parts": parts,
+        "toolInvocations": tool_invocations,
+        "content": content_text,
+    });
+    json!({
+        "content": content,
+        "createdAt": ctx.created_at,
+        "id": ctx.message_id,
+        "role": "assistant",
+    })
 }
 
 fn step_value(

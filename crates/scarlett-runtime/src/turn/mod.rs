@@ -83,15 +83,15 @@ impl FactoryError {
             }),
             _ => None,
         };
-        Self::new(match (code, error) {
-            (Some(code), _) => format!("database error: SQLSTATE {code}"),
-            (None, sqlx::Error::Io(_) | sqlx::Error::Tls(_)) => {
-                "database connection failed".to_owned()
-            }
-            (None, sqlx::Error::PoolTimedOut) => "database pool timed out".to_owned(),
-            (None, sqlx::Error::PoolClosed) => "database pool is closed".to_owned(),
-            (None, _) => "database error".to_owned(),
-        })
+        match code {
+            Some(code) => Self::new(format!("database error: SQLSTATE {code}")),
+            None => Self::new(match error {
+                sqlx::Error::Io(_) | sqlx::Error::Tls(_) => "database connection failed",
+                sqlx::Error::PoolTimedOut => "database pool timed out",
+                sqlx::Error::PoolClosed => "database pool is closed",
+                _ => "database error",
+            }),
+        }
     }
 }
 

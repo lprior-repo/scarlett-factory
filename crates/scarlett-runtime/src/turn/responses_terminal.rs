@@ -691,16 +691,14 @@ fn scan_reasoning(mut scan: Scan, item: &Value) -> Scan {
 }
 
 fn join_texts(value: Option<&Value>) -> String {
-    value
-        .and_then(Value::as_array)
-        .map(|parts| {
-            parts
-                .iter()
-                .filter_map(|part| part.get("text").and_then(Value::as_str))
-                .collect::<Vec<_>>()
-                .join("\n\n")
-        })
-        .unwrap_or_default()
+    match value.and_then(Value::as_array) {
+        Some(parts) => parts
+            .iter()
+            .filter_map(|part| part.get("text").and_then(Value::as_str))
+            .collect::<Vec<_>>()
+            .join("\n\n"),
+        None => String::new(),
+    }
 }
 
 /// `arguments`/`input` verbatim, following rig-core `arguments_of`: empty

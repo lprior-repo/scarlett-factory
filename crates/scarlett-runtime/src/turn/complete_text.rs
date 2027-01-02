@@ -56,7 +56,10 @@ async fn openai(
     policy: &str,
 ) -> Result<String, FactoryError> {
     let api_key = api_key("openai")?;
-    let base = models_dev::base_url("openai").unwrap_or_else(|| OPENAI_DEFAULT_BASE.to_owned());
+    let base = match models_dev::base_url("openai") {
+        Some(base) => base,
+        None => OPENAI_DEFAULT_BASE.to_owned(),
+    };
     responses_text(&api_key, &base, model_id, turns, tenant, policy, true).await
 }
 
@@ -78,7 +81,10 @@ fn responses_request(
             .take_while(|turn| turn.speaker == Speaker::System)
             .flat_map(|turn| turn.parts.iter().copied());
         if let Some(key) = static_system_cache_key("scarlett-text", prefix) {
-            wire.body["prompt_cache_key"] = json!(key);
+            let Some(body) = wire.body.as_object_mut() else {
+                return Err(FactoryError::new("responses request body is not an object"));
+            };
+            body.insert("prompt_cache_key".to_owned(), json!(key));
         }
     }
     Ok(wire)
@@ -96,14 +102,20 @@ async fn responses_text(
     let wire = responses_request(api_key, model_id, turns, cache_static_system)?;
     let http = scoped_http(origin(validate_provider_base(base)?), &wire, tenant, policy)?;
     let body = send_json(&http, &wire).await?;
-    let text: String = body["output"]
-        .as_array()
+    let text: String = body
+        .get("output")
+        .and_then(Value::as_array)
         .into_iter()
         .flatten()
-        .filter(|item| item["type"] == "message")
-        .flat_map(|item| item["content"].as_array().into_iter().flatten())
-        .filter(|block| block["type"] == "output_text")
-        .filter_map(|block| block["text"].as_str())
+        .filter(|item| item.get("type").is_some_and(|kind| kind == "message"))
+        .flat_map(|item| {
+            item.get("content")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+        })
+        .filter(|block| block.get("type").is_some_and(|kind| kind == "output_text"))
+        .filter_map(|block| block.get("text").and_then(Value::as_str))
         .collect();
     Ok(text)
 }
@@ -115,8 +127,10 @@ async fn anthropic(
     policy: &str,
 ) -> Result<String, FactoryError> {
     let api_key = api_key("anthropic")?;
-    let base =
-        models_dev::base_url("anthropic").unwrap_or_else(|| ANTHROPIC_DEFAULT_BASE.to_owned());
+    let base = match models_dev::base_url("anthropic") {
+        Some(base) => base,
+        None => ANTHROPIC_DEFAULT_BASE.to_owned(),
+    };
     anthropic_text(&api_key, &base, model_id, turns, tenant, policy, true).await
 }
 
@@ -154,30 +168,36 @@ async fn anthropic_text(
 }
 
 pub fn anthropic_content(body: &Value) -> String {
-    body["content"]
-        .as_array()
+    body.get("content")
+        .and_then(Value::as_array)
         .into_iter()
         .flatten()
-        .filter(|block| block["type"] == "text")
-        .filter_map(|block| block["text"].as_str())
+        .filter(|block| block.get("type").is_some_and(|kind| kind == "text"))
+        .filter_map(|block| block.get("text").and_then(Value::as_str))
         .collect()
 }
 
 pub fn anthropic_output_cap(model_id: &str) -> u64 {
     static OLDER_DATA: std::sync::LazyLock<Option<regex::Regex>> = std::sync::LazyLock::new(|| {
-        regex::Regex::new(r"claude-(?:instant(?:-|$)|v?2(?:$|[-.:])|3(?:$|[-.]))").ok()
-    });
-    anthropic_max_output_tokens(model_id).unwrap_or_else(|| {
-        if model_id.contains("claude-")
-            && !OLDER_DATA
-                .as_ref()
-                .is_some_and(|older_data| older_data.is_match(model_id))
-        {
-            128_000
-        } else {
-            4_096
+        match regex::Regex::new(r"claude-(?:instant(?:-|$)|v?2(?:$|[-.:])|3(?:$|[-.]))") {
+            Ok(regex) => Some(regex),
+            Err(_) => None,
         }
-    })
+    });
+    match anthropic_max_output_tokens(model_id) {
+        Some(cap) => cap,
+        None => {
+            if model_id.contains("claude-")
+                && !OLDER_DATA
+                    .as_ref()
+                    .is_some_and(|older_data| older_data.is_match(model_id))
+            {
+                128_000
+            } else {
+                4_096
+            }
+        }
+    }
 }
 
 async fn google(
@@ -187,7 +207,10 @@ async fn google(
     policy: &str,
 ) -> Result<String, FactoryError> {
     let api_key = api_key("google")?;
-    let base = models_dev::base_url("google").unwrap_or_else(|| GOOGLE_DEFAULT_BASE.to_owned());
+    let base = match models_dev::base_url("google") {
+        Some(base) => base,
+        None => GOOGLE_DEFAULT_BASE.to_owned(),
+    };
     google_text(&api_key, &base, model_id, turns, tenant, policy).await
 }
 
@@ -212,15 +235,22 @@ async fn google_text(
         let wire = google_wire(model_id, turns, api_key, continuation.as_deref());
         let body = send_json(&http, &wire).await?;
         let candidate = google_candidate(&body)?;
-        push_text_parts(&mut text, &candidate["content"]["parts"]);
-        continuation = if candidate["finishReason"] == "CONTINUATION" {
-            Some(
-                candidate["continuationToken"]
-                    .as_str()
-                    .filter(|token| !token.is_empty())
-                    .ok_or_else(|| FactoryError::new("Google continuation has no token"))?
-                    .to_owned(),
-            )
+        let parts = candidate
+            .get("content")
+            .and_then(|content| content.get("parts"))
+            .ok_or_else(|| FactoryError::new("Google candidate has no content parts"))?;
+        push_text_parts(&mut text, parts);
+        continuation = if candidate
+            .get("finishReason")
+            .is_some_and(|reason| reason == "CONTINUATION")
+        {
+            let token = match candidate.get("continuationToken").and_then(Value::as_str) {
+                Some(token) if !token.is_empty() => token,
+                _ => {
+                    return Err(FactoryError::new("Google continuation has no token"));
+                }
+            };
+            Some(token.to_owned())
         } else {
             None
         };
@@ -278,8 +308,14 @@ async fn models_dev_text(
         )));
     }
     let api_key = api_key(provider)?;
-    let base = models_dev::model_base_url(provider, model_id)
-        .ok_or_else(|| FactoryError::new(format!("no base url for provider {provider}")))?;
+    let base = match models_dev::model_base_url(provider, model_id) {
+        Some(base) => base,
+        None => {
+            return Err(FactoryError::new(format!(
+                "no base url for provider {provider}"
+            )));
+        }
+    };
     let wire = models_dev_wire(
         provider,
         models_dev::uses_responses(provider, model_id),
@@ -331,9 +367,13 @@ fn scoped_http(
 ) -> Result<RigHttp, FactoryError> {
     let mut credential_hasher = blake3::Hasher::new();
     for (name, value) in &wire.headers {
-        credential_hasher.update(&(name.len() as u64).to_be_bytes());
+        let name_len = u64::try_from(name.len())
+            .map_err(|error| FactoryError::new(format!("header name too long: {error}")))?;
+        let value_len = u64::try_from(value.len())
+            .map_err(|error| FactoryError::new(format!("header value too long: {error}")))?;
+        credential_hasher.update(&name_len.to_be_bytes());
         credential_hasher.update(name.as_bytes());
-        credential_hasher.update(&(value.len() as u64).to_be_bytes());
+        credential_hasher.update(&value_len.to_be_bytes());
         credential_hasher.update(value.as_bytes());
     }
     let credential = credential_hasher.finalize();
@@ -341,44 +381,73 @@ fn scoped_http(
 }
 
 fn api_key(provider: &str) -> Result<String, FactoryError> {
-    models_dev::api_key(provider)
-        .ok_or_else(|| FactoryError::new(format!("no API key for provider {provider}")))
+    match models_dev::api_key(provider) {
+        Some(key) => Ok(key),
+        None => Err(FactoryError::new(format!(
+            "no API key for provider {provider}"
+        ))),
+    }
 }
 
 fn validate_provider_base(base: &str) -> Result<&str, FactoryError> {
-    is_safe_provider_base(base)
-        .then_some(base)
-        .ok_or_else(|| FactoryError::new("Invalid or unsafe provider base URL"))
+    if is_safe_provider_base(base) {
+        Ok(base)
+    } else {
+        Err(FactoryError::new("Invalid or unsafe provider base URL"))
+    }
 }
 
 fn google_candidate(body: &Value) -> Result<&Value, FactoryError> {
-    if body["promptFeedback"]["blockReason"]
-        .as_str()
+    if body
+        .get("promptFeedback")
+        .and_then(|feedback| feedback.get("blockReason"))
+        .and_then(Value::as_str)
         .is_some_and(|reason| !reason.is_empty() && reason != "BLOCK_REASON_UNSPECIFIED")
     {
         return Err(FactoryError::new("Google blocked the prompt"));
     }
-    let candidate = body["candidates"]
-        .as_array()
+    let candidate = match body
+        .get("candidates")
+        .and_then(Value::as_array)
         .and_then(|candidates| candidates.first())
-        .ok_or_else(|| FactoryError::new("Google response has no candidate"))?;
-    if candidate["finishReason"].as_str().is_some_and(|reason| {
-        matches!(
-            reason,
-            "SAFETY" | "RECITATION" | "BLOCKLIST" | "PROHIBITED_CONTENT" | "SPII" | "IMAGE_SAFETY"
-        )
-    }) {
+    {
+        Some(candidate) => candidate,
+        None => return Err(FactoryError::new("Google response has no candidate")),
+    };
+    if candidate
+        .get("finishReason")
+        .and_then(Value::as_str)
+        .is_some_and(|reason| {
+            matches!(
+                reason,
+                "SAFETY"
+                    | "RECITATION"
+                    | "BLOCKLIST"
+                    | "PROHIBITED_CONTENT"
+                    | "SPII"
+                    | "IMAGE_SAFETY"
+            )
+        })
+    {
         return Err(FactoryError::new("Google blocked the candidate"));
     }
-    candidate["content"]["parts"]
-        .as_array()
-        .ok_or_else(|| FactoryError::new("Google candidate has no content parts"))?;
+    if candidate
+        .get("content")
+        .and_then(|content| content.get("parts"))
+        .and_then(Value::as_array)
+        .is_none()
+    {
+        return Err(FactoryError::new("Google candidate has no content parts"));
+    }
     Ok(candidate)
 }
 
 fn origin(base: &str) -> String {
     let trimmed = base.trim_end_matches('/');
-    trimmed.strip_suffix("/v1").unwrap_or(trimmed).to_owned()
+    match trimmed.strip_suffix("/v1") {
+        Some(origin) => origin.to_owned(),
+        None => trimmed.to_owned(),
+    }
 }
 
 pub(crate) async fn send_json(http: &RigHttp, wire: &WireRequest) -> Result<Value, FactoryError> {
@@ -394,13 +463,21 @@ pub(crate) async fn send_json(http: &RigHttp, wire: &WireRequest) -> Result<Valu
 }
 
 pub(super) fn chat_message_text(body: &Value) -> Option<&str> {
-    body["choices"][0]["message"]["content"].as_str()
+    body.get("choices")
+        .and_then(Value::as_array)
+        .and_then(|choices| choices.first())
+        .and_then(|choice| choice.get("message"))
+        .and_then(|message| message.get("content"))
+        .and_then(Value::as_str)
 }
 
 fn chat_content(body: &Value) -> Result<String, FactoryError> {
-    chat_message_text(body)
-        .map(str::to_owned)
-        .ok_or_else(|| FactoryError::new("model provider reply has no message content"))
+    match chat_message_text(body) {
+        Some(text) => Ok(text.to_owned()),
+        None => Err(FactoryError::new(
+            "model provider reply has no message content",
+        )),
+    }
 }
 
 fn chat_request(
@@ -416,7 +493,10 @@ fn chat_request(
     };
     // Providers rig-core knows get their own dialect's encoding; everything
     // else falls back to the OpenAI-compatible dialect.
-    let chat_provider = ChatProvider::from_id(provider).unwrap_or(ChatProvider::Custom);
+    let chat_provider = match ChatProvider::from_id(provider) {
+        Some(provider) => provider,
+        None => ChatProvider::Custom,
+    };
     let mut wire = chat_body(chat_provider, api_key, &exchange, Mode::Unary)?;
     // Keep the chat-completions path the hand-rolled request used. `chat_body`
     // emits a `/v1/...` path that would double the base URL's trailing `/v1`
@@ -437,8 +517,8 @@ fn push_text_parts(out: &mut String, parts: &Value) {
         .as_array()
         .into_iter()
         .flatten()
-        .filter(|part| part["thought"] != true)
-        .filter_map(|part| part["text"].as_str())
+        .filter(|part| part.get("thought").is_none_or(|thought| thought != true))
+        .filter_map(|part| part.get("text").and_then(Value::as_str))
         .for_each(|text| out.push_str(text));
 }
 
@@ -470,28 +550,32 @@ fn google_wire(
             json!({"role": role, "parts": [{"text": turn.parts.concat()}]})
         })
         .collect();
-    let mut body = json!({"generationConfig": {}});
+    let mut body = serde_json::Map::new();
+    body.insert("generationConfig".to_owned(), json!({}));
     if is_gemma(model_id) {
         if !system.is_empty()
             && let Some(first) = contents.first_mut()
-            && first["role"] == "user"
+            && first.get("role").is_some_and(|role| role == "user")
         {
             let prefix = json!({"text": format!("{system}\n\n")});
-            if let Some(parts) = first["parts"].as_array_mut() {
+            if let Some(parts) = first.get_mut("parts").and_then(Value::as_array_mut) {
                 parts.insert(0, prefix);
             }
         }
     } else if !system.is_empty() {
-        body["systemInstruction"] = json!({"parts": [{"text": system}]});
+        body.insert(
+            "systemInstruction".to_owned(),
+            json!({"parts": [{"text": system}]}),
+        );
     }
-    body["contents"] = Value::Array(contents);
+    body.insert("contents".to_owned(), Value::Array(contents));
     if let Some(token) = continuation {
-        body["continuationToken"] = json!(token);
+        body.insert("continuationToken".to_owned(), json!(token));
     }
     WireRequest {
         path: format!("/{model_path}:generateContent"),
         headers: json_headers(&[("x-goog-api-key", api_key)]),
-        body,
+        body: Value::Object(body),
     }
 }
 
@@ -504,13 +588,12 @@ fn is_gemma(model_id: &str) -> bool {
 pub(crate) fn strip_think(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
-    while let Some(start) = rest.find("<think>") {
-        let after_open = &rest[start + "<think>".len()..];
-        let Some(end) = after_open.find("</think>") else {
+    while let Some((before, after_open)) = rest.split_once("<think>") {
+        let Some((_, after_close)) = after_open.split_once("</think>") else {
             break;
         };
-        out.push_str(&rest[..start]);
-        rest = &after_open[end + "</think>".len()..];
+        out.push_str(before);
+        rest = after_close;
     }
     out.push_str(rest);
     out.trim().to_owned()

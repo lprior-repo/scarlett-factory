@@ -652,7 +652,7 @@ async fn run_request(client: &Client, command: Command) {
         return;
     }
     let builder = client.post(url).headers(headers);
-    let response = match send_request(builder.body(body), stream_cancel.clone(), &deadline).await {
+    let response = match send_request(builder.body(body), stream_cancel.as_ref(), &deadline).await {
         Ok(response) => response,
         Err(error) => {
             deliver_error(&reply, error);
@@ -697,7 +697,7 @@ async fn run_request(client: &Client, command: Command) {
 
 async fn send_request(
     request: RequestBuilder,
-    cancel: Option<Arc<AtomicBool>>,
+    cancel: Option<&Arc<AtomicBool>>,
     deadline: &RequestDeadline,
 ) -> Result<Response, TransportError> {
     wait_for_response(
@@ -713,7 +713,7 @@ async fn send_request(
 
 async fn wait_for_response<T, E, F>(
     future: F,
-    cancel: Option<Arc<AtomicBool>>,
+    cancel: Option<&Arc<AtomicBool>>,
     deadline: &RequestDeadline,
     response_timeout: Duration,
     timeout_stage: &'static str,
@@ -744,7 +744,7 @@ where
     }
 }
 
-async fn wait_for_cancel(cancel: Arc<AtomicBool>) {
+async fn wait_for_cancel(cancel: &AtomicBool) {
     loop {
         if cancel.load(Ordering::Relaxed) {
             return;
@@ -812,7 +812,7 @@ async fn read_buffered_body(
     });
     let body = wait_for_response(
         body,
-        cancel,
+        cancel.as_ref(),
         deadline,
         BUFFERED_RESPONSE_TIMEOUT,
         "buffered response body",
@@ -848,7 +848,7 @@ async fn run_stream_response(
     }
     let forwarded = time::timeout(
         deadline.remaining(),
-        forward_lines(response, line_sender.clone(), stream_control),
+        forward_lines(response, &line_sender, stream_control),
     )
     .await;
     if forwarded.is_err() {
@@ -905,18 +905,16 @@ fn response_headers(response: &Response) -> BTreeMap<String, String> {
     response
         .headers()
         .iter()
-        .filter_map(|(name, value)| {
-            value
-                .to_str()
-                .ok()
-                .map(|value| (name.as_str().to_owned(), value.to_owned()))
+        .filter_map(|(name, value)| match value.to_str() {
+            Ok(value) => Some((name.as_str().to_owned(), value.to_owned())),
+            Err(_) => None,
         })
         .collect()
 }
 
 async fn forward_lines(
     response: Response,
-    sender: SyncSender<Result<String, String>>,
+    sender: &SyncSender<Result<String, String>>,
     control: Arc<StreamControl>,
 ) {
     let byte_stream = response
@@ -928,7 +926,7 @@ async fn forward_lines(
             Ok(LineRead::Line(bytes)) => {
                 let line = String::from_utf8(bytes).map_err(|error| error.to_string());
                 let failed = line.is_err();
-                if !send_line(&sender, &control, line).await {
+                if !send_line(sender, &control, line).await {
                     return;
                 }
                 if failed {
@@ -942,7 +940,7 @@ async fn forward_lines(
             }
             Ok(LineRead::Cancelled) => return,
             Err(error) => {
-                if send_line(&sender, &control, Err(error)).await {
+                if send_line(sender, &control, Err(error)).await {
                     control.finish();
                 }
                 return;
