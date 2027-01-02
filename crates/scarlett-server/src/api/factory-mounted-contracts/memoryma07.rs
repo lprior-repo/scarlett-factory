@@ -59,7 +59,10 @@ fn assert_reserved_conflict(status: StatusCode, body: &Value, key: &str) {
 async fn mounted_memory_status_reports_local_memory_type_on_both_aliases() -> TestResult {
     let fx = fixture().await?;
     let router = memory_router(&fx).await?;
-    for path in ["/api/memory/status", "/api/memory/network/status"] {
+    for path in [
+        "/api/memory/status?agentId=code-agent",
+        "/api/memory/network/status?agentId=code-agent",
+    ] {
         let (status, body) = send(&router, Method::GET, path, None).await?;
         assert_eq!(status, StatusCode::OK, "{body}");
         assert_eq!(
@@ -119,14 +122,29 @@ async fn mounted_memory_rejects_reserved_metadata_on_create_update_clone_and_bra
     .await?;
     assert_reserved_conflict(status, &body, "__mastra_thread_branch");
 
-    let (status, body) = send(
-        &router,
-        Method::POST,
-        "/api/memory/threads/memory-ma07-reserved-source/branch",
-        Some(json!({"branchPointMessageId":"memory-ma07-reserved-point","metadata":{"__mastra_thread_branch_state":{}}})),
-    )
-    .await?;
-    assert_reserved_conflict(status, &body, "__mastra_thread_branch_state");
+    for key in ["__mastra_thread_branch_state", "workingMemory"] {
+        let (status, body) = send(
+            &router,
+            Method::POST,
+            "/api/memory/threads/memory-ma07-reserved-source/branch",
+            Some(json!({"branchPointMessageId":"memory-ma07-reserved-point","metadata":{key: {}}})),
+        )
+        .await?;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{key} {body}");
+        assert_eq!(body["error"], json!("Invalid request body"), "{key} {body}");
+        assert_eq!(
+            body["issues"][0]["field"],
+            json!(format!("metadata.{key}")),
+            "{key} {body}"
+        );
+        assert_eq!(
+            body["issues"][0]["message"],
+            json!(format!(
+                "Thread metadata key \"{key}\" cannot be set when creating a branch."
+            )),
+            "{key} {body}"
+        );
+    }
 
     let (status, body) = send(
         &router,
@@ -176,6 +194,19 @@ async fn mounted_memory_create_and_update_preserve_server_owned_metadata() -> Te
     )
     .await?;
     assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["metadata"]["owner"], json!("updated"));
+    assert_eq!(body["metadata"]["permissionRules"], json!({"admin":true}));
+    assert_eq!(body["metadata"]["sessionPreferencesTheme"], json!("dark"));
+
+    let (status, body) = send(
+        &router,
+        Method::PATCH,
+        "/api/memory/threads/memory-ma07-server-owned?agentId=code-agent",
+        Some(json!({"title":"Renamed only"})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["title"], json!("Renamed only"));
     assert_eq!(body["metadata"]["owner"], json!("updated"));
     assert_eq!(body["metadata"]["permissionRules"], json!({"admin":true}));
     assert_eq!(body["metadata"]["sessionPreferencesTheme"], json!("dark"));
@@ -398,6 +429,176 @@ async fn mounted_memory_network_aliases_serve_native_routes() -> TestResult {
 }
 
 #[tokio::test]
+async fn mounted_memory_lineage_mutations_conflict_with_upstream_messages() -> TestResult {
+    let fx = fixture().await?;
+    let router = memory_router(&fx).await?;
+    let resource_id = "memory-ma07-lineage-resource";
+    seed_thread_with_metadata(
+        &fx.pool,
+        "memory-ma07-lineage-parent",
+        resource_id,
+        json!({}),
+    )
+    .await?;
+    seed_point(
+        &fx.pool,
+        "memory-ma07-lineage-point",
+        "memory-ma07-lineage-parent",
+        resource_id,
+    )
+    .await?;
+    let (status, branched) = send(
+        &router,
+        Method::POST,
+        "/api/memory/threads/memory-ma07-lineage-parent/branch",
+        Some(json!({"branchPointMessageId":"memory-ma07-lineage-point"})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{branched}");
+    let child_id = branched["thread"]["id"]
+        .as_str()
+        .ok_or("branch child id")?
+        .to_owned();
+
+    let (status, body) = send(
+        &router,
+        Method::DELETE,
+        "/api/memory/threads/memory-ma07-lineage-parent?agentId=code-agent",
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["error"]["code"], json!("BRANCH_MUTATION_CONFLICT"));
+    assert_eq!(
+        body["error"]["message"],
+        json!("A thread with branches cannot be deleted.")
+    );
+
+    let (status, body) = send(
+        &router,
+        Method::POST,
+        "/api/memory/threads/memory-ma07-lineage-parent/transfer",
+        Some(json!({"resourceId":"memory-ma07-lineage-other"})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(
+        body["error"]["message"],
+        json!("A branch lineage member cannot change resources.")
+    );
+
+    let (status, body) = send(
+        &router,
+        Method::POST,
+        &format!("/api/memory/threads/{child_id}/transfer"),
+        Some(json!({"resourceId":"memory-ma07-lineage-other"})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(
+        body["error"]["message"],
+        json!("A branch lineage member cannot change resources.")
+    );
+
+    let (status, body) = send(
+        &router,
+        Method::POST,
+        "/api/memory/threads?agentId=code-agent",
+        Some(json!({"threadId":"memory-ma07-lineage-parent","resourceId":resource_id})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(
+        body["error"]["message"],
+        json!("A thread with the requested ID already exists.")
+    );
+
+    let (status, body) = send(
+        &router,
+        Method::POST,
+        "/api/memory/threads?agentId=code-agent",
+        Some(json!({"threadId":child_id,"resourceId":resource_id})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(
+        body["error"]["message"],
+        json!("A thread with the requested ID already exists.")
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn mounted_memory_clone_conflicts_when_destination_exists() -> TestResult {
+    let fx = fixture().await?;
+    let router = memory_router(&fx).await?;
+    let resource_id = "memory-ma07-clone-conflict-resource";
+    seed_thread_with_metadata(
+        &fx.pool,
+        "memory-ma07-clone-conflict-source",
+        resource_id,
+        json!({}),
+    )
+    .await?;
+    seed_thread_with_metadata(
+        &fx.pool,
+        "memory-ma07-clone-conflict-destination",
+        resource_id,
+        json!({}),
+    )
+    .await?;
+    let (status, body) = send(
+        &router,
+        Method::POST,
+        "/api/memory/threads/memory-ma07-clone-conflict-source/clone?agentId=code-agent",
+        Some(json!({"newThreadId":"memory-ma07-clone-conflict-destination"})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["error"]["code"], json!("BRANCH_MUTATION_CONFLICT"));
+    assert_eq!(
+        body["error"]["message"],
+        json!("A thread with the requested ID already exists.")
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn mounted_memory_branch_inherits_working_memory() -> TestResult {
+    let fx = fixture().await?;
+    let router = memory_router(&fx).await?;
+    let resource_id = "memory-ma07-branch-wm-resource";
+    seed_thread_with_metadata(
+        &fx.pool,
+        "memory-ma07-branch-wm-source",
+        resource_id,
+        json!({"workingMemory":"remember this","owner":"stored"}),
+    )
+    .await?;
+    seed_point(
+        &fx.pool,
+        "memory-ma07-branch-wm-point",
+        "memory-ma07-branch-wm-source",
+        resource_id,
+    )
+    .await?;
+    let (status, body) = send(
+        &router,
+        Method::POST,
+        "/api/memory/threads/memory-ma07-branch-wm-source/branch",
+        Some(json!({"branchPointMessageId":"memory-ma07-branch-wm-point"})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body["thread"]["metadata"]["workingMemory"],
+        json!("remember this")
+    );
+    assert!(body["thread"]["metadata"].get("owner").is_none(), "{body}");
+    Ok(())
+}
+
+#[tokio::test]
 async fn mounted_memory_branch_errors_do_not_leak_across_orgs() -> TestResult {
     let fx = fixture().await?;
     let router = memory_router(&fx).await?;
@@ -432,6 +633,15 @@ async fn mounted_memory_branch_errors_do_not_leak_across_orgs() -> TestResult {
         Method::PATCH,
         "/api/memory/threads/memory-ma07-foreign-thread?agentId=code-agent",
         Some(json!({"title":"Foreign"})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+
+    let (status, body) = send(
+        &router,
+        Method::POST,
+        "/api/memory/threads?agentId=code-agent",
+        Some(json!({"threadId":"memory-ma07-foreign-thread","resourceId":"memory-ma07-foreign-resource"})),
     )
     .await?;
     assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
