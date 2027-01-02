@@ -140,7 +140,7 @@ fn openai_responses_body(
             }
         }
         if let Some(key) = static_system_cache_key("scarlett-structured", [system]) {
-            body["prompt_cache_key"] = json!(key);
+            set_json_field(body, "prompt_cache_key", json!(key));
         }
     })
     .map_err(|_| StructuredError::InvalidResponse)?;
@@ -178,7 +178,7 @@ pub async fn structured_output_text(
     } else {
         json_schema_chat_body(model_id, system, user, schema)?
     };
-    post_chat_completions(provider, &base_url, &api_key, &body).await
+    post_chat_completions(provider, &base_url, &api_key, body).await
 }
 
 fn split_model_id(model: &str) -> Result<(&str, &str), StructuredError> {
@@ -192,15 +192,15 @@ async fn post_chat_completions(
     provider: &str,
     base_url: &str,
     api_key: &str,
-    body: &Value,
+    body: Value,
 ) -> Result<Option<String>, StructuredError> {
-    let base_url = safe_provider_base(&base_url)?;
+    let base_url = safe_provider_base(base_url)?;
     let http = structured_http(base_url, provider, api_key)?;
     let auth = format!("Bearer {api_key}");
     let wire = WireRequest {
         path: "/chat/completions".to_owned(),
         headers: structured_headers(provider, &[("authorization", auth.as_str())]),
-        body: body.clone(),
+        body,
     };
     let response = send_rig_json(&http, &wire).await?;
     chat_content(&response)
@@ -214,8 +214,13 @@ fn chat_content(response: &Value) -> Result<Option<String>, StructuredError> {
     if response.get("error").is_some_and(|error| !error.is_null()) {
         return Err(StructuredError::InvalidResponse);
     }
-    Ok(response["choices"][0]["message"]["content"]
-        .as_str()
+    Ok(response
+        .get("choices")
+        .and_then(Value::as_array)
+        .and_then(|choices| choices.first())
+        .and_then(|choice| choice.get("message"))
+        .and_then(|message| message.get("content"))
+        .and_then(Value::as_str)
         .map(str::to_owned))
 }
 
@@ -228,8 +233,10 @@ async fn gemini_generate_content(
     schema: &Value,
     api_key: &str,
 ) -> Result<Option<String>, StructuredError> {
-    let base_url =
-        models_dev::base_url("google").unwrap_or_else(|| GOOGLE_DEFAULT_BASE_URL.to_owned());
+    let base_url = match models_dev::base_url("google") {
+        Some(base_url) => base_url,
+        None => GOOGLE_DEFAULT_BASE_URL.to_owned(),
+    };
     let model_path = if model_id.contains('/') {
         model_id.to_owned()
     } else {
@@ -254,26 +261,40 @@ async fn gemini_generate_content(
 }
 
 fn gemini_text(response: &Value) -> Result<Option<String>, StructuredError> {
-    if response["promptFeedback"]["blockReason"]
-        .as_str()
+    if response
+        .get("promptFeedback")
+        .and_then(|feedback| feedback.get("blockReason"))
+        .and_then(Value::as_str)
         .is_some_and(|reason| !reason.is_empty() && reason != "BLOCK_REASON_UNSPECIFIED")
     {
         return Err(StructuredError::InvalidResponse);
     }
-    let candidate = response["candidates"]
-        .as_array()
+    let candidate = response
+        .get("candidates")
+        .and_then(Value::as_array)
         .and_then(|candidates| candidates.first())
         .ok_or(StructuredError::InvalidResponse)?;
-    if candidate["finishReason"].as_str().is_some_and(|reason| {
-        matches!(
-            reason,
-            "SAFETY" | "RECITATION" | "BLOCKLIST" | "PROHIBITED_CONTENT" | "SPII" | "IMAGE_SAFETY"
-        )
-    }) {
+    if candidate
+        .get("finishReason")
+        .and_then(Value::as_str)
+        .is_some_and(|reason| {
+            matches!(
+                reason,
+                "SAFETY"
+                    | "RECITATION"
+                    | "BLOCKLIST"
+                    | "PROHIBITED_CONTENT"
+                    | "SPII"
+                    | "IMAGE_SAFETY"
+            )
+        })
+    {
         return Err(StructuredError::InvalidResponse);
     }
-    let parts = candidate["content"]["parts"]
-        .as_array()
+    let parts = candidate
+        .get("content")
+        .and_then(|content| content.get("parts"))
+        .and_then(Value::as_array)
         .ok_or(StructuredError::InvalidResponse)?;
     let text: Vec<&str> = parts
         .iter()
@@ -379,7 +400,10 @@ fn models_dev_api_key(provider: &str, model: &str) -> Result<String, StructuredE
     let names = api_key_env_names(config);
     names
         .iter()
-        .find_map(|name| std::env::var(name).ok().filter(|key| !key.is_empty()))
+        .find_map(|name| match std::env::var(name) {
+            Ok(key) if !key.is_empty() => Some(key),
+            Ok(_) | Err(_) => None,
+        })
         .ok_or_else(|| missing_api_key(&names, model))
 }
 
@@ -449,19 +473,26 @@ fn flatten_chat_text_content(body: &mut Value) {
         if !is_text_role || !message.get("content").is_some_and(Value::is_array) {
             continue;
         }
-        let parts = message["content"].as_array().expect("checked array above");
-        let all_text = !parts.is_empty()
-            && parts
-                .iter()
-                .all(|part| part.get("type").and_then(Value::as_str) == Some("text"));
+        let all_text = match message.get("content").and_then(Value::as_array) {
+            Some(parts) => {
+                !parts.is_empty()
+                    && parts
+                        .iter()
+                        .all(|part| part.get("type").and_then(Value::as_str) == Some("text"))
+            }
+            None => continue,
+        };
         if !all_text {
             continue;
         }
-        let joined: String = parts
-            .iter()
-            .filter_map(|part| part.get("text").and_then(Value::as_str))
-            .collect();
-        message["content"] = json!(joined);
+        let joined: String = match message.get("content").and_then(Value::as_array) {
+            Some(parts) => parts
+                .iter()
+                .filter_map(|part| part.get("text").and_then(Value::as_str))
+                .collect(),
+            None => continue,
+        };
+        set_json_field(message, "content", json!(joined));
     }
 }
 
@@ -495,8 +526,10 @@ async fn anthropic_messages(
 ) -> Result<Option<String>, StructuredError> {
     let max_tokens =
         anthropic_max_output_tokens(model_id).ok_or(StructuredError::ProviderFailed)?;
-    let base_url =
-        models_dev::base_url("anthropic").unwrap_or_else(|| ANTHROPIC_DEFAULT_BASE_URL.to_owned());
+    let base_url = match models_dev::base_url("anthropic") {
+        Some(base_url) => base_url,
+        None => ANTHROPIC_DEFAULT_BASE_URL.to_owned(),
+    };
     let body = anthropic_messages_body(model_id, max_tokens, system, user, schema)?;
     let http = structured_http(safe_provider_base(&base_url)?, "anthropic", api_key)?;
     let wire = WireRequest {
@@ -536,13 +569,26 @@ enum Dialect {
 /// boolean falls back to a generic object shape, matching rig-core's own
 /// degraded-schema behavior.
 fn to_output_schema(schema: Value) -> rig_core::schemars::Schema {
-    rig_core::schemars::Schema::try_from(schema).unwrap_or_else(|_| {
-        rig_core::schemars::Schema::try_from(json!({
-            "type": "object",
-            "properties": {"output": {"type": "string"}}
-        }))
-        .expect("fallback output schema is a valid object")
-    })
+    match rig_core::schemars::Schema::try_from(schema) {
+        Ok(schema) => schema,
+        Err(_) => fallback_output_schema(),
+    }
+}
+
+fn fallback_output_schema() -> rig_core::schemars::Schema {
+    match rig_core::schemars::Schema::try_from(json!({
+        "type": "object",
+        "properties": {"output": {"type": "string"}}
+    })) {
+        Ok(schema) => schema,
+        Err(_) => rig_core::schemars::Schema::Bool(true),
+    }
+}
+
+fn set_json_field(value: &mut Value, key: &str, new_value: Value) {
+    if let Some(object) = value.as_object_mut() {
+        *object.entry(key).or_insert(Value::Null) = new_value;
+    }
 }
 
 fn adapt_schema(schema: &Value, dialect: Dialect) -> Value {

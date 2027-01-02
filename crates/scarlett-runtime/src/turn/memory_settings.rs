@@ -15,11 +15,11 @@ pub fn seed_session_org(
     session: &mut dyn SessionState,
     org_id: Option<&str>,
 ) -> Option<FactoryError> {
-    let org_id = match org_id {
+    let resolved = match org_id {
         Some(org_id) => org_id,
         None => "",
-    };
-    let resolved = org_id.trim_matches(js_is_space);
+    }
+    .trim_matches(js_is_space);
     let values = session.values();
     let mut updates = Vec::new();
     if resolved.is_empty() {
@@ -27,7 +27,7 @@ pub fn seed_session_org(
             updates.push(("factoryOrgUnresolved", Some(Value::Bool(true))));
         }
     } else {
-        if values.get("factoryOrgId") != Some(&Value::String(resolved.to_owned())) {
+        if values.get("factoryOrgId").and_then(Value::as_str) != Some(resolved) {
             updates.push(("factoryOrgId", Some(Value::String(resolved.to_owned()))));
         }
         if values.get("factoryOrgUnresolved").and_then(Value::as_bool) == Some(true) {

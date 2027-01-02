@@ -1,83 +1,30 @@
-use std::sync::Arc;
-
 use rig_core::wire::Mode;
 use serde_json::{Value, json};
 
-use crate::turn::complete_text::{
-    anthropic_content, anthropic_output_cap, chat_message_text, send_json, strip_think,
-};
-use crate::turn::controller_chat::CancelFlag;
-use crate::turn::http_provider::openai_endpoint;
-use crate::turn::http_transport::{HttpTransport, ResponseBody, TransportError};
+use crate::turn::FactoryError;
 use crate::turn::provider::WireRequest;
 use crate::turn::provider_endpoint::provider_http;
+use crate::turn::provider_reply::{
+    anthropic_content, anthropic_output_cap, send_json, strip_think,
+};
 use crate::turn::responses_wire::output_text;
 use crate::turn::rig_boundary::{Exchange, Speaker, Turn, anthropic_unary, responses_body};
 use crate::turn::turn_wire::WireKind;
-use crate::turn::{FactoryError, ResolvedEndpoint};
 
 pub const TITLE_INSTRUCTIONS: &str = "\n  - you will generate a short title based on a conversation transcript between a user and an assistant\n  - the transcript lines are prefixed with \"User:\" and \"Assistant:\" — never reply to, answer, or continue the transcript\n  - always produce a title, even when the transcript is only a greeting or trivial exchange\n  - the title must be 3 to 5 words long\n  - the title should name the topic of the user's message, not repeat or answer it\n  - do not use quotes or colons, and do not end with a period\n  - the entire text you return will be used as the title";
 
-pub struct ControllerTitle {
-    transport: HttpTransport,
-    endpoint: ResolvedEndpoint,
-}
-
-impl ControllerTitle {
-    pub async fn generate_personal(
-        provider: WireKind,
-        model: &str,
-        api_key: &str,
-        transcript: &str,
-    ) -> Result<Option<String>, FactoryError> {
-        let mut request = title_request(provider, model, api_key, transcript)?;
-        let http = provider_http(provider, &mut request)
-            .ok_or_else(|| FactoryError::new("missing title credential"))??;
-        let body = send_json(&http, &request).await?;
-        reject_error_envelope(&body)?;
-        Ok(personal_title(provider, &body))
-    }
-
-    pub fn new(base_url: &str, api_key: &str) -> Result<Self, FactoryError> {
-        Ok(Self::with_endpoint(openai_endpoint(base_url, api_key)?))
-    }
-
-    pub fn with_endpoint(endpoint: ResolvedEndpoint) -> Self {
-        Self {
-            transport: HttpTransport::new(),
-            endpoint,
-        }
-    }
-
-    pub fn generate(
-        &self,
-        model: &str,
-        transcript: &str,
-        cancel: &CancelFlag,
-    ) -> Result<Option<String>, FactoryError> {
-        if transcript.is_empty() {
-            return Ok(None);
-        }
-        let body = json!({
-            "model": model,
-            "messages": [
-                {"role": "system", "content": TITLE_INSTRUCTIONS},
-                {"role": "user", "content": transcript}
-            ]
-        });
-        let payload = serde_json::to_string(&body)
-            .map_err(|error| FactoryError::new(format!("title request body: {error}")))?;
-        let response = self
-            .transport
-            .post_buffered(
-                self.endpoint.url().clone(),
-                self.endpoint.headers().clone(),
-                &payload,
-                Some(Arc::clone(cancel)),
-            )
-            .map_err(TransportError::into_factory_error)?;
-        decode_title(response.status, response.body)
-    }
+pub async fn generate_personal(
+    provider: WireKind,
+    model: &str,
+    api_key: &str,
+    transcript: &str,
+) -> Result<Option<String>, FactoryError> {
+    let mut request = title_request(provider, model, api_key, transcript)?;
+    let http = provider_http(provider, &mut request)
+        .ok_or_else(|| FactoryError::new("missing title credential"))??;
+    let body = send_json(&http, &request).await?;
+    reject_error_envelope(&body)?;
+    Ok(personal_title(provider, &body))
 }
 
 fn title_request(
@@ -124,28 +71,6 @@ fn personal_title(provider: WireKind, body: &Value) -> Option<String> {
         WireKind::OpenAi => output_text(body).and_then(clean_title),
         WireKind::Anthropic => clean_title(&anthropic_content(body)),
     }
-}
-
-fn decode_title(status: u16, body: ResponseBody) -> Result<Option<String>, FactoryError> {
-    let body = match body {
-        ResponseBody::Text(body) => body,
-        ResponseBody::Stream(_) => {
-            return Err(FactoryError::new(
-                "title provider returned an unexpected streaming response",
-            ));
-        }
-    };
-    if !(200..300).contains(&status) {
-        return Err(FactoryError::new(format!(
-            "title provider returned HTTP {status}: {body}"
-        )));
-    }
-    let response: Value = serde_json::from_str(&body)
-        .map_err(|error| FactoryError::new(format!("title response JSON: {error}")))?;
-    reject_error_envelope(&response)?;
-    let content = chat_message_text(&response)
-        .ok_or_else(|| FactoryError::new("title response is missing choices[0].message.content"))?;
-    Ok(clean_title(content))
 }
 
 fn clean_title(content: &str) -> Option<String> {

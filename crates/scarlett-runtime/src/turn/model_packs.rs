@@ -177,8 +177,9 @@ pub fn with_default_model(
     };
     let first = pack.models.first();
     let first_level = first
-        .and_then(|model| model.thinking_level.clone())
-        .or_else(|| new_pack_thinking_level.map(str::to_owned));
+        .and_then(|model| model.thinking_level.as_deref())
+        .or(new_pack_thinking_level)
+        .map(str::to_owned);
     let mut models = vec![PackModel {
         model_id: model_id.into(),
         thinking_level: first_level,
