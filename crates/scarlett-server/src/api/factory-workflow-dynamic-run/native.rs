@@ -17,7 +17,7 @@ pub(super) async fn run(
     fence: RunWriteFence<'_>,
     digest: &str,
     input: Value,
-    body: &Value,
+    admission_body: &Value,
 ) -> Result<Settled, StartError> {
     let key = journal::RunKey {
         workflow: run.workflow_id,
@@ -25,7 +25,7 @@ pub(super) async fn run(
         digest,
     };
     let records = journal::read(run.pool, key).await?;
-    let expected = admitted(run.workflow, &input, body);
+    let expected = admitted(run.workflow, &input, admission_body);
     let first = records.first().ok_or_else(|| {
         StartError::StartState("Scarlett workflow journal is missing admitted record".to_owned())
     })?;

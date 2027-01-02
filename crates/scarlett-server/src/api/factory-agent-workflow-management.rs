@@ -4,11 +4,13 @@ use axum::{
 };
 use serde_json::{Value, json};
 
+use super::super::parity::mastra::stored_scope::StoredScope;
 use super::{ProjectReads, native_json};
 use crate::units::factory_scarlett_api_workflows::dynamic;
 
 pub(super) async fn run(
     services: &dynamic::Services<'_>,
+    scope: &StoredScope,
     mut data: Value,
     context: Option<Value>,
 ) -> Response {
@@ -40,7 +42,7 @@ pub(super) async fn run(
         }
         body["requestContext"] = context;
     }
-    match dynamic::run_new(services, &id, &body).await {
+    match dynamic::run_new(services, scope, &id, &body).await {
         Ok(mut run) => {
             let mut output = json!({"status":run["status"].take()});
             if let Some(result) = run.get_mut("result") {
@@ -57,14 +59,15 @@ pub(super) async fn run(
 
 pub(super) async fn execute(
     storage: &ProjectReads,
+    scope: &StoredScope,
     tool_id: &str,
     data: &Value,
     headers: &HeaderMap,
 ) -> Response {
     match tool_id {
-        "list-workflows" => list_workflows(storage, headers).await,
-        "get-workflow" => get_workflow(storage, data, headers).await,
-        "delete-workflow" => delete_workflow(storage, data, headers).await,
+        "list-workflows" => list_workflows(storage, scope, headers).await,
+        "get-workflow" => get_workflow(storage, scope, data, headers).await,
+        "delete-workflow" => delete_workflow(storage, scope, data, headers).await,
         _ => native_json(
             StatusCode::NOT_FOUND,
             json!({"error": "Tool not found"}),
@@ -73,12 +76,20 @@ pub(super) async fn execute(
     }
 }
 
-async fn list_workflows(storage: &ProjectReads, headers: &HeaderMap) -> Response {
-    let workflows =
-        match crate::units::factory_workflow_live_catalog::list_active(&storage.pool).await {
-            Ok(workflows) => workflows,
-            Err(_) => return internal_error(headers),
-        };
+async fn list_workflows(
+    storage: &ProjectReads,
+    scope: &StoredScope,
+    headers: &HeaderMap,
+) -> Response {
+    let workflows = match crate::units::factory_workflow_live_catalog::list_active(
+        &storage.pool,
+        scope,
+    )
+    .await
+    {
+        Ok(workflows) => workflows,
+        Err(_) => return internal_error(headers),
+    };
     let items = workflows.iter().try_fold(
         Vec::with_capacity(workflows.len()),
         |mut items, workflow| {
@@ -109,12 +120,19 @@ async fn list_workflows(storage: &ProjectReads, headers: &HeaderMap) -> Response
     )
 }
 
-async fn get_workflow(storage: &ProjectReads, data: &Value, headers: &HeaderMap) -> Response {
+async fn get_workflow(
+    storage: &ProjectReads,
+    scope: &StoredScope,
+    data: &Value,
+    headers: &HeaderMap,
+) -> Response {
     let Some(id) = data.get("id").and_then(Value::as_str) else {
         return invalid_id(headers);
     };
     let workflow =
-        match crate::units::factory_workflow_live_catalog::get_active(&storage.pool, id).await {
+        match crate::units::factory_workflow_live_catalog::get_active(&storage.pool, scope, id)
+            .await
+        {
             Ok(Some(workflow)) => workflow,
             Ok(None) => {
                 return native_json(
@@ -143,12 +161,18 @@ async fn get_workflow(storage: &ProjectReads, data: &Value, headers: &HeaderMap)
     native_json(StatusCode::OK, Value::Object(result), headers)
 }
 
-async fn delete_workflow(storage: &ProjectReads, data: &Value, headers: &HeaderMap) -> Response {
+async fn delete_workflow(
+    storage: &ProjectReads,
+    scope: &StoredScope,
+    data: &Value,
+    headers: &HeaderMap,
+) -> Response {
     let Some(id) = data.get("id").and_then(Value::as_str) else {
         return invalid_id(headers);
     };
     if crate::units::factory_scarlett_api_stored_extra::delete_workflow_definition(
         &storage.pool,
+        scope,
         id,
     )
     .await

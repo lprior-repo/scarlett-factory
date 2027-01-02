@@ -336,6 +336,9 @@ async fn seed_boot_source(rows: i32) -> Result<(ReplayDb, PgPool), Box<dyn std::
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let pool = PgPool::connect(&db.url()).await?;
     initialize_public_workflow_schema(&pool).await?;
+    sqlx::query("ALTER TABLE public.scarlett_workflow_snapshot ALTER COLUMN project_id SET DEFAULT 'project-a'")
+        .execute(&pool)
+        .await?;
     sqlx::query(
         r#"INSERT INTO public.scarlett_workflow_snapshot
         (workflow_name, run_id, snapshot, "createdAt", "updatedAt")
@@ -367,6 +370,9 @@ async fn boot_preserves_live_agent_namespaces_and_imports_older_once()
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let pool = PgPool::connect(&db.url()).await?;
     initialize_public_workflow_schema(&pool).await?;
+    sqlx::query("ALTER TABLE public.scarlett_workflow_snapshot ALTER COLUMN project_id SET DEFAULT 'project-a'")
+        .execute(&pool)
+        .await?;
     sqlx::query(
         "CREATE TABLE public.scarlett_workflow_v1_retired (\
          source_schema text NOT NULL, workflow_name text NOT NULL, run_id text NOT NULL, \
@@ -576,6 +582,9 @@ async fn native_delete_stays_deleted_on_next_boot() -> Result<(), Box<dyn std::e
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let pool = PgPool::connect(&db.url()).await?;
     initialize_public_workflow_schema(&pool).await?;
+    sqlx::query("ALTER TABLE public.scarlett_workflow_snapshot ALTER COLUMN project_id SET DEFAULT 'project-a'")
+        .execute(&pool)
+        .await?;
     db.apply(
         r#"INSERT INTO public.scarlett_workflow_snapshot
         (workflow_name, run_id, snapshot, "createdAt", "updatedAt")
@@ -616,23 +625,27 @@ async fn native_delete_stays_deleted_on_next_boot() -> Result<(), Box<dyn std::e
 
 #[tokio::test]
 #[ignore = "requires local initdb and pg_ctl for a private replay database"]
-async fn boot_stops_without_retiring_running_source() -> Result<(), Box<dyn std::error::Error>> {
+async fn boot_skips_without_retiring_running_source() -> Result<(), Box<dyn std::error::Error>> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let pool = PgPool::connect(&db.url()).await?;
     initialize_public_workflow_schema(&pool).await?;
+    sqlx::query("ALTER TABLE public.scarlett_workflow_snapshot ALTER COLUMN project_id SET DEFAULT 'project-a'")
+        .execute(&pool)
+        .await?;
     db.apply(
         r#"INSERT INTO public.scarlett_workflow_snapshot
         (workflow_name, run_id, snapshot, "createdAt", "updatedAt")
         VALUES ('history-proof', 'running', '{"status":"running"}', now(), now())"#,
     )
     .await?;
-    assert!(matches!(
-        complete(&pool).await,
-        Err(BootImportError::Page {
-            retired: 0,
-            source: WorkflowHistoryImportError::NonTerminalStatus { status, .. }
-        }) if status == "running"
-    ));
+    assert_eq!(complete(&pool).await?, 0);
+    assert_eq!(complete(&pool).await?, 0);
+    let skipped: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM public.scarlett_workflow_v1_retired WHERE skip_reason IS NOT NULL",
+    )
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(skipped, 1);
     let (source, native): (Option<String>, i64) = sqlx::query_as(
         "SELECT (SELECT snapshot ->> 'status' FROM public.scarlett_workflow_snapshot
                  WHERE workflow_name = 'history-proof' AND run_id = 'running'),

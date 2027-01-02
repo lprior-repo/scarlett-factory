@@ -6,7 +6,7 @@ use axum::{
 };
 use chrono::Utc;
 use scarlett_runtime::pg::{
-    workflow_run_checkpoints::WorkflowRunCheckpointError,
+    workflow_legacy_project, workflow_run_checkpoints::WorkflowRunCheckpointError,
     workflow_snapshot_compat::WorkflowRunDetailError,
 };
 use serde_json::{Value, json};
@@ -44,6 +44,11 @@ pub(super) async fn handle(
         Ok(ManualRun::OlderFailure(error)) => {
             native_json(StatusCode::BAD_REQUEST, json!({"error":error}), headers)
         }
+        Ok(ManualRun::ProjectUnresolved) => native_json(
+            StatusCode::BAD_REQUEST,
+            json!({"error":"schedule project is unresolved; set target.projectId before running"}),
+            headers,
+        ),
         Err(error) => {
             tracing::error!(%error, "Could not settle manual schedule run");
             database_error(headers)
@@ -56,13 +61,14 @@ enum ManualRun {
     NotFound,
     Rejected(schedule_agent::AdmissionRejection),
     OlderFailure(&'static str),
+    ProjectUnresolved,
 }
 
 async fn manual(pool: &PgPool, id: &str, caller: Option<&RequestAuth>) -> sqlx::Result<ManualRun> {
     let mut transaction = pool
         .begin_with(schedule_agent::BEGIN_READ_COMMITTED)
         .await?;
-    let Some(row) = lock_schedule(&mut transaction, id).await? else {
+    let Some(mut row) = lock_schedule(&mut transaction, id).await? else {
         return Ok(ManualRun::NotFound);
     };
     if !schedule_agent::accessible(&row, caller) {
@@ -92,6 +98,11 @@ async fn manual(pool: &PgPool, id: &str, caller: Option<&RequestAuth>) -> sqlx::
         transaction.rollback().await?;
         return Ok(ManualRun::OlderFailure(error));
     } else {
+        let Some(project) = prepare_workflow_project(&mut transaction, &row).await? else {
+            transaction.rollback().await?;
+            return Ok(ManualRun::ProjectUnresolved);
+        };
+        row.target.0["projectId"] = Value::String(project);
         sqlx::query(schedule_agent::STORE_PG_DEADLINE)
             .execute(&mut *transaction)
             .await?;
@@ -145,11 +156,32 @@ pub(super) async fn settle_workflow(
     trigger_kind: &str,
 ) -> sqlx::Result<Option<String>> {
     let actual = Utc::now();
-    let outcome = match native_target(&row.target.0) {
+    let Some(project) = prepare_workflow_project(conn, row).await? else {
+        let outcome = Outcome {
+            run_id: None,
+            error: Some("project could not be determined; schedule paused".to_owned()),
+        };
+        record_trigger(
+            conn,
+            row,
+            claim_id,
+            scheduled_fire_at,
+            actual,
+            trigger_kind,
+            &outcome,
+        )
+        .await?;
+        pause_unresolved(conn, row).await?;
+        return Ok(None);
+    };
+    let mut resolved_target = row.target.0.clone();
+    resolved_target["projectId"] = Value::String(project);
+    let outcome = match native_target(&resolved_target) {
         Ok(workflow_id) => {
             settle_snapshot(
                 conn,
                 row,
+                &resolved_target,
                 claim_id,
                 scheduled_fire_at,
                 trigger_kind,
@@ -176,9 +208,59 @@ pub(super) async fn settle_workflow(
     Ok(outcome.run_id.map(str::to_owned))
 }
 
+async fn prepare_workflow_project(
+    conn: &mut PgConnection,
+    row: &ScheduleRow,
+) -> sqlx::Result<Option<String>> {
+    if let Some(project) = row
+        .target
+        .0
+        .get("projectId")
+        .and_then(Value::as_str)
+        .filter(|id| !id.is_empty())
+    {
+        return Ok(Some(project.to_owned()));
+    }
+    workflow_legacy_project::install_in(conn).await?;
+    let project = workflow_legacy_project::resolve(
+        conn,
+        row.target.0.get("threadId").and_then(Value::as_str),
+        row.target.0.get("resourceId").and_then(Value::as_str),
+    )
+    .await?;
+    let Some(project) = project else {
+        return Ok(None);
+    };
+    sqlx::query(
+        "UPDATE public.scarlett_schedules \
+         SET target = jsonb_set(target, '{projectId}', to_jsonb($2), true), \
+             metadata = COALESCE(metadata, '{}'::jsonb) - 'scarlettLegacyProjectError' \
+         WHERE id = $1",
+    )
+    .bind(&row.id)
+    .bind(&project)
+    .execute(conn)
+    .await?;
+    Ok(Some(project))
+}
+
+async fn pause_unresolved(conn: &mut PgConnection, row: &ScheduleRow) -> sqlx::Result<()> {
+    sqlx::query(
+        "UPDATE public.scarlett_schedules SET status = 'paused', next_fire_at = next_fire_at + 60000, \
+         metadata = jsonb_set(COALESCE(metadata, '{}'::jsonb), '{scarlettLegacyProjectError}', \
+         to_jsonb('project could not be determined; set target.projectId before resuming'), true) \
+         WHERE id = $1",
+    )
+    .bind(&row.id)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
 async fn settle_snapshot<'a>(
     conn: &mut PgTransaction<'_>,
     row: &ScheduleRow,
+    target: &Value,
     claim_id: &'a str,
     scheduled_fire_at: i64,
     trigger_kind: &str,
@@ -188,10 +270,11 @@ async fn settle_snapshot<'a>(
     let start = WorkflowRunStart {
         workflow_id,
         run_id: claim_id,
-        input_data: row.target.0.get("inputData").cloned(),
-        initial_state: row.target.0.get("initialState").cloned(),
-        request_context: row.target.0.get("requestContext").cloned(),
-        resource_id: row.target.0.get("resourceId").and_then(Value::as_str),
+        input_data: target.get("inputData").cloned(),
+        initial_state: target.get("initialState").cloned(),
+        request_context: target.get("requestContext").cloned(),
+        resource_id: target.get("resourceId").and_then(Value::as_str),
+        project_id: target.get("projectId").and_then(Value::as_str),
         schedule_trigger: Some(
             json!({"scheduleId":row.id,"scheduledFireAt":scheduled_fire_at,"triggerKind":trigger_kind}),
         ),

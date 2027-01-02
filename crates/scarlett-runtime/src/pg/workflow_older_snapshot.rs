@@ -1,5 +1,29 @@
 use serde_json::Value;
 
+pub(crate) fn legacy_is_engine_pinned(snapshot: &Value) -> bool {
+    snapshot.get("scarlettEngine").is_some()
+}
+
+pub(crate) fn older_status(snapshot: &Value) -> Option<&str> {
+    snapshot
+        .get("status")
+        .and_then(Value::as_str)
+        .filter(|status| !status.is_empty())
+}
+
+pub(crate) fn older_thread_id(snapshot: &Value) -> Option<&str> {
+    crate::sessions::suspended_runs::memory_info(snapshot)
+        .and_then(|info| info.get("threadId"))
+        .and_then(Value::as_str)
+        .filter(|id| !id.is_empty())
+        .or_else(|| {
+            snapshot
+                .get("threadId")
+                .and_then(Value::as_str)
+                .filter(|id| !id.is_empty())
+        })
+}
+
 pub(crate) fn decode_snapshot(raw: &str) -> Result<Value, serde_json::Error> {
     match serde_json::from_str(raw) {
         Ok(snapshot) => Ok(snapshot),
