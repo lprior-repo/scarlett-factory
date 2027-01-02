@@ -1,7 +1,7 @@
 use crate::fence::{Selection, SelectionFence};
-use crate::cost_controls::{CostBudgets, RoutingRecommendations};
+use crate::cost_controls::CostBudgets;
 use crate::model::{DailyCost, FlowRun, Goal, Project, RunFilter};
-use crate::remote::{ReadState, RemoteData, RunPages};
+use crate::remote::{ReadState, RecommendationPages, RemoteData, RunPages};
 use crate::transport::{LoopbackUrl, format_measure};
 use crate::worker::{Command, Message, ProjectData, Worker};
 use makepad_widgets::*;
@@ -93,6 +93,8 @@ script_mod! {
                                 height: Fit
                                 labels: ["Pending", "Applied", "Dismissed"]
                             }
+                            more_recommendations := Button { text: "Load more recommendations" visible: false }
+                            refresh_recommendations := Button { text: "Refresh recommendations" visible: false }
                         }
                         status := Label {
                             width: Fill
@@ -170,7 +172,7 @@ pub struct App {
     #[rust]
     latest_recommendation_request: u64,
     #[rust]
-    recommendation_status: String,
+    recommendation_pages: RecommendationPages,
     #[rust]
     run_pages: RunPages,
     #[rust]
@@ -312,7 +314,7 @@ impl App {
             self.state.daily = RemoteData::Idle;
             self.state.run_detail = RemoteData::Idle;
             self.state.budgets = RemoteData::Idle;
-            self.state.recommendations = RemoteData::Idle;
+            self.recommendation_pages = RecommendationPages::default();
         }
         self.latest_request = self.fence.next_request();
         self.state.goals.begin_loading();
@@ -335,7 +337,7 @@ impl App {
         self.sync_labels(cx);
         self.request_run_page(cx, None);
         self.request_budgets(cx);
-        self.request_recommendations(cx);
+        self.request_recommendations(cx, None);
     }
 
     fn request_budgets(&mut self, cx: &mut Cx) {
@@ -355,23 +357,38 @@ impl App {
         }
     }
 
-    fn request_recommendations(&mut self, cx: &mut Cx) {
+    fn request_recommendations(&mut self, cx: &mut Cx, mut before: Option<String>) {
         let Some(project) = self.current_project_id(cx) else {
             return;
         };
+        let status = self.selected_recommendation_status(cx);
+        if before.is_none()
+            || self.recommendation_pages.selection_project != project
+            || self.recommendation_pages.status != status
+        {
+            self.recommendation_pages.reset(&project, &status);
+            before = None;
+        }
+        if self.recommendation_pages.loading
+            || (before.is_some() && before != self.recommendation_pages.next_cursor)
+        {
+            return;
+        }
         self.latest_recommendation_request = self.fence.next_request();
-        self.recommendation_status = self.selected_recommendation_status(cx);
-        self.state.recommendations.begin_loading();
+        self.recommendation_pages.begin_page(before.as_deref());
         if let Some(worker) = &self.worker {
             if let Err(error) = worker.send(Command::RoutingRecommendations {
                 selection: self.selection.clone(),
                 request: self.latest_recommendation_request,
                 project,
-                status: self.recommendation_status.clone(),
+                status,
+                before,
             }) {
-                self.state.recommendations.failed(error);
+                self.recommendation_pages.fail_page(error);
+                self.latest_recommendation_request = self.fence.next_request();
             }
         }
+        self.sync_labels(cx);
     }
 
     fn selected_recommendation_status(&self, cx: &mut Cx) -> String {
@@ -453,7 +470,7 @@ impl App {
                                 self.state.daily = RemoteData::Idle;
                                 self.state.run_detail = RemoteData::Idle;
                                 self.state.budgets = RemoteData::Idle;
-                                self.state.recommendations = RemoteData::Idle;
+                                self.recommendation_pages = RecommendationPages::default();
                                 self.run_pages = RunPages::default();
                                 self.latest_run_page_request = self.fence.next_request();
                                 self.latest_budget_request = self.fence.next_request();
@@ -509,14 +526,31 @@ impl App {
                     selection,
                     request,
                     status,
+                    before,
                     result,
                 } => {
-                    if selection == self.selection
-                        && request == self.latest_recommendation_request
-                        && status == self.recommendation_status
+                    if selection != self.selection
+                        || request != self.latest_recommendation_request
+                        || !self.recommendation_pages.accepts(
+                            &selection.project_id,
+                            &status,
+                            before.as_deref(),
+                        )
                     {
-                        apply_result(&mut self.state.recommendations, result);
+                        continue;
                     }
+                    match result {
+                        Ok(report) => self.recommendation_pages.apply_page(
+                            before.as_deref(),
+                            report.recommendations,
+                            report.next_cursor,
+                        ),
+                        Err(error) if before.is_some() && error.code == "invalid_query" => {
+                            self.recommendation_pages.list_changed(format!("{}: {}", error.code, error.message));
+                        }
+                        Err(error) => self.recommendation_pages.fail_page(format!("{}: {}", error.code, error.message)),
+                    }
+                    self.sync_labels(cx);
                 }
                 Message::RunDetail {
                     selection,
@@ -611,10 +645,16 @@ impl App {
             .unwrap_or_else(|| "Select Inspect run to load its server report.".into());
         self.ui.label(cx, ids!(run_detail)).set_text(cx, &detail);
         self.ui.label(cx, ids!(budget_panel)).set_text(cx, &format_budgets(&self.state.budgets));
-        self.ui.label(cx, ids!(routing_panel)).set_text(cx, &format_recommendations(&self.state.recommendations));
+        self.ui.label(cx, ids!(routing_panel)).set_text(cx, &format_recommendations(&self.recommendation_pages));
         let more = self.ui.button(cx, ids!(more_runs));
         more.set_visible(cx, self.run_pages.next_cursor.is_some());
         more.set_enabled(cx, !self.run_pages.loading);
+        let more_recommendations = self.ui.button(cx, ids!(more_recommendations));
+        more_recommendations.set_visible(cx, self.recommendation_pages.next_cursor.is_some());
+        more_recommendations.set_enabled(cx, !self.recommendation_pages.loading);
+        let refresh = self.ui.button(cx, ids!(refresh_recommendations));
+        refresh.set_visible(cx, self.recommendation_pages.refresh_required);
+        refresh.set_enabled(cx, !self.recommendation_pages.loading);
         if let Some(mut rows) = self.ui.widget(cx, ids!(rows)).borrow_mut::<CostRows>() {
             rows.set_rows(cx, self.rows.clone());
         }
@@ -686,20 +726,19 @@ fn format_budgets(remote: &RemoteData<CostBudgets>) -> String {
     format!("Budgets revision {} as of {}:\n{}", report.revision, report.as_of, rows)
 }
 
-fn format_recommendations(remote: &RemoteData<RoutingRecommendations>) -> String {
-    if let Some(error) = remote.error() {
-        return format!("Routing recommendations: {error}");
-    }
-    if remote.is_loading() {
-        return "Routing recommendations: loading".into();
-    }
-    let Some(report) = remote.value() else {
-        return "Routing recommendations: not loaded".into();
-    };
-    if report.recommendations.is_empty() {
-        return "Routing recommendations: none for this status".into();
-    }
-    let rows = report.recommendations.iter().map(|recommendation| {
+fn format_recommendations(pages: &RecommendationPages) -> String {
+    let mut text = if pages.rows.is_empty() && !pages.loaded {
+        if pages.loading {
+            "Routing recommendations: loading".into()
+        } else if let Some(error) = &pages.error {
+            format!("Routing recommendations: {error}")
+        } else {
+            "Routing recommendations: not loaded".into()
+        }
+    } else if pages.rows.is_empty() {
+        "Routing recommendations: none for this status".into()
+    } else {
+        let rows = pages.rows.iter().map(|recommendation| {
         let evidence = &recommendation.evidence;
         let spend = evidence.spend_micro_usd.as_deref().unwrap_or("unavailable");
         let cost = evidence.cost_per_outcome_micro_usd.as_deref().unwrap_or("unavailable");
@@ -726,13 +765,21 @@ fn format_recommendations(remote: &RemoteData<RoutingRecommendations>) -> String
             points,
             recommendation.created_at,
         )
-    }).collect::<Vec<_>>().join("\n");
-    let cursor = if report.next_cursor.is_some() {
-        "\nAdditional pages exist; recommendation cursor encoding is not yet settled."
-    } else {
-        ""
+        }).collect::<Vec<_>>().join("\n");
+        format!("Routing recommendations:\n{}", rows)
     };
-    format!("Routing recommendations:\n{}{}", rows, cursor)
+    if pages.loading && pages.loaded {
+        text.push_str("\nLoading more recommendations; loaded rows retained");
+    }
+    if let Some(error) = &pages.error {
+        if pages.loaded {
+            text.push_str(&format!("\n{}", error));
+        }
+    }
+    if pages.refresh_required {
+        text.push_str("\nThe list changed; loaded rows retained. Refresh recommendations from the top.");
+    }
+    text
 }
 
 fn apply_result<T>(remote: &mut RemoteData<T>, result: Result<T, crate::model::ApiError>) {
@@ -762,11 +809,13 @@ mod tests {
         assert_eq!(format_budgets(&budgets), "Budgets: none (revision 2, as of now)");
         budgets.failed("offline".into());
         assert_eq!(format_budgets(&budgets), "Budgets: offline");
-        let mut recommendations = RemoteData::default();
-        recommendations.loaded(RoutingRecommendations::default());
+        let mut recommendations = RecommendationPages::default();
+        recommendations.reset("p1", "pending");
+        recommendations.apply_page(None, vec![], None);
         assert_eq!(format_recommendations(&recommendations), "Routing recommendations: none for this status");
-        recommendations.failed("offline".into());
-        assert_eq!(format_recommendations(&recommendations), "Routing recommendations: offline");
+        recommendations.begin_page(None);
+        recommendations.fail_page("offline".into());
+        assert!(format_recommendations(&recommendations).contains("offline"));
     }
 
     #[test]
@@ -789,13 +838,15 @@ mod tests {
         let text = format_budgets(&budgets);
         assert!(text.contains("coverage unavailable"));
         assert!(text.contains("goal none"));
-        let recommendations = RemoteData::Ready(RoutingRecommendations {
-            recommendations: vec![Recommendation::default()],
-            next_cursor: Some("pending-cursor".into()),
-        });
+        let mut recommendations = RecommendationPages::default();
+        recommendations.reset("p1", "pending");
+        recommendations.apply_page(None, vec![Recommendation::default()], None);
         let text = format_recommendations(&recommendations);
         assert!(text.contains("spend unavailable"));
-        assert!(text.contains("recommendation cursor encoding is not yet settled"));
+        recommendations.list_changed("invalid_query".into());
+        let text = format_recommendations(&recommendations);
+        assert!(text.contains("loaded rows retained"));
+        assert!(text.contains("Refresh recommendations from the top"));
     }
 }
 
@@ -820,11 +871,18 @@ impl MatchEvent for App {
             self.request_run_page(cx, None);
         }
         if self.ui.drop_down(cx, ids!(recommendation_status)).selected(actions).is_some() {
-            self.request_recommendations(cx);
+            self.request_recommendations(cx, None);
         }
         if self.ui.button(cx, ids!(more_runs)).clicked(actions) {
             let cursor = self.run_pages.next_cursor.clone();
             self.request_run_page(cx, cursor);
+        }
+        if self.ui.button(cx, ids!(more_recommendations)).clicked(actions) {
+            let cursor = self.recommendation_pages.next_cursor.clone();
+            self.request_recommendations(cx, cursor);
+        }
+        if self.ui.button(cx, ids!(refresh_recommendations)).clicked(actions) {
+            self.request_recommendations(cx, None);
         }
         self.inspect_runs(cx, actions);
     }
