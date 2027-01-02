@@ -34,6 +34,14 @@ struct Document {
 pub(super) struct WorkspaceIndex {
     documents: IndexMap<String, Arc<Document>>,
     fingerprints: HashMap<String, FileFingerprint>,
+    indexed_documents: IndexMap<String, Arc<Document>>,
+}
+
+impl WorkspaceIndex {
+    pub(super) fn retain_indexed_documents(&mut self) {
+        self.documents = self.indexed_documents.clone();
+        self.fingerprints.clear();
+    }
 }
 
 pub struct Match {
@@ -99,6 +107,24 @@ struct BaseScore {
 }
 
 impl Checkout {
+    pub fn index_document(&self, path: String, content: String) -> Result<(), FsError> {
+        let path = WorkspacePath::parse(&path)?.as_str().to_owned();
+        if content.len() > MAX_DOCUMENT_BYTES {
+            return Err(FsError::Limit);
+        }
+        let document = Arc::new(Document::new(path.clone(), content, "", &path)?);
+        let started = Instant::now();
+        let inspection = self.inspection();
+        let paths = workspace_paths(&inspection, started)?;
+        let mut cached = self.keyword_index();
+        let mut index = reconcile_workspace_index(self, paths, cached.as_ref(), started)?;
+        fit_document(&index.documents, &path, &document)?;
+        index.documents.insert(path.clone(), Arc::clone(&document));
+        index.indexed_documents.insert(path, document);
+        *cached = Some(index);
+        Ok(())
+    }
+
     pub fn rank_documents_with_fields(
         documents: impl IntoIterator<Item = (String, String, String)>,
         query: &str,
@@ -261,6 +287,18 @@ fn reconcile_workspace_index(
             return Err(FsError::Limit);
         }
         let workspace_path = WorkspacePath::parse(&path)?;
+        if let Some(index) = previous {
+            if let Some(document) = index.indexed_documents.get(&path) {
+                if document.index_bytes > index_remaining {
+                    return Err(FsError::Limit);
+                }
+                index_remaining = index_remaining
+                    .checked_sub(document.index_bytes)
+                    .ok_or(FsError::Limit)?;
+                documents.insert(path.clone(), Arc::clone(document));
+                continue;
+            }
+        }
         let (stat, fingerprint) = match checkout.stat_with_fingerprint(&workspace_path) {
             Ok((stat, fingerprint)) if stat.kind == EntryKind::File => (stat, fingerprint),
             Ok(_)
@@ -318,10 +356,46 @@ fn reconcile_workspace_index(
         fingerprints.insert(path.clone(), fingerprint);
         documents.insert(path, document);
     }
+    let mut indexed_documents = IndexMap::new();
+    if let Some(previous) = previous {
+        for (path, document) in &previous.indexed_documents {
+            if documents.contains_key(path) {
+                indexed_documents.insert(path.clone(), Arc::clone(document));
+                continue;
+            }
+            fit_document(&documents, path, document)?;
+            documents.insert(path.clone(), Arc::clone(document));
+            indexed_documents.insert(path.clone(), Arc::clone(document));
+        }
+    }
     Ok(WorkspaceIndex {
         documents,
         fingerprints,
+        indexed_documents,
     })
+}
+
+fn fit_document(
+    documents: &IndexMap<String, Arc<Document>>,
+    path: &str,
+    document: &Document,
+) -> Result<(), FsError> {
+    let previous = documents.get(path).map_or(0, |current| current.index_bytes);
+    let used = documents
+        .values()
+        .try_fold(0usize, |total, current| {
+            total.checked_add(current.index_bytes)
+        })
+        .ok_or(FsError::Limit)?;
+    let replacing = documents.contains_key(path);
+    let projected = used
+        .checked_sub(previous)
+        .and_then(|used| used.checked_add(document.index_bytes))
+        .ok_or(FsError::Limit)?;
+    if projected > MAX_INDEX_BYTES || (documents.len() >= MAX_DOCUMENTS && !replacing) {
+        return Err(FsError::Limit);
+    }
+    Ok(())
 }
 
 fn workspace_path_allowed(path: &str) -> bool {

@@ -141,6 +141,10 @@ const ROUTES: &[Route] = &[
     },
     Route {
         method: "DELETE",
+        path: "/api/workspaces/:workspaceId/fs/delete",
+    },
+    Route {
+        method: "DELETE",
         path: "/web/config/custom-providers/:id",
     },
     Route {
@@ -922,6 +926,18 @@ const ROUTES: &[Route] = &[
     Route {
         method: "GET",
         path: "/api/workspaces/:workspaceId",
+    },
+    Route {
+        method: "GET",
+        path: "/api/workspaces/:workspaceId/fs/list",
+    },
+    Route {
+        method: "GET",
+        path: "/api/workspaces/:workspaceId/fs/read",
+    },
+    Route {
+        method: "GET",
+        path: "/api/workspaces/:workspaceId/fs/stat",
     },
     Route {
         method: "GET",
@@ -1994,6 +2010,18 @@ const ROUTES: &[Route] = &[
     Route {
         method: "POST",
         path: "/api/workflows/events",
+    },
+    Route {
+        method: "POST",
+        path: "/api/workspaces/:workspaceId/fs/mkdir",
+    },
+    Route {
+        method: "POST",
+        path: "/api/workspaces/:workspaceId/fs/write",
+    },
+    Route {
+        method: "POST",
+        path: "/api/workspaces/:workspaceId/index",
     },
     Route {
         method: "POST",

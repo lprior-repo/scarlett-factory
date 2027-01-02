@@ -360,13 +360,15 @@ async fn workspace(
     }
     #[cfg(target_os = "linux")]
     if let Some(auth) = auth
-        && let Ok(Some(())) = crate::units::factory_scarlett_api_workspaces::registrations::read(
-            storage,
-            auth,
-            id,
-            |_| (),
-        )
-        .await
+        && let Ok(Some(())) =
+            crate::units::factory_scarlett_api_workspaces::registrations::read_scoped(
+                storage,
+                auth,
+                scope,
+                id,
+                |_| (),
+            )
+            .await
     {
         let native = registry()["agents"]["code-agent"]["workspaceTools"]
             .as_array()

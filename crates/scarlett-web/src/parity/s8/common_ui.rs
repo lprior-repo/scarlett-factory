@@ -229,12 +229,26 @@ pub fn ScheduleStatus(status: String) -> Element {
 }
 
 pub fn schedule_cron(schedule: &Schedule) -> String {
-    schedule.cron.clone().unwrap_or_else(|| {
-        schedule
-            .run_at
-            .map(|run_at| format!("once @ {}", format_timestamp(run_at)))
-            .unwrap_or_else(|| "—".to_owned())
-    })
+    schedule
+        .cron
+        .as_deref()
+        .filter(|cron| !cron.trim().is_empty())
+        .map(str::to_owned)
+        .unwrap_or_else(|| {
+            schedule
+                .run_at
+                .map(|run_at| format!("once @ {}", format_timestamp(run_at)))
+                .unwrap_or_else(|| "—".to_owned())
+        })
+}
+
+pub fn schedule_kind(schedule: &Schedule) -> &'static str {
+    schedule
+        .cron
+        .as_deref()
+        .is_some_and(|cron| !cron.trim().is_empty())
+        .then_some("Cron")
+        .unwrap_or("Runs at")
 }
 
 pub fn automation_run_disabled(automation: &Automation) -> Option<&'static str> {
@@ -250,6 +264,23 @@ pub fn automation_run_disabled(automation: &Automation) -> Option<&'static str> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn empty_cron_uses_one_time_schedule_text() {
+        let schedule: Schedule = serde_json::from_value(serde_json::json!({
+            "id": "once", "workflowId": "deploy", "cron": "",
+            "status": "active", "nextFireAt": 1000
+        }))
+        .unwrap();
+        assert_eq!(schedule_kind(&schedule), "Runs at");
+        assert_eq!(schedule_cron(&schedule), "—");
+        let recurring = Schedule {
+            cron: Some("0 9 * * *".to_owned()),
+            ..schedule
+        };
+        assert_eq!(schedule_kind(&recurring), "Cron");
+        assert_eq!(schedule_cron(&recurring), "0 9 * * *");
+    }
 
     #[test]
     fn registration_exposes_all_seven_plain_routes() {

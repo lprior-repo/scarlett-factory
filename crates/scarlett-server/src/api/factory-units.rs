@@ -376,7 +376,7 @@ mod observability_traces;
 #[path = "factory-observability-traces-ma09-tests.rs"]
 mod observability_traces_ma09_tests;
 pub(crate) use factory_scarlett_api_schedules::{
-    SCHEDULE_DRAIN_BUDGET, ScheduleWake, run_schedules,
+    SCHEDULE_DRAIN_BUDGET, ScheduleWake, run_schedules, run_schedules_ma18,
 };
 
 pub(crate) async fn run_workflow_recovery(
@@ -766,6 +766,8 @@ pub(crate) mod builtin_mcp;
 pub(crate) mod mcp_metadata;
 #[path = "fabro/sandboxes.rs"]
 pub(crate) mod fabro_sandboxes;
+#[path = "fabro/sandboxes-production.rs"]
+pub(crate) mod fabro_sandboxes_production;
 #[cfg(test)]
 #[path = "fabro/sandboxes-tests.rs"]
 mod fabro_sandboxes_tests;
