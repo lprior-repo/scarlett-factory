@@ -8,6 +8,8 @@ pub type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 pub const SOURCE: &str = "finish: done\nnodes:\n  done:\n    step: noop\n    config: {}\n";
 pub const MIGRATION: &str = include_str!("../../../../migrations/0100-api-runs.sql");
+const BLOBS: &str = include_str!("../../../../migrations/0130-api-blobs.sql");
+const CHANGES: &str = include_str!("../../../../migrations/0255-api-run-changes.sql");
 
 pub async fn pool() -> Result<PgPool, Box<dyn std::error::Error>> {
     let url = std::env::var("SCARLETT_PG_TEST_URL")
@@ -26,7 +28,9 @@ pub async fn pool() -> Result<PgPool, Box<dyn std::error::Error>> {
         .connect_with(base.database(&database))
         .await?;
     scarlett_runtime::flow::owner::install(&pool).await?;
-    sqlx::raw_sql(MIGRATION).execute(&pool).await?;
+    for migration in [MIGRATION, BLOBS, CHANGES] {
+        sqlx::raw_sql(migration).execute(&pool).await?;
+    }
     Ok(pool)
 }
 

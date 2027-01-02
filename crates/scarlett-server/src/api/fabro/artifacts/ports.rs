@@ -197,6 +197,10 @@ impl ArtifactError {
         Self::new(StatusCode::SERVICE_UNAVAILABLE, detail)
     }
 
+    pub fn unavailable(detail: impl Into<String>) -> Self {
+        Self::new(StatusCode::SERVICE_UNAVAILABLE, detail)
+    }
+
     pub fn not_available(detail: impl Into<String>) -> Self {
         Self {
             code: Some("not_available"),

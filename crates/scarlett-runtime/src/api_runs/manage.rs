@@ -3,6 +3,7 @@ use serde_json::{Value, json};
 use sqlx::{PgPool, Postgres, Row, Transaction};
 use uuid::Uuid;
 
+use super::blobs::{self, RunScope};
 use super::status::from_flow;
 use super::{ApiRunError, MAX_TITLE_BYTES, Run, Scope, check_identity, store};
 use crate::flow::store::delete::{Removal, RemovalError, is_deadlock, remove_in_tx};
@@ -288,6 +289,7 @@ pub async fn delete(
             tx.rollback().await?;
             return Ok(Deletion::AlreadyAbsent);
         }
+        blobs::delete_for_run(&mut tx, RunScope::new(scope.org(), scope.project(), run)).await?;
         sqlx::query(
             "DELETE FROM public.scarlett_api_runs
              WHERE org = $1 AND project_id = $2 AND run_id = $3",
