@@ -325,7 +325,7 @@ async fn start_server_with_options(
     client: &reqwest::Client,
     options: &ServerOptions,
 ) -> anyhow::Result<(tempfile::TempDir, Process, String)> {
-    for attempt in 0..3 {
+    for _ in 0..3 {
         let home = tempfile::tempdir()?;
         let port = options.port.or_else(|| free_port().ok()).context("no free port for server")?;
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_dev"));
@@ -360,51 +360,6 @@ async fn start_server_with_options(
         }
     }
     anyhow::bail!("server did not become ready after retries")
-}
-
-async fn start_server(
-    dist: &Path,
-    database_url: &str,
-    client: &reqwest::Client,
-) -> anyhow::Result<(tempfile::TempDir, Process, String)> {
-    let home = tempfile::tempdir()?;
-    let port = free_port()?;
-    let output = std::fs::File::create(home.path().join("server.log"))?;
-    let mut server = Process::spawn(
-        Command::new(env!("CARGO_BIN_EXE_dev"))
-            .current_dir(home.path())
-            .env_clear()
-            .env(
-                "PATH",
-                std::env::var_os("PATH").context("PATH missing for server")?,
-            )
-            .env("HOME", home.path())
-            .env("DATABASE_URL", database_url)
-            .env("FACTORY_CREDENTIAL_ENCRYPTION_KEY", encryption_key())
-            .env("SCARLETT_SKIP_DOTENV", "true")
-            .env("SCARLETT_OFFLINE", "true")
-            .env("SCARLETT_AUTO_REFRESH_PROVIDERS", "false")
-            .env("SCARLETT_LOCAL_OBSERVABILITY", "1")
-            .env("SCARLETT_TURN_PROVIDER_URL", "http://127.0.0.1:9/v1")
-            .env("SCARLETT_TURN_MODEL", "unused")
-            .env("SCARLETT_DIOXUS_UI_DIST", dist)
-            .env("SCARLETT_LISTEN_ADDRESS", "127.0.0.1")
-            .env("SCARLETT_APP_DATA_DIR", home.path().join("app"))
-            .env("PORT", port.to_string())
-            .stdout(output.try_clone()?)
-            .stderr(output),
-    )?;
-    let base = format!("http://127.0.0.1:{port}");
-    let deadline = Instant::now() + READY_TIMEOUT;
-    loop {
-        anyhow::ensure!(!server.exited()?, "server exited before ready");
-        if client.get(format!("{base}/ready")).send().await.is_ok_and(|r| r.status().is_success()) {
-            anyhow::ensure!(!server.exited()?, "server exited after ready");
-            return Ok((home, server, base));
-        }
-        anyhow::ensure!(Instant::now() < deadline, "server did not become ready");
-        tokio::time::sleep(POLL).await;
-    }
 }
 
 async fn start_driver(
@@ -898,10 +853,18 @@ impl Support {
     }
 
     pub async fn evaluate(&self, expression: &str) -> anyhow::Result<Value> {
+        self.evaluate_with_await(expression, false).await
+    }
+
+    pub async fn evaluate_async(&self, expression: &str) -> anyhow::Result<Value> {
+        self.evaluate_with_await(expression, true).await
+    }
+
+    async fn evaluate_with_await(&self, expression: &str, await_promise: bool) -> anyhow::Result<Value> {
         let mut reply = self
             .cdp(
                 "Runtime.evaluate",
-                json!({"expression": expression, "returnByValue": true, "awaitPromise": false}),
+                json!({"expression": expression, "returnByValue": true, "awaitPromise": await_promise}),
             )
             .await?;
         anyhow::ensure!(
@@ -972,29 +935,20 @@ impl Support {
     }
 
     pub async fn finish(&self, failed: bool) -> anyhow::Result<()> {
-        let mut result = Ok(());
-        if !failed {
-            let entries = console_entries(self).await?;
-            let mut panics = 0_usize;
-            let mut exceptions = 0_usize;
-            let mut traps = 0_usize;
-            for entry in &entries {
-                let message = entry["message"].as_str().unwrap_or("");
-                let lower = message.to_ascii_lowercase();
-                if lower.contains("panicked at") || lower.contains("panic occurred") || lower.contains("console_error_panic_hook") || lower.contains("rust panic") { panics += 1; }
-                if lower.contains("uncaught") || lower.contains("unhandled promise rejection") { exceptions += 1; }
-                if lower.contains("runtimeerror:") || lower.contains("wasm trap") || lower.contains("memory access out of bounds") { traps += 1; }
-            }
-            if panics + exceptions + traps > 0 {
-                result = Err(anyhow::anyhow!("browser console failure counts: error=0, panic={panics}, uncaught={exceptions}, wasm-trap={traps}"));
-            }
-        }
-        if failed {
+        let mut result = if failed {
             let _ = self.save_failure_screenshot().await;
-        }
+            Ok(())
+        } else {
+            let entries = console_entries(self).await?;
+            check_console(&entries, &self.allow_requests.lock().unwrap_or_else(|e| e.into_inner()).clone())
+        };
         let close = self.bounded_command(Method::DELETE, "", Value::Null).await.context("WebDriver session closure");
         self.closed.store(true, Ordering::Relaxed);
-        close?;
+        if let Err(error) = close {
+            if result.is_ok() {
+                result = Err(error);
+            }
+        }
         result
     }
 

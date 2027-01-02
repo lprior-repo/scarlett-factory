@@ -8,7 +8,7 @@ fn set_mtime(path: &std::path::Path, when: SystemTime) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn make_bundle(dir: &std::path::Path, source_mtime: SystemTime, wasm_mtime: SystemTime) -> anyhow::Result<()> {
+fn make_bundle(dir: &std::path::Path, wasm_mtime: SystemTime) -> anyhow::Result<()> {
     std::fs::create_dir_all(dir.join("wasm"))?;
     std::fs::write(dir.join("index.html"), "<main>shell</main>")?;
     std::fs::write(dir.join("wasm/app.wasm"), b"wasm")?;
@@ -29,12 +29,34 @@ async fn finish_false_checks_console_panic() -> anyhow::Result<()> {
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "requires generated SCARLETT_DIOXUS_UI_DIST, chromedriver, sandboxed Chrome and PostgreSQL tools"]
+async fn finish_false_checks_severe_resource_error() -> anyhow::Result<()> {
+    let browser = Support::start().await?;
+    browser.go(&format!("{}/dioxus/workflows", browser.base())).await?;
+    browser.evaluate("console.error('Failed to load resource: the server responded with a status of 500 (Internal Server Error)')").await?;
+    let result = browser.finish(false).await;
+    assert!(result.is_err(), "finish(false) must fail on an unallowed severe console error");
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires generated SCARLETT_DIOXUS_UI_DIST, chromedriver, sandboxed Chrome and PostgreSQL tools"]
+async fn finish_false_honours_allowed_status() -> anyhow::Result<()> {
+    let browser = Support::start().await?;
+    browser.allow_failed_request_with_status("/api/flow/", 404);
+    browser.go(&format!("{}/dioxus/workflows", browser.base())).await?;
+    browser.evaluate("console.error('Failed to load resource: the server responded with a status of 404 (Not Found) /api/flow/probe')").await?;
+    browser.finish(false).await?;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires generated SCARLETT_DIOXUS_UI_DIST, chromedriver, sandboxed Chrome and PostgreSQL tools"]
 async fn bundle_fresh_passes() -> anyhow::Result<()> {
     let bundle = tempfile::tempdir()?;
     let src = tempfile::tempdir()?;
     std::fs::write(src.path().join("main.rs"), "fn main() {}")?;
     set_mtime(&src.path().join("main.rs"), SystemTime::UNIX_EPOCH)?;
-    make_bundle(bundle.path(), SystemTime::UNIX_EPOCH, SystemTime::now())?;
+    make_bundle(bundle.path(), SystemTime::now())?;
     let roots = vec![src.path().to_path_buf()];
     let result = ui_support::bundle_dir_from_with_roots(&bundle.path().to_string_lossy().to_string(), &roots);
     assert!(result.is_ok(), "fresh bundle must pass: {result:?}");
@@ -48,7 +70,7 @@ async fn bundle_stale_fails() -> anyhow::Result<()> {
     let src = tempfile::tempdir()?;
     std::fs::write(src.path().join("main.rs"), "fn main() {}")?;
     set_mtime(&src.path().join("main.rs"), SystemTime::now())?;
-    make_bundle(bundle.path(), SystemTime::now(), SystemTime::UNIX_EPOCH)?;
+    make_bundle(bundle.path(), SystemTime::UNIX_EPOCH)?;
     let roots = vec![src.path().to_path_buf()];
     let result = ui_support::bundle_dir_from_with_roots(&bundle.path().to_string_lossy().to_string(), &roots);
     assert!(result.is_err(), "stale bundle must fail: {result:?}");
@@ -114,7 +136,7 @@ async fn intercept_fail_live_page() -> anyhow::Result<()> {
     let browser = Support::start().await?;
     browser.intercept_fail("/api/flow/", 500).await?;
     browser.go(&format!("{}/dioxus/workflows", browser.base())).await?;
-    let status = browser.evaluate("fetch('/api/flow/probe').then(r => r.status).catch(() => 0)").await?;
+    let status = browser.evaluate_async("fetch('/api/flow/probe').then(r => r.status).catch(() => 0)").await?;
     assert_eq!(status, 500, "intercept_fail must return 500 on live page");
     Ok(())
 }
@@ -125,7 +147,10 @@ async fn intercept_delay_live_page() -> anyhow::Result<()> {
     let browser = Support::start().await?;
     browser.intercept_delay("/api/flow/", 1500).await?;
     browser.go(&format!("{}/dioxus/workflows", browser.base())).await?;
-    let elapsed = browser.evaluate("(async () => { const t = Date.now(); await fetch('/api/flow/probe'); return Date.now() - t; })()").await?;
-    assert!(elapsed.as_i64().unwrap_or(0) >= 1500, "intercept_delay must delay live fetch: {elapsed}");
+    let elapsed = browser.evaluate_async("(async () => { const t = Date.now(); await fetch('/api/flow/probe'); return Date.now() - t; })()").await?;
+    let waited = elapsed
+        .as_i64()
+        .ok_or_else(|| anyhow::anyhow!("intercept_delay returned no elapsed time"))?;
+    assert!(waited >= 1500, "intercept_delay must delay live fetch: {elapsed}");
     Ok(())
 }
