@@ -200,6 +200,19 @@ async fn initialize(
     ))
     .execute(&mut *transaction)
     .await?;
+    for migration in api_additive::ADDITIVE_MIGRATIONS {
+        sqlx::raw_sql(migration).execute(&mut *transaction).await?;
+    }
+    sqlx::raw_sql(include_str!(
+        "../../../../migrations/0200-memory-branches.sql"
+    ))
+    .execute(&mut *transaction)
+    .await?;
+    sqlx::raw_sql(include_str!(
+        "../../../../migrations/0201-memory-branch-columns.sql"
+    ))
+    .execute(&mut *transaction)
+    .await?;
     sqlx::raw_sql(include_str!(
         "../../../../migrations/0140-fabro-pull-requests.sql"
     ))
@@ -222,17 +235,6 @@ async fn initialize(
                 REFERENCES public.scarlett_tool_provider_connections ("authorId", "providerId", "connectionId")
                 ON DELETE CASCADE
         )"#,
-    )
-    .execute(&mut *transaction)
-    .await?;
-    sqlx::query(
-        "CREATE TABLE IF NOT EXISTS public.scarlett_agent_model_selections (
-            agent_id text PRIMARY KEY,
-            version_id text,
-            model text,
-            model_list jsonb,
-            updated_at timestamp with time zone NOT NULL
-        )",
     )
     .execute(&mut *transaction)
     .await?;

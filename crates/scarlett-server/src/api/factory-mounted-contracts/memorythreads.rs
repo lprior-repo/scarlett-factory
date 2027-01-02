@@ -3,7 +3,7 @@ use super::*;
 #[tokio::test]
 async fn memory_threads_create_and_list_are_scoped_to_the_requested_resource() -> TestResult {
     let fx = fixture().await?;
-    let router = router_for(&fx).await?;
+    let router = memory_router(&fx).await?;
     let threads = [
         ("mounted-memory-a", "local"),
         ("mounted-memory-b", "mounted-owner-b"),
@@ -166,7 +166,7 @@ async fn memory_threads_create_and_list_are_scoped_to_the_requested_resource() -
 #[tokio::test]
 async fn deleting_a_memory_thread_deletes_its_state() -> TestResult {
     let fx = fixture().await?;
-    let router = router_for(&fx).await?;
+    let router = memory_router(&fx).await?;
     let id = "mounted-memory-state";
     let (status, created) = send(
         &router,
@@ -203,7 +203,7 @@ async fn deleting_a_memory_thread_deletes_its_state() -> TestResult {
 #[tokio::test]
 async fn memory_thread_detail_and_patch_enforce_resource_ownership() -> TestResult {
     let fx = fixture().await?;
-    let router = router_for(&fx).await?;
+    let router = memory_router(&fx).await?;
     let id = "mounted-memory-owned-thread";
     let (status, created) = send(
         &router,
@@ -371,7 +371,7 @@ async fn memory_thread_detail_and_patch_enforce_resource_ownership() -> TestResu
 #[tokio::test]
 async fn memory_working_memory_merge_atomically_persists_deep_updates() -> TestResult {
     let fx = fixture().await?;
-    let router = router_for(&fx).await?;
+    let router = memory_router(&fx).await?;
     let id = "mounted-memory-merge-thread";
     let resource = "mounted-memory-merge-resource";
     let (status, created) = send(
@@ -477,7 +477,7 @@ async fn memory_working_memory_merge_atomically_persists_deep_updates() -> TestR
 async fn resource_working_memory_round_trips_without_resource_id_and_stays_owner_scoped()
 -> TestResult {
     let fx = fixture().await?;
-    let router = router_for(&fx).await?;
+    let router = memory_router(&fx).await?;
     let threads = [
         (
             "mounted-memory-wm-owner-a-thread",
@@ -542,7 +542,7 @@ async fn resource_working_memory_round_trips_without_resource_id_and_stays_owner
 #[tokio::test]
 async fn memory_thread_working_memory_is_scoped_and_not_found_is_empty() -> TestResult {
     let fx = fixture().await?;
-    let router = router_for(&fx).await?;
+    let router = memory_router(&fx).await?;
     let id = "mounted-memory-wm-thread";
     let (status, created) = send(
         &router,
