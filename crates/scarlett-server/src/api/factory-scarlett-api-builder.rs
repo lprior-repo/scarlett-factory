@@ -564,9 +564,6 @@ fn response_for(method: &str, path: &str, query: &str) -> Option<(StatusCode, Va
             StatusCode::OK,
             json!({"enabled": false, "modelPolicy": {"active": false}}),
         )),
-        ("GET", "/api/editor/builder/models/available") => {
-            Some((StatusCode::OK, json!({"providers": []})))
-        }
         ("GET", "/api/editor/workflow-builder/settings") => {
             Some((StatusCode::OK, json!({"enabled": false})))
         }
@@ -762,6 +759,40 @@ pub(crate) async fn handle(
         let action = decode_segment(action);
         let route = (*route).to_owned();
         return actions::handle(storage, request, &body_bytes, &action, &route).await;
+    }
+    if method == "GET" && path == "/api/editor/builder/models/available" {
+        if !super::factory_request_gate::local_request(&request) {
+            return native_json(
+                StatusCode::UNAUTHORIZED,
+                json!({"error":"unauthorized"}),
+                request.headers(),
+            );
+        }
+        if let Err(refused) = super::parity::mastra::stored_scope::StoredScope::require(
+            request.extensions(),
+            request.headers(),
+        ) {
+            return *refused;
+        }
+        let Some(listing) = super::factory_scarlett_api_agents::provider_listing() else {
+            return native_json(
+                StatusCode::SERVICE_UNAVAILABLE,
+                json!({"error":"Error fetching available models"}),
+                request.headers(),
+            );
+        };
+        let providers = listing["providers"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|provider| provider["connected"] == true)
+            .cloned()
+            .collect::<Vec<_>>();
+        return native_json(
+            StatusCode::OK,
+            json!({"providers":providers}),
+            request.headers(),
+        );
     }
     if method == "GET"
         && path == "/api/editor/workflow-builder/settings"

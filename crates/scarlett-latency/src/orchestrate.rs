@@ -130,7 +130,11 @@ fn measure_command(binary: &Path, profile: &str, storage: Storage, cluster: &Clu
         .arg(cluster.work())
         .arg("--server-bin")
         .arg(dir.join("dev"))
-        .env("DATABASE_URL", cluster.url());
+        .arg("--database-url")
+        .arg(cluster.url())
+        .env(cluster::IDENTITY_ENV, cluster.identity())
+        .env(cluster::URL_ENV, cluster.url())
+        .env_remove("DATABASE_URL");
     command
 }
 
@@ -148,7 +152,7 @@ pub fn bench(args: &[String]) -> Result<u8> {
         };
         let cluster = Cluster::start(&spec, false)?;
         eprintln!(
-            "profile={profile} storage={} device={}",
+            "profile={profile} storage={} device={} fsync=on synchronous_commit=on full_page_writes=on",
             bench.storage.label(),
             cluster.device()?
         );

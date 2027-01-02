@@ -4,6 +4,7 @@ mod gitlab_group_review;
 mod gitlab_pacing;
 mod connection_metadata;
 mod request_view;
+mod server_process;
 mod health_mode;
 mod launch_environment;
 mod launch_root;
@@ -497,6 +498,7 @@ mod fleet_catalog_startup_tests {
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
     logging::install();
+    server_process::mark_started();
     if let Some(address) = health_mode::address(std::env::args_os().skip(1))? {
         return serve_health_only(address).await;
     }
@@ -744,6 +746,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         "workflow history import complete; confirmed retirement of {retired} legacy snapshot(s)"
     );
     let listener = tokio::net::TcpListener::bind(address).await?;
+    server_process::mark_listening(listener.local_addr()?);
     let custom_providers = Arc::new(units::CustomProviders::new(
         pool.clone(),
         sandbox_env_key.clone(),

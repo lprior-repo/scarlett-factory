@@ -23,6 +23,8 @@ use sampler::{Measured, Operation, Plan, measure};
 use seed::Seed;
 use uuid::Uuid;
 
+use crate::cluster::{IDENTITY_ENV, IDENTITY_SETTING, URL_ENV};
+
 const USAGE: &str = "usage: scarlett-latency bench tmpfs|disk [--profile release|production|both] [--only OP] [--scale-percent N] [--limit-us N] [--limit OP=US] [--seed N]\n       scarlett-latency profile tmpfs|disk OPERATION [--profile release|production] [--scale-percent N]\nLAB_PORT names the port of the PostgreSQL cluster the tool starts and removes.";
 
 const fn plan(name: &'static str, warmup: usize, samples: usize, gated: bool) -> Plan {
@@ -90,12 +92,16 @@ async fn baseline_rows(
     seed: &mut Seed,
     rows: &mut Vec<Measured>,
 ) -> Result<()> {
-    let mut file = baseline::Fdatasync::open(&config.sync_dir, label)?;
-    let base = plan("fdatasync", 200, 5_000, false);
-    rows.push(run_one(config, seed, base, &mut file).await?);
-    let mut commit = baseline::PgCommit::new(config.database_url.as_str()).await?;
-    let base = plan("pg_commit", 200, 5_000, false);
-    rows.push(run_one(config, seed, base, &mut commit).await?);
+    if config.selected("fdatasync") {
+        let mut file = baseline::Fdatasync::open(&config.sync_dir, label)?;
+        let base = plan("fdatasync", 200, 5_000, false);
+        rows.push(run_one(config, seed, base, &mut file).await?);
+    }
+    if config.selected("pg_commit") {
+        let mut commit = baseline::PgCommit::new(config.database_url.as_str()).await?;
+        let base = plan("pg_commit", 200, 5_000, false);
+        rows.push(run_one(config, seed, base, &mut commit).await?);
+    }
     Ok(())
 }
 
@@ -113,7 +119,7 @@ async fn durable_rows(
     }
     if config.selected("full_run") {
         let mut full = durable::FullRun::new(url, label).await?;
-        let base = plan("full_run", 100, 2_000, false);
+        let base = plan("full_run", 100, 2_000, true);
         rows.push(run_one(config, seed, base, &mut full).await?);
     }
     if config.selected("enqueue") {
@@ -130,9 +136,56 @@ fn scratch_dir(label: &str) -> Result<PathBuf> {
     Ok(dir)
 }
 
+fn verify_identity(found: Option<&str>, expected: &str) -> Result<()> {
+    if !expected.is_empty() && found == Some(expected) {
+        Ok(())
+    } else {
+        Err(error::BenchError::Prerequisite(String::from(
+            "database is not the cluster started by this tool",
+        )))
+    }
+}
+
+fn verify_database_url(actual: &str, expected: &str) -> Result<()> {
+    if actual == expected {
+        Ok(())
+    } else {
+        Err(error::BenchError::Prerequisite(String::from(
+            "database URL is not the cluster started by this tool",
+        )))
+    }
+}
+
+async fn verify_database_at(
+    actual_url: &str,
+    expected_url: &str,
+    expected_identity: &str,
+) -> Result<()> {
+    verify_database_url(actual_url, expected_url)?;
+    let pool = durable::connect(actual_url).await?;
+    let found = sqlx::query_scalar::<_, Option<String>>(&format!(
+        "SELECT current_setting('{IDENTITY_SETTING}', true)"
+    ))
+    .fetch_one(&pool)
+    .await?;
+    pool.close().await;
+    verify_identity(found.as_deref(), expected_identity)
+}
+
+async fn verify_database(config: &Config) -> Result<()> {
+    let expected_url = std::env::var(URL_ENV).map_err(|_| {
+        error::BenchError::Prerequisite(String::from("cluster URL proof is missing"))
+    })?;
+    let expected_identity = std::env::var(IDENTITY_ENV).map_err(|_| {
+        error::BenchError::Prerequisite(String::from("cluster identity proof is missing"))
+    })?;
+    verify_database_at(&config.database_url, &expected_url, &expected_identity).await
+}
+
 async fn run_all(config: &Config, label: &str) -> Result<Vec<Measured>> {
     let mut seed = Seed::new(config.seed);
     let mut rows = Vec::new();
+    verify_database(config).await?;
     durable::install(&config.database_url).await?;
     baseline_rows(config, label, &mut seed, &mut rows).await?;
     pure_rows(config, &mut seed, &mut rows).await?;
@@ -161,14 +214,6 @@ async fn report_run(config: &Config, profile: &str) -> Result<report::Verdict> {
     report::render(config, profile, &rows, &environment)
 }
 
-fn database_url_from_env() -> Result<Option<String>> {
-    match std::env::var("DATABASE_URL") {
-        Ok(url) => Ok(Some(url)),
-        Err(std::env::VarError::NotPresent) => Ok(None),
-        Err(error) => Err(error::BenchError::Usage(format!("DATABASE_URL: {error}"))),
-    }
-}
-
 fn split_profile(args: Vec<String>) -> Result<(String, Vec<String>)> {
     let mut profile = None;
     let mut rest = Vec::new();
@@ -186,10 +231,8 @@ fn split_profile(args: Vec<String>) -> Result<(String, Vec<String>)> {
 }
 
 async fn measure_main(args: Vec<String>) -> ExitCode {
-    let parsed = split_profile(args).and_then(|(profile, rest)| {
-        let url = database_url_from_env()?;
-        Ok((profile, config::parse(rest.into_iter(), url)?))
-    });
+    let parsed = split_profile(args)
+        .and_then(|(profile, rest)| Ok((profile, config::parse(rest.into_iter(), None)?)));
     let (profile, config) = match parsed {
         Ok(parsed) => parsed,
         Err(error) => {
@@ -248,5 +291,36 @@ fn run_measure(args: Vec<String>) -> ExitCode {
             eprintln!("runtime: {error}");
             ExitCode::from(2)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{verify_database_at, verify_identity};
+    use crate::error::BenchError;
+
+    #[tokio::test]
+    async fn foreign_database_url_is_refused_before_connecting() {
+        let result = verify_database_at(
+            "postgres://scarlett@127.0.0.1:1/foreign",
+            "postgres://scarlett@127.0.0.1:2/lab",
+            "lab-token",
+        )
+        .await;
+        assert!(
+            matches!(result, Err(BenchError::Prerequisite(message)) if message.contains("database URL"))
+        );
+    }
+
+    #[test]
+    fn foreign_database_identity_is_refused() {
+        assert!(verify_identity(None, "lab-token").is_err());
+        assert!(verify_identity(Some("foreign-token"), "lab-token").is_err());
+        assert!(verify_identity(Some("lab-token"), "").is_err());
+    }
+
+    #[test]
+    fn started_cluster_identity_is_accepted() {
+        assert!(verify_identity(Some("lab-token"), "lab-token").is_ok());
     }
 }

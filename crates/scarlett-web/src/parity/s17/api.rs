@@ -213,12 +213,20 @@ impl StudioClient {
         input: McpToolExecution,
     ) -> Result<Value, ClientError> {
         let body = serde_json::to_value(input).map_err(json_error)?;
-        self.execute(RequestSpec::json(
-            "POST",
-            format!("{}/tools/{}/execute", mcp_path(server_id), encode(tool_id)),
-            body,
-        ))
-        .await
+        let response = self
+            .execute(RequestSpec::json(
+                "POST",
+                format!("{}/tools/{}/execute", mcp_path(server_id), encode(tool_id)),
+                body,
+            ))
+            .await?;
+        Ok(match response {
+            Value::Object(mut object) => match object.remove("result") {
+                Some(result) => result,
+                None => Value::Object(object),
+            },
+            value => value,
+        })
     }
 
     pub async fn mcp_task_surfaces(&self, server_id: &str) -> Result<Vec<Value>, ClientError> {
@@ -815,6 +823,22 @@ mod tests {
             requests[1].url,
             "/api/tool-providers/composio/connections?toolkit=gmail"
         );
+    }
+
+    #[test]
+    fn mcp_execution_unwraps_the_result_envelope() {
+        struct ExecutionTransport;
+        impl Transport for ExecutionTransport {
+            fn execute(&self, _request: RequestSpec) -> TransportFuture {
+                Box::pin(async { Ok(json!({"result": {"status": "suspended", "input": {}}})) })
+            }
+        }
+        let client = StudioClient::new(Arc::new(ExecutionTransport)).with_project_id("project");
+        let result =
+            block_on(client.execute_mcp_tool("server", "tool", McpToolExecution::default()))
+                .unwrap();
+        assert_eq!(result["status"], "suspended");
+        assert!(result.get("result").is_none());
     }
 
     #[test]
