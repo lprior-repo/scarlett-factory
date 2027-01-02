@@ -59,6 +59,7 @@ pub struct ApiPrincipal {
     kind: PrincipalKind,
     sandbox_inventory: bool,
     run_tools: bool,
+    operator_project_id: Option<Uuid>,
 }
 
 impl ApiPrincipal {
@@ -77,6 +78,7 @@ impl ApiPrincipal {
             kind,
             sandbox_inventory: false,
             run_tools: false,
+            operator_project_id: None,
         }
     }
 
@@ -85,14 +87,16 @@ impl ApiPrincipal {
         self
     }
 
-    pub fn operator(project_id: Uuid, org_id: String) -> Self {
-        Self::new(
+    pub fn operator(project_id: Option<Uuid>, org_id: String) -> Self {
+        let mut principal = Self::new(
             org_id,
             "operator",
-            vec![project_id],
-            Some(project_id),
+            project_id.into_iter().collect(),
+            project_id,
             PrincipalKind::Operator,
-        )
+        );
+        principal.operator_project_id = project_id;
+        principal
     }
 
     pub fn local(projects: Vec<Uuid>, default_project_id: Option<Uuid>) -> Self {
@@ -127,6 +131,31 @@ impl ApiPrincipal {
 
     pub fn allows_project(&self, project_id: Uuid) -> bool {
         self.projects.contains(&project_id)
+    }
+
+    pub fn identity_key(&self) -> String {
+        match &self.kind {
+            PrincipalKind::Session { credential_id }
+            | PrincipalKind::Token { credential_id }
+            | PrincipalKind::Worker { credential_id, .. } => {
+                format!("credential:{credential_id}")
+            }
+            PrincipalKind::Operator => "operator".to_owned(),
+            PrincipalKind::Local => "local".to_owned(),
+        }
+    }
+
+    pub fn operator_project_id(&self) -> Option<Uuid> {
+        self.operator_project_id
+    }
+
+    pub fn credential_id(&self) -> Option<Uuid> {
+        match &self.kind {
+            PrincipalKind::Session { credential_id }
+            | PrincipalKind::Token { credential_id }
+            | PrincipalKind::Worker { credential_id, .. } => Some(*credential_id),
+            PrincipalKind::Local | PrincipalKind::Operator => None,
+        }
     }
 
     pub fn require_user(&self) -> Result<(), ApiError> {
@@ -400,6 +429,24 @@ impl CredentialStore {
         .fetch_all(&self.pool)
         .await?;
         Ok(rows.into_iter().map(CredentialRecord::from).collect())
+    }
+
+    pub async fn credential_active(
+        &self,
+        credential_id: Uuid,
+        now: Timestamp,
+    ) -> Result<bool, CredentialError> {
+        sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS (\
+             SELECT 1 FROM scarlett_api_credentials \
+             WHERE id = $1 AND revoked_at IS NULL \
+             AND expires_at > $2::timestamptz)",
+        )
+        .bind(credential_id)
+        .bind(PgTimestamp(now))
+        .fetch_one(&self.pool)
+        .await
+        .map_err(CredentialError::Store)
     }
 
     pub async fn revoke_session(

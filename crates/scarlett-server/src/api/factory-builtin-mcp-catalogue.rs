@@ -1,8 +1,8 @@
+use super::super::parity::{ApiPrincipal, ProjectScope};
 use super::{
     Server, flag,
     project::{McpProject, Scope},
 };
-use super::super::parity::{ApiPrincipal, ProjectScope};
 use axum::{
     Router,
     body::{Body, to_bytes},
