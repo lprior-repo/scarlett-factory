@@ -137,15 +137,27 @@ impl HttpLlm {
             .send(provider, api_key, path, body, timeout, "application/json")
             .await?;
         let status = response.status();
-        let reply: Value = response.json().await.map_err(|error| LlmFailure {
+        let bytes = response.bytes().await.map_err(|error| LlmFailure {
             kind: "provider".to_owned(),
-            message: format!("provider reply was not JSON: {error}"),
+            message: format!("provider reply could not be read: {error}"),
         })?;
-        if !status.is_success() {
-            return Err(http_failure(provider, status, &reply));
-        }
-        Ok(reply)
+        decode_reply(provider, status, &bytes)
     }
+}
+
+fn decode_reply(
+    provider: &ProviderEntry,
+    status: StatusCode,
+    bytes: &[u8],
+) -> Result<Value, LlmFailure> {
+    if !status.is_success() {
+        let reply = serde_json::from_slice(bytes).unwrap_or(Value::Null);
+        return Err(http_failure(provider, status, &reply));
+    }
+    serde_json::from_slice(bytes).map_err(|error| LlmFailure {
+        kind: "provider".to_owned(),
+        message: format!("provider reply was not JSON: {error}"),
+    })
 }
 
 /// Header name/value pair for the provider's registry `apiKeyHeader`. The
@@ -447,6 +459,33 @@ mod tests {
         let (_, value) =
             provider_auth_header(&provider("https://example.com"), "Bearer sk-2").expect("header");
         assert_eq!(value, "Bearer sk-2");
+    }
+
+    #[test]
+    fn non_json_error_reply_preserves_its_http_status() {
+        let error = decode_reply(
+            &provider("https://example.com"),
+            StatusCode::BAD_GATEWAY,
+            b"<html>upstream unavailable</html>",
+        )
+        .expect_err("502 must fail");
+        assert_eq!(error.kind, "provider");
+        assert!(error.message.contains("returned 502"));
+        assert!(error.message.contains("Bad Gateway"));
+        assert!(!error.message.contains("not JSON"));
+    }
+
+    #[test]
+    fn json_error_reply_keeps_the_provider_message() {
+        let error = decode_reply(
+            &provider("https://example.com"),
+            StatusCode::TOO_MANY_REQUESTS,
+            br#"{"error":{"message":"slow down"}}"#,
+        )
+        .expect_err("429 must fail");
+        assert_eq!(error.kind, "provider_rejected");
+        assert!(error.message.contains("returned 429"));
+        assert!(error.message.contains("slow down"));
     }
 
     #[test]

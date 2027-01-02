@@ -476,7 +476,7 @@ pub fn token_counts(usage: &Value) -> TokenCounts {
 /// split an event anywhere, so partial lines stay buffered until the next read.
 #[derive(Default)]
 pub struct SseDecoder {
-    buffer: String,
+    buffer: Vec<u8>,
     started: bool,
     finished: bool,
     ended: bool,
@@ -494,10 +494,12 @@ impl SseDecoder {
         model: &str,
         bytes: &[u8],
     ) -> Vec<Result<Value, LlmFailure>> {
-        self.buffer.push_str(&String::from_utf8_lossy(bytes));
+        self.buffer.extend_from_slice(bytes);
         let mut events = Vec::new();
-        while let Some(end) = self.buffer.find('\n') {
-            let line = self.buffer[..end].trim_end_matches('\r').to_owned();
+        while let Some(end) = self.buffer.iter().position(|byte| *byte == b'\n') {
+            let line = String::from_utf8_lossy(&self.buffer[..end])
+                .trim_end_matches('\r')
+                .to_owned();
             self.buffer.drain(..=end);
             self.push_line(provider, model, &line, &mut events);
         }
@@ -513,7 +515,7 @@ impl SseDecoder {
         self.finished = true;
         let tail = std::mem::take(&mut self.buffer);
         let mut events = Vec::new();
-        if !tail.trim().is_empty() {
+        if !String::from_utf8_lossy(&tail).trim().is_empty() {
             events.push(Err(LlmFailure {
                 kind: "provider".to_owned(),
                 message: "provider stream ended with an incomplete event".to_owned(),
@@ -1012,6 +1014,35 @@ mod tests {
         )
         .expect_err("structured reply must be JSON");
         assert_eq!(error.kind, "invalid_request");
+    }
+
+    #[test]
+    fn sse_decoder_preserves_utf8_split_across_network_chunks() {
+        let mut decoder = SseDecoder::default();
+        let mut first = b"data: {\"choices\":[{\"delta\":{\"content\":\"".to_vec();
+        first.extend_from_slice("A".as_bytes());
+        first.extend_from_slice(&"€".as_bytes()[..2]);
+        assert!(decoder.push("acme", "acme-large", &first).is_empty());
+        let mut second = "€".as_bytes()[2..].to_vec();
+        second.extend_from_slice(b"\"}}]}\n\ndata: [DONE]\n\n");
+        let events = decoder.push("acme", "acme-large", &second);
+        let values: Vec<Value> = events
+            .into_iter()
+            .map(|event| event.expect("event"))
+            .collect();
+        assert!(
+            values
+                .iter()
+                .any(|event| event["type"] == "text_delta" && event["text"] == "A€")
+        );
+        let ended = values
+            .iter()
+            .find(|event| event["type"] == "ended")
+            .expect("ended event");
+        assert_eq!(
+            ended["response"]["content"],
+            json!([{"type": "text", "text": "A€"}])
+        );
     }
 
     #[test]
