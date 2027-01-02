@@ -71,6 +71,13 @@ impl Measure {
         measure
     }
 }
+fn len_as_f64(len: usize) -> f64 {
+    match u32::try_from(len) {
+        Ok(len) => f64::from(len),
+        Err(_) => 0.0,
+    }
+}
+
 fn signal(value: f64, earlier: &[Option<f64>]) -> Signal {
     let mut samples: Vec<f64> = earlier
         .iter()
@@ -84,28 +91,12 @@ fn signal(value: f64, earlier: &[Option<f64>]) -> Signal {
         };
     }
     samples.reverse();
-    let sample_count = match u32::try_from(samples.len()) {
-        Ok(len) => f64::from(len),
-        Err(_) => {
-            return Signal::Learning {
-                days: samples.len(),
-            };
-        }
-    };
-    let mean = samples.iter().sum::<f64>() / sample_count;
+    let mean = samples.iter().sum::<f64>() / len_as_f64(samples.len());
     let moves = samples.windows(2).filter_map(|pair| match pair {
         [a, b] => Some((b - a).abs()),
         _ => None,
     });
-    let move_count = match u32::try_from(samples.len() - 1) {
-        Ok(len) => f64::from(len),
-        Err(_) => {
-            return Signal::Learning {
-                days: samples.len(),
-            };
-        }
-    };
-    let reach = LIMIT_FACTOR * moves.sum::<f64>() / move_count;
+    let reach = LIMIT_FACTOR * moves.sum::<f64>() / len_as_f64(samples.len().saturating_sub(1));
     let (low, high) = ((mean - reach).max(0.0), mean + reach);
     if value < low || value > high {
         Signal::Unusual { low, high }
