@@ -7,6 +7,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use super::factory_dispatch_runtime::kickoff_settlement::end_retired_run;
 use super::factory_run_outcome::AttemptIdentity;
+async fn no_prepush_receipt(_: scarlett_runtime::flow::store::effect_receipt::Effect) -> bool {
+    true
+}
 use scarlett_runtime::artifacts::rejection::{
     CargoVerificationCommand, RejectionCode, RejectionContext, VerificationRejection,
 };
@@ -677,6 +680,7 @@ impl Repository {
                             && !repository.cancel.load(Ordering::Relaxed)
                     }
                 },
+                no_prepush_receipt,
             )
             .await
         {

@@ -7,7 +7,10 @@ async fn mounted_mcp_builtin_and_server_registry_discovery() -> TestResult {
 
     let (status, builtin) = send(&router, Method::GET, "/api/mcp/builtin", None).await?;
     assert_eq!(status, StatusCode::OK, "{builtin}");
-    assert_eq!(builtin, json!({"enabled":false,"disabledReason":"config"}));
+    assert_eq!(
+        builtin,
+        json!({"enabled":false,"disabledReason":"production-without-auth"})
+    );
 
     for path in [
         "/api/mcp/v0/servers",
@@ -106,7 +109,11 @@ async fn mounted_mcp_transports_fail_promptly_when_unavailable() -> TestResult {
     ] {
         let (status, response) = send(&router, Method::POST, path, Some(body)).await?;
         assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
-        assert_eq!(response, expected_server, "{path}");
+        if path.ends_with("/emit") {
+            assert_eq!(response, json!({"error":"Not Found"}));
+        } else {
+            assert_eq!(response, expected_server, "{path}");
+        }
     }
 
     let cases = [
