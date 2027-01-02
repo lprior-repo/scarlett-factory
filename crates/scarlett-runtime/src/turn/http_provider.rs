@@ -187,14 +187,15 @@ fn buffered_async_reply(
     body: String,
 ) -> Result<AsyncChatReply, FactoryError> {
     if (200..300).contains(&status) {
-        return Err(FactoryError::new("transport: expected streaming response"));
+        Err(FactoryError::new("transport: expected streaming response"))
+    } else {
+        Ok(AsyncChatReply::Status {
+            status,
+            url: endpoint.redacted_url(),
+            headers,
+            body,
+        })
     }
-    Ok(AsyncChatReply::Status {
-        status,
-        url: endpoint.redacted_url(),
-        headers,
-        body,
-    })
 }
 
 fn stream_async_reply(
@@ -390,6 +391,7 @@ fn event_value(data: &str) -> Result<Value, FactoryError> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
     use std::io::{BufRead, Write};
     use std::net::TcpListener;
     use std::sync::Arc;
@@ -423,6 +425,33 @@ mod tests {
             stream.flush().unwrap();
         });
         (format!("http://{addr}/v1"), server)
+    }
+
+    #[test]
+    fn buffered_async_replies_preserve_error_status_and_body() {
+        let endpoint =
+            ResolvedEndpoint::resolve("http://provider.test/v1", "/chat/completions").unwrap();
+        for (status, body) in [
+            (429, r#"{"error":"rate limited"}"#),
+            (500, "upstream unavailable"),
+        ] {
+            let headers = BTreeMap::from([("retry-after".to_owned(), "30".to_owned())]);
+            let reply =
+                buffered_async_reply(&endpoint, status, headers.clone(), body.to_owned()).unwrap();
+            let AsyncChatReply::Status {
+                status: actual_status,
+                url,
+                headers: actual_headers,
+                body: actual_body,
+            } = reply
+            else {
+                panic!("expected an error status reply");
+            };
+            assert_eq!(actual_status, status);
+            assert_eq!(url, endpoint.redacted_url());
+            assert_eq!(actual_headers, headers);
+            assert_eq!(actual_body, body);
+        }
     }
 
     #[tokio::test]
