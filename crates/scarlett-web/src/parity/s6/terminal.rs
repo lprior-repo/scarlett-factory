@@ -499,8 +499,7 @@ pub fn TerminalScreen(
     let mut status = use_signal(|| TerminalStatus::Connecting);
     let mut failure = use_signal(|| None::<TerminalFailure>);
     let mut emulator = use_signal(TerminalEmulator::default);
-    let initial_frame = emulator.peek().frame();
-    let mut frame = use_signal(|| initial_frame);
+    let mut frame = use_signal(|| emulator.peek().frame());
     let dirty = use_hook(|| Rc::new(StdCell::new(false)));
     let scheduler = use_hook(|| Rc::new(RefCell::new(None::<gloo_timers::callback::Interval>)));
     let mut connection = use_signal(|| 0_u64);
@@ -599,7 +598,7 @@ pub fn TerminalScreen(
         record_resize(result, &mut failure);
     });
     #[cfg(target_arch = "wasm32")]
-    {
+    use_hook(move || {
         let scheduled_emulator = emulator;
         let mut scheduled_frame = frame;
         let scheduled_dirty = dirty.clone();
@@ -612,7 +611,7 @@ pub fn TerminalScreen(
                 }
             }),
         ));
-    }
+    });
     let mut scheduler_drop = scheduler.clone();
     use_drop(move || {
         scheduler_drop.borrow_mut().take();
