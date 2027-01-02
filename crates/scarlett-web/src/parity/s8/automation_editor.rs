@@ -17,18 +17,15 @@ pub fn AutomationNewScreen(project_id: String) -> Element {
     let environments =
         use_resource(move || async move { api::environments(&environment_project_id).await });
     let requested_source_id = source_id.clone();
-    let source = use_resource(move || {
-        let source_id = requested_source_id.clone();
-        async move {
-            let Some(id) = source_id else {
-                return Ok(None);
-            };
-            let run = api::run(&source_project_id, &id).await?;
-            let state = api::run_state(&source_project_id, &id).await.ok();
-            let settings = api::run_settings(&source_project_id, &id).await.ok();
-            Ok::<_, api::RequestError>(Some((run, state, settings)))
-        }
-    });
+    let source = use_resource(use_reactive!(|(source_project_id, requested_source_id)| async move {
+        let Some(id) = requested_source_id else {
+            return Ok(None);
+        };
+        let run = api::run(&source_project_id, &id).await?;
+        let state = api::run_state(&source_project_id, &id).await.ok();
+        let settings = api::run_settings(&source_project_id, &id).await.ok();
+        Ok::<_, api::RequestError>(Some((run, state, settings)))
+    }));
     let envs = environments.read();
     let source_data = source.read();
     let source_error = source_data
@@ -62,7 +59,7 @@ pub fn AutomationNewScreen(project_id: String) -> Element {
 
     rsx! {
         main { class: "s8-page", "data-testid": "automation-new-screen",
-            nav { aria_label: "Breadcrumb", a { href: "{path}", "Automations" } " › New automation" }
+            nav { aria_label: "Breadcrumb", Link { to: NavigationTarget::Internal(path.clone()), "Automations" } " › New automation" }
             h1 { "New automation" }
             p { "Define a workflow that Fabro can run on demand, on a schedule, or via the API. You can refine the graph and per-stage prompts after it's created." }
             if source_id.is_some() && source_data.is_none() {
@@ -77,6 +74,7 @@ pub fn AutomationNewScreen(project_id: String) -> Element {
                 }
             }
             AutomationForm {
+                project_id: project_id.clone(),
                 values,
                 environments: env_values,
                 environments_loading: envs.is_none(),
@@ -177,9 +175,10 @@ fn EditForm(
     let revision = automation.revision.clone();
     let cancel_path = path.clone();
     rsx! {
-        nav { aria_label: "Breadcrumb", a { href: "{path}", "Automations" } " › {automation.name}" }
+        nav { aria_label: "Breadcrumb", Link { to: NavigationTarget::Internal(path.clone()), "Automations" } " › {automation.name}" }
         h1 { "Edit automation" }
         AutomationForm {
+            project_id: project_id.clone(),
             values,
             environments,
             environments_loading: false,

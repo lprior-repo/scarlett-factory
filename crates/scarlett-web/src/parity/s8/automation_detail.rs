@@ -461,24 +461,24 @@ pub fn AutomationDetailScreen(project_id: String, id: String) -> Element {
                         input { id: "run-search", r#type: "search", placeholder: "Search runs…", value: "{search}",
                             oninput: move |event| replace_query(search_path.clone(), &search_params, &[("search", Some(event.value())), ("page", None)]) }
                         label { r#for: "run-status", "Status" }
-                        select { id: "run-status", value: "{status}", onchange: move |event| replace_query(status_path.clone(), &status_params, &[("status", Some(event.value())), ("page", None)]),
-                            option { value: "", "All statuses" }
+                        select { id: "run-status", onchange: move |event| replace_query(status_path.clone(), &status_params, &[("status", Some(event.value())), ("page", None)]),
+                            option { value: "", selected: status.is_empty(), "All statuses" }
                             for value in ["pending", "runnable", "starting", "running", "succeeded", "failed", "terminated", "archived"] {
-                                option { value: "{value}", "{value}" }
+                                option { value: "{value}", selected: status == value, "{value}" }
                             }
                         }
                         label { r#for: "run-repo", "Repo" }
-                        select { id: "run-repo", value: "{repo}", onchange: move |event| replace_query(repo_path.clone(), &repo_params, &[("repo", Some(event.value())), ("page", None)]),
-                            option { value: "", "All repos" }
+                        select { id: "run-repo", onchange: move |event| replace_query(repo_path.clone(), &repo_params, &[("repo", Some(event.value())), ("page", None)]),
+                            option { value: "", selected: repo.is_empty(), "All repos" }
                         }
                         label { r#for: "run-created", "Time" }
-                        select { id: "run-created", value: "{created}", onchange: move |event| replace_query(created_path.clone(), &created_params, &[("created", Some(event.value())), ("page", None)]),
-                            option { value: "", "All time" }
-                            option { value: "today", "Today" }
-                            option { value: "1h", "Last hour" }
-                            option { value: "1d", "Last day" }
-                            option { value: "7d", "Last 7 days" }
-                            option { value: "30d", "Last 30 days" }
+                        select { id: "run-created", onchange: move |event| replace_query(created_path.clone(), &created_params, &[("created", Some(event.value())), ("page", None)]),
+                            option { value: "", selected: created.is_empty(), "All time" }
+                            option { value: "today", selected: created == "today", "Today" }
+                            option { value: "1h", selected: created == "1h", "Last hour" }
+                            option { value: "1d", selected: created == "1d", "Last day" }
+                            option { value: "7d", selected: created == "7d", "Last 7 days" }
+                            option { value: "30d", selected: created == "30d", "Last 30 days" }
                         }
                         button { r#type: "button", aria_label: "Refresh runs", title: "Refresh", onclick: move |_| *run_refresh.write() = run_refresh().wrapping_add(1), "Refresh" }
                     }
@@ -522,11 +522,11 @@ fn AutomationHeader(
     let disabled = super::common_ui::automation_run_disabled(&automation);
     rsx! {
         header {
-            nav { aria_label: "Breadcrumb", a { href: "{path}", "Automations" } " › {automation.name}" }
+            nav { aria_label: "Breadcrumb", Link { to: NavigationTarget::Internal(path.clone()), "Automations" } " › {automation.name}" }
             div { class: "s8-detail-heading",
                 h1 { "{automation.name}" }
                 code { "{automation.id}" }
-                a { href: "{detail}/edit", "Edit" }
+                Link { to: NavigationTarget::Internal(format!("{detail}/edit")), "Edit" }
                 if automation.schedules().next().is_none() {
                     button { r#type: "button", disabled: running || disabled.is_some(), title: disabled.unwrap_or("Run automation"), onclick: move |_| on_run.call(automation.clone()),
                         if running { "Starting…" } else { "Run" } }
@@ -610,7 +610,7 @@ fn RunsTable(
                             td { "{run.status()}" }
                             if columns.contains(&"created_by") { td { "—" } }
                             td { "{run.repository_label()}" }
-                            td { a { href: super::common_ui::run_path(&project_id, &run.id), "{run.title()}" } }
+                            td { Link { to: NavigationTarget::Internal(super::common_ui::run_path(&project_id, &run.id)), "{run.title()}" } }
                             if columns.contains(&"workflow") { td { "{run.workflow()}" } }
                             td { "{super::schedules::optional_timestamp(run.timestamps.created_at_ms())}" }
                             if columns.contains(&"updated") { td { "{super::schedules::optional_timestamp(run.timestamps.last_event_at_ms())}" } }
@@ -618,7 +618,7 @@ fn RunsTable(
                             if columns.contains(&"size") { td { "{run_size(run)}" } }
                             if columns.contains(&"changes") { td { "{run_changes(run)}" } }
                             if columns.contains(&"pr") { td { if let Some(pr) = &run.pull_request { a { href: "{pr.html_url}", "{pull_request_label(run)}" } } else { "—" } } }
-                            td { a { href: super::common_ui::run_path(&project_id, &run.id), "Open" } }
+                            td { Link { to: NavigationTarget::Internal(super::common_ui::run_path(&project_id, &run.id)), "Open" } }
                         }
                     }
                 }
@@ -631,9 +631,9 @@ fn RunsTable(
         }
         if page > 1 || has_more {
             nav { aria_label: "Runs pages",
-                if page > 1 { a { href: super::common::with_query(&detail, &snapshot.params.update(&[("page", Some((page - 1).to_string()))])), "Previous" } }
+                if page > 1 { Link { to: NavigationTarget::Internal(super::common::with_query(&detail, &snapshot.params.update(&[("page", Some((page - 1).to_string()))]))), "Previous" } }
                 span { "Page {page}" }
-                if has_more { a { href: super::common::with_query(&detail, &snapshot.params.update(&[("page", Some((page + 1).to_string()))])), "Next" } }
+                if has_more { Link { to: NavigationTarget::Internal(super::common::with_query(&detail, &snapshot.params.update(&[("page", Some((page + 1).to_string()))]))), "Next" } }
             }
         }
         span { class: "s8-sort-state", "data-sort": "{sort}", "data-direction": "{direction}", "data-page-size": "{page_size}" }
@@ -675,7 +675,7 @@ fn RunSortHeader(
     let aria_label = format!("{label}, {state}, sort {next_direction}");
     rsx! {
         th { scope: "col", aria_sort: state,
-            a { href: destination, aria_label: "{aria_label}", "{label}" }
+            Link { to: NavigationTarget::Internal(destination), aria_label: "{aria_label}", "{label}" }
         }
     }
 }

@@ -280,7 +280,7 @@ pub fn SchedulesListScreen(project_id: String, workflow_id: Option<String>) -> E
                         tbody {
                             for schedule in rows {
                                 tr { key: "{schedule.id}",
-                                    td { a { href: schedule_path(&project_id, &schedule.id), "{schedule.target()}" } }
+                                    td { Link { to: NavigationTarget::Internal(schedule_path(&project_id, &schedule.id)), "{schedule.target()}" } }
                                     td { code { title: "{schedule.id}", "{schedule.id}" } }
                                     td { "{schedule_cron(&schedule)}" if let Some(timezone) = &schedule.timezone { " {timezone}" } }
                                     td { ScheduleStatus { status: schedule.status.clone() } }
@@ -341,7 +341,7 @@ fn SortHeader(
     let aria_label = format!("{label}, {state}, sort {next_direction}");
     rsx! {
         th { aria_sort: state,
-            a { href: destination, aria_label: "{aria_label}", "{label}" }
+            Link { to: NavigationTarget::Internal(destination), aria_label: "{aria_label}", "{label}" }
         }
     }
 }
@@ -442,12 +442,12 @@ fn ScheduleDetail(
     let action_project_id = project_id.clone();
     let mut local_pending = use_signal(|| pending);
     rsx! {
-                nav { aria_label: "Breadcrumb", a { href: "{list_path}", "Schedules" } " › {record.id}" }
+                nav { aria_label: "Breadcrumb", Link { to: NavigationTarget::Internal(list_path.clone()), "Schedules" } " › {record.id}" }
                 h1 { "{record.id}" }
                 div { class: "s8-row-actions",
-                    a { href: "{list_path}", "Back to schedules" }
+                    Link { to: NavigationTarget::Internal(list_path.clone()), "Back to schedules" }
                     if let Some(workflow_id) = &record.workflow_id {
-                        a { href: workflow_path(workflow_id), "Open workflow" }
+                        Link { to: NavigationTarget::Internal(workflow_path(workflow_id)), "Open workflow" }
                     }
                     if record.status != "completed" {
                         button { r#type: "button", "data-testid": "schedule-toggle-button", disabled: local_pending(),
@@ -474,7 +474,7 @@ fn ScheduleDetail(
                 div { class: "s8-schedule-layout",
                     section { class: "s8-metadata",
                         p { strong { if record.workflow_id.is_some() { "Workflow" } else { "Agent" } } " "
-                            if let Some(workflow_id) = &record.workflow_id { a { href: workflow_path(workflow_id), "{workflow_id}" } }
+                            if let Some(workflow_id) = &record.workflow_id { Link { to: NavigationTarget::Internal(workflow_path(workflow_id)), "{workflow_id}" } }
                             else if let Some(agent_id) = &record.agent_id { "{agent_id}" } else { "—" } }
                         p {
                             strong { "{schedule_kind(&record)}" }
@@ -530,7 +530,7 @@ fn TriggerHistory(
                         tr { key: "{trigger.id}",
                             td {
                                 if let Some((workflow_id, run_id)) = linked_trigger_run(&trigger, workflow_id.as_deref()) {
-                                    a { href: workflow_run_path(workflow_id, run_id), "{run_id}" }
+                                    Link { to: NavigationTarget::Internal(workflow_run_path(workflow_id, run_id)), "{run_id}" }
                                 } else if let Some(run_id) = &trigger.run_id { "{run_id}" } else { "—" }
                             }
                             td {

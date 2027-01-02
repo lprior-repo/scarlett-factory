@@ -185,7 +185,7 @@ pub fn AutomationsScreen(project_id: String) -> Element {
         main { class: "s8-page", "data-testid": "automations-screen",
             div { class: "s8-page-header",
                 h1 { "Automations" }
-                a { class: "s8-primary", href: "{current_path}/new", "New automation" }
+                Link { class: "s8-primary", to: NavigationTarget::Internal(format!("{current_path}/new")), "New automation" }
             }
             if let Some(error) = &list.error {
                 if let Some(element) = access_error(error) {
@@ -326,7 +326,7 @@ fn AutomationList(
             if automations.is_empty() {
                 div { class: "s8-empty", h2 { "No automations yet" }
                     p { "Create an automation to run a workflow against a Git repository." }
-                    a { href: "{current_path}/new", "Create automation" } }
+                    Link { to: NavigationTarget::Internal(format!("{current_path}/new")), "Create automation" } }
             } else if filtered.is_empty() {
                 p { class: "s8-empty", "No automations match these filters." }
             } else {
@@ -384,7 +384,7 @@ fn AutomationRow(
     };
     rsx! {
         tr {
-            td { a { href: "{automation_path(&project_id, &id)}", "{automation.name}" } }
+            td { Link { to: NavigationTarget::Internal(automation_path(&project_id, &id)), "{automation.name}" } }
             td { "{automation.workflow}" }
             td { "{automation.repository()}" }
             td { "{automation.environment_id.as_deref().unwrap_or(\"Not configured\")}" }
@@ -402,7 +402,7 @@ fn AutomationRow(
                         onclick: move |_| on_action.call(PendingAction { automation: run_automation.clone(), kind: ActionKind::Run }),
                         if busy { "Starting…" } else { "Run" } }
                 }
-                a { href: "{automation_path(&project_id, &id)}/edit", "Edit" }
+                Link { to: NavigationTarget::Internal(format!("{}/edit", automation_path(&project_id, &id))), "Edit" }
                 button { r#type: "button", disabled: busy,
                     onclick: move |_| on_action.call(PendingAction { automation: delete_automation.clone(), kind: ActionKind::Delete }), "Delete" }
             }

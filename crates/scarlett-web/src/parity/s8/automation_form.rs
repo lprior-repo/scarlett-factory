@@ -479,6 +479,7 @@ fn repository_path(value: &str) -> Option<String> {
 
 #[derive(Props, Clone, PartialEq)]
 pub struct AutomationFormProps {
+    pub project_id: String,
     pub values: AutomationFormValues,
     pub environments: Vec<Environment>,
     pub environments_loading: bool,
@@ -497,8 +498,9 @@ pub fn AutomationForm(props: AutomationFormProps) -> Element {
     let initial = props.values.clone();
     let mut values = use_signal(|| initial);
     let received = props.values.clone();
-    use_effect(move || values.set(received.clone()));
+    use_effect(use_reactive!(|received| values.set(received.clone())));
     let snapshot = values();
+    let project_id = props.project_id.clone();
     let environments_ready = !props.environments_loading && props.environments_error.is_none();
     let selected_available = props
         .environments
@@ -573,7 +575,6 @@ pub fn AutomationForm(props: AutomationFormProps) -> Element {
                 label { r#for: "automation-environment", "Automation environment " span { aria_label: "required", "*" } }
                 select {
                     id: "automation-environment",
-                    value: "{snapshot.environment_id}",
                     disabled: props.environments_loading,
                     onchange: move |event| {
                         let mut next = values();
@@ -581,15 +582,15 @@ pub fn AutomationForm(props: AutomationFormProps) -> Element {
                         change(next);
                     },
                     if props.environments_loading {
-                        option { value: "", "Loading environments…" }
+                        option { value: "", selected: snapshot.environment_id.is_empty(), "Loading environments…" }
                     } else {
-                        option { value: "", "Select an environment…" }
+                        option { value: "", selected: snapshot.environment_id.is_empty(), "Select an environment…" }
                     }
                     for environment in compatible_environments(&props.environments) {
-                        option { key: "{environment.id}", value: "{environment.id}", "{environment.id} · {environment.provider}" }
+                        option { key: "{environment.id}", value: "{environment.id}", selected: environment.id == snapshot.environment_id, "{environment.id} · {environment.provider}" }
                     }
                     if !snapshot.environment_id.is_empty() && !selected_available {
-                        option { value: "{snapshot.environment_id}", "{snapshot.environment_id} (unavailable)" }
+                        option { value: "{snapshot.environment_id}", selected: true, "{snapshot.environment_id} (unavailable)" }
                     }
                 }
                 p { "Server-managed Docker or Daytona environment used whenever this automation runs." }
@@ -597,7 +598,7 @@ pub fn AutomationForm(props: AutomationFormProps) -> Element {
                     p { role: "alert", "{error}" }
                 } else if !props.environments_loading && props.environments.iter().all(|environment| !environment.compatible()) {
                     p { "No Docker or Daytona environments are available. Create an environment before saving this automation." }
-                    a { href: "/settings/environments", "Create an environment" }
+                    Link { to: crate::routes::Route::Settings { project_id: project_id.clone(), section: "environments".to_owned() }, "Create an environment" }
                 } else if !snapshot.environment_id.is_empty() && !selected_available {
                     p { role: "alert", "This environment is no longer available. Choose another environment before saving." }
                 }
