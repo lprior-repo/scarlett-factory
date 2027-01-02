@@ -1176,7 +1176,6 @@ async fn authenticate_inventory(
         path,
         false,
         false,
-        false,
     )
     .await?;
     Ok(request)
@@ -1310,7 +1309,6 @@ async fn sandbox_inventory_authenticates_loopback_local_principals() -> Result<(
             &fixture.pool,
             &axum::http::Method::GET,
             path,
-            false,
             false,
             false,
         )

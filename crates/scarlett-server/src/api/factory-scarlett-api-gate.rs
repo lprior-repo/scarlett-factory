@@ -60,9 +60,6 @@ pub(crate) async fn handle(mut request: Request, next: Next) -> Response {
             response
         };
     }
-    let browser_read = crate::connection_metadata::local_operator(&request)
-        && (super::factory_request_gate::native_flow_read(&request)
-            || browser_workflow_catalog_read(&request));
     let attached = request.extensions().get::<ApiPrincipal>().cloned();
     let resolved = attached.is_some()
         && (public || host_global || request.extensions().get::<ProjectScope>().is_some());
@@ -89,16 +86,7 @@ pub(crate) async fn handle(mut request: Request, next: Next) -> Response {
             ),
         }
     } else {
-        match authenticate(
-            request,
-            &original_method,
-            &path,
-            public,
-            host_global,
-            browser_read,
-        )
-        .await
-        {
+        match authenticate(request, &original_method, &path, public, host_global).await {
             Ok(request) => {
                 match tokio::time::timeout(REQUEST_TIMEOUT, dispatch(request, next)).await {
                     Ok(response) => response,
@@ -127,19 +115,9 @@ async fn authenticate(
     path: &str,
     public: bool,
     host_global: bool,
-    browser_read: bool,
 ) -> Result<Request, ApiError> {
     let pool = request_pool(&request)?;
-    authenticate_with_pool(
-        &mut request,
-        &pool,
-        method,
-        path,
-        public,
-        host_global,
-        browser_read,
-    )
-    .await?;
+    authenticate_with_pool(&mut request, &pool, method, path, public, host_global).await?;
     Ok(request)
 }
 
@@ -159,7 +137,6 @@ pub(crate) async fn authenticate_with_pool(
     path: &str,
     public: bool,
     host_global: bool,
-    browser_read: bool,
 ) -> Result<(), ApiError> {
     if !public && !host_global {
         let (principal, scope) = super::parity::authorize_request(pool, request).await?;
