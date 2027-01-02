@@ -217,6 +217,7 @@ pub(super) async fn execute(
         &agent,
         &tools,
         resume.as_ref(),
+        &scope,
     );
     let system = match request::instructions(&input, &agent) {
         Ok(texts) => texts,
@@ -282,7 +283,7 @@ pub(super) async fn execute(
         return unavailable(&headers);
     }
     if resume.is_none()
-        && let Some(response) = Journal::refuse_used(&storage.pool, &run_id, &headers).await
+        && let Some(response) = Journal::refuse_used(&storage.pool, &run_id, &scope, &headers).await
     {
         return response;
     }
@@ -435,6 +436,7 @@ pub(super) async fn execute(
             run_id: &run_id,
             owner: &auth.user_id,
             scope: thread_guard.scope(),
+            tenant: &scope,
             headers: &headers,
             journal: None,
         };
