@@ -14,8 +14,6 @@ use super::model::{
     Stage,
 };
 
-pub const RUN_API_MOUNTED: bool = false;
-
 const COMPONENT: &AsciiSet = &NON_ALPHANUMERIC
     .remove(b'-')
     .remove(b'_')
@@ -52,13 +50,6 @@ impl ApiError {
         Self::transport("This operation is not available in the test transport.")
     }
 
-    pub fn backend_unavailable() -> Self {
-        Self {
-            status: None,
-            code: Some("run_api_unavailable".to_owned()),
-            message: "The run API is not mounted on this Scarlett server. Run screens, events, and logs are unavailable.".to_owned(),
-        }
-    }
 }
 
 impl Display for ApiError {
@@ -112,8 +103,13 @@ impl RequestSpec {
         }
     }
 
-    pub fn header(&self, _name: &str) -> Option<&str> {
-        None
+    pub fn header(&self, name: &str) -> Option<&str> {
+        match name.to_ascii_lowercase().as_str() {
+            "accept" => Some(&self.accept),
+            "x-scarlett-project" => Some(&self.project),
+            "content-type" => self.body.as_ref().map(|_| "application/json"),
+            _ => None,
+        }
     }
 }
 
@@ -150,7 +146,6 @@ pub trait Transport {
 #[derive(Clone)]
 pub struct Api {
     transport: Rc<dyn Transport>,
-    mounted: bool,
 }
 
 impl PartialEq for Api {
@@ -173,18 +168,12 @@ impl fmt::Debug for Api {
 
 impl Api {
     pub fn new(transport: Rc<dyn Transport>) -> Self {
-        Self {
-            transport,
-            mounted: RUN_API_MOUNTED,
-        }
+        Self { transport }
     }
 
     #[cfg(test)]
     pub fn new_mounted_for_tests(transport: Rc<dyn Transport>) -> Self {
-        Self {
-            transport,
-            mounted: true,
-        }
+        Self::new(transport)
     }
 
     pub fn http() -> Self {
@@ -196,9 +185,6 @@ impl Api {
     }
 
     async fn send(&self, request: RequestSpec) -> Result<ResponseSpec, ApiError> {
-        if !self.mounted {
-            return Err(ApiError::backend_unavailable());
-        }
         self.transport.execute(request).await
     }
 
@@ -592,7 +578,8 @@ impl Transport for HttpTransport {
         Box::pin(async move {
             let builder = Request::get(&request.url)
                 .method(request.method.http())
-                .header("accept", &request.accept);
+                .header("accept", &request.accept)
+                .header("X-Scarlett-Project", &request.project);
             let builder = match &request.body {
                 Some(body) => builder
                     .json(body)
@@ -686,16 +673,21 @@ mod tests {
     }
 
     #[test]
-    fn unmounted_api_never_calls_transport() {
-        let transport = RecordingTransport::with_responses(vec![]);
+    fn api_calls_transport_and_sends_project_header() {
+        let transport = RecordingTransport::with_responses(vec![Ok(ResponseSpec::json(
+            200,
+            r#"{"id":"run","lifecycle":{"status":{"kind":"running"}}}"#,
+        ))]);
         let api = Api::new(transport.clone());
-        let error = futures::executor::block_on(api.run("project", "run")).unwrap_err();
-        assert_eq!(error.code.as_deref(), Some("run_api_unavailable"));
-        assert!(transport.requests.borrow().is_empty());
+        let run = futures::executor::block_on(api.run("project", "run")).unwrap();
+        assert_eq!(run.id, "run");
+        let requests = transport.requests.borrow();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].header("X-Scarlett-Project"), Some("project"));
     }
 
     #[test]
-    fn events_use_contract_cursor_and_do_not_send_project_auth_header() {
+    fn events_use_contract_cursor_and_send_project_auth_header() {
         let transport = RecordingTransport::with_responses(vec![Ok(ResponseSpec::json(
             200,
             r#"{"data":[],"meta":{"has_more":false},"event_contract_version":6}"#,
@@ -705,6 +697,6 @@ mod tests {
         assert_eq!(page.event_contract_version, 6);
         let requests = transport.requests.borrow();
         assert_eq!(requests[0].url, "/api/v1/runs/run/events?limit=50&after=41");
-        assert_eq!(requests[0].header("x-scarlett-project"), None);
+        assert_eq!(requests[0].header("x-scarlett-project"), Some("project"));
     }
 }

@@ -68,7 +68,7 @@ fn decode<T: serde::de::DeserializeOwned>(body: &str) -> T {
 }
 
 #[tokio::test]
-async fn run_detail_lists_stages_questions_usage_files_without_project_auth_header() {
+async fn run_detail_lists_stages_questions_usage_files_with_project_auth_header() {
     let (api, recorded) = api_recording();
     let _ = api.run("proj", "run1").await.unwrap_err();
     let _ = api.stages("proj", "run1").await.unwrap_err();
@@ -77,7 +77,7 @@ async fn run_detail_lists_stages_questions_usage_files_without_project_auth_head
     let _ = api.files("proj", "run1").await.unwrap_err();
     let requests = recorded.borrow();
     for request in requests.iter() {
-        assert_eq!(request.header("x-scarlett-project"), None);
+        assert_eq!(request.header("x-scarlett-project"), Some("proj"));
     }
     let urls: Vec<&str> = requests
         .iter()

@@ -488,7 +488,7 @@ mod tests {
     }
 
     #[test]
-    fn mounted_s4_router_renders_unavailable_instead_of_not_found() {
+    fn mounted_s4_router_renders_run_screens_instead_of_not_found() {
         use dioxus::prelude::*;
         use std::rc::Rc;
 
@@ -509,8 +509,9 @@ mod tests {
             let mut dom = VirtualDom::new_with_props(TestApp, path.to_owned());
             dom.rebuild_in_place();
             let html = dioxus_ssr::render(&dom);
-            assert!(html.contains("Run API unavailable"), "{path}: {html}");
+            assert!(!html.contains("Run API unavailable"), "{path}: {html}");
             assert!(!html.contains("Page not found"), "{path}: {html}");
+            assert!(html.contains("Loading"), "{path}: {html}");
         }
     }
 

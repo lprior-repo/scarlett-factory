@@ -13,19 +13,6 @@ use std::collections::BTreeMap;
 
 use dioxus::prelude::*;
 
-pub const RUN_API_MOUNTED: bool = client::RUN_API_MOUNTED;
-
-pub fn unavailable(project_id: &str) -> Element {
-    rsx! {
-        main { class: "s4-error", role: "alert",
-            h1 { "Run API unavailable" }
-            p { "This Scarlett server does not mount the run API required by these screens. No run data was requested." }
-            p { "Project: {project_id}" }
-            a { href: format!("/factories/{}", client::encode(project_id)), "Back to factory" }
-        }
-    }
-}
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ScreenKind {
     RunsList,
@@ -166,9 +153,6 @@ pub fn registration() -> Registration {
 }
 
 pub fn render(kind: ScreenKind, context: ScreenContext) -> Element {
-    if !RUN_API_MOUNTED {
-        return unavailable(&context.project_id);
-    }
     registration()
         .screens
         .into_iter()
