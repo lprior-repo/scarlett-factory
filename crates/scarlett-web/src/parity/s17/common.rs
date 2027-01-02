@@ -481,7 +481,7 @@ pub async fn copy(value: &str) -> Result<(), String> {
     #[cfg(target_arch = "wasm32")]
     {
         let script = format!(
-            "navigator.clipboard.writeText({}).then(()=>true).catch(e=>String(e))",
+            "return navigator.clipboard.writeText({}).then(()=>true).catch(e=>String(e));",
             serde_json::to_string(value).unwrap_or_default()
         );
         match document::eval(&script).join::<Value>().await {
@@ -604,7 +604,7 @@ fn install_search_shortcut() {
             if(event.key.toLowerCase()==='f'&&event.shiftKey&&(event.ctrlKey||event.metaKey)){event.preventDefault();const field=document.querySelector('.parity-screen .parity-search input[type="search"]');if(field){field.focus();if(field.select)field.select();}return;}
             if(editing||event.ctrlKey||event.metaKey||event.altKey){prefix=false;return;}
             if(event.key.toLowerCase()==='g'){prefix=true;return;}
-            if(prefix&&['c','m','o'].includes(event.key.toLowerCase())){event.preventDefault();const parts=location.pathname.split('/');const index=parts.indexOf('factories');if(index>=0&&parts[index+1]){const base='/factories/'+parts[index+1];const page={c:'processors',m:'mcps',o:'tools'}[event.key.toLowerCase()];location.href=base+'/'+page;}}
+            if(prefix&&['c','m','o'].includes(event.key.toLowerCase())){event.preventDefault();const parts=location.pathname.split('/');const index=parts.indexOf('factories');if(index>=0&&parts[index+1]){const base=parts.slice(0,index+2).join('/');const page={c:'processors',m:'mcps',o:'tools'}[event.key.toLowerCase()];location.href=base+'/'+page;}}
             prefix=false;
         });
         return true;
@@ -620,9 +620,10 @@ pub fn ResourceError(
     resource: &'static str,
     onretry: EventHandler<()>,
 ) -> Element {
+    let route = use_route::<crate::routes::Route>();
     match error.status {
         Some(401) => {
-            rsx! { section { class: "parity-auth-state", role: "alert", h2 { "Session Expired" } p { "Your session has expired. Please log in again to continue." } a { href: "/signin", "Log in" } } }
+            rsx! { section { class: "parity-auth-state", role: "alert", h2 { "Session Expired" } p { "Your session has expired. Please log in again to continue." } Link { to: crate::routes::Route::Signin { returnTo: Some(route.to_string()) }, "Log in" } } }
         }
         Some(403) => {
             rsx! { section { class: "parity-auth-state", role: "alert", h2 { "Permission Denied" } p { "You don't have permission to access {resource}. Contact your administrator for access." } } }
@@ -664,16 +665,17 @@ pub fn Tabs(
     disabled: Vec<bool>,
 ) -> Element {
     let count = tabs.len();
+    let scope = dioxus::dioxus_core::current_scope_id().0;
     rsx! { div { class: "parity-tabs", role: "tablist",
         for (index, tab) in tabs.into_iter().enumerate() {
-            button { key: "{tab}", r#type: "button", role: "tab", id: "parity-tab-{index}",
+            button { key: "{tab}", r#type: "button", role: "tab", id: "parity-tab-{scope}-{index}",
                 tabindex: if index == selected { "0" } else { "-1" }, aria_selected: index == selected,
                 disabled: disabled.get(index).copied().unwrap_or(false), class: if index == selected { "active" } else { "" },
                 title: if disabled.get(index).copied().unwrap_or(false) { "You don't have permission to execute tools." } else { "" },
                 onclick: move |_| onselect.call(index),
                 onkeydown: move |event: Event<KeyboardData>| {
                     let next = match event.key() { Key::ArrowRight => Some((index + 1) % count), Key::ArrowLeft => Some((index + count - 1) % count), Key::Home => Some(0), Key::End => Some(count - 1), _ => None };
-                    if let Some(next) = next { event.prevent_default(); onselect.call(next); focus(&format!("parity-tab-{next}")); }
+                    if let Some(next) = next { event.prevent_default(); onselect.call(next); focus(&format!("parity-tab-{scope}-{next}")); }
                 }, "{tab}"
             }
         }

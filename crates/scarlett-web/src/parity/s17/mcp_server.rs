@@ -83,7 +83,6 @@ pub fn McpServerScreen(
         async move { client.mcp_server(&id).await }
     });
     let list_href = context.path("/mcps");
-    let list_navigation = context.navigation.clone();
     let content = match server.read().as_ref() {
         None => rsx! { Loading { label: "MCP server" } },
         Some(Err(error)) => {
@@ -144,11 +143,9 @@ pub fn McpServerScreen(
         }
     };
     rsx! { section { class: "parity-screen parity-mcp-server",
-        nav { class: "breadcrumb", aria_label: "breadcrumb", ol { li { a {
-            href: list_href,
-            onclick: move |event| { event.prevent_default(); list_navigation.push("/mcps"); },
-            "MCP Servers"
-        } } } }
+        nav { class: "breadcrumb", aria_label: "breadcrumb", ol { li {
+            Link { to: list_href, "MCP Servers" }
+        } } }
         {content}
     } }
 }

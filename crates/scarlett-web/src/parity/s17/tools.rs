@@ -157,7 +157,7 @@ fn ToolDrawer(context: ScreenContext, id: String, onclose: EventHandler<()>) -> 
             }
         }
     };
-    rsx! { aside { class: "parity-drawer", role: "dialog", aria_label: "Tool details",
+    rsx! { aside { class: "parity-drawer", role: "dialog", aria_label: "Tool details", tabindex: "0",
         onkeydown: move |event: Event<KeyboardData>| if event.key() == Key::Escape { event.prevent_default(); onclose.call(()); },
         button { r#type: "button", onclick: move |_| onclose.call(()), "Close" }
         {content}
