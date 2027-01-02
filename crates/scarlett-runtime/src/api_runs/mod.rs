@@ -4,6 +4,7 @@ mod definitions_pg;
 pub use definitions_pg::PgRunDefinitions;
 pub mod versions;
 pub mod blobs;
+pub mod run_lineage;
 mod alias;
 mod follow;
 mod legacy;
