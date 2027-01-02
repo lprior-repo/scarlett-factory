@@ -55,7 +55,6 @@ async fn resolve_scorer(
 pub(super) async fn handle(
     pool: &PgPool,
     body: Option<Value>,
-    local: bool,
     scope: &StoredScope,
     config: &StoredJudgeConfig,
 ) -> Result<(StatusCode, Value), String> {
@@ -63,9 +62,6 @@ pub(super) async fn handle(
         user_id: scope.user_id().clone(),
         org_id: scope.org_id().clone(),
     };
-    if !local {
-        return Ok((StatusCode::NOT_IMPLEMENTED, validation::unavailable()));
-    }
     let parsed = match validation::parse(body) {
         Ok(parsed) => parsed,
         Err(message) => {

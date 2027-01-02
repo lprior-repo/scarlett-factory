@@ -126,9 +126,12 @@ fn parse_params(q: &HashMap<String, String>) -> Result<DeltaParams, (StatusCode,
     })
 }
 
-fn delta_sql() -> String {
+fn delta_sql(scope: &super::ObservabilityScope) -> String {
     let fields = super::FIELDS;
-    let scope = super::SCOPE;
+    let changes = scope.change_predicate("c.");
+    let org = scope.organization_id().replace('\'', "''");
+    let project = scope.project_id();
+    let scope = scope.span_predicate("s.");
     format!(
         r#"WITH horizon AS (
     SELECT pg_snapshot_xmin(pg_current_snapshot()) AS xid
@@ -136,7 +139,8 @@ fn delta_sql() -> String {
 candidates AS (
     SELECT c.trace_id, c.span_id, c.xact_id, c.cursor_id
     FROM public.scarlett_branch_changes c CROSS JOIN horizon h
-    WHERE c.xact_id < h.xid
+    WHERE {changes}
+      AND c.xact_id < h.xid
       AND (c.xact_id, c.cursor_id) > ($1::text::xid8, $2::bigint)
 ),
 latest AS (
@@ -149,6 +153,8 @@ page AS (
     FROM latest l
     JOIN public.scarlett_ai_spans s
       ON s."traceId" = l.trace_id AND s."spanId" = l.span_id
+     AND s.project_id = '{project}'::uuid
+     AND COALESCE(s."organizationId",'local') = '{org}'
     CROSS JOIN horizon h
     WHERE l.xact_id < h.xid
       AND s."spanType" IN ({branch_types})
@@ -200,6 +206,7 @@ async fn bootstrap(pool: &PgPool, limit: i64) -> Result<(StatusCode, Value), Str
 
 async fn poll(
     pool: &PgPool,
+    scope: &super::ObservabilityScope,
     params: &DeltaParams,
     after: (i64, i64),
 ) -> Result<(StatusCode, Value), String> {
@@ -214,7 +221,7 @@ async fn poll(
         .execute(&mut *tx)
         .await
         .map_err(db)?;
-    let result = sqlx::query_as::<_, (Value, String)>(&delta_sql())
+    let result = sqlx::query_as::<_, (Value, String)>(&delta_sql(scope))
         .bind(after.0.to_string())
         .bind(after.1)
         .bind(&params.filters)
@@ -265,6 +272,7 @@ async fn poll(
 
 pub(in crate::units) async fn read(
     pool: &PgPool,
+    scope: &super::ObservabilityScope,
     query: &str,
 ) -> Result<(StatusCode, Value), String> {
     let q: HashMap<String, String> = form_urlencoded::parse(query.as_bytes())
@@ -276,6 +284,6 @@ pub(in crate::units) async fn read(
     };
     match params.after {
         None => bootstrap(pool, params.limit).await,
-        Some(after) => poll(pool, &params, after).await,
+        Some(after) => poll(pool, scope, &params, after).await,
     }
 }

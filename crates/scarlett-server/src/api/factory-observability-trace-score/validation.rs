@@ -82,6 +82,3 @@ mod tests {
     }
 }
 
-pub(super) fn unavailable() -> Value {
-    json!({"error":"Trace scoring is not supported by this storage configuration"})
-}

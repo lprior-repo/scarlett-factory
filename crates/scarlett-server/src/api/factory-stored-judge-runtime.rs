@@ -468,9 +468,8 @@ async fn score_one_trace_inner(
                       COALESCE(s.output, 'null'::jsonb) AS output
                FROM public.scarlett_ai_spans s
                WHERE s."traceId" = $1
-                 AND s."organizationId" = $3
-                 AND s."userId" = $4
-                 AND s."projectId" = $5
+                 AND COALESCE(s."organizationId", 'local') = $3
+                 AND s.project_id = $4::uuid
                  AND (($2::text IS NOT NULL AND s."spanId" = $2)
                       OR ($2::text IS NULL AND s."parentSpanId" IS NULL))
                ORDER BY s."startedAt", s."spanId"
@@ -479,7 +478,6 @@ async fn score_one_trace_inner(
             .bind(&target.trace_id)
             .bind(target.span_id.as_deref())
             .bind(&auth.org_id)
-            .bind(&auth.user_id)
             .bind(project_id)
             .fetch_optional(connection)
             .await

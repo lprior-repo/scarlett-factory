@@ -17,6 +17,7 @@ async fn submit(app: &axum::Router, body: Value, expected: StatusCode) -> TestRe
     let req = Request::post(PATH)
         .header("origin", "http://localhost")
         .header(header::HOST, "localhost")
+        .header("x-scarlett-project", "00000000-0000-4000-8000-000000000001")
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(body.to_string()))?;
     let response = timeout(Duration::from_secs(15), app.clone().oneshot(req)).await??;
@@ -34,11 +35,12 @@ async fn seed(
         INSERT INTO public.scarlett_ai_spans
           ("traceId","spanId",name,"spanType","isEvent","startedAt","endedAt","createdAt",
            "parentSpanId","threadId","organizationId","userId","resourceId",environment,source,
-           "timeToFirstChunkMs","timeToFirstTokenMs",input,output,error,"inputPreview","outputPreview","errorPreview")
+           "timeToFirstChunkMs","timeToFirstTokenMs",input,output,error,"inputPreview","outputPreview","errorPreview",project_id)
         SELECT trace_id, 'root', 'Thread fixture', 'agent_run', false, started_at::timestamp,
           ended_at::timestamp, started_at::timestamp, NULL, thread_id, organization_id, user_id,
           resource_id, environment, execution_source, chunk_ms, token_ms, input, output, error,
-          input_preview, output_preview, error_preview
+          input_preview, output_preview, error_preview,
+          '00000000-0000-4000-8000-000000000001'::uuid
         FROM jsonb_to_recordset($1::jsonb) AS f(trace_id text, thread_id text, organization_id text,
           user_id text, resource_id text, started_at text, ended_at text, environment text,
           execution_source text, chunk_ms float8, token_ms float8, input jsonb, output jsonb,

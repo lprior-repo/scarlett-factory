@@ -17,6 +17,14 @@ use super::super::{
 };
 use super::{QUERY_BODY_LIMIT, local_enabled, media};
 
+fn stored_scope(scope: &observability_scope::ObservabilityScope) -> StoredScope {
+    StoredScope::new(
+        scope.organization_id(),
+        scope.project_id(),
+        scope.user_id(),
+    )
+}
+
 pub(super) enum Mutation<'a> {
     Delete(Kind),
     Create(Kind),
@@ -43,15 +51,16 @@ impl<'a> Mutation<'a> {
     }
 
     pub(super) async fn execute(self, pool: &PgPool, request: Request) -> Response {
-        let local = local_enabled(&request);
-        let evaluation = matches!(self, Self::DeleteTraces | Self::ScoreTraces);
-        let scope = if evaluation {
-            None
-        } else {
-            match observability_scope::resolve(pool, &request).await {
-                Ok(scope) => local.then_some(scope),
-                Err((status, error)) => return native_json(status, error, request.headers()),
-            }
+        if !local_enabled(&request) {
+            return native_json(
+                StatusCode::NOT_IMPLEMENTED,
+                json!({"error": super::factory_scarlett_api_observability::DOMAIN_UNAVAILABLE}),
+                request.headers(),
+            );
+        }
+        let scope = match observability_scope::resolve(pool, &request).await {
+            Ok(scope) => scope,
+            Err((status, error)) => return native_json(status, error, request.headers()),
         };
         let limit = match self {
             Self::DeleteTraces => QUERY_BODY_LIMIT,
@@ -73,11 +82,11 @@ impl<'a> Mutation<'a> {
         };
         let (result, failure) = match self {
             Self::Delete(kind) => (
-                observability_signal_delete::handle(pool, parsed, scope.as_ref(), kind).await,
+                observability_signal_delete::handle(pool, parsed, &scope, kind).await,
                 "Error deleting signals",
             ),
             Self::Create(kind) => (
-                observability_signal_write::handle(pool, parsed, scope.as_ref(), kind, None).await,
+                observability_signal_write::handle(pool, parsed, &scope, kind, None).await,
                 "Error saving signal",
             ),
             Self::ReplaceFeedback(raw) => {
@@ -86,7 +95,7 @@ impl<'a> Mutation<'a> {
                     observability_signal_write::handle(
                         pool,
                         parsed,
-                        scope.as_ref(),
+                        &scope,
                         Kind::Feedback,
                         Some(&id),
                     )
@@ -94,28 +103,24 @@ impl<'a> Mutation<'a> {
                     "Error replacing feedback",
                 )
             }
-            Self::DeleteTraces => {
-                let scope = match StoredScope::require(&parts.extensions, headers) {
-                    Ok(scope) => scope,
-                    Err(response) => return *response,
-                };
-                (
-                    observability_trace_delete::handle(pool, &scope, parsed, local).await,
-                    "Error deleting traces",
-                )
-            }
+            Self::DeleteTraces => (
+                observability_trace_delete::handle(pool, &stored_scope(&scope), parsed).await,
+                "Error deleting traces",
+            ),
             Self::ScoreTraces => {
-                let scope = match StoredScope::require(&parts.extensions, headers) {
-                    Ok(scope) => scope,
-                    Err(response) => return *response,
-                };
                 let config = parts
                     .extensions
                     .get::<StoredJudgeConfig>()
                     .cloned()
                     .unwrap_or_default();
                 (
-                    observability_trace_score::handle(pool, parsed, local, &scope, &config).await,
+                    observability_trace_score::handle(
+                        pool,
+                        parsed,
+                        &stored_scope(&scope),
+                        &config,
+                    )
+                    .await,
                     "Error scoring traces",
                 )
             }

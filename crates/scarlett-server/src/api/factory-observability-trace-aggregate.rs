@@ -11,6 +11,7 @@ mod validate;
 mod wire;
 
 use super::observability_numeric_aggregate::STATEMENT_TIMEOUT_SQL;
+use super::observability_scope::ObservabilityScope;
 use super::observability_trace_query::Reply;
 use axum::http::StatusCode;
 use serde_json::{Value, json};
@@ -26,6 +27,7 @@ pub(super) async fn handle(
     pool: &PgPool,
     parsed: Option<Value>,
     local: bool,
+    scope: &ObservabilityScope,
 ) -> Result<Reply, String> {
     let plan = match validate_request(parsed) {
         Err(rejection) => {
@@ -53,7 +55,7 @@ pub(super) async fn handle(
             sql::resource_payload(),
         ));
     };
-    match tokio::time::timeout_at(deadline, run(pool, &plan)).await {
+    match tokio::time::timeout_at(deadline, run(pool, &plan, scope)).await {
         Ok(Ok(response)) => Ok(Reply::Encoded(response)),
         Ok(Err(sql::DbFailure::Resource)) => Ok(Reply::Json(
             StatusCode::SERVICE_UNAVAILABLE,
@@ -67,7 +69,11 @@ pub(super) async fn handle(
     }
 }
 
-async fn run(pool: &PgPool, plan: &Plan) -> Result<Vec<u8>, sql::DbFailure> {
+async fn run(
+    pool: &PgPool,
+    plan: &Plan,
+    scope: &ObservabilityScope,
+) -> Result<Vec<u8>, sql::DbFailure> {
     let mut connection = pool.acquire().await.map_err(sql::DbFailure::from)?;
     connection.close_on_drop();
     let mut transaction = connection
@@ -78,7 +84,7 @@ async fn run(pool: &PgPool, plan: &Plan) -> Result<Vec<u8>, sql::DbFailure> {
         sqlx::query(STATEMENT_TIMEOUT_SQL)
             .execute(&mut *transaction)
             .await?;
-        sql::fetch(&mut transaction, plan).await
+        sql::fetch(&mut transaction, plan, scope).await
     }
     .await;
     match transaction.rollback().await {

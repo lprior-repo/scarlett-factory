@@ -1,7 +1,7 @@
 use std::{error::Error, time::Duration};
 
 use axum::{
-    Extension, Router,
+    Router,
     body::{Body, to_bytes},
     http::{Method, Request, StatusCode, header},
 };
@@ -11,7 +11,7 @@ use tower::ServiceExt as _;
 use uuid::Uuid;
 
 use super::{
-    observability_scope::{PROJECT_HEADER, RequireProjectForTest},
+    observability_scope::PROJECT_HEADER,
     observability_traces::delta_tests::{Fixture, fixture, router_for, router_without_local_store},
 };
 
@@ -25,6 +25,8 @@ mod discovery;
 mod scope;
 #[path = "factory-observability-project-tests-signals.rs"]
 mod signals;
+#[path = "factory-observability-project-tests-traces.rs"]
+mod traces;
 
 type TestResult<T = ()> = Result<T, Box<dyn Error>>;
 
@@ -45,9 +47,7 @@ impl Lab {
         for (project, organization) in [(PROJECT_A, "local"), (PROJECT_B, "local")] {
             insert_project(&fixture.pool, project, organization).await?;
         }
-        let router = router_for(&fixture)
-            .await?
-            .layer(Extension(RequireProjectForTest));
+        let router = router_for(&fixture).await?;
         Ok(Self { fixture, router })
     }
 
@@ -88,7 +88,7 @@ impl Lab {
     async fn disabled() -> TestResult<Self> {
         let fixture = fixture().await?;
         insert_project(&fixture.pool, PROJECT_A, "local").await?;
-        let router = router_without_local_store(&fixture).layer(Extension(RequireProjectForTest));
+        let router = router_without_local_store(&fixture);
         Ok(Self { fixture, router })
     }
 }

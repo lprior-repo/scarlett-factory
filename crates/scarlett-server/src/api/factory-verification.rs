@@ -229,7 +229,7 @@ async fn review(
     request: Request,
 ) -> Response {
     let job = board.clone();
-    let project = match super::observability_scope::resolve(&storage.pool, &request).await {
+    let scope = match super::observability_scope::resolve(&storage.pool, &request).await {
         Ok(scope) => scope,
         Err((status, error)) => return native_json(status, error, request.headers()),
     };
@@ -240,14 +240,15 @@ async fn review(
             request.headers(),
         );
     }
-    let project = project.project_id();
     let (status, snapshot) = tokio::spawn(async move {
         let started = chrono::Utc::now();
         let result = job.review_and_record(&storage.pool).await;
         if result.0 == StatusCode::OK && super::observability_store::enabled() {
             let write = super::observability_store::record_review_for(
                 &storage.pool,
-                project,
+                scope.project_id(),
+                scope.organization_id(),
+                scope.user_id(),
                 started,
                 &result.1["certificate"],
             );

@@ -565,14 +565,14 @@ async fn store_install_wrapper_seeds_both_feeds_on_empty_database() -> TestResul
 
     sqlx::query(
         r#"INSERT INTO public.scarlett_ai_spans
-           ("traceId", "spanId", name, "spanType", "isEvent", "startedAt", "createdAt")
-           VALUES ('t-w', 'root-w', 'root-w', 'agent_run', false, '2026-01-01 00:00:00', '2026-01-01 00:00:00')"#,
+           ("traceId", "spanId", name, "spanType", "isEvent", "startedAt", "createdAt", project_id)
+           VALUES ('t-w', 'root-w', 'root-w', 'agent_run', false, '2026-01-01 00:00:00', '2026-01-01 00:00:00', '00000000-0000-4000-8000-000000000001')"#,
     )
     .execute(&pool)
     .await?;
     sqlx::query(
-        r#"INSERT INTO public.scarlett_observability_events (kind, id, payload, "timestamp")
-           VALUES ('log', 'ev-w', '{"id":"ev-w"}', '2026-01-01T00:00:00Z')"#,
+        r#"INSERT INTO public.scarlett_observability_events (kind, id, payload, "timestamp", project_id)
+           VALUES ('log', 'ev-w', '{"id":"ev-w"}', '2026-01-01T00:00:00Z', '00000000-0000-4000-8000-000000000001')"#,
     )
     .execute(&pool)
     .await?;

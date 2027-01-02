@@ -118,8 +118,8 @@ async fn insert_span(pool: &PgPool, project_id: &str, span_id: &str, output: Val
     sqlx::query(
         r#"INSERT INTO public.scarlett_ai_spans
            ("traceId","spanId",name,"spanType","isEvent","startedAt","createdAt",input,output,
-            "userId","organizationId","projectId")
-           VALUES ($1,$2,'Trace scoring root','agent_run',false,now(),now(),$3,$4,'local','local',$5)"#,
+            "userId","organizationId",project_id)
+           VALUES ($1,$2,'Trace scoring root','agent_run',false,now(),now(),$3,$4,'local','local',$5::uuid)"#,
     )
     .bind(TRACE)
     .bind(span_id)
@@ -293,7 +293,7 @@ async fn mounted_trace_scoring_persists_real_judge_result_and_rejects_missing_sc
     assert_eq!(job_status, "completed");
     let links: Value = sqlx::query_scalar(
         r#"SELECT links FROM public.scarlett_ai_spans
-           WHERE "traceId"=$1 AND "spanId"=$2 AND "projectId"=$3"#,
+           WHERE "traceId"=$1 AND "spanId"=$2 AND project_id=$3::uuid"#,
     )
     .bind(TRACE)
     .bind(SPAN)
@@ -454,7 +454,7 @@ async fn mounted_trace_scoring_isolates_shared_trace_by_project() -> TestResult 
 
     let links: Value = sqlx::query_scalar(
         r#"SELECT links FROM public.scarlett_ai_spans
-           WHERE "traceId"=$1 AND "spanId"=$2 AND "projectId"=$3"#,
+           WHERE "traceId"=$1 AND "spanId"=$2 AND project_id=$3::uuid"#,
     )
     .bind(TRACE)
     .bind(SPAN)
@@ -465,7 +465,7 @@ async fn mounted_trace_scoring_isolates_shared_trace_by_project() -> TestResult 
     assert_eq!(links[0]["scorerId"], SCORER);
     let other_links: Option<Value> = sqlx::query_scalar(
         r#"SELECT links FROM public.scarlett_ai_spans
-           WHERE "traceId"=$1 AND "spanId"=$2 AND "projectId"=$3"#,
+           WHERE "traceId"=$1 AND "spanId"=$2 AND project_id=$3::uuid"#,
     )
     .bind(TRACE)
     .bind(OTHER_SPAN)

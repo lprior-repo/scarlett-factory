@@ -40,9 +40,9 @@ async fn write_root(
 ) -> TestResult<String> {
     sqlx::query(
         r#"INSERT INTO scarlett_ai_spans ("traceId", "spanId", name, "spanType",
-        "isEvent", "startedAt", "endedAt", "createdAt", "organizationId", "userId", environment, output)
+        "isEvent", "startedAt", "endedAt", "createdAt", "organizationId", "userId", environment, output, project_id)
         VALUES ($1,$2,'Delta root','agent_run',false,$3::text::timestamp,
-            CASE WHEN $4 THEN $3::text::timestamp END,$3::text::timestamp,$5,$6,$7,'{"text":" reply "}'::jsonb)"#,
+            CASE WHEN $4 THEN $3::text::timestamp END,$3::text::timestamp,$5,$6,$7,'{"text":" reply "}'::jsonb,$8)"#,
     )
     .bind(trace)
     .bind(span)
@@ -51,6 +51,7 @@ async fn write_root(
     .bind(owner.0)
     .bind(owner.1)
     .bind(environment)
+    .bind(FIXTURE_PROJECT)
     .execute(&mut *db)
     .await?;
     Ok(sqlx::query_scalar(
@@ -288,6 +289,7 @@ async fn post_trace_delta_checks_readiness_and_rejects_body_scope() -> TestResul
         .method(Method::POST)
         .uri(QUERY)
         .header(header::HOST, "localhost")
+        .header("x-scarlett-project", "00000000-0000-4000-8000-000000000001")
         .header(header::ORIGIN, "https://peer.example")
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(body.to_string()))?;

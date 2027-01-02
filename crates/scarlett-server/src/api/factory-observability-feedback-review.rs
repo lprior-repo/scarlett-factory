@@ -48,21 +48,6 @@ pub(super) async fn handle_scoped(
     update_feedback(pool, scope, feedback_id, review_status).await
 }
 
-#[cfg(test)]
-pub(super) async fn handle(
-    pool: &PgPool,
-    feedback_id: &str,
-    body: &[u8],
-) -> Result<(StatusCode, Value), String> {
-    handle_scoped(
-        pool,
-        &ObservabilityScope::unscoped_for_test(),
-        feedback_id,
-        body,
-    )
-    .await
-}
-
 fn parse_review_status(body: &[u8]) -> Result<&'static str, (StatusCode, Value)> {
     if body.iter().all(u8::is_ascii_whitespace) {
         // The pinned server leaves the body undefined; its zod fallback

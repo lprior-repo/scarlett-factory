@@ -98,9 +98,9 @@ async fn insert_detail(
     sqlx::query(
         r#"INSERT INTO scarlett_ai_spans
              ("traceId","spanId",name,"spanType","isEvent","startedAt","endedAt","createdAt",
-              "parentSpanId","entityId","organizationId","userId","input","output","attributes","error")
+              "parentSpanId","entityId","organizationId","userId","input","output","attributes","error",project_id)
            VALUES ($1,$2,$3,$4,false,$5::text::timestamp,$6::text::timestamp,$5::text::timestamp,
-              $7,$8,$9,$10,$11,$12,$13,$14)"#,
+              $7,$8,$9,$10,$11,$12,$13,$14,$15)"#,
     )
     .bind(trace_id)
     .bind(span_id)
@@ -116,6 +116,7 @@ async fn insert_detail(
     .bind(row.output)
     .bind(row.attributes)
     .bind(row.error)
+    .bind(FIXTURE_PROJECT)
     .execute(pool)
     .await?;
     Ok(())

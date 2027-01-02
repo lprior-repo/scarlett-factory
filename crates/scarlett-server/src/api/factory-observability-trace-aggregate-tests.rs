@@ -10,6 +10,7 @@ use tokio::time::timeout;
 use tower::ServiceExt as _;
 
 use super::super::observability_traces::delta_tests::{fixture, router_for};
+use crate::units::observability_store::FIXTURE_PROJECT;
 
 const PATH: &str = "/api/observability/traces/aggregate";
 static REQUESTS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -22,6 +23,7 @@ async fn submit(app: &axum::Router, body: Value, status: StatusCode) -> Result<V
     let req = Request::post(PATH)
         .header("origin", "http://localhost")
         .header(header::HOST, "localhost")
+        .header("x-scarlett-project", "00000000-0000-4000-8000-000000000001")
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(body.to_string()))?;
     let _saturation =
@@ -45,16 +47,16 @@ async fn seed(pool: &PgPool, entries: Value) -> Result<()> {
        INSERT INTO public.scarlett_ai_spans
           ("traceId","spanId",name,"spanType","isEvent","startedAt","endedAt","createdAt",
            "parentSpanId", environment,"serviceName","threadId","organizationId","errorCount",
-           "timeToFirstTokenMs","timeToFirstChunkMs","error",metadata,tags)
+           "timeToFirstTokenMs","timeToFirstChunkMs","error",metadata,tags,project_id)
        SELECT id, COALESCE(span, 'r'), 'Aggregate fixture', 'agent_run', false,
           timestamp '2026-02-10 00:00:10' + minute * interval '1 minute',
           timestamp '2026-02-10 00:00:10' + minute * interval '1 minute' + elapsed * interval '1 millisecond',
           timestamp '2026-02-10 00:00:10', parent, env, svc, thread, org, 99, token, chunk,
-          CASE WHEN failed THEN '{"message":"failed"}'::jsonb END, metadata, tags
+          CASE WHEN failed THEN '{"message":"failed"}'::jsonb END, metadata, tags, $2
        FROM jsonb_to_recordset($1::jsonb) AS f(id text, span text, parent text, org text,
             minute int, elapsed int, env text, svc text, thread text, token float8, chunk float8,
             failed boolean, metadata jsonb, tags jsonb)"#)
-        .bind(entries).execute(pool).await?;
+        .bind(entries).bind(FIXTURE_PROJECT).execute(pool).await?;
     Ok(())
 }
 

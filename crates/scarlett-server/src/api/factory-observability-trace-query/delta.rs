@@ -1,13 +1,11 @@
-use super::super::observability_traces::{SCOPE, delta::ROOT_CHANGES_CTES};
+use super::super::observability_scope::ObservabilityScope;
+use super::super::observability_traces::delta::root_changes_ctes;
 use super::cursor::{self, Watermark};
 use super::offset::js_coerce_offset;
 use super::preview::fill_previews;
 use super::read::{ReadFailure, bind_predicate};
 use super::sql::{compile_root, wire_projection};
-use super::{
-    Issue, MAX_TRACE_BYTES, Plan, Planned, Rejection, RequestAuth, invalid_type,
-    predicate_executable,
-};
+use super::{Issue, MAX_TRACE_BYTES, Plan, Planned, Rejection, invalid_type, predicate_executable};
 use futures_util::TryStreamExt;
 use serde_json::{Map, Value, json};
 use sqlx::PgConnection;
@@ -37,15 +35,15 @@ pub(super) struct Page {
     binding: String,
 }
 
-pub(super) fn binding(plan: &Plan, auth: &RequestAuth) -> String {
+pub(super) fn binding(plan: &Plan, scope: &ObservabilityScope) -> String {
     let authorization = json!({
-        "userId": auth.user_id, "resourceId": null, "organizationId": auth.org_id,
+        "userId": scope.user_id(), "resourceId": null, "organizationId": scope.organization_id(),
         "authMode": null, "permissions": [], "roles": [],
     });
     let mut material = json!({
         "authorization": authorization.to_string(),
         "result": "trace-delta",
-        "scope": {"organizationId": auth.org_id},
+        "scope": {"organizationId": scope.organization_id(), "projectId": scope.project_id()},
         "timeRange": {"from": plan.from_iso, "to": plan.to_iso},
     });
     if let Some(predicate) = &plan.planned {
@@ -56,13 +54,13 @@ pub(super) fn binding(plan: &Plan, auth: &RequestAuth) -> String {
 
 pub(super) fn prepare(
     plan: &Plan,
-    auth: &RequestAuth,
+    scope: &ObservabilityScope,
     local: bool,
 ) -> Result<Option<Selection>, Rejection> {
     let Some(Request(after)) = &plan.delta else {
         return Ok(None);
     };
-    let binding = binding(plan, auth);
+    let binding = binding(plan, scope);
     let envelope = after
         .as_deref()
         .map(|raw| cursor::decode_delta(raw, &binding))
@@ -210,6 +208,7 @@ pub(super) async fn fetch(
     connection: &mut PgConnection,
     plan: &Plan,
     selection: Selection,
+    scope: &ObservabilityScope,
 ) -> Result<Page, ReadFailure> {
     let horizon = read_horizon(connection).await?;
     let Some(after) = selection.after else {
@@ -220,7 +219,7 @@ pub(super) async fn fetch(
             binding: selection.binding,
         });
     };
-    let (sql, binds) = build_sql(plan.planned.as_ref());
+    let (sql, binds) = build_sql(plan.planned.as_ref(), scope);
     let mut query = sqlx::query_as::<_, (i64, i64, bool, Option<String>)>(&sql)
         .bind(after.xact.to_string())
         .bind(after.cursor)
@@ -267,21 +266,24 @@ pub(super) async fn read_horizon(connection: &mut PgConnection) -> Result<i64, R
     )
 }
 
-fn build_sql(predicate: Option<&Planned>) -> (String, Vec<Value>) {
+fn build_sql(predicate: Option<&Planned>, scope: &ObservabilityScope) -> (String, Vec<Value>) {
     let mut binds = Vec::new();
     let mut limit = 5;
     let predicate = predicate.map_or_else(
         || "TRUE".to_owned(),
-        |p| compile_root(p, "c", &mut limit, &mut binds),
+        |p| compile_root(p, "c", &mut limit, &mut binds, scope),
     );
     let projection = wire_projection();
+    let owner = scope.span_predicate("c.");
+    let projection_scope = scope.span_predicate("p.");
+    let changes = root_changes_ctes(scope);
     let sql = format!(
-        r#"{ROOT_CHANGES_CTES},
+        r#"{changes},
 keys AS MATERIALIZED (
     SELECT c."traceId", c."spanId", e.eff_xact, e.eff_cursor
     FROM eff e
     JOIN public.scarlett_ai_spans c USING ("traceId", "spanId")
-    WHERE {SCOPE}
+    WHERE {owner}
       AND c."endedAt" IS NOT NULL
       AND c."startedAt" >= ($3::timestamptz AT TIME ZONE 'UTC')
       AND c."startedAt" < ($4::timestamptz AT TIME ZONE 'UTC')
@@ -295,7 +297,7 @@ keys AS MATERIALIZED (
            CASE WHEN k.position < ${limit}::bigint THEN {projection} END AS trace
     FROM page k
     LEFT JOIN public.scarlett_ai_spans p ON k.position < ${limit}::bigint
-        AND p."traceId" = k."traceId" AND p."spanId" = k."spanId"
+        AND p."traceId" = k."traceId" AND p."spanId" = k."spanId" AND {projection_scope}
 )
 SELECT eff_xact::text::bigint, eff_cursor, position = ${limit}::bigint,
        CASE WHEN octet_length(trace) <= {MAX_TRACE_BYTES} THEN trace END

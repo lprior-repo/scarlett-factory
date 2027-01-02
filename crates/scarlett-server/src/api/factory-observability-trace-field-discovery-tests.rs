@@ -8,6 +8,7 @@ use tokio::time::timeout;
 use tower::ServiceExt as _;
 
 use super::{Scope, canonical_fields, path_suggests, validate_discovery};
+use crate::units::observability_store::FIXTURE_PROJECT;
 
 const FIELDS: &str = "/api/observability/traces/query/fields";
 const VALUES: &str = "/api/observability/traces/query/values";
@@ -31,6 +32,7 @@ async fn post(
         .uri(path)
         .header("origin", "http://localhost")
         .header(header::HOST, "localhost")
+        .header("x-scarlett-project", "00000000-0000-4000-8000-000000000001")
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(serde_json::to_vec(&body)?))?;
     let response: Response = timeout(
@@ -61,9 +63,9 @@ async fn seed_root(
     sqlx::query(
         r#"INSERT INTO scarlett_ai_spans
              ("traceId","spanId",name,"spanType","isEvent","startedAt","endedAt","createdAt",
-              "parentSpanId","entityName","entityType","outcome","environment","metadata","tags")
+              "parentSpanId","entityName","entityType","outcome","environment","metadata","tags",project_id)
            VALUES ($1,$2,$3,'agent_run',false,$8::text::timestamp,$8::text::timestamp,$8::text::timestamp,
-              NULL,$4,'agent',$5,'prod',$6,$7)"#,
+              NULL,$4,'agent',$5,'prod',$6,$7,$9)"#,
     )
     .bind(trace_id)
     .bind(span_id)
@@ -73,6 +75,7 @@ async fn seed_root(
     .bind(metadata)
     .bind(tags)
     .bind(started)
+    .bind(FIXTURE_PROJECT)
     .execute(pool)
     .await?;
     Ok(())
@@ -87,14 +90,15 @@ async fn seed_child(
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
         r#"INSERT INTO scarlett_ai_spans
-             ("traceId","spanId",name,"spanType","isEvent","startedAt","endedAt","createdAt","parentSpanId")
-           VALUES ($1,$2,$3,'tool_call',false,$4::text::timestamp,$4::text::timestamp,$4::timestamp,$5)"#,
+             ("traceId","spanId",name,"spanType","isEvent","startedAt","endedAt","createdAt","parentSpanId",project_id)
+           VALUES ($1,$2,$3,'tool_call',false,$4::text::timestamp,$4::text::timestamp,$4::timestamp,$5,$6)"#,
     )
     .bind(trace_id)
     .bind(span_id)
     .bind(name)
     .bind(ROOT_TIME)
     .bind(parent)
+    .bind(FIXTURE_PROJECT)
     .execute(pool)
     .await?;
     Ok(())
@@ -108,12 +112,13 @@ async fn seed_event(
     payload: Value,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
-        "INSERT INTO scarlett_observability_events (kind,id,timestamp,payload) VALUES ($1,$2,$3::text::timestamptz,$4)",
+        "INSERT INTO scarlett_observability_events (kind,id,timestamp,payload,project_id) VALUES ($1,$2,$3::text::timestamptz,$4,$5)",
     )
     .bind(kind)
     .bind(id)
     .bind(ROOT_TIME)
     .bind(payload)
+    .bind(FIXTURE_PROJECT)
     .execute(pool)
     .await?;
     Ok(())

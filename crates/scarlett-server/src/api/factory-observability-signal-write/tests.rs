@@ -38,6 +38,7 @@ async fn request(
         .uri(path)
         .header("origin", "http://localhost")
         .header("host", "localhost")
+        .header("x-scarlett-project", "00000000-0000-4000-8000-000000000001")
         .header("content-type", "application/json")
         .body(Body::from(serde_json::to_vec(&body)?))?;
     let response = timeout(TEST_TIMEOUT, router.clone().oneshot(request)).await??;
@@ -60,9 +61,10 @@ async fn seed_signal(
     id: &str,
     payload: Value,
     timestamp: &str,
+    project: Option<uuid::Uuid>,
 ) -> Result<(), sqlx::Error> {
-    sqlx::query("INSERT INTO scarlett_observability_events(kind,id,payload,timestamp) VALUES($1,$2,$3,$4::timestamptz)")
-        .bind(kind).bind(id).bind(payload).bind(timestamp).execute(pool).await?;
+    sqlx::query("INSERT INTO scarlett_observability_events(kind,id,payload,timestamp,project_id) VALUES($1,$2,$3,$4::timestamptz,$5)")
+        .bind(kind).bind(id).bind(payload).bind(timestamp).bind(project).execute(pool).await?;
     Ok(())
 }
 
@@ -93,10 +95,44 @@ async fn score_create_is_atomic_scoped_and_timestamp_idempotent() -> Result<(), 
     assert_eq!(persisted["organizationId"], json!("local"));
     assert_eq!(persisted["userId"], json!("local"));
     assert_eq!(marker_count(&fx.pool, "score", "score-one").await?, 1);
-    seed_signal(&fx.pool, "score", "score-foreign", json!({"scoreId":"score-foreign","traceId":"foreign","timestamp":"2026-01-01T00:00:00Z","scorerId":"quality","score":1,"organizationId":"other"}), "2026-01-01T00:00:00Z").await?;
+    seed_signal(&fx.pool, "score", "score-foreign", json!({"scoreId":"score-foreign","traceId":"foreign","timestamp":"2026-01-01T00:00:00Z","scorerId":"quality","score":1,"organizationId":"other"}), "2026-01-01T00:00:00Z", None).await?;
     let (status, denied) = post(&fx.router, "/api/observability/scores", json!({"score":{"scoreId":"score-foreign","traceId":"foreign","timestamp":"2026-01-01T00:00:00.000Z","scorerId":"quality","score":1}})).await?;
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert_eq!(denied, json!({"error":"Score not found"}));
+    Ok(())
+}
+
+#[tokio::test]
+async fn foreign_trace_is_rejected_without_writing_a_signal() -> Result<(), Box<dyn Error>> {
+    let fx = fixture().await?;
+    seed_signal(&fx.pool, "score", "score-owned-foreign-trace", json!({"scoreId":"score-owned-foreign-trace","traceId":"owned-foreign-trace","timestamp":"2026-01-01T00:00:00Z","scorerId":"quality","score":1,"organizationId":"local"}), "2026-01-01T00:00:00Z", Some(crate::units::observability_store::FIXTURE_PROJECT)).await?;
+    sqlx::query("UPDATE scarlett_observability_events SET project_id=$1 WHERE kind='score' AND id='score-owned-foreign-trace'")
+        .bind(uuid::Uuid::from_u128(2))
+        .execute(&fx.pool)
+        .await?;
+    let unknown = post(&fx.router, "/api/observability/scores", json!({"score":{"scoreId":"score-unknown-trace","traceId":"unknown-trace","timestamp":"2026-01-01T00:00:00.000Z","scorerId":"quality","score":1}})).await?;
+    let foreign = post(&fx.router, "/api/observability/feedback", json!({"feedback":{"feedbackId":"feedback-foreign-trace","traceId":"owned-foreign-trace","timestamp":"2026-01-01T00:00:00.000Z","feedbackType":"rating","value":3}})).await?;
+    assert_eq!(unknown.0, StatusCode::OK, "{:?}", unknown.1);
+    assert_eq!(foreign.0, StatusCode::NOT_FOUND);
+    assert_eq!(foreign.1, json!({"error":"Feedback not found"}));
+    let rows: Vec<(String, Option<uuid::Uuid>)> = sqlx::query_as(
+        "SELECT id, project_id FROM scarlett_observability_events WHERE id = ANY($1) ORDER BY id",
+    )
+    .bind(vec![
+        "feedback-foreign-trace",
+        "score-owned-foreign-trace",
+        "score-unknown-trace",
+    ])
+    .fetch_all(&fx.pool)
+    .await?;
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].0, "score-owned-foreign-trace");
+    assert_eq!(rows[0].1, Some(uuid::Uuid::from_u128(2)));
+    assert_eq!(rows[1].0, "score-unknown-trace");
+    assert_eq!(
+        rows[1].1,
+        Some(crate::units::observability_store::FIXTURE_PROJECT)
+    );
     Ok(())
 }
 
@@ -137,8 +173,16 @@ async fn feedback_retry_uses_accepted_identity_and_replacement_preserves_it()
     .await?;
     assert_eq!(stored["comment"], json!("replaced"));
     assert_eq!(stored["timestamp"], json!("2026-01-01T00:00:00.000Z"));
-    let (status, delta) = super::super::observability_signal_delta::read_delta(
+    let scope = ObservabilityScope::new(
+        &super::super::parity::ProjectScope::new(
+            "local",
+            crate::units::observability_store::FIXTURE_PROJECT,
+        ),
+        "local",
+    );
+    let (status, delta) = super::super::observability_signal_delta::read_delta_scoped(
         &fx.pool,
+        &scope,
         "/api/observability/feedback",
         "mode=delta&after=0:0",
     )
@@ -153,7 +197,7 @@ async fn feedback_retry_uses_accepted_identity_and_replacement_preserves_it()
 async fn feedback_replacement_hides_foreign_scope_and_rejects_identity_change()
 -> Result<(), Box<dyn Error>> {
     let fx = fixture().await?;
-    seed_signal(&fx.pool, "feedback", "fb-foreign", json!({"feedbackId":"fb-foreign","traceId":"t","timestamp":"2026-01-01T00:00:00Z","feedbackType":"rating","value":1,"organizationId":"other","userId":"other"}), "2026-01-01T00:00:00Z").await?;
+    seed_signal(&fx.pool, "feedback", "fb-foreign", json!({"feedbackId":"fb-foreign","traceId":"t","timestamp":"2026-01-01T00:00:00Z","feedbackType":"rating","value":1,"organizationId":"other","userId":"other"}), "2026-01-01T00:00:00Z", Some(crate::units::observability_store::FIXTURE_PROJECT)).await?;
     let body = json!({"feedback":{"feedbackId":"fb-foreign","traceId":"t","timestamp":"2026-01-01T00:00:00Z","feedbackType":"rating","value":2}});
     let (status, response) = request(
         &fx.router,
@@ -181,7 +225,7 @@ async fn feedback_replacement_hides_foreign_scope_and_rejects_identity_change()
 #[tokio::test]
 async fn resolve_context_uses_scoped_persisted_span() -> Result<(), Box<dyn Error>> {
     let fx = fixture().await?;
-    sqlx::query(r#"INSERT INTO scarlett_ai_spans("traceId","spanId",name,"spanType","isEvent","startedAt","createdAt","parentSpanId",tags,metadata) VALUES('t-resolve','root','root','agent_run',false,'2026-01-01','2026-01-01',NULL,'["root-tag"]','{"span":1}'),('t-resolve','child','child','agent_run',false,'2026-01-01','2026-01-01','root','["child-tag"]','{"target":2}')"#)
+    sqlx::query(r#"INSERT INTO scarlett_ai_spans("traceId","spanId",name,"spanType","isEvent","startedAt","createdAt","parentSpanId",tags,metadata,project_id) VALUES('t-resolve','root','root','agent_run',false,'2026-01-01','2026-01-01',NULL,'["root-tag"]','{"span":1}','00000000-0000-4000-8000-000000000001'),('t-resolve','child','child','agent_run',false,'2026-01-01','2026-01-01','root','["child-tag"]','{"target":2}','00000000-0000-4000-8000-000000000001')"#)
         .execute(&fx.pool).await?;
     let body = json!({"contextMode":"resolve","feedback":{"feedbackId":"fb-resolve","traceId":"t-resolve","spanId":"child","feedbackType":"rating","value":1,"metadata":{"caller":3}}});
     let (status, _) = post(&fx.router, "/api/observability/feedback", body).await?;

@@ -11,7 +11,9 @@ async fn review_log_appears_on_the_advertised_transport() -> TestResult {
         .await?;
     super::super::observability_store::record_review_for(
         &fx.pool,
-        Some(project.parse()?),
+        project.parse()?,
+        "local",
+        "local",
         chrono::Utc::now(),
         &json!({"approved":true}),
     )

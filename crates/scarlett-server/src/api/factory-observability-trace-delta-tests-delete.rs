@@ -35,7 +35,7 @@ async fn delete_with_type(
 async fn seed_projects(pool: &PgPool) -> TestResult<()> {
     for project in [PROJECT, OTHER_PROJECT] {
         sqlx::query(
-            "INSERT INTO public.factory_projects (id,org_id,created_by,name,created_at,updated_at) VALUES ($1::uuid,'local','local','Trace delete fixture',now(),now())",
+            "INSERT INTO public.factory_projects (id,org_id,created_by,name,created_at,updated_at) VALUES ($1::uuid,'local','local','Trace delete fixture',now(),now()) ON CONFLICT (id) DO NOTHING",
         )
         .bind(project)
         .execute(pool)
@@ -53,7 +53,7 @@ async fn seed_cascade(pool: &PgPool) -> TestResult<()> {
     insert_child(pool, "expire", "child", "root", now).await?;
     sqlx::query(
         r#"UPDATE public.scarlett_ai_spans
-           SET "organizationId"='local',"userId"='local',"projectId"=$1
+           SET "organizationId"='local',"userId"='local',project_id=$1::uuid
            WHERE "traceId" IN ('expire','keep')"#,
     )
     .bind(PROJECT)
@@ -65,11 +65,17 @@ async fn seed_cascade(pool: &PgPool) -> TestResult<()> {
         ("peer-project", "local", "local", OTHER_PROJECT),
     ] {
         sqlx::query(r#"INSERT INTO public.scarlett_ai_spans
-            ("traceId","spanId",name,"spanType","isEvent","startedAt","createdAt","parentSpanId","organizationId","userId","projectId")
-            VALUES ('expire',$1,'Peer span','agent_run',false,now(),now(),'root',$2,$3,$4)"#)
+            ("traceId","spanId",name,"spanType","isEvent","startedAt","createdAt","parentSpanId","organizationId","userId",project_id)
+            VALUES ('expire',$1,'Peer span','agent_run',false,now(),now(),'root',$2,$3,$4::uuid)"#)
             .bind(span).bind(organization).bind(user).bind(project).execute(pool).await?;
     }
-    insert_root(pool, "expire", "unscoped", now, None).await?;
+    sqlx::query(
+        r#"INSERT INTO public.scarlett_ai_spans
+            ("traceId","spanId",name,"spanType","isEvent","startedAt","createdAt",project_id)
+            VALUES ('expire','unscoped','Unscoped root','agent_run',false,now(),now(),NULL)"#,
+    )
+    .execute(pool)
+    .await?;
     let rows = [
         (
             "remove",
@@ -93,7 +99,7 @@ async fn seed_cascade(pool: &PgPool) -> TestResult<()> {
     ];
     for kind in KINDS {
         for (id, payload) in &rows {
-            sqlx::query("INSERT INTO public.scarlett_observability_events(kind,id,payload) VALUES ($1,$2,$3)")
+            sqlx::query("INSERT INTO public.scarlett_observability_events(kind,id,payload,project_id) VALUES ($1,$2,$3,($3::jsonb->>'projectId')::uuid)")
                 .bind(kind).bind(id).bind(payload).execute(pool).await?;
         }
     }
@@ -176,7 +182,6 @@ async fn delete_cascades_only_visible_rows_and_captures_removal_once() -> TestRe
         [
             ("expire", "peer-org"),
             ("expire", "peer-project"),
-            ("expire", "peer-user"),
             ("expire", "unscoped"),
             ("keep", "other-root")
         ]
@@ -190,7 +195,6 @@ async fn delete_cascades_only_visible_rows_and_captures_removal_once() -> TestRe
                 "other-trace",
                 "peer-org",
                 "peer-project",
-                "peer-user",
                 "unscoped",
             ]
             .map(|id| (kind, id))
@@ -206,7 +210,7 @@ async fn delete_cascades_only_visible_rows_and_captures_removal_once() -> TestRe
     assert_eq!(change_counts(&fx.pool).await?, (1, 8));
     assert_eq!(
         scorer_keys(&fx.pool).await?,
-        ["other-trace", "peer-org", "peer-project", "peer-user"]
+        ["other-trace", "peer-org", "peer-project"]
     );
     let removed: (String, String) =
         sqlx::query_as("SELECT trace_id,span_id FROM public.scarlett_span_changes WHERE removed")
@@ -242,7 +246,6 @@ async fn multipart_delete_cascades_the_decoded_trace_ids_only() -> TestResult<()
         [
             ("expire".to_owned(), "peer-org".to_owned()),
             ("expire".to_owned(), "peer-project".to_owned()),
-            ("expire".to_owned(), "peer-user".to_owned()),
             ("expire".to_owned(), "unscoped".to_owned()),
             ("keep".to_owned(), "other-root".to_owned()),
         ]
@@ -377,11 +380,11 @@ async fn delete_removes_only_the_requested_project() -> TestResult<()> {
     seed_projects(&fx.pool).await?;
     sqlx::query(
         r#"INSERT INTO public.scarlett_ai_spans
-            ("traceId","spanId",name,"spanType","isEvent","startedAt","createdAt","parentSpanId","organizationId","userId","projectId")
+            ("traceId","spanId",name,"spanType","isEvent","startedAt","createdAt","parentSpanId","organizationId","userId",project_id)
             VALUES
-                ('shared-trace','local-root','Owned root','agent_run',false,now(),now(),NULL,'local','local',$1),
-                ('shared-trace','other-project-root','Other project root','agent_run',false,now(),now(),NULL,'local','local',$2),
-                ('shared-trace','other-org-root','Other org root','agent_run',false,now(),now(),NULL,'other-org','other-user',$1),
+                ('shared-trace','local-root','Owned root','agent_run',false,now(),now(),NULL,'local','local',$1::uuid),
+                ('shared-trace','other-project-root','Other project root','agent_run',false,now(),now(),NULL,'local','local',$2::uuid),
+                ('shared-trace','other-org-root','Other org root','agent_run',false,now(),now(),NULL,'other-org','other-user',$1::uuid),
                 ('shared-trace','unscoped-root','Unscoped root','agent_run',false,now(),now(),NULL,NULL,NULL,NULL)"#,
     )
     .bind(PROJECT)
@@ -407,7 +410,7 @@ async fn delete_removes_only_the_requested_project() -> TestResult<()> {
                 json!({"traceId":"shared-trace"}),
             ),
         ] {
-            sqlx::query("INSERT INTO public.scarlett_observability_events(kind,id,payload) VALUES ($1,$2,$3)")
+            sqlx::query("INSERT INTO public.scarlett_observability_events(kind,id,payload,project_id) VALUES ($1,$2,$3,($3::jsonb->>'projectId')::uuid)")
                 .bind(kind)
                 .bind(id)
                 .bind(payload)

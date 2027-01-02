@@ -16,15 +16,14 @@ use sqlx::{Connection as _, PgPool, Postgres, Transaction};
 
 use super::parity::mastra::stored_scope::StoredScope;
 
-const DOMAIN_UNAVAILABLE: &str = "Observability storage domain is not available";
 /// Pinned `batchDeleteTracesArgsSchema` caps `traceIds` at 1000 entries.
 const MAX_TRACE_IDS: usize = 1_000;
 /// Fence text is identical to the trace read routes' SCOPE on scarlett_ai_spans
 /// and to the signal read routes' payload fence; inlined because concat!
 /// accepts literal tokens only.
-const SPAN_DELETE_SQL: &str = "DELETE FROM public.scarlett_ai_spans WHERE \"traceId\" = ANY($1::text[]) AND \"organizationId\"=$2 AND \"userId\"=$3 AND \"projectId\"=$4";
-const EVENT_DELETE_SQL: &str = "DELETE FROM public.scarlett_observability_events WHERE payload->>'traceId' = ANY($1::text[]) AND kind IN ('metric','log','score','feedback') AND payload->>'organizationId'=$2 AND payload->>'userId'=$3 AND payload->>'projectId'=$4";
-const SCORE_DELETE_SQL: &str = "DELETE FROM public.scarlett_scorers WHERE \"traceId\" = ANY($1::text[]) AND \"organizationId\"=$2 AND \"userId\"=$3 AND \"projectId\"=$4";
+const SPAN_DELETE_SQL: &str = "DELETE FROM public.scarlett_ai_spans WHERE \"traceId\" = ANY($1::text[]) AND COALESCE(\"organizationId\",'local')=$2 AND project_id=$3";
+const EVENT_DELETE_SQL: &str = "DELETE FROM public.scarlett_observability_events WHERE payload->>'traceId' = ANY($1::text[]) AND kind IN ('metric','log','score','feedback') AND COALESCE(payload->>'organizationId','local')=$2 AND project_id=$3";
+const SCORE_DELETE_SQL: &str = "DELETE FROM public.scarlett_scorers WHERE \"traceId\" = ANY($1::text[]) AND \"organizationId\"=$2 AND \"projectId\"=$3";
 /// Same wall-clock bound as the score aggregate domain.
 const QUERY_DEADLINE: std::time::Duration = std::time::Duration::from_secs(5);
 const SET_DEADLINE: &str = "SET LOCAL statement_timeout = '4s'";
@@ -122,23 +121,20 @@ pub(in super::super) async fn cascade_in(
     sqlx::query(SPAN_DELETE_SQL)
         .bind(trace_ids)
         .bind(scope.org_id())
-        .bind(scope.user_id())
-        .bind(scope.project_key())
+        .bind(scope.project_id())
         .execute(&mut **transaction)
         .await
         .map_err(db)?;
     sqlx::query(EVENT_DELETE_SQL)
         .bind(trace_ids)
         .bind(scope.org_id())
-        .bind(scope.user_id())
-        .bind(scope.project_key())
+        .bind(scope.project_id())
         .execute(&mut **transaction)
         .await
         .map_err(db)?;
     sqlx::query(SCORE_DELETE_SQL)
         .bind(trace_ids)
         .bind(scope.org_id())
-        .bind(scope.user_id())
         .bind(scope.project_key())
         .execute(&mut **transaction)
         .await
@@ -167,18 +163,11 @@ pub(super) async fn handle(
     pool: &PgPool,
     scope: &StoredScope,
     validated_body: Option<Value>,
-    local: bool,
 ) -> Result<(StatusCode, Value), String> {
     let trace_ids = match validate(validated_body) {
         Ok(ids) => ids,
         Err(response) => return Ok(response),
     };
-    if !local {
-        return Ok((
-            StatusCode::NOT_IMPLEMENTED,
-            json!({"error": DOMAIN_UNAVAILABLE}),
-        ));
-    }
     if trace_ids.is_empty() {
         return Ok((StatusCode::OK, json!({"success": true})));
     }

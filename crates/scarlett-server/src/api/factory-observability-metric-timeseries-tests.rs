@@ -31,7 +31,7 @@ impl Fixture {
         let db = ReplayDb::start(ToolPaths::from_path()?).await?;
         let pool = PgPool::connect(&db.url()).await?;
         crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
-        crate::units::observability_store::install(&pool).await?;
+        crate::units::observability_store::install_for_test(&pool).await?;
         Ok(Self {
             db,
             pool,
@@ -63,8 +63,10 @@ impl Fixture {
     }
 
     async fn metric(&self, id: &str, timestamp: &str, payload: Value) -> TestResult<()> {
-        sqlx::query("INSERT INTO scarlett_observability_events (kind,id,timestamp,payload) VALUES ('metric',$1,$2::text::timestamptz,$3)")
-            .bind(id).bind(timestamp).bind(payload).execute(&self.pool).await?;
+        sqlx::query("INSERT INTO scarlett_observability_events (kind,id,timestamp,payload,project_id) VALUES ('metric',$1,$2::text::timestamptz,$3,$4)")
+            .bind(id).bind(timestamp).bind(payload)
+            .bind(crate::units::observability_store::FIXTURE_PROJECT)
+            .execute(&self.pool).await?;
         Ok(())
     }
 }
@@ -96,6 +98,7 @@ async fn send_request(
         .method(Method::POST)
         .uri(path)
         .header(header::HOST, "localhost")
+        .header("x-scarlett-project", "00000000-0000-4000-8000-000000000001")
         .header(header::CONTENT_TYPE, content_type);
     let request = request
         .header(header::ORIGIN, origin.unwrap_or("http://localhost"))

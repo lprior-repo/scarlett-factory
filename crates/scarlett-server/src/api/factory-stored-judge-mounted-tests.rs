@@ -356,12 +356,12 @@ async fn mounted_generate_scores_only_the_completed_run_and_reads_the_durable_ro
         score["metadata"]["judgeUsage"],
         json!({"prompt_tokens":21,"completion_tokens":11,"total_tokens":32})
     );
-    let owner: String =
-        sqlx::query_scalar(r#"SELECT "userId" FROM scarlett_scorers WHERE id = $1"#)
+    let owner: (String, Option<String>) =
+        sqlx::query_as(r#"SELECT "userId", "projectId" FROM scarlett_scorers WHERE id = $1"#)
             .bind(score["id"].as_str().ok_or("missing score ID")?)
             .fetch_one(&pool)
             .await?;
-    assert_eq!(owner, "local");
+    assert_eq!(owner, ("local".to_owned(), Some(PROJECT.to_owned())));
 
     let (status, _) = send(&on, Method::POST, GENERATE, Some(post)).await?;
     assert_eq!(

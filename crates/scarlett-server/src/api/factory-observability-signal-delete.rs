@@ -3,7 +3,6 @@ use serde_json::{Value, json};
 use sqlx::{Connection as _, PgPool};
 
 use super::factory_js_text::json_type as received;
-use super::factory_scarlett_api_observability::DOMAIN_UNAVAILABLE;
 use super::observability_scope::ObservabilityScope;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -166,18 +165,12 @@ async fn delete(
 pub(super) async fn handle(
     pool: &PgPool,
     body: Option<Value>,
-    scope: Option<&ObservabilityScope>,
+    scope: &ObservabilityScope,
     kind: Kind,
 ) -> Result<(StatusCode, Value), String> {
     let args = match validate(body, kind) {
         Ok(args) => args,
         Err(response) => return Ok(response),
-    };
-    let Some(scope) = scope else {
-        return Ok((
-            StatusCode::NOT_IMPLEMENTED,
-            json!({"error": DOMAIN_UNAVAILABLE}),
-        ));
     };
     if args.ids.is_empty() {
         return Ok((StatusCode::OK, json!({"success": true})));

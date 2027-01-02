@@ -142,7 +142,6 @@ async fn dev_token_is_stateless_for_repeated_requests_and_any_user_agent() -> Te
     let fixture = fixture!();
     let credentials = ScarlettCredentials {
         dev_token: Some(TOKEN.to_owned()),
-        pool: fixture.pool.clone(),
     };
     for user_agent in ["fabro-cli/one", "fabro-cli/two", "browser", ""] {
         for _ in 0..2 {
@@ -252,9 +251,25 @@ async fn revoked_and_expired_tokens_do_not_authenticate_with_any_user_agent() ->
     let fixture = fixture!();
     let store = fixture.store();
     let owner = principal("https://github.com", "dev", "dev");
-    let revoked_id = insert_session(&fixture, "revoked", &owner, "fabro-cli/one", later(3600), None).await?;
-    insert_session(&fixture, "expired", &owner, "fabro-cli/expired", later(-1), None).await?;
-    assert!(revoked(store.revoke(&owner.identity, revoked_id, now()).await));
+    let revoked = insert_session(
+        &fixture,
+        "revoked",
+        &owner,
+        "fabro-cli/one",
+        later(3600),
+        None,
+    )
+    .await?;
+    insert_session(
+        &fixture,
+        "expired",
+        &owner,
+        "fabro-cli/expired",
+        later(-1),
+        None,
+    )
+    .await?;
+    assert!(revoked(store.revoke(&owner.identity, revoked, now()).await));
 
     for user_agent in ["fabro-cli/one", "fabro-cli/other", "browser"] {
         let revoked = store

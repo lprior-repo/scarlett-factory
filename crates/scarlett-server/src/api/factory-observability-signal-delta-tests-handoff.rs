@@ -10,6 +10,7 @@ async fn patch_feedback(
         .method(Method::PATCH)
         .uri(format!("/api/observability/feedback/{id}/review-status"))
         .header(header::HOST, host)
+        .header("x-scarlett-project", "00000000-0000-4000-8000-000000000001")
         .header(header::ORIGIN, "http://localhost")
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(body))?;
@@ -90,7 +91,7 @@ async fn sparse_delta_keeps_matching_write_after_filtered_history() -> Result<()
     let fx = fixture().await?;
     let router = router_for(&fx).await?;
     let before = bootstrap_cursor(&router, "logs").await?;
-    sqlx::query("INSERT INTO scarlett_observability_events (kind,id,payload) SELECT 'log','old-'||i,jsonb_build_object('level','info') FROM generate_series(1,4096) i")
+    sqlx::query("INSERT INTO scarlett_observability_events (kind,id,payload,project_id) SELECT 'log','old-'||i,jsonb_build_object('level','info'),'00000000-0000-4000-8000-000000000001' FROM generate_series(1,4096) i")
         .execute(&fx.pool).await?;
     let hit = json!({"level":"warn","message":"match at tail"});
     insert_signal(&fx.pool, "log", "last", &hit, "2026-01-01T10:00:00Z").await?;

@@ -1110,15 +1110,15 @@ async fn delete_experiment_rolls_back_every_cascade_on_late_failure() -> Result<
     .await?;
     sqlx::query(
         r#"INSERT INTO public.scarlett_ai_spans
-            ("traceId","spanId",name,"spanType","isEvent","startedAt","createdAt","organizationId","userId","projectId")
-            VALUES ('rollback-trace','rollback-span','Rollback span','agent_run',false,now(),now(),'local','local',$1)"#,
+            ("traceId","spanId",name,"spanType","isEvent","startedAt","createdAt","organizationId","userId",project_id)
+            VALUES ('rollback-trace','rollback-span','Rollback span','agent_run',false,now(),now(),'local','local',$1::uuid)"#,
     )
     .bind(PROJECT_ID)
     .execute(&pool)
     .await?;
     sqlx::query(
-        r#"INSERT INTO public.scarlett_observability_events(kind,id,payload,"timestamp")
-            VALUES ('score','rollback-score',$1,now())"#,
+        r#"INSERT INTO public.scarlett_observability_events(kind,id,payload,project_id,"timestamp")
+            VALUES ('score','rollback-score',$1,($1::jsonb->>'projectId')::uuid,now())"#,
     )
     .bind(json!({"traceId":"rollback-trace","organizationId":"local","userId":"local","projectId":PROJECT_ID}))
     .execute(&pool)
@@ -1202,16 +1202,16 @@ async fn delete_experiment_trace_cascade_isolated_by_project() -> Result<(), Box
     ] {
         sqlx::query(
             r#"INSERT INTO public.scarlett_ai_spans
-                ("traceId","spanId",name,"spanType","isEvent","startedAt","createdAt","organizationId","userId","projectId")
-                VALUES ('shared-trace',$2,'Shared span','agent_run',false,now(),now(),'local','local',$1)"#,
+                ("traceId","spanId",name,"spanType","isEvent","startedAt","createdAt","organizationId","userId",project_id)
+                VALUES ('shared-trace',$2,'Shared span','agent_run',false,now(),now(),'local','local',$1::uuid)"#,
         )
         .bind(project)
         .bind(span_id)
         .execute(&pool)
         .await?;
         sqlx::query(
-            r#"INSERT INTO public.scarlett_observability_events(kind,id,payload,"timestamp")
-                VALUES ('score',$1,$2,now())"#,
+            r#"INSERT INTO public.scarlett_observability_events(kind,id,payload,project_id,"timestamp")
+                VALUES ('score',$1,$2,($2::jsonb->>'projectId')::uuid,now())"#,
         )
         .bind(format!("shared-score-{project}"))
         .bind(json!({"traceId":"shared-trace","organizationId":"local","userId":"local","projectId":project}))
@@ -1234,7 +1234,7 @@ async fn delete_experiment_trace_cascade_isolated_by_project() -> Result<(), Box
     ] {
         let spans: i64 = sqlx::query_scalar(
             r#"SELECT count(*) FROM public.scarlett_ai_spans
-               WHERE "traceId"='shared-trace' AND "spanId"=$2 AND "projectId"=$1"#,
+               WHERE "traceId"='shared-trace' AND "spanId"=$2 AND project_id=$1::uuid"#,
         )
         .bind(project)
         .bind(span_id)

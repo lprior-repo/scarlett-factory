@@ -85,9 +85,8 @@ pub(super) async fn persist_trace_score(
            SET links = COALESCE(links, '[]'::jsonb) || jsonb_build_array(
                jsonb_build_object('type','score','scoreId',$3,'scorerId',$4,'score',$5,'createdAt',$6::timestamptz))
            WHERE "traceId"=$1 AND "spanId"=$2
-             AND "organizationId"=$7
-             AND "userId"=$8
-             AND "projectId"=$9"#,
+             AND COALESCE("organizationId",'local')=$7
+             AND project_id=$8::uuid"#,
     )
     .bind(&write.span.trace_id)
     .bind(&write.span.span_id)
@@ -96,7 +95,6 @@ pub(super) async fn persist_trace_score(
     .bind(write.judged.score)
     .bind(now)
     .bind(&write.auth.org_id)
-    .bind(&write.auth.user_id)
     .bind(write.project_id)
     .execute(connection)
     .await?;
