@@ -126,8 +126,6 @@ async fn request_id_layer(mut request: Request<Body>, next: Next) -> Response {
     response
 }
 
-pub(crate) mod artifacts;
-
 use axum::extract::Request as AccessRequest;
 use axum::http::{HeaderMap, header};
 
