@@ -561,7 +561,7 @@ async fn handle_template(
         return native_json(
             StatusCode::CONFLICT,
             json!({"error":format!(
-                "Workflow run {id} already finished with status \"{}\". Use /observe to retrieve its result",
+                "Workflow run {id} already finished with status \"{}\". Use /observe to read its stream back, or stream a new runId."
                 run["status"].as_str().unwrap_or_default()
             )}),
             headers,
@@ -740,7 +740,7 @@ pub(super) async fn handle(
         return native_json(
             StatusCode::CONFLICT,
             json!({"error":format!(
-                "Workflow run {id} already finished with status \"{}\". Use /observe to retrieve its result",
+                "Workflow run {id} already finished with status \"{}\". Use /observe to read its stream back, or stream a new runId."
                 run["status"].as_str().unwrap_or_default()
             )}),
             &headers,
