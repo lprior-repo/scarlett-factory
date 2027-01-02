@@ -1,5 +1,4 @@
 fn split(path: &str) -> (&str, bool, &str) {
-    let bytes = path.as_bytes();
     if let Some(rest) = path.strip_prefix("\\\\") {
         let mut parts = rest.splitn(3, '\\');
         if let (Some(server), Some(share)) = (parts.next(), parts.next())
@@ -7,12 +6,20 @@ fn split(path: &str) -> (&str, bool, &str) {
             && !share.is_empty()
         {
             let device_len = 2 + server.len() + 1 + share.len();
-            return (&path[..device_len], true, &path[device_len..]);
+            return match (path.get(..device_len), path.get(device_len..)) {
+                (Some(device), Some(tail)) => (device, true, tail),
+                _ => ("", true, path),
+            };
         }
         return ("", true, path);
     }
-    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
-        return (&path[..2], path[2..].starts_with('\\'), &path[2..]);
+    if let [first, b':', ..] = path.as_bytes()
+        && first.is_ascii_alphabetic()
+    {
+        return match (path.get(..2), path.get(2..)) {
+            (Some(device), Some(tail)) => (device, tail.starts_with('\\'), tail),
+            _ => ("", path.starts_with('\\'), path),
+        };
     }
     ("", path.starts_with('\\'), path)
 }
@@ -58,29 +65,30 @@ pub fn join(base: &str, child: &str) -> String {
 }
 
 pub fn resolve(base: &str, rel: &str) -> String {
-    let joined = normalize(&format!("{base}\\{rel}"));
+    let mut joined = normalize(&format!("{base}\\{rel}"));
     let (_, _, rest) = split(&joined);
     if joined.ends_with('\\') && !rest.is_empty() {
-        joined.trim_end_matches('\\').to_owned()
-    } else {
-        joined
+        let len = joined.trim_end_matches('\\').len();
+        joined.truncate(len);
     }
+    joined
 }
 
 pub fn dirname(path: &str) -> String {
     let normalized = normalize(path);
     let (device, absolute, _) = split(&normalized);
     let root_len = device.len() + usize::from(absolute);
-    let body = &normalized[root_len..];
+    let Some(body) = normalized.get(root_len..) else {
+        return ".".to_owned();
+    };
     let trimmed = body.trim_end_matches('\\');
     let cut = match trimmed.rfind('\\') {
         Some(index) if !trimmed.is_empty() => root_len + index,
         _ => root_len,
     };
-    if cut == 0 {
-        ".".to_owned()
-    } else {
-        normalized[..cut].to_owned()
+    match normalized.get(..cut) {
+        Some(prefix) if cut > 0 => prefix.to_owned(),
+        _ => ".".to_owned(),
     }
 }
 

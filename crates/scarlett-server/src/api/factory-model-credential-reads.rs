@@ -20,6 +20,8 @@ pub(crate) enum CredentialReadError {
     Encryption(#[from] EncryptError),
     #[error("credential secret could not be serialized")]
     Serialization(#[from] serde_json::Error),
+    #[error("credential vault read failed: {0}")]
+    Vault(#[from] scarlett_runtime::api_vault::VaultError),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize)]
@@ -200,6 +202,44 @@ pub(super) async fn project_credentials(
         .collect())
 }
 
+fn vault_provider_name(provider: &str) -> Option<&'static str> {
+    match provider {
+        "anthropic" => Some("ANTHROPIC_API_KEY"),
+        "openai" => Some("OPENAI_API_KEY"),
+        "moonshot" => Some("MOONSHOT_API_KEY"),
+        "deepseek" => Some("DEEPSEEK_API_KEY"),
+        "groq" => Some("GROQ_API_KEY"),
+        "openrouter" => Some("OPENROUTER_API_KEY"),
+        "xai" => Some("XAI_API_KEY"),
+        "mistral" => Some("MISTRAL_API_KEY"),
+        "together" => Some("TOGETHER_API_KEY"),
+        "fireworks" => Some("FIREWORKS_API_KEY"),
+        "cerebras" => Some("CEREBRAS_API_KEY"),
+        "gemini" | "google" => Some("GEMINI_API_KEY"),
+        _ => None,
+    }
+}
+
+async fn organization_vault_key(
+    storage: &super::ProjectReads,
+    org: &str,
+    provider: &str,
+) -> Result<Option<String>, CredentialReadError> {
+    let Some(name) = vault_provider_name(provider) else {
+        return Ok(None);
+    };
+    let Some(raw) = crate::launch_environment::var("FACTORY_CREDENTIAL_ENCRYPTION_KEY") else {
+        return Ok(None);
+    };
+    let vault =
+        scarlett_runtime::api_vault::VaultStore::from_config_key(storage.pool.clone(), &raw)?;
+    let scope = scarlett_runtime::api_vault::VaultScope::new(org, org)?;
+    vault
+        .secret_value(&scope, name)
+        .await
+        .map_err(CredentialReadError::from)
+}
+
 pub(super) async fn provider_key(
     storage: &super::ProjectReads,
     org: &str,
@@ -211,7 +251,11 @@ pub(super) async fn provider_key(
     )
     .bind(org).bind(owner).bind(provider).fetch_optional(&storage.pool).await?;
     let Some(Json(data)) = row else {
-        return Ok(None);
+        return if owner.is_none() {
+            organization_vault_key(storage, org, provider).await
+        } else {
+            Ok(None)
+        };
     };
     let mut secret = read_secret(&storage.sandbox_env_key, data)
         .map_err(CredentialReadError::Decryption)?
@@ -221,6 +265,9 @@ pub(super) async fn provider_key(
         && !key.trim_matches(is_whitespace).is_empty()
     {
         return Ok(Some(key));
+    }
+    if owner.is_none() {
+        return organization_vault_key(storage, org, provider).await;
     }
     Ok(None)
 }

@@ -181,6 +181,7 @@ async fn prepare(
         model: None,
         judge: None,
         publish: None,
+        remote: None,
     });
     worker
         .tick("local_lease")

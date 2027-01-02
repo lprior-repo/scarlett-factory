@@ -14,8 +14,8 @@ use super::{
 };
 use crate::units::{
     factory_session_model_policy as model_context,
-    factory_session_reads::guarded_session_resource_with_live, hono_decode_component,
-    hono_query_pairs,
+    factory_session_reads::{guarded_session_resource_for_request, own_thread_for_request},
+    hono_decode_component, hono_query_pairs,
 };
 
 use scarlett_runtime::agents::tool_permissions::{
@@ -31,6 +31,7 @@ pub(super) async fn handle(
     controller_id: &str,
     session_id: &str,
     request: Request,
+    scope: Option<&crate::units::parity::ProjectScope>,
 ) -> Response {
     let headers = request.headers();
     if !plain_loopback_request(&request) {
@@ -55,11 +56,12 @@ pub(super) async fn handle(
     let integrations = storage.integrations;
     let live_resource = registry.resource_for(&session_id).await;
     let live_thread = registry.thread_for(&session_id).await;
-    let resource = match guarded_session_resource_with_live(
+    let resource = match guarded_session_resource_for_request(
         &storage.pool,
         &session_id,
         integrations,
         live_resource.as_deref(),
+        scope,
     )
     .await
     {
@@ -72,6 +74,7 @@ pub(super) async fn handle(
         &session_id,
         &resource,
         live_thread.as_deref(),
+        scope,
     )
     .await
     {
@@ -85,7 +88,7 @@ pub(super) async fn handle(
         }
         Err(error) => return storage_error(error, headers),
     };
-    let hub = match registry.session_hub(&storage, &session_id).await {
+    let hub = match registry.session_hub_in(&storage, &session_id, scope).await {
         Ok(hub) => hub,
         Err(error) => return storage_error(error, headers),
     };
@@ -237,26 +240,42 @@ pub(super) async fn current_thread(
     session_id: &str,
     resource: &str,
     live_thread: Option<&str>,
+    scope: Option<&crate::units::parity::ProjectScope>,
 ) -> Result<Option<String>, sqlx::Error> {
     let bound = live_thread.unwrap_or(session_id);
-    let named = sqlx::query_scalar::<_, String>(
-        r#"SELECT id FROM scarlett_threads WHERE id = $1 AND "resourceId" = $2"#,
-    )
-    .bind(bound)
-    .bind(resource)
-    .fetch_optional(pool)
-    .await?;
+    let named = own_thread_for_request(pool, bound, resource, scope).await?;
     if live_thread.is_some() || named.is_some() {
         return Ok(named);
     }
+    let Some(scope) = scope else {
+        return sqlx::query_scalar::<_, String>(
+            r#"SELECT id FROM scarlett_threads WHERE "resourceId" = $1
+            AND NOT COALESCE(metadata @> '{"forkedSubagent":true}'::jsonb, false)
+            AND metadata ->> 'factorySessionId' = $2
+            ORDER BY "updatedAt" DESC, id DESC LIMIT 1"#,
+        )
+        .bind(resource)
+        .bind(session_id)
+        .fetch_optional(pool)
+        .await;
+    };
     sqlx::query_scalar::<_, String>(
-        r#"SELECT id FROM scarlett_threads WHERE "resourceId" = $1
-        AND NOT COALESCE(metadata @> '{"forkedSubagent":true}'::jsonb, false)
-        AND metadata ->> 'factorySessionId' = $2
-        ORDER BY "updatedAt" DESC, id DESC LIMIT 1"#,
+        r#"SELECT t.id FROM scarlett_threads t WHERE t."resourceId" = $1
+        AND NOT COALESCE(t.metadata @> '{"forkedSubagent":true}'::jsonb, false)
+        AND t.metadata ->> 'factorySessionId' = $2
+        AND ((t.org_id = $3 AND t.project_id = $4) OR (t.org_id IS NULL AND EXISTS (
+            SELECT 1 FROM source_control_sessions s
+            LEFT JOIN factory_project_repositories pr ON pr.id = s.project_repository_id::uuid
+            LEFT JOIN factory_project_source_control_connections c
+                ON c.id = pr.connection_id::uuid
+            WHERE s.session_id = t.id AND s.org_id = $3
+                AND COALESCE(s.factory_project_id, c.factory_project_id)::uuid = $4)))
+        ORDER BY t."updatedAt" DESC, t.id DESC LIMIT 1"#,
     )
     .bind(resource)
     .bind(session_id)
+    .bind(scope.org_id())
+    .bind(scope.project_id())
     .fetch_optional(pool)
     .await
 }

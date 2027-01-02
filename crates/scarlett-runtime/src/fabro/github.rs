@@ -40,6 +40,23 @@ pub struct RepositoryDetails {
     pub permissions: Option<serde_json::Value>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PullRequest {
+    pub number: u64,
+    pub html_url: String,
+    pub state: String,
+    pub merged: bool,
+    pub head_branch: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CreatePullRequest<'a> {
+    pub title: &'a str,
+    pub head: &'a str,
+    pub base: &'a str,
+    pub body: &'a str,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum GithubError {
     #[error("GitHub resource not found")]
@@ -81,6 +98,18 @@ pub trait GithubClient: Send + Sync + 'static {
         owner: &str,
         name: &str,
     ) -> impl Future<Output = Result<RepositoryDetails, GithubError>> + Send;
+    fn create_pull_request(
+        &self,
+        owner: &str,
+        repo: &str,
+        request: CreatePullRequest<'_>,
+    ) -> impl Future<Output = Result<PullRequest, GithubError>> + Send;
+    fn find_open_pull_request(
+        &self,
+        owner: &str,
+        repo: &str,
+        head_branch: &str,
+    ) -> impl Future<Output = Result<Option<PullRequest>, GithubError>> + Send;
 }
 
 #[derive(Clone)]
@@ -191,6 +220,45 @@ impl GithubClient for ReqwestGithubClient {
             decode(response).await
         }
     }
+
+    fn create_pull_request(
+        &self,
+        owner: &str,
+        repo: &str,
+        request: CreatePullRequest<'_>,
+    ) -> impl Future<Output = Result<PullRequest, GithubError>> + Send {
+        async move {
+            let response = send(with_json(
+                self.request(Method::POST, format!("/repos/{owner}/{repo}/pulls")),
+                serde_json::json!({
+                    "title": request.title,
+                    "head": request.head,
+                    "base": request.base,
+                    "body": request.body,
+                }),
+            ))
+            .await?;
+            let wire: GithubPullRequestSummary = decode(response).await?;
+            Ok(wire.into_pull_request())
+        }
+    }
+
+    fn find_open_pull_request(
+        &self,
+        owner: &str,
+        repo: &str,
+        head_branch: &str,
+    ) -> impl Future<Output = Result<Option<PullRequest>, GithubError>> + Send {
+        async move {
+            let path = format!("/repos/{owner}/{repo}/pulls?state=open&head={head_branch}");
+            let response = send(self.request(Method::GET, path)).await?;
+            let wire: Vec<GithubPullRequestSummary> = decode(response).await?;
+            Ok(wire
+                .into_iter()
+                .find(|pull_request| pull_request.head.name == head_branch)
+                .map(GithubPullRequestSummary::into_pull_request))
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -216,6 +284,28 @@ struct GithubPullRequest {
 struct GithubBranch {
     #[serde(rename = "ref")]
     name: String,
+}
+
+#[derive(Deserialize)]
+struct GithubPullRequestSummary {
+    number: u64,
+    html_url: String,
+    state: String,
+    #[serde(default)]
+    merged: bool,
+    head: GithubBranch,
+}
+
+impl GithubPullRequestSummary {
+    fn into_pull_request(self) -> PullRequest {
+        PullRequest {
+            number: self.number,
+            html_url: self.html_url,
+            state: self.state,
+            merged: self.merged,
+            head_branch: self.head.name,
+        }
+    }
 }
 
 impl GithubPullRequest {

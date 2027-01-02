@@ -188,6 +188,7 @@ async fn approved_write(change: ScopeChange) -> TestResult {
             "tool-approval",
             Some(&answer),
             &headers,
+            None,
         )
         .await;
         assert_eq!(response.status(), axum::http::StatusCode::CONFLICT);
@@ -311,7 +312,7 @@ async fn refused_plan_exit(
         thread: SESSION,
         session: SESSION,
     };
-    let expected = runtime.turn_model(&storage, address(), None, true).await?.5;
+    let expected = runtime.turn_model(&storage, address(), None, None, true).await?.5;
     let resolver_storage = storage.clone();
     let runtime = Arc::new(runtime);
     let guarded = ReauthorizingProvider::new(
@@ -329,6 +330,7 @@ async fn refused_plan_exit(
                             session: SESSION,
                         },
                         expected,
+                        None,
                         None,
                         true,
                     )

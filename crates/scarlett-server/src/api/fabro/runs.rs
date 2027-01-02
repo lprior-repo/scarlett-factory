@@ -3,7 +3,7 @@ pub mod access;
 #[path = "runs/batch.rs"]
 mod batch;
 #[path = "runs/codec.rs"]
-mod codec;
+pub(crate) mod codec;
 #[path = "runs/error.rs"]
 mod error;
 #[path = "runs/port.rs"]
@@ -18,7 +18,7 @@ mod query;
 #[path = "runs/request.rs"]
 mod request;
 #[path = "runs/shape.rs"]
-mod shape;
+pub(crate) mod shape;
 #[path = "runs/store.rs"]
 pub(crate) mod store;
 
@@ -89,6 +89,9 @@ fn store_error(error: StoreError) -> ApiError {
         StoreError::Active(_) => ApiError::conflict("run is not in a terminal state"),
         StoreError::HasChildren => ApiError::conflict("run has engine children"),
         StoreError::Releasing => ApiError::conflict("run sandbox is still being released"),
+        StoreError::CleanupPending => ApiError::conflict(
+            "Run deleted, but remote sandbox cleanup is pending; retry deletion to check cleanup.",
+        ),
         StoreError::Budget => {
             ApiError::conflict("run budget could not be settled; retry the request")
                 .with_code("run_budget_unsettled")

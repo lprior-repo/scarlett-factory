@@ -1,3 +1,5 @@
+use std::future::Future;
+
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
 use sqlx::{PgPool, Postgres, Row, Transaction};
@@ -248,11 +250,30 @@ pub async fn unarchive(
     Ok(ArchiveTransition { run, changed })
 }
 
+pub trait DeleteHook: Send + Sync {
+    fn before_commit<'a>(
+        &'a self,
+        tx: &'a mut sqlx::Transaction<'_, sqlx::Postgres>,
+        scope: &'a Scope,
+        run: Uuid,
+    ) -> std::pin::Pin<Box<dyn Future<Output = Result<(), ApiRunError>> + Send + 'a>>;
+}
+
 pub async fn delete(
     pool: &PgPool,
     scope: &Scope,
     run: Uuid,
     force: bool,
+) -> Result<Deletion, ApiRunError> {
+    delete_with_hooks(pool, scope, run, force, &[]).await
+}
+
+pub async fn delete_with_hooks(
+    pool: &PgPool,
+    scope: &Scope,
+    run: Uuid,
+    force: bool,
+    hooks: &[&dyn DeleteHook],
 ) -> Result<Deletion, ApiRunError> {
     let mut attempt = 0;
     loop {
@@ -349,6 +370,12 @@ pub async fn delete(
         if removal == Removal::Absent {
             tx.rollback().await?;
             return Ok(Deletion::AlreadyAbsent);
+        }
+        for hook in hooks {
+            if let Err(error) = hook.before_commit(&mut tx, scope, run).await {
+                tx.rollback().await?;
+                return Err(error);
+            }
         }
         tx.commit().await?;
         return Ok(Deletion::Deleted);

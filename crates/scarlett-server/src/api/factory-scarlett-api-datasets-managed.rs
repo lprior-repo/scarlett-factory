@@ -148,10 +148,15 @@ async fn settle_job(
         return Ok(false);
     }
     let started_at = Utc::now();
+    let scope = job
+        .agent
+        .as_ref()
+        .and_then(|agent| agent.scope.as_ref())
+        .map(agent::PersistedScope::to_scope);
     let (outcome, retries) = match &job.agent {
         None => (output_processor::execute(&job.input, &Map::new()), 0),
         Some(agent) => tokio::select! {
-            run = agent.execute(project, &job.input) => run,
+            run = agent.execute(project, &job.input, scope.as_ref()) => run,
             () = hold_lease(pool, job) => return Ok(false),
             () = async { while !stopping(shutdown) { let _ = shutdown.changed().await; } } => {
                 release(pool, &job.id, &job.claim_token).await?;

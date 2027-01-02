@@ -19,7 +19,9 @@ use serde_json::{Value, json};
 use tokio::sync::watch;
 
 use super::{ProjectReads, Registry, controller_not_found, native_json, session_not_started};
-use crate::units::{add_cors, hono_decode_component, hono_query_pairs};
+use crate::units::{
+    add_cors, factory_session_reads::ProjectScope, hono_decode_component, hono_query_pairs,
+};
 
 #[path = "factory-scarlett-api-agent-controller-display.rs"]
 mod display;
@@ -295,17 +297,34 @@ impl TurnScope {
 pub(super) struct RunEvents {
     events: Arc<Events>,
     scope: TurnScope,
+    tap: std::sync::Mutex<Option<TapSender>>,
 }
+
+pub(super) type TapSender = tokio::sync::mpsc::Sender<Value>;
 
 impl RunEvents {
     pub(super) fn new(events: Arc<Events>, resource: &str, thread: &str, run: &str) -> Self {
+        Self::new_with_tap(events, resource, thread, run, None)
+    }
+
+    pub(super) fn new_with_tap(
+        events: Arc<Events>,
+        resource: &str,
+        thread: &str,
+        run: &str,
+        tap: Option<TapSender>,
+    ) -> Self {
         let scope = TurnScope {
             id: run.into(),
             resource: resource.into(),
             thread: thread.into(),
         };
         let _ = events.publish_with(&Update::Start(scope.clone()), |_| [], Instant::now());
-        Self { events, scope }
+        Self {
+            events,
+            scope,
+            tap: std::sync::Mutex::new(tap),
+        }
     }
 
     pub(super) fn publish(&self, event: Value) {
@@ -315,6 +334,11 @@ impl RunEvents {
             .any(|thread| thread != self.scope.thread.as_ref())
         {
             return;
+        }
+        if let Ok(tap) = self.tap.lock()
+            && let Some(tap) = tap.as_ref()
+        {
+            let _ = tap.try_send(Value::Null);
         }
         let update = Update::Turn(self.scope.clone(), event);
         let Update::Turn(_, event) = &update else {
@@ -501,6 +525,7 @@ pub(super) async fn handle(
     controller_id: &str,
     session_id: &str,
     request: Request,
+    scope: Option<&ProjectScope>,
 ) -> Response {
     static APPROVAL_INSTANCE: LazyLock<SseFrame> = LazyLock::new(|| {
         let id = uuid::Uuid::new_v4();
@@ -535,7 +560,7 @@ pub(super) async fn handle(
     if *shutdown.borrow() {
         return unavailable(headers);
     }
-    let events = match registry.open_stream(storage, &session_id).await {
+    let events = match registry.open_stream_in(storage, &session_id, scope).await {
         Ok(Some(events)) => events,
         Ok(None) => {
             return native_json(

@@ -3,7 +3,7 @@ use axum::response::Response;
 use cookie::Key;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::{
     AccessIdentity, AccessPrincipal, AuthError, AuthMethod, SESSION_COOKIE_NAME, api_error,

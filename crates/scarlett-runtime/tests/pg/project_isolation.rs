@@ -152,11 +152,11 @@ async fn foreign_project_cannot_read_or_mutate_a_response_lineage() -> TestResul
         assert!(get_for_project(&mut read, "root", b).await?.is_none());
         assert_eq!(previous_for_project(&mut read, &root, a).await?, None);
         assert!(matches!(
-            turn_for_project(&mut read, &root, 4, i64::try_from(BODY.len() * 3)?, b),
+            turn_for_project(&mut read, &root, 4, i64::try_from(BODY.len() * 3)?, b).await,
             Err(LineageError::Changed)
         ));
         assert!(matches!(
-            content_for_project(&mut read, &root, i64::try_from(BODY.len())?, b),
+            content_for_project(&mut read, &root, i64::try_from(BODY.len())?, b).await,
             Err(LineageError::Changed)
         ));
         assert!(matches!(
@@ -176,7 +176,13 @@ async fn foreign_project_cannot_read_or_mutate_a_response_lineage() -> TestResul
             b,
         )
         .await;
-        assert!(matches!(rejected, Err(LineageError::Changed)));
+        assert!(
+            matches!(
+                rejected.as_ref().map_err(|error| error.downcast_ref::<LineageError>()),
+                Err(Some(LineageError::Changed))
+            ),
+            "unexpected rejection: {rejected:?}"
+        );
         let leaked: bool = sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM public.scarlett_messages WHERE id IN ('foreign-input','foreign'))",
         )

@@ -12,7 +12,6 @@ use sqlx::PgPool;
 mod admit;
 #[path = "fb11_model.rs"]
 mod model;
-#[path = "fb11_store.rs"]
 mod store;
 
 use model::{Automation, AutomationDraft, AutomationId, AutomationReplace, validate_revision};
@@ -378,7 +377,7 @@ async fn resolve_environment(
     let environment =
         state
             .environments
-            .get(scope.clone(), id)
+            .get(scope.clone(), id.clone())
             .await
             .map_err(|error| match error {
                 ConfigurationError::NotFound { .. } => ApiError::with_code(
@@ -480,5 +479,4 @@ impl From<StoreError> for ApiError {
 }
 
 #[cfg(test)]
-#[path = "fb11-tests.rs"]
 mod tests;

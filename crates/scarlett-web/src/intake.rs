@@ -352,13 +352,17 @@ pub(super) fn IntakePage(
     };
     rsx! {
         main { class: "intake", "data-testid": "intake-page",
-            IntakeRules {
-                key: "{project_id}/{board_id}", project_id: project_id.clone(), board_id,
-                test, rule, navigate, on_edit, on_board_change,
+            for key in [format!("{project_id}/{board_id}")] {
+                IntakeRules {
+                    key: "{key}", project_id: project_id.clone(), board_id: board_id.clone(),
+                    test: test.clone(), rule: rule.clone(), navigate, on_edit, on_board_change,
+                }
             }
-            intake_history::IntakeHistory {
-                key: "{project_id}", project_id, show_not_routed,
-                on_test: move |id| navigate.call(Some(id)),
+            for key in [project_id] {
+                intake_history::IntakeHistory {
+                    key: "{key}", project_id: key.clone(), show_not_routed,
+                    on_test: move |id| navigate.call(Some(id)),
+                }
             }
         }
     }
@@ -394,14 +398,35 @@ fn IntakeRules(
     }));
     let refresh = EventHandler::new(move |()| routes.restart());
     let refresh_boards = EventHandler::new(move |()| boards.restart());
+    let mut last_good = use_signal(|| None::<(String, Rc<RouteList>)>);
+    use_effect(move || {
+        if let Some(Ok((board, list))) = &*routes.read() {
+            last_good.set(Some((board.clone(), list.clone())));
+        }
+    });
+    use_effect(move || {
+        if matches!(*routes.state().read(), UseResourceState::Ready) {
+            reordering.set(false);
+        }
+    });
 
     let current = board_id.clone();
-    let (order, list) = match (&*boards.read(), &*routes.read()) {
+    let boards_pending = matches!(*boards.state().read(), UseResourceState::Pending);
+    let (order, list, stale_error) = match (&*boards.read(), &*routes.read()) {
         (Some(Ok(order)), Some(Ok((board, list)))) if *board == current => {
-            (order.clone(), list.clone())
+            (order.clone(), list.clone(), None)
         }
-        (Some(Err(error)), _) | (_, Some(Err(error))) => {
+        (Some(Err(error)), _) => {
             return rsx! { ErrorNotice { message: error.to_string() } };
+        }
+        (_, Some(Err(error))) => {
+            let cached = last_good();
+            match (&*boards.read(), cached) {
+                (Some(Ok(order)), Some((board, list))) if board == current => {
+                    (order.clone(), list, Some(error.to_string()))
+                }
+                _ => return rsx! { ErrorNotice { message: error.to_string() } },
+            }
         }
         _ => return rsx! { p { role: "status", "Loading intake rules…" } },
     };
@@ -417,13 +442,15 @@ fn IntakeRules(
             let (project, board) = (project.clone(), board.clone());
             spawn(async move {
                 let outcome = reorder_routes(&project, &board, &ids).await;
-                reordering.set(false);
                 match outcome {
                     Ok(()) => {
                         notice.set(None);
                         refresh.call(());
                     }
-                    Err(error) => notice.set(Some(error.to_string())),
+                    Err(error) => {
+                        reordering.set(false);
+                        notice.set(Some(error.to_string()));
+                    }
                 }
             });
         })
@@ -447,6 +474,10 @@ fn IntakeRules(
             on_back: navigate,
         })
     });
+    let close_focus = {
+        let test = test.clone();
+        EventHandler::new(move |()| navigate.call(test.clone()))
+    };
     rsx! {
         section { aria_label: "Intake rules",
             header { class: "intake-header",
@@ -474,11 +505,16 @@ fn IntakeRules(
                 p { class: "warning", role: "alert",
                     "The selected board is not in this project's intake order." }
             }
-            BoardOrder { project_id: project_id.clone(), order, notice,
+            BoardOrder { project_id: project_id.clone(), order, notice, reloading: boards_pending,
                 saved: order_saved, refresh: refresh_boards }
             if drafting() {
                 RuleForm { project_id: project_id.clone(), board_key: current.clone(), refresh,
                     notice, on_done: move |()| drafting.set(false) }
+            }
+            if let Some(message) = stale_error {
+                ErrorNotice { message }
+                crate::ui::Button { test_id: "intake-rules-retry",
+                    onclick: move |_| refresh.call(()), "Retry" }
             }
             if let Some(message) = notice() { ErrorNotice { message } }
             if let Some(name) = deleted() { p { role: "status", "Deleted “{name}”" } }
@@ -499,6 +535,7 @@ fn IntakeRules(
                         on_move,
                         notice,
                         on_deleted: move |name| deleted.set(Some(name)),
+                        on_focus_closed: close_focus,
                         routes,
                     }
                 }
@@ -512,6 +549,7 @@ fn BoardOrder(
     project_id: String,
     order: IntakeOrder,
     mut notice: Signal<Option<String>>,
+    reloading: bool,
     mut saved: Signal<bool>,
     refresh: EventHandler<()>,
 ) -> Element {
@@ -536,10 +574,14 @@ fn BoardOrder(
         let mut order = draft.write();
         let moved = order.remove(from);
         order.insert(to, moved);
+        saved.set(false);
     };
     let mut save_order = {
         let project = project_id.clone();
         move || {
+            if reloading {
+                return;
+            }
             let board_keys: Vec<String> = draft
                 .read()
                 .iter()
@@ -564,7 +606,10 @@ fn BoardOrder(
     };
     let mut discard = {
         let original = boards.clone();
-        move || draft.set(original.clone())
+        move || {
+            draft.set(original.clone());
+            saved.set(false);
+        }
     };
     rsx! {
         section { class: "intake-board-order", "data-testid": "intake-board-order",
@@ -591,8 +636,8 @@ fn BoardOrder(
             }
             if can_edit && changed {
                 div { class: "intake-order-bar", "data-testid": "intake-order-bar",
-                    button { r#type: "button", disabled: saving(), onclick: move |_| save_order(), "Save order" }
-                    button { r#type: "button", disabled: saving(), onclick: move |_| discard(), "Discard" }
+                    button { r#type: "button", disabled: saving() || reloading, onclick: move |_| save_order(), "Save order" }
+                    button { r#type: "button", disabled: saving() || reloading, onclick: move |_| discard(), "Discard" }
                 }
             }
         }
@@ -654,10 +699,17 @@ fn RouteRow(
     on_move: EventHandler<(&'static str, usize, usize)>,
     notice: Signal<Option<String>>,
     on_deleted: EventHandler<String>,
+    on_focus_closed: EventHandler<()>,
     mut routes: Routes,
 ) -> Element {
     let mut busy = use_signal(|| false);
     let mut editing = use_signal(|| focused);
+    use_effect(use_reactive!(|focused| editing.set(focused)));
+    use_effect(move || {
+        if matches!(*routes.state().read(), UseResourceState::Ready) {
+            busy.set(false);
+        }
+    });
     let state = if route.enabled { "Enabled" } else { "Disabled" };
     let order = route.position + 1;
     let target = target_label(&route.target);
@@ -679,8 +731,10 @@ fn RouteRow(
                     expected_revision: revision,
                 };
                 let outcome = update_route(&project, &id, &patch).await;
-                busy.set(false);
-                notice.set(outcome.err().map(|failure| failure.to_string()));
+                if let Err(failure) = outcome {
+                    notice.set(Some(failure.to_string()));
+                    busy.set(false);
+                }
                 routes.restart();
             });
         }
@@ -723,7 +777,12 @@ fn RouteRow(
             }
             if editing() {
                 RouteEditor { project_id: project_id.clone(), route: route.clone(), routes, busy,
-                    notice, on_deleted, retest, on_done: move |()| editing.set(false) }
+                    notice, on_deleted, retest, on_done: move |()| {
+                        editing.set(false);
+                        if focused {
+                            on_focus_closed.call(());
+                        }
+                    } }
             }
         }
     }

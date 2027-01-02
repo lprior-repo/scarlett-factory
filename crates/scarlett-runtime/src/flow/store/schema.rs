@@ -10,10 +10,20 @@ const RUN_STREAM_SQL: &str = include_str!("../../../../../migrations/0320-run-st
 const RUN_STREAM_RECORD_FK_SQL: &str =
     include_str!("../../../../../migrations/0321-run-stream-record-fk.sql");
 const EFFECT_RECEIPT_SQL: &str = include_str!("../../../../../migrations/0380-effect-receipt.sql");
+const RUN_CONTROL_SQL: &str = include_str!("../../../../../migrations/0483-flow-run-control.sql");
+const API_RUN_CONTROL_SQL: &str =
+    include_str!("../../../../../migrations/0370-api-run-control.sql");
+const STEP_ATTEMPT_TIMES_SQL: &str =
+    include_str!("../../../../../migrations/0471-flow-step-attempt-times.sql");
 const CONFIGURATION_REVISIONS_SQL: &str =
     include_str!("../../../../../migrations/0472-run-configuration-revisions.sql");
+const RUN_SIGNAL_SQL: &str =
+    include_str!("../../../../../migrations/0489-flow-run-signal.sql");
+const SEALED_PUBLICATIONS_SQL: &str =
+    include_str!("../../../../../migrations/0480-sealed-publications.sql");
+const API_RUN_LOGS_SQL: &str = include_str!("../../../../../migrations/0250-api-run-logs.sql");
 
-fn migrations() -> [&'static str; 8] {
+fn migrations() -> [&'static str; 15] {
     let migrations = [
         SCHEMA_SQL,
         FLOW_AWAKEABLES_DDL,
@@ -23,9 +33,15 @@ fn migrations() -> [&'static str; 8] {
         RUN_STREAM_SQL,
         RUN_STREAM_RECORD_FK_SQL,
         EFFECT_RECEIPT_SQL,
+        RUN_CONTROL_SQL,
+        API_RUN_CONTROL_SQL,
+        STEP_ATTEMPT_TIMES_SQL,
+        RUN_SIGNAL_SQL,
         CONFIGURATION_REVISIONS_SQL,
+        SEALED_PUBLICATIONS_SQL,
+        API_RUN_LOGS_SQL,
     ];
-    assert!(migrations.len() == 8);
+    assert!(migrations.len() == 15);
     assert!(migrations.iter().all(|migration| !migration.is_empty()));
     migrations
 }
@@ -38,7 +54,7 @@ pub async fn install(pool: &PgPool) -> Result<(), sqlx::Error> {
 
 pub async fn install_in(tx: &mut Transaction<'_, Postgres>) -> Result<(), sqlx::Error> {
     let migrations = migrations();
-    assert!(migrations.len() == 8);
+    assert!(migrations.len() == 15);
     assert!(migrations.iter().all(|migration| !migration.is_empty()));
     sqlx::query("SELECT pg_advisory_xact_lock($1)")
         .bind(SCHEMA_LOCK_KEY)
@@ -67,5 +83,21 @@ mod tests {
         assert!(RUN_STREAM_SQL.contains("CREATE TABLE IF NOT EXISTS flow.run_stream"));
         assert!(migrations().contains(&RUN_STREAM_RECORD_FK_SQL));
         assert!(RUN_STREAM_RECORD_FK_SQL.contains("ON UPDATE CASCADE"));
+        assert!(migrations().contains(&RUN_CONTROL_SQL));
+        assert!(RUN_CONTROL_SQL.contains("CREATE TABLE IF NOT EXISTS flow.run_control"));
+        assert!(migrations().contains(&API_RUN_CONTROL_SQL));
+        assert!(API_RUN_CONTROL_SQL.contains("FOREIGN KEY (retried_from)"));
+        assert!(
+            API_RUN_CONTROL_SQL.contains("DROP INDEX IF EXISTS scarlett_api_runs_retried_from")
+        );
+        assert!(migrations().contains(&STEP_ATTEMPT_TIMES_SQL));
+        assert!(STEP_ATTEMPT_TIMES_SQL.contains("started_at"));
+        assert!(STEP_ATTEMPT_TIMES_SQL.contains("finished_at"));
+        assert!(migrations().contains(&RUN_SIGNAL_SQL));
+        assert!(RUN_SIGNAL_SQL.contains("CREATE TABLE IF NOT EXISTS flow.run_signal"));
+        assert!(RUN_SIGNAL_SQL.contains("UNIQUE (run_id, dedupe_key)"));
+        assert!(migrations().contains(&RUN_CONTROL_SQL));
+        assert!(RUN_CONTROL_SQL.contains("CREATE TABLE IF NOT EXISTS flow.run_control"));
+        assert!(SCHEMA_SQL.contains("CREATE TABLE IF NOT EXISTS flow.hold"));
     }
 }

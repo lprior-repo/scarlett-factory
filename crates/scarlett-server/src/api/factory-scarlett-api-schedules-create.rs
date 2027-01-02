@@ -10,7 +10,9 @@ use sqlx::PgPool;
 use sqlx::types::Json;
 use uuid::Uuid;
 
-use super::super::factory_scarlett_api_workflows::workflow_is_registered;
+use super::super::factory_scarlett_api_workflows::{
+    project_scope, workflow_is_registered,
+};
 use super::{
     ScheduleRow, database_error, invalid_create_body as invalid, native_json, schedule_cron,
     schedule_cron_errors, schedule_response,
@@ -67,10 +69,14 @@ pub(super) async fn create(
             headers,
         );
     }
+    let project = match project_scope::resolve(pool, headers).await {
+        Ok(project) => project,
+        Err(response) => return response,
+    };
     persist(
         pool,
         body,
-        workflow_target(body, workflow_id),
+        workflow_target(body, workflow_id, &project.project_id.to_string()),
         WORKFLOW_PREFIX,
         headers,
     )
@@ -260,12 +266,16 @@ pub(super) async fn persist(
     .await
 }
 
-fn workflow_target(body: &Map<String, Value>, workflow_id: &str) -> Value {
+fn workflow_target(body: &Map<String, Value>, workflow_id: &str, project_id: &str) -> Value {
     let mut target = Map::new();
     target.insert("type".to_owned(), Value::String("workflow".to_owned()));
     target.insert(
         "workflowId".to_owned(),
         Value::String(workflow_id.to_owned()),
+    );
+    target.insert(
+        "projectId".to_owned(),
+        Value::String(project_id.to_owned()),
     );
     for field in ["inputData", "initialState", "requestContext", "resourceId"] {
         if let Some(value) = body.get(field) {

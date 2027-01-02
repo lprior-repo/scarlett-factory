@@ -55,40 +55,71 @@ fn validate_entry<'a>(
         .get("type")
         .and_then(Value::as_str)
         .ok_or_else(|| format!("{path}.type must be a string."))?;
-    let allowed: &[&str] = match kind {
-        "mapping" => &["type", "id", "mapConfig", "description", "metadata"],
-        "sleep" => &["type", "id", "duration"],
-        "sleepUntil" => &["type", "id", "date"],
-        "parallel" => &["type", "id", "description", "metadata", "steps"],
-        _ => {
-            return Err(format!(
-                "{path} uses unsupported Scarlett entry type {kind:?}."
-            ));
-        }
-    };
+    let allowed = allowed_keys(kind, path)?;
     reject_unknown(object, allowed, path)?;
+    validate_id(object, kind, path, ids)?;
+    count_leaf(kind, path, leaves)?;
+    validate_kind(object, kind, path, ids, leaves)
+}
+
+fn unsupported_kind(path: &str, kind: &str) -> String {
+    format!("{path} uses unsupported Scarlett entry type {kind:?}.")
+}
+
+fn allowed_keys(kind: &str, path: &str) -> Result<&'static [&'static str], String> {
+    match kind {
+        "mapping" => Ok(&["type", "id", "mapConfig", "description", "metadata"]),
+        "sleep" => Ok(&["type", "id", "duration"]),
+        "sleepUntil" => Ok(&["type", "id", "date"]),
+        "parallel" => Ok(&["type", "id", "description", "metadata", "steps"]),
+        _ => Err(unsupported_kind(path, kind)),
+    }
+}
+
+fn validate_id<'a>(
+    object: &'a Map<String, Value>,
+    kind: &str,
+    path: &str,
+    ids: &mut HashSet<&'a str>,
+) -> Result<(), String> {
     let id_value = object.get("id");
-    if !matches!(kind, "parallel") && id_value.is_none() {
+    if kind != "parallel" && id_value.is_none() {
         return Err(format!("{path}.id must be a non-empty string."));
     }
-    if let Some(value) = id_value {
-        let id = value
-            .as_str()
-            .ok_or_else(|| format!("{path}.id must be a non-empty string."))?;
-        if id.trim().is_empty() || id == "input" || !ids.insert(id) {
-            return Err(format!(
-                "{path}.id must be unique, non-empty, and not reserved."
-            ));
-        }
+    let Some(value) = id_value else {
+        return Ok(());
+    };
+    let id = value
+        .as_str()
+        .ok_or_else(|| format!("{path}.id must be a non-empty string."))?;
+    if id.trim().is_empty() || id == "input" || !ids.insert(id) {
+        return Err(format!(
+            "{path}.id must be unique, non-empty, and not reserved."
+        ));
     }
-    if kind != "parallel" {
-        if *leaves >= MAX_LEAVES {
-            return Err(format!(
-                "Scarlett workflow graph may contain at most {MAX_LEAVES} leaves."
-            ));
-        }
-        *leaves += 1;
+    Ok(())
+}
+
+fn count_leaf(kind: &str, path: &str, leaves: &mut usize) -> Result<(), String> {
+    if kind == "parallel" {
+        return Ok(());
     }
+    if *leaves >= MAX_LEAVES {
+        return Err(format!(
+            "Scarlett workflow graph may contain at most {MAX_LEAVES} leaves."
+        ));
+    }
+    *leaves += 1;
+    Ok(())
+}
+
+fn validate_kind<'a>(
+    object: &'a Map<String, Value>,
+    kind: &str,
+    path: &str,
+    ids: &mut HashSet<&'a str>,
+    leaves: &mut usize,
+) -> Result<(), String> {
     match kind {
         "mapping" => {
             let raw = object
@@ -136,7 +167,7 @@ fn validate_entry<'a>(
                 validate_entry(child, &format!("{path}.steps.{index}"), ids, leaves)?;
             }
         }
-        _ => unreachable!(),
+        _ => return Err(unsupported_kind(path, kind)),
     }
     Ok(())
 }

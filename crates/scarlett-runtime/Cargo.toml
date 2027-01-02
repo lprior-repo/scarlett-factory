@@ -46,6 +46,7 @@ ryu-js = "=1.0.4"
 scarlett-core = { path = "../scarlett-core" }
 scarlett-durable = { path = "../scarlett-durable" }
 scarlett-flow = { path = "../scarlett-flow" }
+scarlett-scrub = { path = "../scarlett-scrub" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["arbitrary_precision", "float_roundtrip", "preserve_order", "raw_value"] }
 sha1 = "0.10"
@@ -63,7 +64,6 @@ unicode-normalization-alignments = "=0.1.12"
 unicode_categories = "=0.1.1"
 url = "2.5.9"
 uuid = { version = "1", features = ["v4"] }
-ulid = "1"
 xxhash-rust = { version = "0.8.21", features = ["xxh32", "xxh64"] }
 
 [dev-dependencies]

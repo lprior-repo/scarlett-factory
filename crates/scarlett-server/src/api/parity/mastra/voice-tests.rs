@@ -861,33 +861,134 @@ async fn credential_storage_failure_is_reported_as_unavailable() -> TestResult {
     Ok(())
 }
 
+const DEPRECATED_SPEAKERS: &str = "/api/agents/code-agent/speakers";
+const DEPRECATED_SPEAK: &str = "/api/agents/code-agent/speak";
+const DEPRECATED_LISTEN: &str = "/api/agents/code-agent/listen";
+
 #[tokio::test]
-async fn deprecated_voice_aliases_stay_unimplemented() -> TestResult {
+async fn deprecated_speakers_matches_the_live_route_and_project_scope() -> TestResult {
     let (_fx, router) = keyed().await?;
-    for (method, path, operation) in [
-        (
+    for project in [PROJECT, FACTORY_PROJECT] {
+        let deprecated = voice(
+            &router,
+            Some(project),
             Method::GET,
-            "/api/agents/code-agent/speakers",
-            "GET_SPEAKERS_DEPRECATED_ROUTE",
-        ),
-        (
-            Method::POST,
-            "/api/agents/code-agent/speak",
-            "GENERATE_SPEECH_DEPRECATED_ROUTE",
-        ),
-        (
-            Method::POST,
-            "/api/agents/code-agent/listen",
-            "TRANSCRIBE_SPEECH_DEPRECATED_ROUTE",
-        ),
-    ] {
+            DEPRECATED_SPEAKERS,
+            None,
+        )
+        .await?;
         assert_eq!(
-            voice(&router, Some(PROJECT), method, path, None).await?,
+            deprecated,
+            voice(&router, Some(project), Method::GET, SPEAKERS, None).await?
+        );
+        assert_eq!(
+            deprecated,
             (
-                StatusCode::NOT_IMPLEMENTED,
-                json!({"error":"Not implemented","operation":operation,"slice":"MA22"})
+                StatusCode::OK,
+                json!([
+                    {"voiceId":"alloy"},{"voiceId":"echo"},{"voiceId":"fable"},
+                    {"voiceId":"onyx"},{"voiceId":"nova"},{"voiceId":"shimmer"},
+                    {"voiceId":"ash"},{"voiceId":"coral"},{"voiceId":"sage"}
+                ])
             )
         );
     }
+    assert_eq!(
+        voice(
+            &router,
+            Some(FOREIGN_PROJECT),
+            Method::GET,
+            DEPRECATED_SPEAKERS,
+            None
+        )
+        .await?,
+        (
+            StatusCode::NOT_FOUND,
+            json!({"error":"Project not found.","code":"project_not_found"})
+        )
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn deprecated_speak_streams_audio_and_preserves_project_scope() -> TestResult {
+    if !is_child() {
+        let seen = recorded().await?;
+        assert_eq!(seen.len(), 1);
+        assert_eq!(seen[0].path, "/v1/audio/speech");
+        let sent = serde_json::from_slice::<Value>(&seen[0].body)?;
+        assert_eq!(
+            sent,
+            json!({"input":"deprecated hello","voice":"alloy","model":"tts-1","response_format":"mp3"})
+        );
+        return Ok(());
+    }
+    let (_fx, router) = keyed().await?;
+    let (status, headers, bytes) = voice_raw(
+        &router,
+        Some(PROJECT),
+        Method::POST,
+        DEPRECATED_SPEAK,
+        Some(json!({"text":"deprecated hello","speakerId":"alloy"})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers[header::CONTENT_TYPE], "audio/mpeg");
+    assert_eq!(bytes.as_ref(), SPEECH);
+    assert_eq!(
+        voice(
+            &router,
+            Some(FOREIGN_PROJECT),
+            Method::POST,
+            DEPRECATED_SPEAK,
+            Some(json!({"text":"hi"}))
+        )
+        .await?,
+        (
+            StatusCode::NOT_FOUND,
+            json!({"error":"Project not found.","code":"project_not_found"})
+        )
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn deprecated_listen_transcribes_audio_and_preserves_project_scope() -> TestResult {
+    if !is_child() {
+        let seen = recorded().await?;
+        assert_eq!(seen.len(), 1);
+        assert_eq!(seen[0].path, "/v1/audio/transcriptions");
+        assert!(seen[0].body.windows(AUDIO.len()).any(|part| part == AUDIO));
+        return Ok(());
+    }
+    let (_fx, router) = keyed().await?;
+    assert_eq!(
+        voice(
+            &router,
+            Some(PROJECT),
+            Method::POST,
+            DEPRECATED_LISTEN,
+            Some(json!({
+                "audio":base64::engine::general_purpose::STANDARD.encode(AUDIO),
+                "options":{"filetype":"wav","language":"en"}
+            })),
+        )
+        .await?,
+        (StatusCode::OK, json!({"text":"recorded transcript"}))
+    );
+    assert_eq!(
+        voice(
+            &router,
+            Some(FOREIGN_PROJECT),
+            Method::POST,
+            DEPRECATED_LISTEN,
+            Some(json!({"audio":"AQID"}))
+        )
+        .await?,
+        (
+            StatusCode::NOT_FOUND,
+            json!({"error":"Project not found.","code":"project_not_found"})
+        )
+    );
     Ok(())
 }

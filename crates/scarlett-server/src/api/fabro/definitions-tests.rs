@@ -177,6 +177,7 @@ fn configuration_scope(scope: &ProjectScope) -> Scope {
 fn environment_settings(marker: &str) -> super::configuration::EnvironmentSettings {
     super::configuration::EnvironmentSettings {
         provider: "docker".to_owned(),
+        allow_local: false,
         cwd: None,
         image: super::configuration::ImageSettings {
             docker: Some("alpine:3.20".to_owned()),

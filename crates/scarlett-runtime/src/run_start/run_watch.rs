@@ -126,30 +126,40 @@ async fn drain(host: &mut impl RunHost, watch: &mut RunWatch) {
     }
 }
 
+fn u64_to_i64_saturating(value: u64) -> i64 {
+    match i64::try_from(value) {
+        Ok(value) => value,
+        Err(_) => i64::MAX,
+    }
+}
+
+fn u64_to_i64_zero(value: i64) -> u64 {
+    match u64::try_from(value) {
+        Ok(value) => value,
+        Err(_) => 0,
+    }
+}
+
 async fn wait_for_end(host: &mut impl RunHost, watch: &mut RunWatch, ms: u64) -> bool {
-    let until = host
-        .now_ms()
-        .saturating_add(i64::try_from(ms).unwrap_or(i64::MAX));
-    loop {
-        if watch.end_reason.is_some() {
-            return true;
-        }
+    let until = host.now_ms().saturating_add(u64_to_i64_saturating(ms));
+    while watch.end_reason.is_none() {
         let left = until.saturating_sub(host.now_ms());
         if left <= 0 {
             return false;
         }
-        match host.next_event(u64::try_from(left).unwrap_or(0)).await {
+        match host.next_event(u64_to_i64_zero(left)).await {
             Some(event) => watch.observe(host, event),
             None => return watch.end_reason.is_some(),
         }
     }
+    true
 }
 
 pub async fn wait(host: &mut impl RunHost, watch: &mut RunWatch) -> Result<bool, StartError> {
-    let timeout_ms = i64::try_from(watch.config.timeout_ms).unwrap_or(i64::MAX);
+    let timeout_ms = u64_to_i64_saturating(watch.config.timeout_ms);
     let deadline = host.now_ms().saturating_add(timeout_ms);
     while host.now_ms() < deadline {
-        let remaining = u64::try_from(deadline.saturating_sub(host.now_ms())).unwrap_or(0);
+        let remaining = u64_to_i64_zero(deadline.saturating_sub(host.now_ms()));
         let heartbeat = RUN_REGISTRY_HEARTBEAT_MS.min(remaining);
         if wait_for_end(host, watch, heartbeat).await {
             return Ok(true);
@@ -206,7 +216,7 @@ pub async fn settle(
             ),
         ));
     }
-    match watch.end_reason.clone() {
+    match watch.end_reason.as_ref() {
         Some(EndReason::Error) => Err(run_error_failure(
             &watch.config.label,
             watch.run_error.as_ref(),
@@ -230,23 +240,25 @@ async fn resume(
     tool_call_id: &str,
     request_context: &Value,
 ) -> Result<(), StartError> {
-    let mut attempt: u32 = 0;
-    loop {
+    for attempt in 0..=RESUME_CLAIM_RETRIES {
         watch.arm();
         host.respond_approved(tool_call_id, request_context).await?;
         drain(host, watch).await;
-        let Some(error) = watch.run_error.clone() else {
+        let Some(error) = watch.run_error.as_ref() else {
             return Ok(());
         };
         if watch.started || watch.end_reason.is_some() {
             return Ok(());
         }
         if error.id.as_deref() != Some(RESUME_ALREADY_CLAIMED) || attempt >= RESUME_CLAIM_RETRIES {
-            return Err(run_error_failure(&watch.config.label, Some(&error)));
+            return Err(run_error_failure(&watch.config.label, Some(error)));
         }
         host.sleep_ms(RESUME_CLAIM_RETRY_MS << attempt).await;
-        attempt += 1;
     }
+    Err(run_error_failure(
+        &watch.config.label,
+        watch.run_error.as_ref(),
+    ))
 }
 
 pub fn run_error_failure(label: &str, error: Option<&RunError>) -> StartError {
@@ -299,13 +311,16 @@ fn aborted_failure(label: &str, om_failure: Option<&str>) -> StartError {
 }
 
 pub fn is_permanent_provider_rejection(error: &str) -> bool {
-    static STATUS_400: LazyLock<Regex> = LazyLock::new(|| {
-        compile(
+    static STATUS_400: LazyLock<Result<Regex, regex::Error>> = LazyLock::new(|| {
+        Regex::new(
             r"\bhttp(?:/\d(?:\.\d)?)?\s*400\b|\bstatus(?:\s*code)?\s*[:=]?\s*400\b|\b400\s*(?:bad request|status)\b",
         )
     });
     let lower = error.to_lowercase();
-    let status_400 = STATUS_400.is_match(&lower);
+    let status_400 = match &*STATUS_400 {
+        Ok(pattern) => pattern.is_match(&lower),
+        Err(_) => false,
+    };
     status_400
         || [
             "model not supported",
@@ -318,12 +333,4 @@ pub fn is_permanent_provider_rejection(error: &str) -> bool {
         .iter()
         .any(|phrase| lower.contains(phrase))
         || (lower.contains("invalid") && lower.contains("model"))
-}
-
-#[expect(
-    clippy::expect_used,
-    reason = "constant pattern, exercised by the replay tests"
-)]
-fn compile(pattern: &str) -> Regex {
-    Regex::new(pattern).expect("constant pattern compiles")
 }

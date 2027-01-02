@@ -4,8 +4,9 @@ use serde::{Deserialize, Serialize};
 use crate::auth::identity::percent_decode;
 use crate::fabro::github::{GithubClient, GithubError, PullRequestDetails};
 use crate::fabro::store::{
-    CreateValidationError, PullRequestCreation, PullRequestLink, PullRequestStore, RequestCreation,
-    RequestCreationError, RunFacade, RunFacadeError, RunPullRequestInputs, StoreError,
+    CreateValidationError, MergeStatus, PullRequestCreation, PullRequestLink, PullRequestStore,
+    RequestCreation, RequestCreationError, RunFacade, RunFacadeError, RunPullRequestInputs,
+    StoreError,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -198,12 +199,16 @@ where
             self.github.as_ref().ok_or_else(integration_unavailable)?;
             match &request_model {
                 Some(model) => Ok(model.clone()),
-                None => self.runs.default_model().await.map_err(|error| match error {
-                    RunFacadeError::Unavailable(detail) => {
-                        ApiError::new(ApiErrorKind::BadRequest, None, detail)
-                    }
-                    other => other.into(),
-                }),
+                None => self
+                    .runs
+                    .default_model()
+                    .await
+                    .map_err(|error| match error {
+                        RunFacadeError::Unavailable(detail) => {
+                            ApiError::new(ApiErrorKind::BadRequest, None, detail)
+                        }
+                        other => other.into(),
+                    }),
             }
         };
         match self
@@ -213,8 +218,7 @@ where
             .map_err(|error| match error {
                 RequestCreationError::Store(error) => error.into(),
                 RequestCreationError::Prepare(error) => error,
-            })?
-        {
+            })? {
             RequestCreation::Accepted(creation) => {
                 self.runs
                     .enqueue_pull_request_creation(&scope, creation.requested_at)
@@ -316,7 +320,23 @@ where
             .await?
             .ok_or_else(|| no_stored_record(external_run_id))?;
         let github = self.github.as_ref().ok_or_else(integration_unavailable)?;
-        github
+        let intent = self
+            .store
+            .request_merge(&scope, request.method.as_str(), (self.clock)())
+            .await?;
+        let response = MergeRunPullRequestResponse {
+            number: link.number,
+            html_url: link.html_url(),
+            method: request.method,
+        };
+        if intent.status == MergeStatus::Merged {
+            return Ok(response);
+        }
+        if self.is_merged(github, &link).await {
+            self.store.complete_merge(&scope, (self.clock)()).await?;
+            return Ok(response);
+        }
+        match github
             .merge_pull_request(
                 &link.owner,
                 &link.repo,
@@ -324,12 +344,31 @@ where
                 request.method.as_str(),
             )
             .await
-            .map_err(|error| github_mutation_error(error, link.number))?;
-        Ok(MergeRunPullRequestResponse {
-            number: link.number,
-            html_url: link.html_url(),
-            method: request.method,
-        })
+        {
+            Ok(()) => {
+                self.store.complete_merge(&scope, (self.clock)()).await?;
+                Ok(response)
+            }
+            Err(error) => {
+                if self.is_merged(github, &link).await {
+                    self.store.complete_merge(&scope, (self.clock)()).await?;
+                    return Ok(response);
+                }
+                self.store
+                    .fail_merge(&scope, &error.to_string(), (self.clock)())
+                    .await?;
+                Err(github_mutation_error(error, link.number))
+            }
+        }
+    }
+
+    async fn is_merged(&self, github: &G, link: &PullRequestLink) -> bool {
+        matches!(
+            github
+                .pull_request(&link.owner, &link.repo, link.number)
+                .await,
+            Ok(details) if details.merged
+        )
     }
 
     pub async fn close(
@@ -447,7 +486,7 @@ fn pull_request_exists(link: &PullRequestLink) -> ApiError {
     )
 }
 
-fn validation_error(error: CreateValidationError) -> ApiError {
+pub(crate) fn validation_error(error: CreateValidationError) -> ApiError {
     let (status, code, detail) = match error {
         CreateValidationError::PullRequestExists(link) => {
             return pull_request_exists(&link);
@@ -564,6 +603,42 @@ pub fn validate_creation_inputs(
             "Invalid repo origin URL: missing host".to_owned(),
         )),
     }
+}
+
+pub(crate) fn pull_request_title(inputs: &RunPullRequestInputs) -> String {
+    let summary = inputs
+        .goal
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty());
+    match summary {
+        Some(summary) => summary.to_owned(),
+        None => format!("Automated changes on {}", inputs.run_branch),
+    }
+}
+
+pub(crate) fn pull_request_body(inputs: &RunPullRequestInputs) -> String {
+    format!(
+        "{}\n\n```diff\n{}\n```\n",
+        inputs.goal.trim(),
+        inputs.diff.trim_end()
+    )
+}
+
+pub(crate) fn github_repository_coordinates(raw_url: &str) -> Option<(String, String)> {
+    let path = raw_github_path(raw_url)?;
+    let path = path.strip_suffix('/').unwrap_or(path);
+    let mut segments = path.split('/');
+    let owner = segments.next().filter(|segment| !segment.is_empty())?;
+    let repo = segments.next().filter(|segment| !segment.is_empty())?;
+    if segments.next().is_some() {
+        return None;
+    }
+    let repo = repo.strip_suffix(".git").unwrap_or(repo);
+    if repo.is_empty() {
+        return None;
+    }
+    Some((owner.to_owned(), repo.to_owned()))
 }
 
 fn validate_github_origin_path(raw_url: &str) -> Result<(), CreateValidationError> {

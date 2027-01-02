@@ -3,9 +3,9 @@ use std::rc::Rc;
 
 use super::api::{WorkspaceSearchResult, merge_search_hits, skill_file_path};
 use super::terminal::{
-    TerminalFrame, TerminalSocket, TerminalSocketBox, Utf8Decoder, close_socket,
-    terminal_dimensions,
+    TerminalFrame, TerminalSocket, TerminalSocketBox, close_socket, terminal_dimensions,
 };
+use super::terminal_emulator::TerminalEmulator;
 use super::workspace::{normalize_folder_path, valid_workspace_mutation_path};
 use super::{ClientError, SkillSearchResult, WorkspaceSearchKind};
 
@@ -27,11 +27,12 @@ impl TerminalSocket for RecordingSocket {
 }
 
 #[test]
-fn utf8_decoder_preserves_split_sequences_and_replaces_invalid_bytes() {
-    let mut decoder = Utf8Decoder::default();
-    assert_eq!(decoder.push(&[0xf0, 0x9f]), "");
-    assert_eq!(decoder.push(&[0x98, 0x80]), "😀");
-    assert_eq!(decoder.push(b"a\xffb"), "a�b");
+fn terminal_parser_preserves_split_utf8_sequences() {
+    let mut terminal = TerminalEmulator::default();
+    terminal.process(&[0xf0, 0x9f]);
+    assert_eq!(terminal.frame().rows[0].cells[0].text, " ");
+    terminal.process(&[0x98, 0x80]);
+    assert_eq!(terminal.frame().rows[0].cells[0].text, "😀");
 }
 
 #[test]
@@ -39,10 +40,7 @@ fn terminal_dimensions_are_bounded_for_degenerate_elements() {
     assert_eq!(terminal_dimensions(800.0, 400.0), (100, 25));
     assert_eq!(terminal_dimensions(0.0, -1.0), (1, 1));
     assert_eq!(terminal_dimensions(f64::NAN, f64::INFINITY), (1, 1));
-    assert_eq!(
-        terminal_dimensions(f64::MAX, f64::MAX),
-        (u16::MAX, u16::MAX)
-    );
+    assert_eq!(terminal_dimensions(f64::MAX, f64::MAX), (500, 500));
 }
 
 #[test]

@@ -11,9 +11,10 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use scarlett_runtime::api_runs::definitions::{
-    self, AuthMethod, CreatedRun, DefinitionError, PgRunDefinitions, Principal, RunDefinitions,
-    RunIntent, RunSize, RunStatus, RunUsage, Ulid, WorkflowSummary,
+    self, AuthMethod, CreatedRun, DefinitionError, Principal, RunDefinitions, RunIntent, RunSize,
+    RunStatus, RunUsage, Ulid, WorkflowSummary,
 };
+use scarlett_runtime::api_runs::PgRunDefinitions;
 use scarlett_runtime::api_runs::versions::{
     self, MAX_VERSION_BYTES, ProjectScope, VersionError, WorkflowVersion,
 };
@@ -25,6 +26,7 @@ use super::configuration::{
     ConfigurationError, Environment, McpServer, PgConfigurationStore, RunDefaults, Scope,
     SettingsHostProcessPolicy,
 };
+use crate::run_engine;
 use uuid::Uuid;
 
 #[path = "definitions-graph.rs"]
@@ -553,6 +555,16 @@ fn definition_error(error: DefinitionError) -> ApiError {
             "run_persistence_failed",
             format!("run `{id}` already has a stored definition"),
         ),
+        DefinitionError::ParentNotFound(id) => ApiError::new(
+            StatusCode::NOT_FOUND,
+            "parent_run_not_found",
+            format!("parent run `{id}` was not found"),
+        ),
+        DefinitionError::InvalidParent(detail) => ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "run_parent_invalid",
+            format!("invalid parent link: {detail}"),
+        ),
         DefinitionError::RunPort(detail) => ApiError::new(
             StatusCode::INTERNAL_SERVER_ERROR,
             "run_persistence_failed",
@@ -620,6 +632,13 @@ async fn create_run(
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, ApiError> {
+    if let Some(reason) = run_engine::refusal() {
+        return Err(ApiError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "run_engine_unavailable",
+            reason,
+        ));
+    }
     let actor = state.authority.authorize(&headers).await?;
     if !actor.can_manage_runs {
         return Err(ApiError::without_code(
@@ -709,6 +728,7 @@ pub struct WorkflowListItem {
     pub name: String,
     pub slug: String,
     pub filename: String,
+    pub workflow_version_id: String,
     pub last_run: Option<Value>,
     pub schedule: Option<Value>,
 }
@@ -729,6 +749,7 @@ async fn list_workflows(
             name: item.name.clone(),
             slug: item.slug.clone(),
             filename: item.filename.clone(),
+            workflow_version_id: item.workflow_version_id.to_string(),
             last_run: None,
             schedule: None,
         })
@@ -754,6 +775,7 @@ pub struct WorkflowDetail {
     pub slug: String,
     pub description: String,
     pub filename: String,
+    pub workflow_version_id: String,
     pub settings: WorkflowSettings,
     pub graph: String,
 }
@@ -764,6 +786,7 @@ fn workflow_detail(summary: &WorkflowSummary) -> WorkflowDetail {
         slug: summary.slug.clone(),
         description: String::new(),
         filename: summary.filename.clone(),
+        workflow_version_id: summary.workflow_version_id.to_string(),
         settings: WorkflowSettings {
             project: json!({}),
             workflow: json!({}),

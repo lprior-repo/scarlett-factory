@@ -40,12 +40,14 @@ pub(super) fn use_window_event<E: FromWasmAbi + 'static>(
     let handler = use_callback(handler);
     use_hook(move || {
         let window = web_sys::window()?;
-        let handler =
-            Closure::wrap(Box::new(move |event| handler.call(event)) as Box<dyn FnMut(E)>);
-        window
-            .add_event_listener_with_callback(name, handler.as_ref().unchecked_ref())
-            .map_err(|error| tracing::warn!(?error, name, "Could not add a window listener"))
-            .ok()?;
+        let callback: Box<dyn FnMut(E)> = Box::new(move |event| handler.call(event));
+        let handler = Closure::wrap(callback);
+        if let Err(error) =
+            window.add_event_listener_with_callback(name, handler.as_ref().unchecked_ref())
+        {
+            tracing::warn!(?error, name, "Could not add a window listener");
+            return None;
+        }
         Some(Rc::new(WindowListener {
             window,
             name,
@@ -55,9 +57,16 @@ pub(super) fn use_window_event<E: FromWasmAbi + 'static>(
 }
 
 pub(super) fn focus_id(id: &str) -> bool {
-    element_by_id(id)
-        .and_then(|element| element.dyn_into::<HtmlElement>().ok())
-        .is_some_and(|element| element.focus().is_ok())
+    let Some(element) = element_by_id(id) else {
+        return false;
+    };
+    let Ok(element) = element.dyn_into::<HtmlElement>() else {
+        return false;
+    };
+    match element.focus() {
+        Ok(()) => true,
+        Err(_) => false,
+    }
 }
 
 pub(super) fn after_render(run: impl FnOnce() + 'static) {
@@ -88,7 +97,10 @@ pub(super) fn in_text_entry(event: &KeyboardEvent) -> bool {
     event
         .downcast::<web_sys::KeyboardEvent>()
         .and_then(|event| event.target())
-        .and_then(|target| target.dyn_into::<web_sys::Element>().ok())
+        .and_then(|target| match target.dyn_into::<web_sys::Element>() {
+            Ok(element) => Some(element),
+            Err(_) => None,
+        })
         .is_some_and(|element| match element.tag_name().as_str() {
             "TEXTAREA" => true,
             "INPUT" => !matches!(
@@ -105,20 +117,22 @@ fn element_by_id(id: &str) -> Option<web_sys::Element> {
 
 pub(super) fn caret_of(id: &str) -> Option<usize> {
     let element = element_by_id(id)?;
-    let offset = |name: &str| {
-        Reflect::get(&element, &name.into())
-            .ok()
-            .and_then(|offset| offset.as_f64())
+    let offset = |name: &str| match Reflect::get(&element, &name.into()) {
+        Ok(offset) => offset.as_f64(),
+        Err(_) => None,
     };
     let start = offset("selectionStart")?;
+    let end = offset("selectionEnd")?;
+    if end.total_cmp(&start).is_ne() {
+        return None;
+    }
     #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
         reason = "the browser reports a whole number that is not negative"
     )]
-    offset("selectionEnd")
-        .is_some_and(|end| end.total_cmp(&start).is_eq())
-        .then_some(start as usize)
+    let caret = start as usize;
+    Some(caret)
 }
 
 pub(super) fn place_caret(id: &'static str, offset: usize) {

@@ -184,11 +184,12 @@ pub fn normalize_token_response(
     }
     let body: Value =
         serde_json::from_str(&response.body).map_err(|e| LinearError::Transport(e.to_string()))?;
-    let access_token = body["access_token"]
-        .as_str()
+    let access_token = body
+        .get("access_token")
+        .and_then(Value::as_str)
         .filter(|t| !t.is_empty())
         .ok_or(LinearError::TokenNoAccessToken { label })?;
-    let expires_at_ms = match body["expires_in"].as_f64() {
+    let expires_at_ms = match body.get("expires_in").and_then(Value::as_f64) {
         Some(secs) => {
             // Linear supplies a duration in seconds. Refuse nonsensical or
             // unrepresentable values rather than allowing float-to-int
@@ -212,9 +213,12 @@ pub fn normalize_token_response(
     };
     Ok(TokenSet {
         access_token: access_token.to_owned(),
-        refresh_token: body["refresh_token"].as_str().map(str::to_owned),
+        refresh_token: body
+            .get("refresh_token")
+            .and_then(Value::as_str)
+            .map(str::to_owned),
         expires_at_ms,
-        scope: body["scope"].as_str().map(str::to_owned),
+        scope: body.get("scope").and_then(Value::as_str).map(str::to_owned),
     })
 }
 

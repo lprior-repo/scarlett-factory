@@ -5,6 +5,8 @@ use sqlx::{PgPool, Row};
 use thiserror::Error;
 use uuid::Uuid;
 
+use super::Scope;
+
 const RESOLVE_SQL: &str = "
 SELECT
     r.context->'manifest_settings' AS manifest,
@@ -37,6 +39,8 @@ SELECT
     ) AS mcp_servers
 FROM public.scarlett_api_runs r
 WHERE r.run_id = $1
+    AND ($2::text IS NULL OR r.org = $2)
+    AND ($3::text IS NULL OR r.project_id = $3)
 ";
 
 #[derive(Debug, Clone, PartialEq)]
@@ -47,6 +51,17 @@ pub struct RunSettings {
 }
 
 impl RunSettings {
+    pub fn allow_local(&self) -> Result<bool, RunSettingsError> {
+        if !self.referenced {
+            return Ok(false);
+        }
+        match self.environment.get("allow_local") {
+            None => Ok(false),
+            Some(Value::Bool(allowed)) => Ok(*allowed),
+            Some(_) => Err(RunSettingsError::Malformed),
+        }
+    }
+
     pub fn environment_variables(&self) -> Result<BTreeMap<String, String>, RunSettingsError> {
         if !self.referenced {
             return Ok(BTreeMap::new());
@@ -63,6 +78,8 @@ impl RunSettings {
 pub enum RunSettingsError {
     #[error("run configuration lookup failed: {0}")]
     Database(#[from] sqlx::Error),
+    #[error("run was not found in the requested organization and project")]
+    NotFound,
     #[error("run configuration reference is malformed; expected Scarlett YAML manifest settings")]
     Malformed,
     #[error("run environment revision {revision} of `{id}` is no longer available")]
@@ -110,11 +127,32 @@ fn matches(row: &Value, reference: &Reference) -> Result<bool, RunSettingsError>
 }
 
 pub async fn resolve(pool: &PgPool, run_id: Uuid) -> Result<RunSettings, RunSettingsError> {
+    resolve_inner(pool, run_id, None).await
+}
+
+pub async fn resolve_scoped(
+    pool: &PgPool,
+    scope: &Scope,
+    run_id: Uuid,
+) -> Result<RunSettings, RunSettingsError> {
+    resolve_inner(pool, run_id, Some(scope)).await
+}
+
+async fn resolve_inner(
+    pool: &PgPool,
+    run_id: Uuid,
+    scope: Option<&Scope>,
+) -> Result<RunSettings, RunSettingsError> {
     let row = sqlx::query(RESOLVE_SQL)
         .bind(run_id)
+        .bind(scope.map(Scope::org))
+        .bind(scope.map(Scope::project))
         .fetch_optional(pool)
         .await?;
     let Some(row) = row else {
+        if scope.is_some() {
+            return Err(RunSettingsError::NotFound);
+        }
         return Ok(RunSettings {
             referenced: false,
             environment: Value::Null,

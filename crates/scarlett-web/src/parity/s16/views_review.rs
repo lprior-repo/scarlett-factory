@@ -11,6 +11,11 @@ use super::models::{
     Experiment, ExperimentResult, Pagination, ProposalPage, Score, ScorePage, TagProposal,
 };
 use super::url::build_query;
+use crate::parity::s7::observability::trace_route;
+
+pub(crate) fn trace_href(project_id: &str, trace_id: &str) -> String {
+    trace_route(project_id, trace_id).to_string()
+}
 
 const REVIEW_STATUS: &str = "needs-review";
 const COMPLETE_STATUS: &str = "complete";
@@ -712,6 +717,9 @@ fn run_proposal_mutations(
         }
     });
 }
+
+#[path = "views_review/trace.rs"]
+mod trace;
 
 #[path = "views_review/queue.rs"]
 mod queue;

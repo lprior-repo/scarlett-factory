@@ -90,7 +90,11 @@ pub fn speeds(json: &[u8]) -> Result<Speeds, BookError> {
         .take(MAX_OFFERS)
         .filter_map(|p| {
             let tps = Tps::measured(p.tps_p50?, p.tps_samples?)?;
-            Some((SellerId::try_from(p.provider).ok()?, tps))
+            let seller = match SellerId::try_from(p.provider) {
+                Ok(seller) => seller,
+                Err(_) => return None,
+            };
+            Some((seller, tps))
         })
         .collect())
 }
@@ -110,27 +114,42 @@ struct Ask {
 
 impl Ask {
     fn read(o: &Offer) -> Option<Self> {
-        let seller = SellerId::try_from(o.provider_id.as_deref()?).ok()?;
+        let seller = match SellerId::try_from(o.provider_id.as_deref()?) {
+            Ok(seller) => seller,
+            Err(_) => return None,
+        };
         let (Some(input), Some(output)) = (
             micro(&o.effective_input_per_1m),
             micro(&o.effective_output_per_1m),
         ) else {
             return Some(Self {
                 seller,
-                input: Micro::default(),
+                input: Micro::new(0),
                 output: Micro::new(u64::MAX),
                 floor: None,
                 exposure: Exposure::Total,
                 live: false,
             });
         };
-        let list_in = micro(&o.direct_input_per_1m).unwrap_or_default();
-        let list_out = micro(&o.direct_output_per_1m).unwrap_or_default();
-        let write = micro(&o.cache_write_per_1m).unwrap_or_default();
+        let list_in = match micro(&o.direct_input_per_1m) {
+            Some(value) => value,
+            None => Micro::new(0),
+        };
+        let list_out = match micro(&o.direct_output_per_1m) {
+            Some(value) => value,
+            None => Micro::new(0),
+        };
+        let write = match micro(&o.cache_write_per_1m) {
+            Some(value) => value,
+            None => Micro::new(0),
+        };
         let into = Discount::between(list_in, input);
         let floor = into
             .zip(Discount::between(list_out, output))
-            .and_then(|(i, o)| Floor::try_from(i.min(o)).ok());
+            .and_then(|(i, o)| match Floor::try_from(i.min(o)) {
+                Ok(floor) => Some(floor),
+                Err(_) => None,
+            });
         let live = o.healthy
             && o.available
             && o.pricing_mode.as_deref() == Some("per_token")
@@ -172,7 +191,10 @@ impl Seller {
     fn required_floor(&self) -> Option<Floor> {
         match self.exposure {
             Exposure::Clear => Some(Floor::ROUTE),
-            Exposure::Upto(pct) => Floor::try_from(pct.checked_add(1)?).ok(),
+            Exposure::Upto(pct) => match Floor::try_from(pct.checked_add(1)?) {
+                Ok(floor) => Some(floor),
+                Err(_) => None,
+            },
             Exposure::Total => None,
         }
     }
@@ -201,7 +223,7 @@ fn merge(tally: &mut BTreeMap<SellerId, Tally>, ask: Ask) {
     let entry = tally.entry(ask.seller).or_insert(Tally {
         best: None,
         exposure: Exposure::Clear,
-        input: Micro::default(),
+        input: Micro::new(0),
         prices: Vec::new(),
     });
     if ask.output > CAP {
@@ -334,7 +356,10 @@ impl Market {
             model: self.model.clone(),
             score: self.score,
             floor,
-            output: chosen.iter().map(|s| s.output).max().unwrap_or_default(),
+            output: match chosen.iter().map(|s| s.output).max() {
+                Some(output) => output,
+                None => Micro::new(0),
+            },
             sellers: chosen
                 .into_iter()
                 .map(|s| Pick {
@@ -371,11 +396,10 @@ impl Route {
     }
 
     pub fn max_input(&self) -> Micro {
-        self.sellers
-            .iter()
-            .map(|p| p.input)
-            .max()
-            .unwrap_or_default()
+        match self.sellers.iter().map(|p| p.input).max() {
+            Some(input) => input,
+            None => Micro::new(0),
+        }
     }
 
     pub fn input_of(&self, seller: Option<&SellerId>) -> Micro {

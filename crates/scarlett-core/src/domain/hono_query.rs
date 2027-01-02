@@ -1,11 +1,17 @@
-use std::borrow::Cow;
 use indexmap::IndexMap;
 use serde_json::{Map, Value};
+use std::borrow::Cow;
 pub fn pairs(raw: Option<&str>) -> Vec<(Cow<'_, str>, Cow<'_, str>)> {
-    raw.unwrap_or_default()
-        .split('&')
+    let raw = match raw {
+        Some(raw) => raw,
+        None => "",
+    };
+    raw.split('&')
         .filter_map(|part| {
-            let (key, value) = part.split_once('=').unwrap_or((part, ""));
+            let (key, value) = match part.split_once('=') {
+                Some(parts) => parts,
+                None => (part, ""),
+            };
             let key = decode(key);
             (!key.is_empty()).then(|| (key, decode(value)))
         })
@@ -71,16 +77,30 @@ fn decode(raw: &str) -> Cow<'_, str> {
     let text = plus.as_ref();
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
-    while let Some(start) = rest.find('%') {
-        out.push_str(&rest[..start]);
-        rest = &rest[start..];
+    for _ in 0..text.len() {
+        let Some(start) = rest.find('%') else {
+            break;
+        };
+        let Some(prefix) = rest.get(..start) else {
+            break;
+        };
+        out.push_str(prefix);
+        let Some(tail) = rest.get(start..) else {
+            break;
+        };
+        rest = tail;
         let run = escape_run_len(rest.as_bytes());
         if run == 0 {
             out.push('%');
-            rest = &rest[1..];
+            let Some(tail) = rest.get(1..) else {
+                break;
+            };
+            rest = tail;
             continue;
         }
-        let (escaped, tail) = rest.split_at(run);
+        let Some((escaped, tail)) = rest.split_at_checked(run) else {
+            break;
+        };
         match decode_run(escaped) {
             Some(decoded) => out.push_str(&decoded),
             None => out.push_str(escaped),
@@ -92,10 +112,17 @@ fn decode(raw: &str) -> Cow<'_, str> {
 }
 fn escape_run_len(bytes: &[u8]) -> usize {
     let mut len = 0;
-    while let [b'%', high, low, ..] = bytes.get(len..).unwrap_or_default()
-        && high.is_ascii_hexdigit()
-        && low.is_ascii_hexdigit()
-    {
+    for _ in 0..bytes.len() / 3 {
+        let remaining = match bytes.get(len..) {
+            Some(remaining) => remaining,
+            None => break,
+        };
+        let [b'%', high, low, ..] = remaining else {
+            break;
+        };
+        if !high.is_ascii_hexdigit() || !low.is_ascii_hexdigit() {
+            break;
+        }
         len += 3;
     }
     len
@@ -104,7 +131,23 @@ fn decode_run(escaped: &str) -> Option<String> {
     let bytes = escaped
         .as_bytes()
         .chunks_exact(3)
-        .map(|escape| u8::from_str_radix(std::str::from_utf8(&escape[1..]).ok()?, 16).ok())
+        .map(|escape| {
+            let digits = match escape.get(1..) {
+                Some(digits) => digits,
+                None => return None,
+            };
+            let digits = match std::str::from_utf8(digits) {
+                Ok(digits) => digits,
+                Err(_) => return None,
+            };
+            match u8::from_str_radix(digits, 16) {
+                Ok(byte) => Some(byte),
+                Err(_) => None,
+            }
+        })
         .collect::<Option<Vec<u8>>>()?;
-    String::from_utf8(bytes).ok()
+    match String::from_utf8(bytes) {
+        Ok(decoded) => Some(decoded),
+        Err(_) => None,
+    }
 }

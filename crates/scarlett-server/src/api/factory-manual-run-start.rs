@@ -597,61 +597,7 @@ fn external_source_key(source: Option<&Value>) -> Option<String> {
 }
 
 fn js_string(value: Option<&Value>) -> String {
-    match value {
-        None => "undefined".to_owned(),
-        Some(Value::Null) => "null".to_owned(),
-        Some(Value::Bool(flag)) => flag.to_string(),
-        Some(Value::Number(number)) => number
-            .as_f64()
-            .map_or_else(|| number.to_string(), js_number),
-        Some(Value::String(text)) => text.clone(),
-        Some(Value::Object(_)) => "[object Object]".to_owned(),
-        Some(Value::Array(items)) => items
-            .iter()
-            .map(|item| match item {
-                Value::Null => String::new(),
-                other => js_string(Some(other)),
-            })
-            .collect::<Vec<_>>()
-            .join(","),
-    }
-}
-
-fn js_number(value: f64) -> String {
-    if value == 0.0 {
-        return "0".to_owned();
-    }
-    let sign = if value < 0.0 { "-" } else { "" };
-    let scientific = format!("{:e}", value.abs());
-    let Some((mantissa, exponent)) = scientific.split_once('e') else {
-        return scientific;
-    };
-    let Ok(exponent) = exponent.parse::<i32>() else {
-        return scientific;
-    };
-    let digits: String = mantissa.chars().filter(char::is_ascii_digit).collect();
-    let len = digits.len() as i32;
-    let point = exponent + 1;
-    let body = if (len..=21).contains(&point) {
-        format!("{digits}{}", "0".repeat((point - len) as usize))
-    } else if (1..=21).contains(&point) {
-        format!(
-            "{}.{}",
-            &digits[..point as usize],
-            &digits[point as usize..]
-        )
-    } else if (-5..=0).contains(&point) {
-        format!("0.{}{digits}", "0".repeat((-point) as usize))
-    } else {
-        let tail = if len == 1 {
-            String::new()
-        } else {
-            format!(".{}", &digits[1..])
-        };
-        let exp_sign = if exponent >= 0 { "+" } else { "-" };
-        format!("{}{tail}e{exp_sign}{}", &digits[..1], exponent.abs())
-    };
-    format!("{sign}{body}")
+    scarlett_runtime::github::js::js_to_string(value)
 }
 
 async fn kickoff_scope_is_available(

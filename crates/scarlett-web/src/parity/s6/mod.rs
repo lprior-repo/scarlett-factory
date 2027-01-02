@@ -3,6 +3,8 @@ mod common;
 pub mod sandbox;
 pub mod skills;
 pub mod terminal;
+mod terminal_emulator;
+mod terminal_view;
 pub mod workspace;
 pub mod workspace_actions;
 

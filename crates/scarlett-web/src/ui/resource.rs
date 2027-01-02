@@ -90,6 +90,16 @@ pub(crate) fn ProblemNotice(
     }
 }
 
+pub(crate) fn problem_notice(error: &impl Failure) -> Element {
+    rsx! {
+        ProblemNotice {
+            problem: error.problem(),
+            message: error.to_string(),
+            on_retry: None,
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct Wording {
     pub(crate) loading: &'static str,
@@ -110,6 +120,9 @@ pub(crate) fn resource_view_state<T: 'static, E: Failure + 'static>(
     wording: Wording,
     ready: impl FnOnce(&T) -> Element,
 ) -> Element {
+    if matches!(resource.state()(), UseResourceState::Pending) {
+        return rsx! { Skeleton { label: wording.loading } };
+    }
     match state {
         None => rsx! { Skeleton { label: wording.loading } },
         Some(Err(error)) => rsx! {

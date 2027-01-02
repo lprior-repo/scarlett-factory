@@ -8,6 +8,7 @@ pub(super) static SOURCE_SLOTS: Semaphore = Semaphore::const_new(2);
 const MAX_BODY: usize = 1_048_576;
 
 pub(super) fn source_scope(request: &Request, project: &str) -> Result<String, Response> {
+    super::require_project_scope(request, project)?;
     let headers = request.headers();
     let auth = factory_request_auth::resolve_request_auth(request)
         .map_err(|_| failure(StatusCode::UNAUTHORIZED, "unauthorized", headers))?;

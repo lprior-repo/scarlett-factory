@@ -36,6 +36,7 @@ async fn invalid_controller_thread_switch_does_not_open_a_live_stream() -> TestR
         Some(&json!({"sessionId":session,"resourceId":"local","threadId":current})),
         false,
         &startup_headers,
+        None,
     )
     .await;
     assert_eq!(started.status(), StatusCode::OK);
@@ -61,6 +62,7 @@ async fn invalid_controller_thread_switch_does_not_open_a_live_stream() -> TestR
                         &session,
                         Some(&body),
                         &headers,
+                        None,
                     )
                     .await
                 }
@@ -178,6 +180,7 @@ async fn clone_binding_prepare_failure_rolls_back_before_retry() -> TestResult {
         Some(&json!({"sessionId": session, "resourceId": "local", "threadId": source})),
         false,
         &startup_headers,
+        None,
     )
     .await;
     assert_eq!(started.status(), StatusCode::OK);
@@ -222,6 +225,7 @@ async fn clone_binding_prepare_failure_rolls_back_before_retry() -> TestResult {
                     &session,
                     Some(&body),
                     &headers,
+                    None,
                 )
                 .await
             }
@@ -843,10 +847,11 @@ async fn ma06_op11_clone_copies_messages_and_binds_the_new_thread() -> TestResul
     .await?;
     assert_eq!(status, StatusCode::OK, "{overview}");
     assert_eq!(overview["threadId"], clone);
-    let copied: i64 = sqlx::query_scalar("SELECT count(*) FROM scarlett_messages WHERE thread_id = $1")
-        .bind(clone)
-        .fetch_one(&fx.pool)
-        .await?;
+    let copied: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM scarlett_messages WHERE thread_id = $1")
+            .bind(clone)
+            .fetch_one(&fx.pool)
+            .await?;
     assert_eq!(copied, 1);
     Ok(())
 }
@@ -950,6 +955,9 @@ async fn ma06_op22_switch_updates_current_thread_and_rejects_missing() -> TestRe
     )
     .await?;
     assert_eq!(status, StatusCode::NOT_FOUND, "{missing}");
-    assert_eq!(missing, json!({"error":"Thread not found: ma06-op22-missing"}));
+    assert_eq!(
+        missing,
+        json!({"error":"Thread not found: ma06-op22-missing"})
+    );
     Ok(())
 }

@@ -1,3 +1,5 @@
+use std::future::Future;
+
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use jiff::Timestamp;
@@ -13,6 +15,9 @@ use super::port::{
     RunStore, RunView, Settings, Sort, StoreError,
 };
 use super::shape::{FailureReason, RunRecord, RunStatus};
+use crate::units::fabro_sandboxes_cleanup::{CleanupOutcome, RemoteCleanup};
+use crate::units::fabro_sandboxes_driver::DriverProviders;
+use crate::units::parity::ProjectScope;
 
 #[cfg(test)]
 #[path = "store/tests.rs"]
@@ -21,11 +26,29 @@ mod tests;
 #[derive(Clone)]
 pub struct PgRunStore {
     pool: PgPool,
+    cleanup: RemoteCleanup,
+}
+
+struct SandboxDeleteHook;
+
+impl api_runs::DeleteHook for SandboxDeleteHook {
+    fn before_commit<'a>(
+        &'a self,
+        tx: &'a mut sqlx::Transaction<'_, sqlx::Postgres>,
+        scope: &'a api_runs::Scope,
+        run: Uuid,
+    ) -> std::pin::Pin<Box<dyn Future<Output = Result<(), ApiRunError>> + Send + 'a>> {
+        Box::pin(RemoteCleanup::request(tx, scope, run))
+    }
 }
 
 impl PgRunStore {
     pub fn new(pool: PgPool) -> Self {
-        Self { pool }
+        let drivers = DriverProviders::new(pool.clone());
+        Self {
+            cleanup: RemoteCleanup::new(pool.clone(), drivers),
+            pool,
+        }
     }
 
     fn runtime_scope(scope: &Scope) -> Result<api_runs::Scope, StoreError> {
@@ -131,13 +154,13 @@ impl PgRunStore {
             })
             .and_then(Value::as_str)
             .map(str::to_owned);
-        let flow_status = row
+        let status = row
             .try_get::<String, _>("status")
             .map_err(|_| StoreError::Database)?;
         let record = RunRecord {
             id: run_id,
             title: row.try_get("title").map_err(|_| StoreError::Database)?,
-            status: flow_status(&flow_status)?,
+            status: flow_status(&status)?,
             parent_id: row
                 .try_get::<Option<Uuid>, _>("parent_run")
                 .map_err(|_| StoreError::Database)?
@@ -539,16 +562,37 @@ impl RunStore for PgRunStore {
     }
 
     async fn delete(&self, scope: &Scope, id: RunId, force: bool) -> Result<Deletion, StoreError> {
-        match api_runs::delete(
+        let runtime_scope = Self::runtime_scope(scope)?;
+        let run_uuid = Self::uuid(id);
+        let project_id = Uuid::parse_str(runtime_scope.project()).map_err(|_| StoreError::Database)?;
+        let project_scope = ProjectScope::new(scope.org(), project_id);
+        match api_runs::delete_with_hooks(
             &self.pool,
-            &Self::runtime_scope(scope)?,
-            Self::uuid(id),
+            &runtime_scope,
+            run_uuid,
             force,
+            &[&SandboxDeleteHook],
         )
         .await
         {
-            Ok(api_runs::Deletion::Deleted) => Ok(Deletion::Deleted),
-            Ok(api_runs::Deletion::AlreadyAbsent) => Ok(Deletion::AlreadyAbsent),
+            Ok(api_runs::Deletion::Deleted) => {
+                match self.cleanup.process_run(&project_scope, run_uuid).await {
+                    Ok(CleanupOutcome::Complete) => Ok(Deletion::Deleted),
+                    Ok(CleanupOutcome::Pending) => Err(StoreError::CleanupPending),
+                    Err(_) => Err(StoreError::CleanupPending),
+                }
+            }
+            Ok(api_runs::Deletion::AlreadyAbsent) => {
+                let mut tx = self.pool.begin().await.map_err(|_| StoreError::Database)?;
+                RemoteCleanup::request(&mut tx, &runtime_scope, run_uuid)
+                    .await
+                    .map_err(map_error)?;
+                tx.commit().await.map_err(|_| StoreError::Database)?;
+                match self.cleanup.process_run(&project_scope, run_uuid).await {
+                    Ok(CleanupOutcome::Pending) | Err(_) => Err(StoreError::CleanupPending),
+                    Ok(CleanupOutcome::Complete) => Ok(Deletion::AlreadyAbsent),
+                }
+            }
             Ok(api_runs::Deletion::Releasing) => Err(StoreError::Releasing),
             Err(error) => Err(map_error(error)),
         }
