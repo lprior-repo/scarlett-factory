@@ -1,3 +1,8 @@
+pub mod definitions;
+#[path = "definitions-pg.rs"]
+mod definitions_pg;
+pub use definitions_pg::PgRunDefinitions;
+pub mod versions;
 pub mod blobs;
 mod alias;
 mod follow;
@@ -26,6 +31,12 @@ pub use manage::{
 };
 pub use pg_source::PgEventSource;
 pub use status::{FailureReason, RunStatus};
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum StoredSettings {
+    Stored(Value),
+    NotStored,
+}
 pub use store::{
     GET_SQL, LIST_AFTER_ACTIVE_SQL, LIST_AFTER_ALL_SQL, LIST_FIRST_ACTIVE_SQL, LIST_FIRST_ALL_SQL,
     get, list, list_workflow, run_exists, source, start,
@@ -57,6 +68,10 @@ pub enum ApiRunError {
     HasChildren,
     #[error("run is not in a terminal state")]
     Active,
+    #[error("run budget could not be settled")]
+    Budget,
+    #[error("run is contended by a worker")]
+    Contended,
     #[error("parent link would create a cycle")]
     Cycle,
     #[error("start unavailable: {0}")]

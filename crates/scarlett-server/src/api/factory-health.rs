@@ -35,7 +35,7 @@ pub(super) fn options(request: &HeaderMap) -> Response {
     headers.insert(
         header::ACCESS_CONTROL_ALLOW_HEADERS,
         HeaderValue::from_static(
-            "Content-Type,Authorization,x-scarlett-client-type,x-scarlett-dev-playground,Mcp-Protocol-Version,Mcp-Method,Mcp-Name",
+            "Content-Type,Authorization,x-scarlett-client-type,x-scarlett-dev-playground,x-scarlett-project,Mcp-Protocol-Version,Mcp-Method,Mcp-Name",
         ),
     );
     headers.insert(

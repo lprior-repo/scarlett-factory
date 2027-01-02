@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use axum::http::Extensions;
 use serde_json::Value;
-use sqlx::PgPool;
+use sqlx::{Executor, PgPool, Postgres};
 
 use super::super::factory_request_auth::LOCAL_ORG_ID;
 use super::super::factory_scarlett_api_conversations::ConversationScope;
@@ -81,6 +81,7 @@ pub(in super::super) async fn resolve(
         return Err(Error::Limit);
     }
     let ids = references(blocks)?;
+    // Keep the !Send rule-work counter out of the future suspended by this lookup.
     let context = Context::new(inputs.body, inputs.query)?;
     let published = load_published(pool, &ids, inputs.scope, inputs.project.as_deref()).await?;
     let mut output = String::new();
@@ -135,8 +136,19 @@ struct Snapshot {
     rules_oversize: bool,
 }
 
+pub(in super::super) async fn check_references(
+    db: impl Executor<'_, Database = Postgres>,
+    blocks: &[Value],
+    scope: &str,
+    project: Option<&str>,
+) -> Result<(), Error> {
+    load_published(db, &references(blocks)?, scope, project)
+        .await
+        .map(drop)
+}
+
 async fn load_published(
-    pool: &PgPool,
+    db: impl Executor<'_, Database = Postgres>,
     ids: &[&str],
     scope: &str,
     project: Option<&str>,
@@ -166,7 +178,7 @@ async fn load_published(
     .bind(MAX_SNAPSHOT_BYTES)
     .bind(LOCAL_ORG_ID)
     .bind(project)
-    .fetch_all(pool)
+    .fetch_all(db)
     .await?;
     let unresolved = absent_ids(&rows, |row| row.status.is_none());
     if !unresolved.is_empty() {

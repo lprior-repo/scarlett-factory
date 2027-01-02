@@ -4,7 +4,7 @@ use super::*;
 async fn mounted_memory_save_and_delete_roundtrip_handles_generated_missing_and_mixed_scope_ids()
 -> TestResult {
     let fx = fixture().await?;
-    let router = router_for(&fx).await?;
+    let router = memory_router(&fx).await?;
     for (id, resource_id) in [
         ("memory-messages-a", "local"),
         ("memory-messages-b", "other-resource"),

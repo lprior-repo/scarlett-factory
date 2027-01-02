@@ -1,5 +1,4 @@
 use std::collections::BTreeMap;
-use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -13,7 +12,12 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use sqlx::PgPool;
+
+use super::fabro::artifacts::ports::RunId;
+use crate::units::parity::{
+    ApiError as ParityApiError, ApiPrincipal as Principal, ProjectScope, RequestId,
+};
 
 const DEFAULT_VNC_PORT: u16 = 6080;
 const DEFAULT_VNC_TTL_SECS: u64 = 3600;
@@ -54,26 +58,7 @@ impl ApiError {
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        let request_id = uuid::Uuid::new_v4().to_string();
-        let title = self
-            .status
-            .canonical_reason()
-            .unwrap_or("Unknown")
-            .to_string();
-        let body = json!({
-            "errors": [{
-                "status": self.status.as_u16().to_string(),
-                "title": title,
-                "detail": self.detail,
-                "request_id": request_id,
-            }],
-            "request_id": request_id,
-        });
-        let mut response = (self.status, Json(body)).into_response();
-        if let Ok(value) = request_id.parse() {
-            response.headers_mut().insert("x-request-id", value);
-        }
-        response
+        ParityApiError::new(self.status, self.detail).encode_fabro(Some(RequestId::new()))
     }
 }
 
@@ -655,18 +640,17 @@ fn authorize(req: Request, next: Next, inventory: bool) -> impl Future<Output = 
         let (Some(principal), Some(scope)) = (principal, scope) else {
             return ApiError::unauthorized().into_response();
         };
-        if !principal.allows_scope(&scope) {
+        if principal.org_id() != scope.org_id() || !principal.allows_project(scope.project_id()) {
             return ApiError::not_found("Project not found.").into_response();
         }
-        match principal {
-            Principal::User { .. } => {}
-            Principal::Worker {
-                has_agent_run_tools: true,
-                ..
-            } if inventory => {}
-            Principal::Worker { .. } => return ApiError::forbidden().into_response(),
+        let access = if inventory {
+            principal.require_sandbox_inventory()
+        } else {
+            principal.require_user()
+        };
+        if let Err(error) = access {
+            return error.encode_fabro(Some(RequestId::new()));
         }
-        request.extensions_mut().insert(scope);
         next.run(request).await
     }
 }

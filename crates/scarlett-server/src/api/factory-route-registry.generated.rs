@@ -17,6 +17,10 @@ const ROUTES: &[Route] = &[
     },
     Route {
         method: "DELETE",
+        path: "/api/agent-controller/:controllerId/sessions/:sessionId/permissions/grants/categories/:category",
+    },
+    Route {
+        method: "DELETE",
         path: "/api/agent-controller/:controllerId/sessions/:sessionId/threads/:threadId",
     },
     Route {
@@ -134,6 +138,10 @@ const ROUTES: &[Route] = &[
     Route {
         method: "DELETE",
         path: "/api/workflows/:workflowId/runs/:runId",
+    },
+    Route {
+        method: "DELETE",
+        path: "/api/workspaces/:workspaceId/fs/delete",
     },
     Route {
         method: "DELETE",
@@ -921,6 +929,18 @@ const ROUTES: &[Route] = &[
     },
     Route {
         method: "GET",
+        path: "/api/workspaces/:workspaceId/fs/list",
+    },
+    Route {
+        method: "GET",
+        path: "/api/workspaces/:workspaceId/fs/read",
+    },
+    Route {
+        method: "GET",
+        path: "/api/workspaces/:workspaceId/fs/stat",
+    },
+    Route {
+        method: "GET",
         path: "/api/workspaces/:workspaceId/search",
     },
     Route {
@@ -1373,7 +1393,23 @@ const ROUTES: &[Route] = &[
     },
     Route {
         method: "POST",
+        path: "/api/agent-builder/:actionId/observe-stream-legacy",
+    },
+    Route {
+        method: "POST",
         path: "/api/agent-builder/:actionId/resume",
+    },
+    Route {
+        method: "POST",
+        path: "/api/agent-builder/:actionId/resume-async",
+    },
+    Route {
+        method: "POST",
+        path: "/api/agent-builder/:actionId/resume-no-wait",
+    },
+    Route {
+        method: "POST",
+        path: "/api/agent-builder/:actionId/resume-stream",
     },
     Route {
         method: "POST",
@@ -1385,7 +1421,15 @@ const ROUTES: &[Route] = &[
     },
     Route {
         method: "POST",
+        path: "/api/agent-builder/:actionId/start-async",
+    },
+    Route {
+        method: "POST",
         path: "/api/agent-builder/:actionId/stream",
+    },
+    Route {
+        method: "POST",
+        path: "/api/agent-builder/:actionId/stream-legacy",
     },
     Route {
         method: "POST",
@@ -1966,6 +2010,18 @@ const ROUTES: &[Route] = &[
     Route {
         method: "POST",
         path: "/api/workflows/events",
+    },
+    Route {
+        method: "POST",
+        path: "/api/workspaces/:workspaceId/fs/mkdir",
+    },
+    Route {
+        method: "POST",
+        path: "/api/workspaces/:workspaceId/fs/write",
+    },
+    Route {
+        method: "POST",
+        path: "/api/workspaces/:workspaceId/index",
     },
     Route {
         method: "POST",

@@ -464,7 +464,7 @@ fn live(
     id: String,
     older_data: bool,
     headers: &HeaderMap,
-    completion: impl std::future::Future<Output = Result<Value, Failure>> + Send + 'static,
+    completion: impl Future<Output = Result<Value, Failure>> + Send + 'static,
 ) -> Response {
     use futures_util::{StreamExt, stream as futures};
     let start = stream::events(workflow, &id, &json!({"status":"running"}), older_data);
@@ -475,6 +475,29 @@ fn live(
             .map_err(|error| std::io::Error::other(error.1))?;
         let events = stream::events(workflow, &id, &run, older_data);
         Ok(stream::frame(&events[1..]))
+    });
+    stream::respond(Body::from_stream(first.chain(rest)), headers)
+}
+fn observe_live(
+    workflow: &'static str,
+    id: String,
+    run: Value,
+    older_data: bool,
+    offset: usize,
+    headers: &HeaderMap,
+    completion: impl Future<Output = Result<Value, Failure>> + Send + 'static,
+) -> Response {
+    use futures_util::{StreamExt, stream as futures};
+    let cached = stream::events(workflow, &id, &run, older_data);
+    let emitted = cached.len();
+    let suffix = &cached[offset.min(emitted)..];
+    let first = futures::iter([Ok::<_, std::io::Error>(stream::frame(suffix))]);
+    let rest = futures::once(async move {
+        let run = completion
+            .await
+            .map_err(|error| std::io::Error::other(error.1))?;
+        let events = stream::events(workflow, &id, &run, older_data);
+        Ok(stream::frame(&events[emitted.min(events.len())..]))
     });
     stream::respond(Body::from_stream(first.chain(rest)), headers)
 }
@@ -528,9 +551,9 @@ async fn fail_template_import(
     let (mut header, stored_resource, expected_status) = match existing {
         Some(row) => {
             let header = row.header;
-            if route == "resume" || header["status"] != "pending" {
+            if route.starts_with("resume") || header["status"] != "pending" {
                 return Err(
-                    if (route == "resume" && header["status"] == "suspended")
+                    if (route.starts_with("resume") && header["status"] == "suspended")
                         || (header["status"] == "failed"
                             && header["error"] == TEMPLATE_UNAVAILABLE.1)
                     {
@@ -542,7 +565,7 @@ async fn fail_template_import(
             }
             (header, row.resource_id, Some(vec!["pending".to_owned()]))
         }
-        None if route == "stream" => (
+        None if matches!(route, "stream" | "stream-legacy" | "start-async") => (
             json!({
                 "runId": id,
                 "activePaths": [],
@@ -596,6 +619,7 @@ async fn fail_template_import(
 
 async fn handle_template(
     storage: ProjectReads,
+    request: &Request,
     bytes: &[u8],
     id: &str,
     route: &str,
@@ -603,22 +627,52 @@ async fn handle_template(
     project_id: &str,
     headers: &HeaderMap,
 ) -> Response {
+    let older_data = route.ends_with("stream-legacy");
+    if matches!(route, "stream" | "stream-legacy")
+        && let Ok(Some(run)) = template_run(&storage.pool, id, owner, project_id).await
+        && matches!(
+            run["status"].as_str(),
+            Some("success" | "failed" | "canceled" | "tripwire")
+        )
+    {
+        return native_json(
+            StatusCode::CONFLICT,
+            json!({"error":format!(
+                "Workflow run {id} already finished with status \"{}\". Use /observe to read its stream back, or stream a new runId."
+                run["status"].as_str().unwrap_or_default()
+            )}),
+            headers,
+        );
+    }
     if route.starts_with("observe") {
+        let offset = match observe_offset(request, headers) {
+            Ok(offset) => offset,
+            Err(response) => return response,
+        };
         let run = match template_run(&storage.pool, id, owner, project_id).await {
             Ok(Some(run)) => run,
             Ok(None) => return MISSING.response(headers),
             Err(error) => return error.response(headers),
         };
         if run["status"] != "running" {
-            return stream::respond_run("agent-builder-template", id, &run, false, headers);
+            return stream::respond_observed(
+                "agent-builder-template",
+                id,
+                &run,
+                older_data,
+                offset,
+                headers,
+            );
         }
         let id = id.to_owned();
         let owner = owner.to_owned();
         let project_id = project_id.to_owned();
-        return live(
+        return observe_live(
             "agent-builder-template",
             id.clone(),
-            false,
+            run,
+            older_data,
+            offset,
             headers,
             async move {
                 tokio::time::timeout(Duration::from_secs(160), async {
@@ -675,11 +729,29 @@ async fn handle_template(
     )
     .await
     {
-        Ok(run) if route == "stream" => {
-            stream::respond_run("agent-builder-template", id, &run, false, headers)
+        Ok(run) if matches!(route, "stream" | "stream-legacy") => {
+            stream::respond_run("agent-builder-template", id, &run, older_data, headers)
         }
         Ok(_) => TEMPLATE_UNAVAILABLE.response(headers),
         Err(error) => error.response(headers),
+    }
+}
+
+fn observe_offset(request: &Request, headers: &HeaderMap) -> Result<usize, Response> {
+    let offset = form_urlencoded::parse(request.uri().query().unwrap_or_default().as_bytes())
+        .filter(|(key, _)| key == "offset")
+        .map(|(_, value)| value.into_owned())
+        .collect::<Vec<_>>();
+    match offset.as_slice() {
+        [] => Ok(0),
+        [value] => value
+            .parse::<usize>()
+            .map_err(|_| native_json(StatusCode::BAD_REQUEST, invalid_query("offset"), headers)),
+        _ => Err(native_json(
+            StatusCode::BAD_REQUEST,
+            invalid_query("offset"),
+            headers,
+        )),
     }
 }
 
@@ -689,6 +761,7 @@ async fn observe(
     owner: String,
     project_id: String,
     older_data: bool,
+    offset: usize,
     headers: &HeaderMap,
 ) -> Result<Response, Failure> {
     let run = read(&pool, &id, &owner, &project_id)
@@ -698,14 +771,16 @@ async fn observe(
         return Err(MISSING);
     }
     if run["status"] != "running" {
-        return Ok(stream::respond_run(
-            WORKFLOW, &id, &run, older_data, headers,
+        return Ok(stream::respond_observed(
+            WORKFLOW, &id, &run, older_data, offset, headers,
         ));
     }
-    Ok(live(
+    Ok(observe_live(
         WORKFLOW,
         id.clone(),
+        run,
         older_data,
+        offset,
         headers,
         async move {
             tokio::time::timeout(Duration::from_secs(160),async {
@@ -743,8 +818,10 @@ pub(super) async fn handle(
     let mut ids = form_urlencoded::parse(request.uri().query().unwrap_or_default().as_bytes())
         .filter(|(key, _)| key == "runId")
         .map(|(_, id)| id.into_owned());
-    let id = match ids.next() {
+    let supplied_id = ids.next();
+    let id = match supplied_id {
         Some(id) if !id.is_empty() && id.len() <= 200 => id,
+        None if route == "start-async" => uuid::Uuid::new_v4().to_string(),
         _ => return native_json(StatusCode::BAD_REQUEST, invalid_query("runId"), &headers),
     };
     if ids.next().is_some() {
@@ -753,6 +830,7 @@ pub(super) async fn handle(
     if action == "merge-template" {
         return handle_template(
             storage,
+            &request,
             bytes,
             &id,
             route,
@@ -763,9 +841,37 @@ pub(super) async fn handle(
         .await;
     }
     if route.starts_with("observe") {
-        return observe(storage.pool, id, auth.user_id, project_id, false, &headers)
-            .await
-            .unwrap_or_else(|e| e.response(&headers));
+        let offset = match observe_offset(&request, &headers) {
+            Ok(offset) => offset,
+            Err(response) => return response,
+        };
+        return observe(
+            storage.pool,
+            id,
+            auth.user_id,
+            project_id,
+            route.ends_with("stream-legacy"),
+            offset,
+            &headers,
+        )
+        .await
+        .unwrap_or_else(|e| e.response(&headers));
+    }
+    if matches!(route, "stream" | "stream-legacy")
+        && let Ok(Some(run)) = read(&storage.pool, &id, &auth.user_id, &project_id).await
+        && matches!(
+            run["status"].as_str(),
+            Some("success" | "failed" | "canceled" | "tripwire")
+        )
+    {
+        return native_json(
+            StatusCode::CONFLICT,
+            json!({"error":format!(
+                "Workflow run {id} already finished with status \"{}\". Use /observe to read its stream back, or stream a new runId."
+                run["status"].as_str().unwrap_or_default()
+            )}),
+            &headers,
+        );
     }
     let Ok(Value::Object(mut body)) = serde_json::from_slice::<Value>(bytes) else {
         return Failure(StatusCode::BAD_REQUEST, "Invalid request body").response(&headers);
@@ -848,8 +954,17 @@ pub(super) async fn handle(
                     &headers,
                 );
             }
-            "stream" => {
-                return live(WORKFLOW, id, false, &headers, finish(worker));
+            "resume-no-wait" => {
+                return native_json(StatusCode::OK, json!({"runId":id}), &headers);
+            }
+            "stream" | "stream-legacy" | "resume-stream" => {
+                return live(
+                    WORKFLOW,
+                    id,
+                    route.ends_with("stream-legacy"),
+                    &headers,
+                    finish(worker),
+                );
             }
             _ => {}
         }
