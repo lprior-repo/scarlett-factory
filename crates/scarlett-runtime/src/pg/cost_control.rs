@@ -240,18 +240,18 @@ pub(super) enum Unit {
 }
 
 pub(super) fn to_db(value: Timestamp) -> Result<DateTime<Utc>, CostError> {
-    DateTime::from_timestamp(value.as_second(), value.subsec_nanosecond())
-        .ok_or(CostError::InvalidInput)
+    let nanos = u32::try_from(value.subsec_nanosecond()).map_err(|_| CostError::InvalidInput)?;
+    DateTime::from_timestamp(value.as_second(), nanos).ok_or(CostError::InvalidInput)
 }
 
 pub(super) fn from_db(value: DateTime<Utc>) -> Result<Timestamp, CostError> {
-    Timestamp::new(value.timestamp(), value.timestamp_subsec_nanos())
-        .map_err(|_| CostError::InvalidInput)
+    let nanos = i32::try_from(value.timestamp_subsec_nanos()).map_err(|_| CostError::InvalidInput)?;
+    Timestamp::new(value.timestamp(), nanos).map_err(|_| CostError::InvalidInput)
 }
 
 pub fn period_bounds(period: &str, at: Timestamp) -> Result<(Timestamp, Timestamp), CostError> {
     let zone = jiff::tz::TimeZone::UTC;
-    let date = at.to_zoned(zone).date();
+    let date = at.to_zoned_datetime(zone.clone()).date();
     let (start, end) = match period {
         "daily" => (date, date.tomorrow().map_err(|_| CostError::InvalidInput)?),
         "weekly" => {
@@ -264,17 +264,20 @@ pub fn period_bounds(period: &str, at: Timestamp) -> Result<(Timestamp, Timestam
             )
         }
         "monthly" => {
-            let start = date.with().day(1).map_err(|_| CostError::InvalidInput)?;
+            let start = date.with().day(1).build().map_err(|_| CostError::InvalidInput)?;
             let end = if start.month() == 12 {
-                start.with().year(start.year() + 1).month(1).map_err(|_| CostError::InvalidInput)?
+                start.with().year(start.year() + 1).month(1).build().map_err(|_| CostError::InvalidInput)?
             } else {
-                start.with().month(start.month() + 1).map_err(|_| CostError::InvalidInput)?
+                start.with().month(start.month() + 1).build().map_err(|_| CostError::InvalidInput)?
             };
             (start, end)
         }
         _ => return Err(CostError::InvalidInput),
     };
-    Ok((start.to_zoned(zone).timestamp(), end.to_zoned(zone).timestamp()))
+    Ok((
+        start.to_zoned_datetime(zone.clone()).map_err(|_| CostError::InvalidInput)?.timestamp(),
+        end.to_zoned_datetime(zone).map_err(|_| CostError::InvalidInput)?.timestamp(),
+    ))
 }
 
 pub(super) fn valid_text(value: &str, maximum: usize) -> bool {
@@ -878,7 +881,7 @@ pub(super) async fn authorize_dispatch_with_approvals_in(
     .await?;
     for budget in &budgets {
         if budget.unit == Unit::Money {
-            ensure_attempt_grant_in(tx, identity, budget, context.grant_microusd).await?;
+            ensure_attempt_grant_in(tx, identity, *budget, context.grant_microusd).await?;
         }
     }
     Ok(())

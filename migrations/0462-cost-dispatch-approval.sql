@@ -20,7 +20,24 @@ WHERE expires_at IS NULL;
 ALTER TABLE factory_cost_approvals
     ALTER COLUMN expires_at SET NOT NULL;
 
+WITH ranked AS (
+    SELECT id, row_number() OVER (
+        PARTITION BY org_id, project_id, budget_id, pending_start_id
+        ORDER BY created_at DESC, id DESC
+    ) AS position
+    FROM factory_cost_approvals
+    WHERE status = 'pending' AND pending_start_id IS NOT NULL
+)
+UPDATE factory_cost_approvals AS approval
+SET status = 'expired', revision = approval.revision + 1
+FROM ranked
+WHERE approval.id = ranked.id AND ranked.position > 1;
+
 DROP INDEX IF EXISTS factory_cost_approvals_start_pending_unique;
+DROP INDEX IF EXISTS factory_cost_approvals_blocked_start_unique;
+CREATE UNIQUE INDEX IF NOT EXISTS factory_cost_approvals_blocked_start_unique
+    ON factory_cost_approvals (org_id,project_id,budget_id,pending_start_id)
+    WHERE status='pending' AND pending_start_id IS NOT NULL;
 
 ALTER TABLE factory_cost_dispatch_context
     ADD COLUMN IF NOT EXISTS provider text NOT NULL DEFAULT '',

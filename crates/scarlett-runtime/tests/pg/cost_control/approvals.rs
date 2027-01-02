@@ -377,7 +377,8 @@ async fn an_expired_approval_cannot_authorize_a_start() -> TestResult {
                 .bind(pending.approval_id)
                 .fetch_one(&pool)
                 .await?;
-        let expired = Timestamp::new(expires_at.timestamp(), expires_at.timestamp_subsec_nanos())?;
+        let expired_nanos = i32::try_from(expires_at.timestamp_subsec_nanos())?;
+        let expired = Timestamp::new(expires_at.timestamp(), expired_nanos)?;
         let mut tx = pool.begin().await?;
         let rejected = fund_attempt_with_cost_in(
             &mut tx,

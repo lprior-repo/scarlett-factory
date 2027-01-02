@@ -1,7 +1,9 @@
 mod approvals;
+mod migration_upgrade;
 
 use std::{error::Error, sync::Arc};
 
+use chrono::Duration;
 use jiff::Timestamp;
 use scarlett_runtime::pg::{
     cost_approvals::{
@@ -18,7 +20,10 @@ use scarlett_runtime::pg::{
         reserve_retry_in, settle_call_in, set_work_item_limit,
     },
 };
-use sqlx::{PgPool, types::chrono::{DateTime, Duration, Utc}};
+use sqlx::{
+    PgPool,
+    types::chrono::{DateTime, Utc},
+};
 use tokio::sync::Barrier;
 use uuid::Uuid;
 

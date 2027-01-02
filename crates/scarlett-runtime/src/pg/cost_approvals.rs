@@ -116,11 +116,13 @@ fn valid_text(value: &str, max: usize) -> bool {
 }
 
 fn to_db(value: Timestamp) -> Result<DateTime<Utc>, CostError> {
-    DateTime::from_timestamp(value.as_second(), value.subsec_nanosecond()).ok_or(CostError::InvalidInput)
+    let nanos = u32::try_from(value.subsec_nanosecond()).map_err(|_| CostError::InvalidInput)?;
+    DateTime::from_timestamp(value.as_second(), nanos).ok_or(CostError::InvalidInput)
 }
 
 fn from_db(value: DateTime<Utc>) -> Result<Timestamp, CostError> {
-    Timestamp::new(value.timestamp(), value.timestamp_subsec_nanos()).map_err(|_| CostError::InvalidInput)
+    let nanos = i32::try_from(value.timestamp_subsec_nanos()).map_err(|_| CostError::InvalidInput)?;
+    Timestamp::new(value.timestamp(), nanos).map_err(|_| CostError::InvalidInput)
 }
 
 fn json_error(error: serde_json::Error) -> CostError {
@@ -169,7 +171,7 @@ pub(super) async fn lock_project(tx: &mut Transaction<'_, Postgres>, org: &str, 
     let owner = owner.ok_or(CostError::NotFound)?;
     sqlx::query("INSERT INTO factory_cost_project_state (org_id,project_id) VALUES ($1,$2) ON CONFLICT DO NOTHING")
         .bind(org).bind(project).execute(&mut **tx).await?;
-    sqlx::query_scalar("SELECT revision FROM factory_cost_project_state WHERE org_id=$1 AND project_id=$2 FOR UPDATE")
+    sqlx::query_scalar::<_, i64>("SELECT revision FROM factory_cost_project_state WHERE org_id=$1 AND project_id=$2 FOR UPDATE")
         .bind(org).bind(project).fetch_one(&mut **tx).await?;
     Ok(owner)
 }
@@ -177,6 +179,30 @@ pub(super) async fn lock_project(tx: &mut Transaction<'_, Postgres>, org: &str, 
 pub(super) async fn bump_project(tx: &mut Transaction<'_, Postgres>, org: &str, project: Uuid) -> Result<(), CostError> {
     sqlx::query("UPDATE factory_cost_project_state SET revision=revision+1 WHERE org_id=$1 AND project_id=$2")
         .bind(org).bind(project).execute(&mut **tx).await?;
+    Ok(())
+}
+
+pub(super) async fn retire_stale_approvals(
+    tx: &mut Transaction<'_, Postgres>,
+    org: &str,
+    project: Uuid,
+    budget: Option<Uuid>,
+    pending_start: Uuid,
+    at: DateTime<Utc>,
+) -> Result<(), CostError> {
+    let changed = sqlx::query(
+        "WITH ranked AS (SELECT id,row_number() OVER (PARTITION BY budget_id \
+         ORDER BY created_at DESC,id DESC) AS position FROM factory_cost_approvals \
+         WHERE org_id=$1 AND project_id=$2 AND pending_start_id=$3 AND status='pending' \
+           AND ($4::uuid IS NULL OR budget_id=$4)) \
+         UPDATE factory_cost_approvals a SET status='expired',revision=a.revision+1 FROM ranked \
+         WHERE a.id=ranked.id AND (ranked.position>1 OR a.expires_at<=$5)"
+    )
+    .bind(org).bind(project).bind(pending_start).bind(budget).bind(at)
+    .execute(&mut **tx).await?;
+    if changed.rows_affected() > 0 {
+        bump_project(tx, org, project).await?;
+    }
     Ok(())
 }
 
@@ -304,29 +330,43 @@ pub async fn request_increase(
         if required <= current_limit { continue; }
         let requested_limit = requested_limit.max(super::cost_control::approval_target(current_limit, required));
         if requested_limit <= current_limit || requested_limit < required { return Err(CostError::InvalidInput); }
-        sqlx::query("UPDATE factory_cost_approvals SET status='expired',revision=revision+1 \
-            WHERE org_id=$1 AND project_id=$2 AND budget_id=$3 AND pending_start_id=$4 AND status='pending' AND expires_at<=$5")
-            .bind(&identity.org_id).bind(project).bind(budget).bind(pending_start).bind(to_db(context.at)?)
-            .execute(&mut **tx).await?;
-        let existing = sqlx::query_as::<_, ApprovalRow>(&format!("SELECT {APPROVAL_COLUMNS} FROM factory_cost_approvals a \
-            JOIN factory_cost_budgets b ON b.id=a.budget_id WHERE a.org_id=$1 AND a.project_id=$2 AND a.budget_id=$3 \
-            AND a.pending_start_id=$4 AND a.status='pending' AND b.org_id=$1 AND b.project_id=$2"))
-            .bind(&identity.org_id).bind(project).bind(budget).bind(pending_start)
-            .fetch_optional(&mut **tx).await?;
+        retire_stale_approvals(
+            tx,
+            &identity.org_id,
+            project,
+            Some(budget),
+            pending_start,
+            to_db(context.at)?,
+        )
+        .await?;
+        let existing = sqlx::query_as::<_, ApprovalRow>(&format!(
+            "SELECT {APPROVAL_COLUMNS} FROM factory_cost_approvals a \
+             JOIN factory_cost_budgets b ON b.id=a.budget_id WHERE a.org_id=$1 AND a.project_id=$2 AND a.budget_id=$3 \
+             AND a.pending_start_id=$4 AND a.status='pending' AND a.expires_at>$5 \
+               AND b.org_id=$1 AND b.project_id=$2 \
+             ORDER BY a.created_at DESC,a.id DESC LIMIT 1 FOR UPDATE OF a"
+        ))
+        .bind(&identity.org_id).bind(project).bind(budget).bind(pending_start).bind(to_db(context.at)?)
+        .fetch_optional(&mut **tx).await?;
         if let Some(existing) = existing {
             if existing.provider == context.provider && existing.model == context.model
                 && existing.grant_microusd >= context.grant_microusd && existing.requested_limit >= required
+                && existing.current_limit == current_limit
             {
                 return approval_dto(existing, context.at);
             }
             let updated = sqlx::query_as::<_, ApprovalRow>(&format!(
-                "UPDATE factory_cost_approvals a SET provider=$4,model=$5,grant_microusd=$6,requested_limit=$7,revision=revision+1 \
+                "UPDATE factory_cost_approvals a SET current_limit=$4,provider=$5,model=$6,grant_microusd=$7,\
+                 requested_limit=$8,spent=$9,created_at=$10,expires_at=$11,revision=a.revision+1 \
                  FROM factory_cost_budgets b WHERE a.org_id=$1 AND a.project_id=$2 AND a.id=$3 AND b.id=a.budget_id \
                  RETURNING {APPROVAL_COLUMNS}"
             ))
-            .bind(&identity.org_id).bind(project).bind(existing.id).bind(context.provider)
-            .bind(context.model).bind(context.grant_microusd)
-.bind(requested_limit.max(required).max(existing.requested_limit))
+            .bind(&identity.org_id).bind(project).bind(existing.id).bind(current_limit)
+            .bind(context.provider).bind(context.model).bind(context.grant_microusd)
+            .bind(requested_limit.max(required).max(existing.requested_limit))
+            .bind((current.unknown == 0).then_some(current.spent + current.reserved))
+            .bind(to_db(context.at)?)
+            .bind(to_db(context.at.checked_add(jiff::Span::new().minutes(15)).map_err(|_| CostError::InvalidInput)?)?)
             .fetch_one(&mut **tx).await?;
             bump_project(tx, &identity.org_id, project).await?;
             return approval_dto(updated, context.at);
@@ -415,7 +455,7 @@ pub async fn approve_approval(
     .bind(row.budget_id).bind(org).bind(project).fetch_one(&mut **tx).await?;
     if budget.0 != row.current_limit { return Err(CostError::RevisionConflict); }
     let updated = sqlx::query_as::<_, ApprovalRow>(&format!(
-        "UPDATE factory_cost_approvals a SET status='approved',revision=revision+1,decided_at=$4,decided_by=$5,expires_at=$4+interval '15 minutes' \
+        "UPDATE factory_cost_approvals a SET status='approved',revision=a.revision+1,decided_at=$4,decided_by=$5,expires_at=$4+interval '15 minutes' \
          FROM factory_cost_budgets b WHERE a.org_id=$1 AND a.project_id=$2 AND a.id=$3 AND b.id=a.budget_id \
          RETURNING {APPROVAL_COLUMNS}"
     ))
@@ -497,7 +537,7 @@ pub async fn dismiss_approval(
     let row = lock_approval(tx, org, project, id).await?;
     authorize(&row, &owner, actor, expected_revision, to_db(at)?)?;
     let updated = sqlx::query_as::<_, ApprovalRow>(&format!(
-        "UPDATE factory_cost_approvals a SET status='dismissed',revision=revision+1,decided_at=$4,decided_by=$5 \
+        "UPDATE factory_cost_approvals a SET status='dismissed',revision=a.revision+1,decided_at=$4,decided_by=$5 \
          FROM factory_cost_budgets b WHERE a.org_id=$1 AND a.project_id=$2 AND a.id=$3 AND b.id=a.budget_id \
          RETURNING {APPROVAL_COLUMNS}"
     ))

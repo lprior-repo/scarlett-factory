@@ -2,7 +2,7 @@ use sqlx::{Postgres, Transaction, types::chrono::{DateTime, Utc}};
 use uuid::Uuid;
 
 use super::cost_approvals::{
-    CostApproval, approval_dto, bump_project, lock_approval, lock_project,
+    CostApproval, approval_dto, bump_project, lock_approval, lock_project, retire_stale_approvals,
 };
 use super::cost_control::{
     CostError, DispatchCostContext, MatchingBudget, Unit,
@@ -46,7 +46,8 @@ fn database_json(error: serde_json::Error) -> CostError {
 }
 
 fn to_db(value: jiff::Timestamp) -> Result<DateTime<Utc>, CostError> {
-    DateTime::from_timestamp(value.as_second(), value.subsec_nanosecond()).ok_or(CostError::InvalidInput)
+    let nanos = u32::try_from(value.subsec_nanosecond()).map_err(|_| CostError::InvalidInput)?;
+    DateTime::from_timestamp(value.as_second(), nanos).ok_or(CostError::InvalidInput)
 }
 
 fn validate(identity: &AttemptIdentity, context: DispatchCostContext<'_>) -> Result<(Uuid, Uuid), CostError> {
@@ -189,7 +190,7 @@ async fn request_budget(
     } else {
         let expires_at = context.at.checked_add(jiff::Span::new().minutes(15)).map_err(|_| CostError::InvalidInput)?;
         if let Some(existing) = existing {
-            sqlx::query_scalar(
+            sqlx::query_scalar::<_, Uuid>(
                 "UPDATE factory_cost_approvals SET current_limit=$5,provider=$6,model=$7,grant_microusd=$8,\
                  requested_limit=$9,spent=$10,revision=revision+1,created_at=$11,expires_at=$12 \
                  WHERE id=$1 AND org_id=$2 AND project_id=$3 AND status='pending' RETURNING id",
@@ -200,7 +201,7 @@ async fn request_budget(
             .bind(to_db(context.at)?).bind(to_db(expires_at)?)
             .fetch_one(&mut **tx).await?
         } else {
-            sqlx::query_scalar(
+            sqlx::query_scalar::<_, Uuid>(
                 "INSERT INTO factory_cost_approvals \
                  (id,org_id,project_id,budget_id,owner_id,requested_by,current_limit,requested_limit,spent,blocked_work_item_ids,reason,pending_start_id,created_at,expires_at,provider,model,grant_microusd) \
                  VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17) RETURNING id",
@@ -246,13 +247,22 @@ async fn plan_dispatch(
         return Ok(Planned::Skip);
     }
     let (project, pending) = validate(identity, context)?;
+    let owner = lock_project(tx, &identity.org_id, project).await?;
     if check_existing_context(tx, identity, context, pending).await? {
         return Ok(Planned::Skip);
     }
-    let owner = lock_project(tx, &identity.org_id, project).await?;
     if owner != context.owner_id {
         return Err(CostError::NotOwner);
     }
+    retire_stale_approvals(
+        tx,
+        &identity.org_id,
+        project,
+        None,
+        pending,
+        to_db(context.at)?,
+    )
+    .await?;
     let required = required_budgets(tx, identity, context).await?;
     let mut plans = Vec::with_capacity(required.len());
     for required_budget in &required {
