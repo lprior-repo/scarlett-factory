@@ -4,8 +4,8 @@ use std::str::FromStr;
 use std::sync::Arc;
 
 use axum::body::{Bytes, to_bytes};
-use axum::extract::{Path, State};
-use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::extract::{FromRequestParts, Path, State};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header, request::Parts};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -58,9 +58,42 @@ impl RouteMetadata {
     }
 }
 
-pub trait ControlPrincipal: Send + Sync + 'static {
-    fn scope(&self) -> Result<Scope, ControlError>;
-    fn actor(&self, headers: &HeaderMap, id: &RunId) -> Result<Actor, ControlError>;
+#[derive(Clone)]
+pub struct ControlContext {
+    pub scope: Scope,
+    pub actor: Actor,
+}
+
+impl<S> FromRequestParts<S> for ControlContext
+where
+    S: Send + Sync,
+{
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
+        if let Some(context) = parts.extensions.get::<ControlContext>() {
+            return Ok(context.clone());
+        }
+        let principal = parts
+            .extensions
+            .get::<crate::units::parity::ApiPrincipal>()
+            .ok_or(ControlError::UserRequired)?;
+        let project = parts
+            .extensions
+            .get::<crate::units::parity::ProjectScope>()
+            .ok_or(ControlError::NotFound)?;
+        let scope = Scope::new(principal.org_id(), project.project_id().to_string())?;
+        let actor = match principal.kind() {
+            crate::units::parity::PrincipalKind::Worker { run_id, .. } => {
+                let id = scarlett_runtime::api_runs::uuid_to_ulid(*run_id).to_string();
+                Actor::Worker {
+                    run_id: RunId::from_str(&id)?,
+                }
+            }
+            _ => Actor::User(principal.user_id().to_owned()),
+        };
+        Ok(Self { scope, actor })
+    }
 }
 
 pub trait RunPresenter: Send + Sync + 'static {
@@ -74,21 +107,12 @@ pub trait RunPresenter: Send + Sync + 'static {
 #[derive(Clone)]
 pub struct ControlApi {
     store: Arc<dyn ControlStore>,
-    principal: Arc<dyn ControlPrincipal>,
     presenter: Arc<dyn RunPresenter>,
 }
 
 impl ControlApi {
-    pub fn new(
-        store: Arc<dyn ControlStore>,
-        principal: Arc<dyn ControlPrincipal>,
-        presenter: Arc<dyn RunPresenter>,
-    ) -> Self {
-        Self {
-            store,
-            principal,
-            presenter,
-        }
+    pub fn new(store: Arc<dyn ControlStore>, presenter: Arc<dyn RunPresenter>) -> Self {
+        Self { store, presenter }
     }
 
     pub fn router(self) -> Router {
@@ -310,12 +334,6 @@ async fn body(request: axum::extract::Request) -> Result<Bytes, ApiError> {
         .map_err(|_| ApiError::invalid("Invalid request body"))
 }
 
-fn context(api: &ControlApi, headers: &HeaderMap, id: &RunId) -> Result<(Scope, Actor), ApiError> {
-    let scope = api.principal.scope().map_err(ApiError::from)?;
-    let actor = api.principal.actor(headers, id).map_err(ApiError::from)?;
-    Ok((scope, actor))
-}
-
 fn expected_revision(headers: &HeaderMap) -> Result<Option<u64>, ApiError> {
     let Some(value) = headers.get(header::IF_MATCH) else {
         return Ok(None);
@@ -333,17 +351,17 @@ fn expected_revision(headers: &HeaderMap) -> Result<Option<u64>, ApiError> {
 
 async fn apply(
     api: &ControlApi,
+    context: &ControlContext,
     headers: &HeaderMap,
     id: &RunId,
     command: Command,
 ) -> Result<Applied, ApiError> {
-    let (scope, actor) = context(api, headers, id)?;
     let expected_revision = expected_revision(headers)?;
     execute(
         api.store.as_ref(),
-        &scope,
+        &context.scope,
         id,
-        &actor,
+        &context.actor,
         command,
         expected_revision,
     )
@@ -351,11 +369,13 @@ async fn apply(
     .map_err(ApiError::from)
 }
 
-async fn present(api: &ControlApi, headers: &HeaderMap, run: &Run) -> Result<Value, ApiError> {
-    let scope = api.principal.scope().map_err(ApiError::from)?;
-    let _ = headers;
+async fn present(
+    api: &ControlApi,
+    context: &ControlContext,
+    run: &Run,
+) -> Result<Value, ApiError> {
     api.presenter
-        .present(&scope, run)
+        .present(&context.scope, run)
         .await
         .map_err(ApiError::from)
 }
@@ -366,11 +386,11 @@ fn applied_run(applied: &Applied) -> &Run {
 
 async fn run_response(
     api: &ControlApi,
-    headers: &HeaderMap,
+    context: &ControlContext,
     applied: Applied,
     status: StatusCode,
 ) -> Result<Response, ApiError> {
-    let body = present(api, headers, applied_run(&applied)).await?;
+    let body = present(api, context, applied_run(&applied)).await?;
     Ok((status, Json(body)).into_response())
 }
 
@@ -378,16 +398,17 @@ async fn cancel(
     State(api): State<ControlApi>,
     Path(id): Path<String>,
     headers: HeaderMap,
+    context: ControlContext,
 ) -> Response {
     let request_id = request_id();
     let result = async {
         let id = parse_id(&id)?;
-        let applied = apply(&api, &headers, &id, Command::Cancel).await?;
+        let applied = apply(&api, &context, &headers, &id, Command::Cancel).await?;
         let status = match applied.result {
             ResultKind::Accepted => StatusCode::ACCEPTED,
             _ => StatusCode::OK,
         };
-        run_response(&api, &headers, applied, status).await
+        run_response(&api, &context, applied, status).await
     }
     .await;
     finish(result, &request_id)
@@ -397,6 +418,7 @@ async fn steer(
     State(api): State<ControlApi>,
     Path(id): Path<String>,
     headers: HeaderMap,
+    context: ControlContext,
     request: axum::extract::Request,
 ) -> Response {
     let request_id = request_id();
@@ -410,7 +432,7 @@ async fn steer(
             stage: input.stage,
             interrupt: input.interrupt,
         };
-        let applied = apply(&api, &headers, &id, command).await?;
+        let applied = apply(&api, &context, &headers, &id, command).await?;
         acknowledgement(applied)
     }
     .await;
@@ -421,6 +443,7 @@ async fn interrupt(
     State(api): State<ControlApi>,
     Path(id): Path<String>,
     headers: HeaderMap,
+    context: ControlContext,
     request: axum::extract::Request,
 ) -> Response {
     let request_id = request_id();
@@ -430,6 +453,7 @@ async fn interrupt(
         let input: InterruptRequest = parse_body(&bytes, false)?.unwrap_or_default();
         let applied = apply(
             &api,
+            &context,
             &headers,
             &id,
             Command::Interrupt {
@@ -466,6 +490,7 @@ async fn start(
     State(api): State<ControlApi>,
     Path(id): Path<String>,
     headers: HeaderMap,
+    context: ControlContext,
     request: axum::extract::Request,
 ) -> Response {
     let request_id = request_id();
@@ -475,6 +500,7 @@ async fn start(
         let input: StartRequest = parse_body(&bytes, false)?.unwrap_or_default();
         let applied = apply(
             &api,
+            &context,
             &headers,
             &id,
             Command::Start {
@@ -482,7 +508,7 @@ async fn start(
             },
         )
         .await?;
-        run_response(&api, &headers, applied, StatusCode::OK).await
+        run_response(&api, &context, applied, StatusCode::OK).await
     }
     .await;
     finish(result, &request_id)
@@ -492,14 +518,16 @@ async fn approve(
     State(api): State<ControlApi>,
     Path(id): Path<String>,
     headers: HeaderMap,
+    context: ControlContext,
 ) -> Response {
-    simple_run(api, id, headers, Command::Approve, StatusCode::OK).await
+    simple_run(api, id, headers, context, Command::Approve, StatusCode::OK).await
 }
 
 async fn deny(
     State(api): State<ControlApi>,
     Path(id): Path<String>,
     headers: HeaderMap,
+    context: ControlContext,
     request: axum::extract::Request,
 ) -> Response {
     let request_id = request_id();
@@ -509,6 +537,7 @@ async fn deny(
         let input: DenyRequest = parse_body(&bytes, false)?.unwrap_or_default();
         let applied = apply(
             &api,
+            &context,
             &headers,
             &id,
             Command::Deny {
@@ -516,7 +545,7 @@ async fn deny(
             },
         )
         .await?;
-        run_response(&api, &headers, applied, StatusCode::OK).await
+        run_response(&api, &context, applied, StatusCode::OK).await
     }
     .await;
     finish(result, &request_id)
@@ -526,30 +555,33 @@ async fn pause(
     State(api): State<ControlApi>,
     Path(id): Path<String>,
     headers: HeaderMap,
+    context: ControlContext,
 ) -> Response {
-    simple_run(api, id, headers, Command::Pause, StatusCode::OK).await
+    simple_run(api, id, headers, context, Command::Pause, StatusCode::OK).await
 }
 
 async fn unpause(
     State(api): State<ControlApi>,
     Path(id): Path<String>,
     headers: HeaderMap,
+    context: ControlContext,
 ) -> Response {
-    simple_run(api, id, headers, Command::Unpause, StatusCode::OK).await
+    simple_run(api, id, headers, context, Command::Unpause, StatusCode::OK).await
 }
 
 async fn simple_run(
     api: ControlApi,
     id: String,
     headers: HeaderMap,
+    context: ControlContext,
     command: Command,
     status: StatusCode,
 ) -> Response {
     let request_id = request_id();
     let result = async {
         let id = parse_id(&id)?;
-        let applied = apply(&api, &headers, &id, command).await?;
-        run_response(&api, &headers, applied, status).await
+        let applied = apply(&api, &context, &headers, &id, command).await?;
+        run_response(&api, &context, applied, status).await
     }
     .await;
     finish(result, &request_id)
@@ -559,6 +591,7 @@ async fn retry(
     State(api): State<ControlApi>,
     Path(id): Path<String>,
     headers: HeaderMap,
+    context: ControlContext,
 ) -> Response {
     let request_id = request_id();
     let result = async {
@@ -569,8 +602,8 @@ async fn retry(
                 "could not allocate run id",
             )
         })?;
-        let applied = apply(&api, &headers, &id, Command::Retry { new_id }).await?;
-        run_response(&api, &headers, applied, StatusCode::CREATED).await
+        let applied = apply(&api, &context, &headers, &id, Command::Retry { new_id }).await?;
+        run_response(&api, &context, applied, StatusCode::CREATED).await
     }
     .await;
     finish(result, &request_id)
@@ -580,24 +613,27 @@ async fn rewind(
     State(api): State<ControlApi>,
     Path(id): Path<String>,
     headers: HeaderMap,
+    context: ControlContext,
     request: axum::extract::Request,
 ) -> Response {
-    lineage(api, id, headers, request, true).await
+    lineage(api, id, headers, context, request, true).await
 }
 
 async fn fork(
     State(api): State<ControlApi>,
     Path(id): Path<String>,
     headers: HeaderMap,
+    context: ControlContext,
     request: axum::extract::Request,
 ) -> Response {
-    lineage(api, id, headers, request, false).await
+    lineage(api, id, headers, context, request, false).await
 }
 
 async fn lineage(
     api: ControlApi,
     id: String,
     headers: HeaderMap,
+    context: ControlContext,
     request: axum::extract::Request,
     rewind: bool,
 ) -> Response {
@@ -623,12 +659,11 @@ async fn lineage(
         } else {
             Command::Fork { new_id, target }
         };
-        let (scope, actor) = context(&api, &headers, &id)?;
         match execute(
             api.store.as_ref(),
-            &scope,
+            &context.scope,
             &id,
-            &actor,
+            &context.actor,
             command,
             expected_revision(&headers)?,
         )
@@ -697,12 +732,17 @@ async fn timeline(
     State(api): State<ControlApi>,
     Path(id): Path<String>,
     headers: HeaderMap,
+    context: ControlContext,
 ) -> Response {
     let request_id = request_id();
     let result = async {
         let id = parse_id(&id)?;
-        let (scope, actor) = context(&api, &headers, &id)?;
-        let timeline = get_timeline(api.store.as_ref(), &scope, &id, &actor)
+        let timeline = get_timeline(
+            api.store.as_ref(),
+            &context.scope,
+            &id,
+            &context.actor,
+        )
             .await
             .map_err(ApiError::from)?;
         Ok((StatusCode::OK, Json(timeline_body(&timeline))).into_response())
@@ -755,6 +795,7 @@ async fn questions(
     State(api): State<ControlApi>,
     Path(id): Path<String>,
     headers: HeaderMap,
+    context: ControlContext,
     axum::extract::RawQuery(query): axum::extract::RawQuery,
 ) -> Response {
     let request_id = request_id();
@@ -763,8 +804,14 @@ async fn questions(
         let query: PageQuery = serde_urlencoded(query.as_deref().unwrap_or_default())?;
         let limit = page_number(query.limit.as_deref(), 20)?.clamp(1, 100);
         let offset = page_number(query.offset.as_deref(), 0)?.min(1_000_000);
-        let (scope, actor) = context(&api, &headers, &id)?;
-        let page = list_questions(api.store.as_ref(), &scope, &id, &actor, limit, offset)
+        let page = list_questions(
+            api.store.as_ref(),
+            &context.scope,
+            &id,
+            &context.actor,
+            limit,
+            offset,
+        )
             .await
             .map_err(ApiError::from)?;
         let data = page.data.iter().map(question_body).collect::<Vec<_>>();
@@ -809,6 +856,7 @@ async fn answer(
     State(api): State<ControlApi>,
     Path((id, qid)): Path<(String, String)>,
     headers: HeaderMap,
+    context: ControlContext,
     request: axum::extract::Request,
 ) -> Response {
     let request_id = request_id();
@@ -820,6 +868,7 @@ async fn answer(
             parse_body(&bytes, true)?.ok_or_else(|| ApiError::invalid("Invalid request body"))?;
         let applied = apply(
             &api,
+            &context,
             &headers,
             &id,
             Command::Answer {

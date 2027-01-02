@@ -120,20 +120,13 @@ impl ControlStore for Fake {
     }
 }
 
-struct Principal {
-    worker: Option<RunId>,
-}
-
-impl ControlPrincipal for Principal {
-    fn scope(&self) -> Result<Scope, ControlError> {
-        Scope::new("org", "project").map_err(ControlError::from)
-    }
-
-    fn actor(&self, _headers: &HeaderMap, _id: &RunId) -> Result<Actor, ControlError> {
-        Ok(self.worker.clone().map_or_else(
+fn context(worker: Option<RunId>) -> ControlContext {
+    ControlContext {
+        scope: Scope::new("org", "project").unwrap(),
+        actor: worker.map_or_else(
             || Actor::User("user".to_owned()),
             |run_id| Actor::Worker { run_id },
-        ))
+        ),
     }
 }
 
@@ -159,12 +152,9 @@ impl RunPresenter for Presenter {
 }
 
 fn app(fake: &Fake) -> Router {
-    ControlApi::new(
-        Arc::new(fake.clone()),
-        Arc::new(Principal { worker: None }),
-        Arc::new(Presenter),
-    )
-    .router()
+    ControlApi::new(Arc::new(fake.clone()), Arc::new(Presenter))
+        .router()
+        .layer(axum::Extension(context(None)))
 }
 
 fn make(value: &str, status: Status) -> Run {
@@ -400,14 +390,9 @@ async fn worker_cannot_read_an_unrelated_run_timeline_or_questions() {
     let fake = Fake::default();
     fake.seed(live(A));
     fake.seed(live(B));
-    let router = ControlApi::new(
-        Arc::new(fake),
-        Arc::new(Principal {
-            worker: Some(A.parse().unwrap()),
-        }),
-        Arc::new(Presenter),
-    )
-    .router();
+    let router = ControlApi::new(Arc::new(fake), Arc::new(Presenter))
+        .router()
+        .layer(axum::Extension(context(Some(A.parse().unwrap()))));
     let (status, body, _) = send(router.clone(), "GET", &format!("/api/v1/runs/{A}/timeline"), None).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
     assert_eq!(body["errors"][0]["detail"], "Authentication required.");
