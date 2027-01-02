@@ -6,18 +6,33 @@ use super::client::{Choice, read_choices};
 const PROTOCOL: &str = "2025-03-26";
 
 pub(super) fn rpc_result(text: &str, id: u64) -> Result<Value, String> {
-    let messages = text
+    let mut messages = Vec::new();
+    for part in text
         .lines()
         .filter_map(|line| line.strip_prefix("data:"))
         .chain([text])
-        .filter_map(|part| serde_json::from_str::<Value>(part.trim()).ok());
-    for message in messages {
-        if message["id"] == json!(id) {
-            if let Some(error) = message["error"]["message"].as_str() {
-                return Err(error.to_owned());
-            }
-            return Ok(message["result"].clone());
+    {
+        match serde_json::from_str::<Value>(part.trim()) {
+            Ok(message) => messages.push(message),
+            Err(_) => {}
         }
+    }
+    for message in messages {
+        let Value::Object(mut fields) = message else {
+            continue;
+        };
+        if fields.get("id") != Some(&json!(id)) {
+            continue;
+        }
+        if let Some(Value::Object(mut error)) = fields.remove("error") {
+            if let Some(Value::String(message)) = error.remove("message") {
+                return Err(message);
+            }
+        }
+        return Ok(match fields.remove("result") {
+            Some(result) => result,
+            None => Value::Null,
+        });
     }
     Err("The server did not answer with an MCP response".into())
 }
@@ -35,7 +50,7 @@ async fn call(url: &str, session: Option<&str>, body: Value) -> Result<Response,
         .send()
         .await
         .map_err(|error| error.to_string())?;
-    if response.ok() {
+    if (200..300).contains(&response.status()) {
         Ok(response)
     } else {
         Err(format!("The server returned HTTP {}", response.status()))
@@ -72,13 +87,24 @@ pub(super) async fn list_tools(url: &str) -> Result<Vec<Choice>, String> {
     )
     .await?;
     let result = rpc_result(&text(listed).await?, 2)?;
-    let tools: Value = result["tools"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|tool| json!({"id": tool["name"], "name": tool["name"], "description": tool["description"]}))
-        .collect();
-    Ok(read_choices(&tools, "tools"))
+    let Value::Object(mut fields) = result else {
+        return Ok(read_choices(&Value::Null, "tools"));
+    };
+    let tools = match fields.remove("tools") {
+        Some(Value::Array(tools)) => tools
+            .into_iter()
+            .map(|tool| {
+                let Value::Object(mut fields) = tool else {
+                    return json!({"id": Value::Null, "name": Value::Null, "description": Value::Null});
+                };
+                let name = fields.remove("name");
+                let description = fields.remove("description");
+                json!({"id": name, "name": name, "description": description})
+            })
+            .collect(),
+        _ => Vec::new(),
+    };
+    Ok(read_choices(&Value::Array(tools), "tools"))
 }
 
 #[cfg(test)]
