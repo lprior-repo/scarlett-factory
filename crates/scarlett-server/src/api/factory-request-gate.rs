@@ -62,6 +62,12 @@ const ROUTES: &[Route] = &[
 ];
 
 const CONTRACT_ROUTES: &[Route] = include!("factory-request-gate-contract-routes.rs");
+const BROWSER_READS: &[&str] = &[
+    "/web/factory/projects/{id}/run-queue",
+    "/web/factory/projects/{id}/session-rows",
+    "/web/factory/projects/{id}/work-items",
+];
+
 // Chromium sends Origin on QUERY but omits it on same-origin GET. Authorize
 // the original request before routing these bodyless reads through the GET gate.
 pub(super) fn board_query(request: &mut Request) -> Option<Response> {
@@ -276,6 +282,63 @@ pub(super) fn local_host(request: &Request) -> bool {
     request_origin.host_str().is_some_and(loopback)
 }
 
+pub(super) fn local_read(request: &Request) -> bool {
+    if !matches!(*request.method(), Method::GET | Method::HEAD)
+        || !BROWSER_READS
+            .iter()
+            .any(|pattern| route_matches(pattern, request.uri().path()))
+    {
+        return local_request(request);
+    }
+    let headers = request.headers();
+    if !only_header(headers, "sec-fetch-site", b"same-origin")
+        || !host_header_loopback(headers)
+        || headers.contains_key(header::FORWARDED)
+        || headers.contains_key("x-forwarded-host")
+        || headers.get_all(header::HOST).iter().count() > 1
+        || headers.get_all("x-forwarded-proto").iter().count() > 1
+    {
+        return false;
+    }
+    if headers.contains_key(header::ORIGIN) {
+        return local_request(request);
+    }
+    direct_request(headers)
+        && request_origin(request).is_some_and(|origin| {
+            origin.scheme() == "http" && origin.host_str().is_some_and(loopback)
+        })
+}
+
+fn only_header(headers: &HeaderMap, name: &str, expected: &[u8]) -> bool {
+    let mut values = headers.get_all(name).iter();
+    values
+        .next()
+        .is_some_and(|value| value.as_bytes() == expected)
+        && values.next().is_none()
+}
+
+fn host_header_loopback(headers: &HeaderMap) -> bool {
+    let Some(host) = headers
+        .get_all(header::HOST)
+        .iter()
+        .next()
+        .and_then(|host| host.to_str().ok())
+    else {
+        return false;
+    };
+    let host = if host.starts_with('[') {
+        host.trim_start_matches('[').split(']').next().unwrap_or(host)
+    } else {
+        host.split(':').next().unwrap_or(host)
+    };
+    loopback(host)
+}
+
+fn direct_request(headers: &HeaderMap) -> bool {
+    !headers.contains_key("x-forwarded-proto")
+        || only_header(headers, "x-forwarded-proto", b"http")
+}
+
 pub(super) fn native_flow_read(request: &Request) -> bool {
     if request.method() != Method::GET || !native_flow_path(request.uri().path()) {
         return false;
@@ -481,7 +544,7 @@ pub(super) fn not_found(request: &Request) -> Response {
 
 #[cfg(test)]
 mod tests {
-    use super::{matching_routes, response};
+    use super::{local_read, matching_routes, response};
     use axum::body::Body;
     use axum::extract::Request;
     use axum::http::StatusCode;
@@ -689,6 +752,144 @@ mod tests {
             response(&forwarded_https).is_none(),
             "a trusted forwarded HTTPS scheme must be compared to Origin"
         );
+    }
+
+    #[test]
+    fn browser_read_proof_is_limited_to_the_three_reported_routes() {
+        let read = |method: &str, path: &str| {
+            Request::builder()
+                .method(method)
+                .uri(path)
+                .header("host", "127.0.0.1:4111")
+                .header("sec-fetch-site", "same-origin")
+                .body(Body::empty())
+                .expect("valid request")
+        };
+        for tail in ["run-queue", "session-rows", "work-items"] {
+            let path = format!("{PROJECT}/{tail}");
+            assert!(local_read(&read("GET", &path)), "GET {path}");
+            assert!(local_read(&read("HEAD", &path)), "HEAD {path}");
+        }
+        for path in [
+            format!("{PROJECT}/work-items/activity"),
+            format!("{PROJECT}/work-items/filter-options"),
+            format!("{PROJECT}/work-items/starters"),
+            format!("{PROJECT}/work-items/{PROJECT}/automation-runs"),
+            format!("{PROJECT}/session-activity"),
+            format!("{PROJECT}/run-queue/extra"),
+            format!("{PROJECT}/source-control-connections"),
+            format!("{PROJECT}/health/thresholds"),
+            format!("{PROJECT}/environment"),
+            format!("{PROJECT}/intake-routes"),
+            "/web/config/om".to_owned(),
+            "/web/config/default-model".to_owned(),
+            "/web/config/models".to_owned(),
+            "/web/config/providers".to_owned(),
+            "/web/workspace/file?workspacePath=/etc&path=passwd".to_owned(),
+            "/web/github/pat".to_owned(),
+            "/api/observability/capabilities".to_owned(),
+            "/api/agent-controller/code/active-runs".to_owned(),
+        ] {
+            assert!(!local_read(&read("GET", &path)), "GET {path}");
+        }
+        let write = format!("{PROJECT}/work-items");
+        assert!(!local_read(&read("POST", &write)), "POST {write}");
+        let mutation = format!("{PROJECT}/run-queue");
+        assert!(!local_read(&read("POST", &mutation)), "POST {mutation}");
+    }
+
+    #[test]
+    fn browser_read_proof_rejects_non_loopback_and_forwarded_requests() {
+        let read = |host: &str, extra: &[(&str, &str)]| {
+            let mut request = Request::builder()
+                .method("GET")
+                .uri(format!("{PROJECT}/run-queue"))
+                .header("host", host)
+                .header("sec-fetch-site", "same-origin");
+            for (name, value) in extra {
+                request = request.header(*name, *value);
+            }
+            request.body(Body::empty()).expect("valid request")
+        };
+        assert!(local_read(&read("localhost:4111", &[])));
+        assert!(local_read(&read("[::1]:4111", &[])));
+        for request in [
+            read("example.com:4111", &[]),
+            read("127.0.0.1.example:4111", &[]),
+            read("192.168.1.10:4111", &[]),
+            read("[::2]:4111", &[]),
+            read("127.0.0.1:4111", &[("host", "example.com")]),
+            read("127.0.0.1:4111", &[("x-forwarded-proto", "https")]),
+            read("127.0.0.1:4111", &[("x-forwarded-host", "example.com")]),
+            read("127.0.0.1:4111", &[("forwarded", "host=example.com")]),
+        ] {
+            assert!(!local_read(&request), "{request:?}");
+        }
+    }
+
+    #[test]
+    fn browser_read_proof_rejects_an_absolute_https_uri() {
+        let request = Request::builder()
+            .method("GET")
+            .uri(format!("https://127.0.0.1:4111{PROJECT}/run-queue"))
+            .header("host", "127.0.0.1:4111")
+            .header("sec-fetch-site", "same-origin")
+            .body(Body::empty())
+            .expect("valid request");
+        assert!(!local_read(&request));
+    }
+
+    #[test]
+    fn browser_read_proof_requires_full_local_request_when_origin_is_present() {
+        let read = |origin: Option<&str>| {
+            let mut request = Request::builder()
+                .method("GET")
+                .uri(format!("{PROJECT}/session-rows"))
+                .header("host", "127.0.0.1:4111")
+                .header("sec-fetch-site", "same-origin");
+            if let Some(origin) = origin {
+                request = request.header("origin", origin);
+            }
+            request.body(Body::empty()).expect("valid request")
+        };
+        assert!(local_read(&read(Some("http://127.0.0.1:4111"))));
+        for origin in [
+            "http://127.0.0.1:4112",
+            "http://localhost:4111",
+            "https://127.0.0.1:4111",
+            "https://example.com",
+            "null",
+        ] {
+            assert!(!local_read(&read(Some(origin))), "{origin}");
+        }
+        let mut missing_fetch = read(Some("http://127.0.0.1:4111"));
+        missing_fetch.headers_mut().remove("sec-fetch-site");
+        assert!(!local_read(&missing_fetch));
+        let forwarded = Request::builder()
+            .method("GET")
+            .uri(format!("{PROJECT}/session-rows"))
+            .header("host", "127.0.0.1:4111")
+            .header("sec-fetch-site", "same-origin")
+            .header("origin", "https://127.0.0.1:4111")
+            .header("x-forwarded-proto", "https")
+            .body(Body::empty())
+            .expect("valid request");
+        assert!(local_read(&forwarded));
+        let mut mismatched = forwarded;
+        mismatched
+            .headers_mut()
+            .insert("origin", "http://127.0.0.1:4111".parse().expect("origin"));
+        assert!(!local_read(&mismatched));
+        for (name, value) in [
+            ("x-forwarded-host", "factory.example"),
+            ("forwarded", "host=factory.example"),
+        ] {
+            let mut ambiguous = read(Some("http://127.0.0.1:4111"));
+            ambiguous
+                .headers_mut()
+                .insert(name, value.parse().expect("forwarded header"));
+            assert!(!local_read(&ambiguous), "{name}");
+        }
     }
 
     #[test]

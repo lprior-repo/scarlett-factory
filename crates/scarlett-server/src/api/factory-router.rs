@@ -45,6 +45,9 @@ mod api_schedule_routes;
 mod api_score_routes;
 #[path = "factory-api-stored-routes.rs"]
 mod api_stored_routes;
+#[cfg(test)]
+#[path = "factory-browser-read-tests.rs"]
+mod browser_read_tests;
 #[path = "factory-api-agent-builder-routes.rs"]
 mod factory_api_agent_builder_routes;
 #[path = "factory-api-provider-routes.rs"]

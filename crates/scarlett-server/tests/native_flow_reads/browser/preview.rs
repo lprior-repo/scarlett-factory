@@ -139,7 +139,9 @@ pub(super) async fn inspect_error_recovery(
 ) -> anyhow::Result<()> {
     let before = run_count(pool).await?;
     browser.go(&format!("{base}/dioxus/workflows")).await?;
-    browser.fill("#native-project-id", &project.to_string()).await?;
+    browser
+        .fill("#native-project-id", &project.to_string())
+        .await?;
     browser.click("#native-yaml-editor > summary").await?;
     let source = browser.find("#native-yaml-source").await?;
     let value = browser
@@ -152,11 +154,15 @@ pub(super) async fn inspect_error_recovery(
     assert_eq!(value, SOURCE);
     browser.click("#native-yaml-preview").await?;
     preview_graph(browser).await?;
-    browser.fill("#native-yaml-source", crate::preview::UNKNOWN_KEY).await?;
+    browser
+        .fill("#native-yaml-source", crate::preview::UNKNOWN_KEY)
+        .await?;
     cleared(browser, "#native-yaml-diagram").await?;
     cleared(browser, "#native-yaml-error").await?;
     browser.click("#native-yaml-preview").await?;
-    browser.visible_text("#native-yaml-error", "line 2, column ").await?;
+    browser
+        .visible_text("#native-yaml-error", "line 2, column ")
+        .await?;
     let error = browser.find("#native-yaml-error").await?;
     let message = browser
         .command(Method::GET, &format!("/element/{error}/text"), Value::Null)
@@ -164,8 +170,16 @@ pub(super) async fn inspect_error_recovery(
     let text = message
         .as_str()
         .ok_or_else(|| anyhow::anyhow!("editor error text missing"))?;
-    assert!(text.contains("line 2, column "), "editor error must name line 2: {text}");
-    assert!(!text.contains("private_") && !text.contains("private_field") && !text.contains("private_value"), "editor error leaked source key: {text}");
+    assert!(
+        text.contains("line 2, column "),
+        "editor error must name line 2: {text}"
+    );
+    assert!(
+        !text.contains("private_")
+            && !text.contains("private_field")
+            && !text.contains("private_value"),
+        "editor error leaked source key: {text}"
+    );
     cleared(browser, "#native-yaml-diagram").await?;
     assert_eq!(run_count(pool).await?, before);
     browser.fill("#native-yaml-source", SOURCE).await?;
@@ -181,7 +195,10 @@ pub(super) async fn inspect_error_recovery(
 async fn native_browser_preview_editor_error_recovery() -> anyhow::Result<()> {
     let dist =
         std::path::PathBuf::from(std::env::var("SCARLETT_DIOXUS_UI_DIST")?).canonicalize()?;
-    anyhow::ensure!(dist.join("index.html").is_file(), "UI dist has no index.html");
+    anyhow::ensure!(
+        dist.join("index.html").is_file(),
+        "UI dist has no index.html"
+    );
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let home = tempfile::tempdir()?;
     let (server, client, base) = server(&db, &home, Some(&dist)).await?;
