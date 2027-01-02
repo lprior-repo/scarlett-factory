@@ -1,4 +1,6 @@
-use super::observability_traces::delta_tests::{Fixture, fixture, router_for};
+use super::observability_traces::delta_tests::{
+    Fixture, fixture, router_for, router_without_local_store,
+};
 use axum::{
     Router,
     body::{Body, Bytes, to_bytes},
@@ -134,6 +136,8 @@ mod apidiscovery;
 mod authpolicies;
 #[path = "factory-mounted-contracts/authsurface.rs"]
 mod authsurface;
+#[path = "factory-mounted-contracts/browserreads.rs"]
+mod browserreads;
 #[path = "factory-mounted-contracts/browserstream.rs"]
 mod browserstream;
 #[path = "factory-mounted-contracts/controllergoals.rs"]

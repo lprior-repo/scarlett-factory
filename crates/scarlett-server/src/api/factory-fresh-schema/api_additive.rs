@@ -1,3 +1,13 @@
-pub const ADDITIVE_MIGRATIONS: &[&str] = &[include_str!(
-    "../../../../../migrations/0350-stored-mcp-prompt-isolation.sql"
-)];
+use sqlx::{Postgres, Transaction};
+
+pub async fn install(transaction: &mut Transaction<'_, Postgres>) -> Result<(), sqlx::Error> {
+    scarlett_runtime::flow::store::schema::install_in(transaction).await?;
+    for migration in [
+        include_str!("../../../../../migrations/0100-api-runs.sql"),
+        include_str!("../../../../../migrations/0130-api-blobs.sql"),
+        include_str!("../../../../../migrations/0350-stored-mcp-prompt-isolation.sql"),
+    ] {
+        sqlx::raw_sql(migration).execute(&mut **transaction).await?;
+    }
+    Ok(())
+}

@@ -322,7 +322,7 @@ pub(super) async fn append_version(
     new: &NewVersion<'_>,
 ) -> Result<Version, Problem> {
     validate::snapshot(kind, new.config).map_err(Problem::Body)?;
-    let parent = lock_parent(connection, kind, scope, id)
+    let parent_row = lock_parent(connection, kind, scope, id)
         .await?
         .ok_or_else(|| Problem::MissingParent(kind, id.to_owned()))?;
     let versions = kind.versions();
@@ -360,7 +360,7 @@ pub(super) async fn append_version(
     );
     sqlx::query(&sql)
         .bind(id)
-        .bind(parent.active.as_deref().unwrap_or(&created.id))
+        .bind(parent_row.active.as_deref().unwrap_or(&created.id))
         .bind(MAX_VERSIONS)
         .execute(connection)
         .await?;

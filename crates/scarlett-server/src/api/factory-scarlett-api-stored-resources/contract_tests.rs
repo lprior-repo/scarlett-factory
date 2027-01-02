@@ -677,6 +677,7 @@ async fn history_prunes_oldest_versions_and_preserves_the_active_one() -> TestRe
             } else {
                 (4..=53).collect::<Vec<_>>()
             };
+            assert_eq!(numbers.len(), 50, "{kind:?} active={active}");
             assert_eq!(numbers, expected, "{kind:?} active={active}");
         }
     }
