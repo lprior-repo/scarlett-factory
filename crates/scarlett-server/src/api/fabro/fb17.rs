@@ -181,7 +181,7 @@ async fn open_run(
     Extension(scope): Extension<ProjectScope>,
     State(store): State<RecordLeaseStore>,
     Path(run_id): Path<Uuid>,
-    request_id: Option<Extension<RequestId>>,
+    Extension(request_id): Extension<RequestId>,
     payload: Result<Json<OpenRequest>, JsonRejection>,
 ) -> Response {
     finish(request_id, async {
@@ -211,7 +211,7 @@ async fn release_run(
     Extension(scope): Extension<ProjectScope>,
     State(store): State<RecordLeaseStore>,
     Path(run_id): Path<Uuid>,
-    request_id: Option<Extension<RequestId>>,
+    Extension(request_id): Extension<RequestId>,
     payload: Result<Json<ReleaseRequest>, JsonRejection>,
 ) -> Response {
     finish(request_id, async {
@@ -231,7 +231,7 @@ async fn list_records(
     Extension(scope): Extension<ProjectScope>,
     State(store): State<RecordLeaseStore>,
     Path((run_id, log)): Path<(Uuid, String)>,
-    request_id: Option<Extension<RequestId>>,
+    Extension(request_id): Extension<RequestId>,
 ) -> Response {
     finish(request_id, async {
         principal.require_worker_run(run_id)?;
@@ -255,7 +255,7 @@ async fn append_records(
     Extension(scope): Extension<ProjectScope>,
     State(store): State<RecordLeaseStore>,
     Path((run_id, log)): Path<(Uuid, String)>,
-    request_id: Option<Extension<RequestId>>,
+    Extension(request_id): Extension<RequestId>,
     payload: Result<Json<AppendRequest>, JsonRejection>,
 ) -> Response {
     finish(request_id, async {
@@ -287,7 +287,7 @@ async fn write_blob(
     Extension(scope): Extension<ProjectScope>,
     State(store): State<RecordLeaseStore>,
     Path(run_id): Path<Uuid>,
-    request_id: Option<Extension<RequestId>>,
+    Extension(request_id): Extension<RequestId>,
     query: Result<Query<OwnerQuery>, QueryRejection>,
     body: Body,
 ) -> Response {
@@ -325,7 +325,7 @@ async fn read_blob(
     Extension(scope): Extension<ProjectScope>,
     State(store): State<RecordLeaseStore>,
     Path((run_id, hash)): Path<(Uuid, String)>,
-    request_id: Option<Extension<RequestId>>,
+    Extension(request_id): Extension<RequestId>,
 ) -> Response {
     finish(request_id, async {
         principal.require_worker_run(run_id)?;
@@ -354,19 +354,12 @@ async fn list_platform_records(
     Extension(scope): Extension<ProjectScope>,
     State(store): State<RecordLeaseStore>,
     Path(run_id): Path<Uuid>,
-    request_id: Option<Extension<RequestId>>,
+    Extension(request_id): Extension<RequestId>,
     query: Result<Query<KindQuery>, QueryRejection>,
 ) -> Response {
     finish(request_id, async {
         principal.require_worker_run(run_id)?;
         let Query(query) = query.map_err(query_error)?;
-        if let Some(kind) = query.kind.as_deref()
-            && !valid_platform_kind(kind)
-        {
-            return Err(ApiError::bad_request(format!(
-                "`{kind}` is not a platform record kind."
-            )));
-        }
         let records = store
             .list_platform_records(&scope, run_id, query.kind.as_deref())
             .await
@@ -382,7 +375,7 @@ async fn append_platform_record(
     Extension(scope): Extension<ProjectScope>,
     State(store): State<RecordLeaseStore>,
     Path(run_id): Path<Uuid>,
-    request_id: Option<Extension<RequestId>>,
+    Extension(request_id): Extension<RequestId>,
     payload: Result<Json<PlatformAppendRequest>, JsonRejection>,
 ) -> Response {
     finish(request_id, async {
@@ -551,14 +544,13 @@ fn store_error(error: StoreError) -> ApiError {
 }
 
 fn finish(
-    request_id: Option<Extension<RequestId>>,
-    result: impl Future<Output = Result<Response, ApiError>>,
-) -> impl Future<Output = Response> {
+    request_id: RequestId,
+    result: impl Future<Output = Result<Response, ApiError>> + Send,
+) -> impl Future<Output = Response> + Send {
     async move {
-        let request_id = request_id.map(|Extension(request_id)| request_id);
         match result.await {
             Ok(response) => response,
-            Err(error) => error.encode_fabro(request_id),
+            Err(error) => error.encode_fabro(Some(request_id)),
         }
     }
 }

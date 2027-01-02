@@ -1,6 +1,7 @@
 use std::error::Error;
 
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use super::store::{
@@ -23,7 +24,7 @@ fn record(seq: u64, value: Value) -> LogRecord {
 }
 
 async fn base_run(pool: &PgPool, scope: &ProjectScope, run_id: Uuid) -> Result<(), Box<dyn Error>> {
-    let digest = digest_hex(run_id.as_bytes()).into_bytes();
+    let digest = Sha256::digest(run_id.as_bytes()).to_vec();
     sqlx::query("INSERT INTO flow.graph (digest, source, body) VALUES ($1, $2, $3)")
         .bind(&digest)
         .bind("finish: done\nnodes:\n  done:\n    step: noop\n")
@@ -49,7 +50,7 @@ async fn base_run(pool: &PgPool, scope: &ProjectScope, run_id: Uuid) -> Result<(
     .bind(scope.org_id())
     .bind(scope.project_id().to_string())
     .bind(run_id)
-    .bind(digest_hex(run_id.as_bytes()).into_bytes())
+    .bind(&digest)
     .execute(pool)
     .await?;
     Ok(())
