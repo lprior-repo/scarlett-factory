@@ -1,5 +1,3 @@
-use std::borrow::Cow;
-
 use super::factory_board_routes::explicitly_accepts_json;
 use crate::original::Original;
 use axum::extract::{Request, State};
@@ -15,15 +13,16 @@ struct Route {
 include!("factory-route-registry.generated.rs");
 
 pub(super) fn is_registered(method: &Method, path: &str) -> bool {
-    (method == Method::GET
-        && (matches!(
-            path,
-            "/ready" | "/web/verification" | "/web/jira/status" | "/web/jira/projects"
-        ) || path_matches("/web/jira/issues/:identifier", path)
-            || path_matches("/api/flow/:project/runs", path)
-            || path_matches("/api/flow/:project/runs/:run", path)
-            || path_matches("/api/flow/:project/runs/:run/diagram", path)
-            || path_matches("/web/factory/projects/:id/source-control-catalog", path)))
+    super::fabro::terminal::registered(method, path)
+        || (method == Method::GET
+            && (matches!(
+                path,
+                "/ready" | "/web/verification" | "/web/jira/status" | "/web/jira/projects"
+            ) || path_matches("/web/jira/issues/:identifier", path)
+                || path_matches("/api/flow/:project/runs", path)
+                || path_matches("/api/flow/:project/runs/:run", path)
+                || path_matches("/api/flow/:project/runs/:run/diagram", path)
+                || path_matches("/web/factory/projects/:id/source-control-catalog", path)))
         || (method == Method::POST
             && (path == "/web/verification/review"
                 || path_matches("/api/flow/:project/preview", path)
@@ -233,13 +232,15 @@ fn explicitly_accepts_html(request_headers: &HeaderMap) -> bool {
 }
 
 fn path_matches(template: &str, path: &str) -> bool {
-    let mut template_segments = template.split('/').peekable();
-    let mut path_segments = path
+    let Some(decoded) = path
         .split('/')
-        .map(|segment| {
-            crate::factory_spa::percent_decode(segment).unwrap_or(Cow::Borrowed(segment))
-        })
-        .peekable();
+        .map(crate::factory_spa::percent_decode)
+        .collect::<Option<Vec<_>>>()
+    else {
+        return false;
+    };
+    let mut template_segments = template.split('/').peekable();
+    let mut path_segments = decoded.iter().map(|segment| segment.as_ref()).peekable();
     loop {
         let (t, p) = (template_segments.next(), path_segments.next());
         match (t, p) {
@@ -316,7 +317,7 @@ fn add_default_cors(request_headers: &HeaderMap, response_headers: &mut HeaderMa
 
 #[cfg(test)]
 mod tests {
-    use super::{Route, registered_in};
+    use super::{Route, path_matches, registered_in};
     use axum::http::Method;
     use axum::{
         body::{Body, to_bytes},
@@ -355,6 +356,15 @@ mod tests {
                 .expect("short fallback body");
             assert_eq!(body.as_ref(), b"404 Not Found");
         }
+    }
+
+    #[test]
+    fn route_matching_rejects_malformed_escapes_and_preserves_encoded_separators() {
+        assert!(path_matches("/api/items/{id}", "/api/items/a%2Fb"));
+        assert!(!path_matches("/api/items/{id}/graph", "/api/items/a%2Fb"));
+        assert!(!path_matches("/api/items/{id}", "/api/items/a%zz"));
+        assert!(!path_matches("/api/items/{id}", "/api/items/a%"));
+        assert!(!path_matches("/api/items/{id}", "/api/items/a%0"));
     }
 
     #[test]
