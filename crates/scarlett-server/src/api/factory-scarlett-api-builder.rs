@@ -41,6 +41,10 @@ const STORE_ERROR: Failure = Failure(
     StatusCode::INTERNAL_SERVER_ERROR,
     "Error persisting workflow run",
 );
+const PROJECT_CONFLICT: Failure = Failure(
+    StatusCode::CONFLICT,
+    "Workflow run ID already exists in another project",
+);
 
 #[derive(Debug, Clone, Copy)]
 struct Failure(StatusCode, &'static str);
@@ -617,10 +621,29 @@ async fn builder_create_run(
     };
     let result = async {
         let mut tx = pool.begin().await.map_err(|_| STORE_ERROR)?;
-        if locked_checkpoint(&mut tx, workflow_id, &run_id, owner, None, None, None)
-            .await?
-            .is_none()
+        if locked_checkpoint(
+            &mut tx,
+            workflow_id,
+            &run_id,
+            owner,
+            Some(project_id),
+            None,
+            None,
+        )
+        .await?
+        .is_none()
         {
+            let foreign = sqlx::query_scalar::<_, bool>(
+                "SELECT EXISTS(SELECT 1 FROM public.scarlett_workflow_runs WHERE workflow_name = $1 AND run_id = $2)",
+            )
+            .bind(workflow_id)
+            .bind(&run_id)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(|_| STORE_ERROR)?;
+            if foreign {
+                return Err(PROJECT_CONFLICT);
+            }
             let mut header = json!({
                 "runId": run_id,
                 "status": "pending",
