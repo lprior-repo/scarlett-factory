@@ -104,5 +104,26 @@ pub(super) fn CardTimeline(latest: ReadSignal<Option<Item>>) -> Element {
 }
 
 fn actor(by: &str) -> Option<&str> {
-    Some(by).filter(|by| !by.is_empty())
+    let trimmed = by.trim();
+    (!trimmed.is_empty()).then_some(trimmed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::actor;
+
+    #[test]
+    fn actor_omits_empty_and_whitespace_only_values() {
+        assert_eq!(actor(""), None);
+        assert_eq!(actor("   "), None);
+        assert_eq!(actor("\t\n"), None);
+        assert_eq!(actor("\u{2003}"), None);
+    }
+
+    #[test]
+    fn actor_preserves_readable_name_and_internal_spaces() {
+        assert_eq!(actor("Alice"), Some("Alice"));
+        assert_eq!(actor("  Alice  "), Some("Alice"));
+        assert_eq!(actor(" Alice Smith "), Some("Alice Smith"));
+    }
 }

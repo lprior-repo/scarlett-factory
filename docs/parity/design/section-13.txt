@@ -1,0 +1,10 @@
+design:13.1 | pending | section-13 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:437 | Use one nested cadence with no parallel rituals. | - | -
+design:13.10 | pending | section-13 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:452 | Incubation goals may plan weekly; core goals plan monthly. | - | -
+design:13.2 | pending | section-13 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:438 | Every recurring review explicitly names its decisions. | - | -
+design:13.3 | pending | section-13 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:439 | Show every review number with its change since the previous review. | - | -
+design:13.4 | pending | section-13 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:445 | Continuous per-bead review covers gate results, review verdicts, and post-merge outcome checks; decisions are retry/escalate/merge/re-plan. | - | -
+design:13.5 | pending | section-13 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:446 | Hourly automatic auditor reviews red main, budget burn, and stalled lanes; decides stop-line, goal pause, or Lewis alert. | - | -
+design:13.6 | pending | section-13 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:447 | Daily automatic scoreboard plus Lewis review shows per-goal inputs/outputs/outcomes with daily change; approves over-budget escalations and drops aged beads. | - | -
+design:13.7 | pending | section-13 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:448 | Weekly Lewis+smart review covers constraint, failure Pareto, and experiments; decides constraint and keep/rollback. | - | -
+design:13.8 | pending | section-13 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:449 | Monthly Lewis review covers KR progress, mix vs target, and capacity history; resets objectives/KRs, budgets, and improvement share. | - | -
+design:13.9 | pending | section-13 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:450 | Quarterly Lewis review checks product strategy against historical capacity and adds/retires/re-scopes products and goals. | - | -

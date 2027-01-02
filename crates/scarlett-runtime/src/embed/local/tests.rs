@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 const CONFIG: &str = r#"{"hidden_size":2,"pad_token_id":0}"#;
 const TOKENIZER_CONFIG: &str = r#"{"pad_token":"[PAD]","model_max_length":2}"#;
-const TOKENIZER: &str = r#"{"version":"1.0","model":{"type":"WordLevel","vocab":{"[PAD]":0,"[UNK]":1,"test":2},"unk_token":"[UNK]"}}"#;
+const TOKENIZER: &str = r###"{"version":"1.0","model":{"type":"WordPiece","unk_token":"[UNK]","continuing_subword_prefix":"##","max_input_chars_per_word":100,"vocab":{"[PAD]":0,"[UNK]":1,"test":2}}}"###;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -170,9 +170,9 @@ fn loaded_identity_and_dimension_bind_the_embedding_bytes() -> TestResult {
     assert_eq!(
         original,
         [
-            0x8b, 0xfe, 0x8f, 0xb9, 0x41, 0x51, 0x09, 0x57, 0xdb, 0xdb, 0x34, 0xbc, 0x2c, 0xcd,
-            0xcb, 0x29, 0xaa, 0x36, 0xaf, 0x09, 0x9a, 0x12, 0x40, 0xaf, 0x67, 0x9b, 0xf4, 0x5c,
-            0x2c, 0x4f, 0xa1, 0x01,
+            0x71, 0x75, 0xbe, 0xe2, 0x77, 0x67, 0x02, 0xe8, 0xba, 0x6f, 0x38, 0x61, 0xb8, 0x66,
+            0xb1, 0xd2, 0x19, 0x45, 0x7c, 0x49, 0x15, 0x16, 0x19, 0x5a, 0x14, 0x92, 0x72, 0xd5,
+            0xfc, 0x65, 0x11, 0xd1,
         ]
     );
     assert_eq!(other.load(&runtime)?.embedding_space_sha256(), original);

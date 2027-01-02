@@ -23,22 +23,34 @@ pub(crate) fn arity(name: &str) -> Option<(usize, usize)> {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SortOrder {
+    Legacy,
+    Exact,
+}
+
 pub(crate) fn call(
     name: &str,
     args: &[Value],
     resolve: &impl Fn(&str) -> Value,
+    order: SortOrder,
 ) -> Result<Value, String> {
     assert!(args.len() <= MAX_OUTPUT_ITEMS);
     let (min, max) = arity(name).ok_or_else(|| format!("unknown function: {name}"))?;
     if args.len() < min || args.len() > max {
         return Err(format!("function {name} expects {min}..{max} arguments"));
     }
-    let value = dispatch(name, args, resolve)?;
+    let value = dispatch(name, args, resolve, order)?;
     bounded_value(&value)?;
     Ok(value)
 }
 
-fn dispatch(name: &str, args: &[Value], resolve: &impl Fn(&str) -> Value) -> Result<Value, String> {
+fn dispatch(
+    name: &str,
+    args: &[Value],
+    resolve: &impl Fn(&str) -> Value,
+    order: SortOrder,
+) -> Result<Value, String> {
     assert!(args.len() <= MAX_OUTPUT_ITEMS);
     let value = match name {
         "always" => Value::Bool(true),
@@ -66,7 +78,7 @@ fn dispatch(name: &str, args: &[Value], resolve: &impl Fn(&str) -> Value) -> Res
         "matches" => matches_value(arg(args, 0)?, arg(args, 1)?)?,
         "concat" => concat_value(arg(args, 0)?, arg(args, 1)?)?,
         "split" => split_value(arg(args, 0)?, arg(args, 1)?)?,
-        "sort_by_key" => sort_by_key(arg(args, 0)?, arg(args, 1)?)?,
+        "sort_by_key" => sort_by_key(arg(args, 0)?, arg(args, 1)?, order)?,
         "pluck" => pluck(arg(args, 0)?, arg(args, 1)?)?,
         _ => return Err(format!("unknown function: {name}")),
     };
@@ -353,7 +365,7 @@ fn index_of(value: &Value, needle: &Value) -> Result<Option<i64>, String> {
     Ok(None)
 }
 
-fn sort_by_key(value: &Value, field: &Value) -> Result<Value, String> {
+fn sort_by_key(value: &Value, field: &Value, numbers: SortOrder) -> Result<Value, String> {
     let field = as_str(field, "sort_by_key field")?;
     let items = value
         .as_array()
@@ -372,9 +384,9 @@ fn sort_by_key(value: &Value, field: &Value) -> Result<Value, String> {
     let mut order: Vec<usize> = (0..items.len()).collect();
     if keys.iter().any(|key| key.is_array() || key.is_object()) {
         let serialized = serialize_keys(&keys);
-        sort_complex(&mut order, &keys, &serialized);
+        sort_complex(&mut order, &keys, &serialized, numbers);
     } else {
-        sort_simple(&mut order, &keys);
+        sort_simple(&mut order, &keys, numbers);
     }
     let sorted: Vec<Value> = order
         .iter()
@@ -396,27 +408,28 @@ fn serialize_keys(keys: &[&Value]) -> Vec<Option<String>> {
         .collect()
 }
 
-fn sort_complex(order: &mut [usize], keys: &[&Value], serialized: &[Option<String>]) {
+fn sort_complex(
+    order: &mut [usize],
+    keys: &[&Value],
+    serialized: &[Option<String>],
+    numbers: SortOrder,
+) {
     order.sort_by(|a, b| {
         let left = keys[*a];
         let right = keys[*b];
         let left_serialized = serialized.get(*a).and_then(Option::as_deref);
         let right_serialized = serialized.get(*b).and_then(Option::as_deref);
-        compare_sort_key_cached(left, right, left_serialized, right_serialized)
+        compare_sort_key_cached(left, right, left_serialized, right_serialized, numbers)
             .then_with(|| a.cmp(b))
     });
 }
 
-fn sort_simple(order: &mut [usize], keys: &[&Value]) {
+fn sort_simple(order: &mut [usize], keys: &[&Value], numbers: SortOrder) {
     order.sort_by(|a, b| {
         let left = keys[*a];
         let right = keys[*b];
-        compare_sort_key(left, right).then_with(|| a.cmp(b))
+        compare_sort_key_cached(left, right, None, None, numbers).then_with(|| a.cmp(b))
     });
-}
-
-fn compare_sort_key(left: &Value, right: &Value) -> Ordering {
-    compare_sort_key_cached(left, right, None, None)
 }
 
 fn compare_sort_key_cached(
@@ -424,13 +437,20 @@ fn compare_sort_key_cached(
     right: &Value,
     left_serialized: Option<&str>,
     right_serialized: Option<&str>,
+    numbers: SortOrder,
 ) -> Ordering {
     let type_order = rank(left).cmp(&rank(right));
     if type_order != Ordering::Equal {
         return type_order;
     }
     if let (Value::Number(left_number), Value::Number(right_number)) = (left, right) {
-        return numeric_key_order(left_number, right_number);
+        return match numbers {
+            SortOrder::Legacy => numeric_key_order(left_number, right_number),
+            SortOrder::Exact => match super::eval::numeric_compare(left_number, right_number) {
+                Some(ordering) => ordering,
+                None => Ordering::Equal,
+            },
+        };
     }
     if let (Value::String(left_text), Value::String(right_text)) = (left, right) {
         return left_text.cmp(right_text);

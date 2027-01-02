@@ -10,8 +10,7 @@ pub const MANIFEST_FILE: &str = "parity/sources.txt";
 pub struct Manifest {
     pub fabro_pin: String,
     pub mastra_pin: String,
-    pub reference_date: String,
-    pub reference_sha256: String,
+    pub design_sha256: String,
     pub counts: BTreeMap<Source, usize>,
 }
 
@@ -24,28 +23,41 @@ impl Manifest {
         let mut lines = vec![
             format!("pin fabro {}", self.fabro_pin),
             format!("pin mastra {}", self.mastra_pin),
-            format!("reference-date {}", self.reference_date),
-            format!("reference-sha256 {}", self.reference_sha256),
+            format!("design-sha256 {}", self.design_sha256),
         ];
         for source in SOURCES {
-            lines.push(format!("count {} {}", source.name(), count_in(&self.counts, &source)));
+            lines.push(format!(
+                "count {} {}",
+                source.name(),
+                count_in(&self.counts, &source)
+            ));
         }
         lines.join("\n") + "\n"
     }
 
     pub fn parse(path: &Path, text: &str) -> Result<Manifest> {
-        let fail = |reason: String| ParityError::Manifest { path: path.to_path_buf(), reason };
+        let fail = |reason: String| ParityError::Manifest {
+            path: path.to_path_buf(),
+            reason,
+        };
         let mut manifest = Manifest::default();
-        for (index, line) in text.lines().enumerate().filter(|(_, line)| !line.trim().is_empty()) {
+        for (index, line) in text
+            .lines()
+            .enumerate()
+            .filter(|(_, line)| !line.trim().is_empty())
+        {
             let words: Vec<&str> = line.split_whitespace().collect();
             match words.as_slice() {
                 ["pin", "fabro", sha] => manifest.fabro_pin = sha.to_string(),
                 ["pin", "mastra", sha] => manifest.mastra_pin = sha.to_string(),
-                ["reference-date", date] => manifest.reference_date = date.to_string(),
-                ["reference-sha256", sha] => manifest.reference_sha256 = sha.to_string(),
+                ["design-sha256", sha] => manifest.design_sha256 = sha.to_string(),
                 ["count", name, number] => {
-                    let source = Source::parse(name).ok_or_else(|| fail(format!("line {}: unknown source '{name}'", index + 1)))?;
-                    let count = number.parse().map_err(|_| fail(format!("line {}: bad count '{number}'", index + 1)))?;
+                    let source = Source::parse(name).ok_or_else(|| {
+                        fail(format!("line {}: unknown source '{name}'", index + 1))
+                    })?;
+                    let count = number
+                        .parse()
+                        .map_err(|_| fail(format!("line {}: bad count '{number}'", index + 1)))?;
                     manifest.counts.insert(source, count);
                 }
                 _ => return Err(fail(format!("line {}: unrecognised '{line}'", index + 1))),
@@ -60,7 +72,11 @@ impl Manifest {
     }
 
     pub fn load_optional(docs: &Path) -> Result<Option<Manifest>> {
-        if manifest_path(docs).is_file() { Manifest::load(docs).map(Some) } else { Ok(None) }
+        if manifest_path(docs).is_file() {
+            Manifest::load(docs).map(Some)
+        } else {
+            Ok(None)
+        }
     }
 
     pub fn load(docs: &Path) -> Result<Manifest> {
@@ -77,7 +93,12 @@ mod tests {
 
     #[test]
     fn render_then_parse_round_trips() {
-        let mut manifest = Manifest { fabro_pin: "a".into(), mastra_pin: "b".into(), reference_date: "2027-01-01".into(), reference_sha256: "c".into(), ..Manifest::default() };
+        let mut manifest = Manifest {
+            fabro_pin: "a".into(),
+            mastra_pin: "b".into(),
+            design_sha256: "c".into(),
+            ..Manifest::default()
+        };
         for source in crate::source::SOURCES {
             manifest.counts.insert(source, 3);
         }
