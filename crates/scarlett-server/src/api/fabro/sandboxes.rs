@@ -1,16 +1,15 @@
 use std::collections::BTreeMap;
 use std::fmt;
-use std::path::{Component, Path as FsPath, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
 use axum::body::Bytes;
-use axum::extract::ws::{Message as WsMessage, WebSocket, WebSocketUpgrade};
-use axum::extract::{Path, Query, State};
-use axum::http::{HeaderMap, StatusCode, header};
+use axum::extract::{Path, Query, Request, State};
+use axum::http::{StatusCode, header};
+use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
-use axum::{Json, Router};
+use axum::{Extension, Json, Router};
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -19,7 +18,6 @@ const PREVIEW_TOKEN_HEADER: &str = "x-daytona-preview-token";
 const DEFAULT_VNC_PORT: u16 = 6080;
 const DEFAULT_VNC_TTL_SECS: u64 = 3600;
 const VNC_VIEWER_PATH: &str = "/vnc.html";
-pub(crate) const MAX_TERMINAL_CONTROL_BYTES: usize = 4096;
 const MAX_LIST_DEPTH: usize = 16;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -80,8 +78,27 @@ impl fmt::Display for RunId {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Principal {
-    User,
-    Worker { run_id: RunId, has_agent_run_tools: bool },
+    User {
+        org: String,
+        project_ids: Vec<String>,
+    },
+    Worker {
+        org: String,
+        project_ids: Vec<String>,
+        run_id: RunId,
+        has_agent_run_tools: bool,
+    },
+}
+
+impl Principal {
+    fn allows_scope(&self, scope: &ProjectScope) -> bool {
+        let (org, project_ids) = match self {
+            Self::User { org, project_ids } | Self::Worker { org, project_ids, .. } => {
+                (org, project_ids)
+            }
+        };
+        org == &scope.org && project_ids.contains(&scope.project)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -333,6 +350,10 @@ pub enum PortError {
     Provider(String),
     #[error("sandbox gone or inaccessible: {0}")]
     Reconnect(String),
+    #[error("path escapes the sandbox working directory")]
+    PathEscape,
+    #[error("{0}")]
+    NotConnected(&'static str),
 }
 
 #[async_trait]
@@ -359,19 +380,9 @@ pub trait SandboxHandle: Send + Sync {
     async fn listening_ports(&self) -> Result<Vec<ListeningPort>, PortError>;
     fn supports_vnc(&self) -> bool;
     async fn vnc_viewer_url(&self) -> Result<String, PortError>;
-    async fn list_dir(&self, path: &FsPath, depth: usize) -> Result<Vec<FileEntry>, PortError>;
-    async fn download(&self, path: &FsPath) -> Result<Vec<u8>, PortError>;
-    async fn upload(&self, path: &FsPath, contents: &[u8]) -> Result<(), PortError>;
-    fn supports_terminal(&self) -> bool;
-    async fn open_terminal(&self, working_dir: &str) -> Result<Arc<dyn TerminalSession>, PortError>;
-}
-
-#[async_trait]
-pub trait TerminalSession: Send + Sync {
-    async fn write_input(&self, bytes: &[u8]) -> Result<(), PortError>;
-    async fn read_output(&self) -> Result<Option<Vec<u8>>, PortError>;
-    async fn resize(&self, cols: u16, rows: u16) -> Result<(), PortError>;
-    async fn close(&self) -> Result<(), PortError>;
+    async fn list_dir(&self, requested_path: &str, depth: usize) -> Result<Vec<FileEntry>, PortError>;
+    async fn download(&self, requested_path: &str) -> Result<Vec<u8>, PortError>;
+    async fn upload(&self, requested_path: &str, contents: &[u8]) -> Result<(), PortError>;
 }
 
 #[async_trait]
@@ -382,12 +393,21 @@ pub trait ProviderPort: Send + Sync {
 
 #[async_trait]
 pub trait InventoryPort: Send + Sync {
-    async fn list_managed(&self, scope: &ProjectScope) -> SandboxListResponse;
+    async fn list_managed(
+        &self,
+        scope: &ProjectScope,
+    ) -> Result<SandboxListResponse, PortError>;
     async fn get_managed_by_native_id(
         &self,
         scope: &ProjectScope,
         native_id: &str,
-    ) -> Result<SandboxInfo, InventoryLookupError>;
+    ) -> Result<SandboxInfo, InventoryError>;
+}
+
+#[derive(Debug)]
+pub enum InventoryError {
+    Lookup(InventoryLookupError),
+    Port(PortError),
 }
 
 #[derive(Debug)]
@@ -457,32 +477,6 @@ fn parse_run_id_path(id: &str) -> Result<RunId, ApiError> {
     RunId::parse(id).map_err(|_| ApiError::bad_request("Invalid run ID."))
 }
 
-pub(crate) fn resolve_path(requested: &str, working_directory: &str) -> Result<PathBuf, ApiError> {
-    let base = FsPath::new(working_directory);
-    let requested_path = FsPath::new(requested);
-    let joined = if requested_path.is_absolute() {
-        requested_path.to_path_buf()
-    } else {
-        base.join(requested_path)
-    };
-    let mut resolved = PathBuf::new();
-    for component in joined.components() {
-        match component {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                if !resolved.pop() {
-                    return Err(ApiError::bad_request("Path escapes the sandbox working directory."));
-                }
-            }
-            other => resolved.push(other.as_os_str()),
-        }
-    }
-    if !resolved.starts_with(base) {
-        return Err(ApiError::bad_request("Path escapes the sandbox working directory."));
-    }
-    Ok(resolved)
-}
-
 async fn load_record(
     state: &SandboxPorts,
     scope: &ProjectScope,
@@ -494,6 +488,12 @@ async fn load_record(
         .await
         .map_err(|err| match err {
             PortError::RunNotFound => ApiError::not_found("Run not found."),
+            PortError::SandboxNotCreated => {
+                ApiError::not_found("Run sandbox was not created.")
+            }
+            PortError::NotConnected(detail) => {
+                ApiError::new(StatusCode::NOT_IMPLEMENTED, detail)
+            }
             other => ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, other.to_string()),
         })?;
     projection
@@ -515,6 +515,9 @@ async fn reconnect(
             PortError::SecretStore => {
                 ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "secret store operation failed")
             }
+            PortError::NotConnected(detail) => {
+                ApiError::new(StatusCode::NOT_IMPLEMENTED, detail)
+            }
             other => ApiError::new(StatusCode::CONFLICT, other.to_string()),
         })?;
     sandbox.reconnect().await.map_err(|err| {
@@ -534,22 +537,15 @@ struct PreviewUrlRequest {
 async fn generate_preview_url(
     State(state): State<Arc<SandboxPorts>>,
     Path(id): Path<String>,
-    headers: HeaderMap,
+    Extension(scope): Extension<ProjectScope>,
     Json(request): Json<PreviewUrlRequest>,
 ) -> Response {
-    let (principal, scope) = match authenticate(&headers, false) {
-        Ok(value) => value,
-        Err(err) => return err.into_response(),
-    };
-    if !matches!(principal, Principal::User) {
-        return ApiError::forbidden().into_response();
-    }
     let run_id = match parse_run_id_path(&id) {
         Ok(id) => id,
         Err(err) => return err.into_response(),
     };
-    let Ok(port) = u16::try_from(request.port) else {
-        return ApiError::bad_request("Port must fit in a u16.").into_response();
+    let Some(port) = u16::try_from(request.port).ok().filter(|port| *port != 0) else {
+        return ApiError::bad_request("Port must be between 1 and 65535.").into_response();
     };
     if request.expires_in_secs == 0 || request.expires_in_secs > 86400 {
         return ApiError::bad_request("Preview expiry exceeds supported range.").into_response();
@@ -591,20 +587,16 @@ struct SshAccessRequest {
 async fn create_ssh_access(
     State(state): State<Arc<SandboxPorts>>,
     Path(id): Path<String>,
-    headers: HeaderMap,
+    Extension(scope): Extension<ProjectScope>,
     Json(request): Json<SshAccessRequest>,
 ) -> Response {
-    let (principal, scope) = match authenticate(&headers, false) {
-        Ok(value) => value,
-        Err(err) => return err.into_response(),
-    };
-    if !matches!(principal, Principal::User) {
-        return ApiError::forbidden().into_response();
-    }
     let run_id = match parse_run_id_path(&id) {
         Ok(id) => id,
         Err(err) => return err.into_response(),
     };
+    if let Err(err) = validate_ttl_minutes(request.ttl_minutes) {
+        return err.into_response();
+    }
     let record = match load_record(&state, &scope, run_id).await {
         Ok(record) => record,
         Err(err) => return err.into_response(),
@@ -641,31 +633,35 @@ async fn create_ssh_access(
 
 async fn list_sandboxes(
     State(state): State<Arc<SandboxPorts>>,
-    headers: HeaderMap,
+    Extension(scope): Extension<ProjectScope>,
 ) -> Response {
-    let (_principal, scope) = match authenticate(&headers, true) {
-        Ok(value) => value,
-        Err(err) => return err.into_response(),
-    };
-    Json(state.inventory.list_managed(&scope).await).into_response()
+    match state.inventory.list_managed(&scope).await {
+        Ok(response) => Json(response).into_response(),
+        Err(PortError::NotConnected(detail)) => {
+            ApiError::new(StatusCode::NOT_IMPLEMENTED, detail).into_response()
+        }
+        Err(err) => ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, err.to_string()).into_response(),
+    }
 }
 
 async fn retrieve_sandbox(
     State(state): State<Arc<SandboxPorts>>,
     Path(id): Path<String>,
-    headers: HeaderMap,
+    Extension(scope): Extension<ProjectScope>,
 ) -> Response {
-    let (_principal, scope) = match authenticate(&headers, true) {
-        Ok(value) => value,
-        Err(err) => return err.into_response(),
-    };
     match state.inventory.get_managed_by_native_id(&scope, &id).await {
         Ok(info) => Json(info).into_response(),
-        Err(InventoryLookupError::NotFound { id }) => ApiError::not_found(format!(
+        Err(InventoryError::Port(PortError::NotConnected(detail))) => {
+            ApiError::new(StatusCode::NOT_IMPLEMENTED, detail).into_response()
+        }
+        Err(InventoryError::Port(err)) => {
+            ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, err.to_string()).into_response()
+        }
+        Err(InventoryError::Lookup(InventoryLookupError::NotFound { id })) => ApiError::not_found(format!(
             "No provider found a Fabro-managed sandbox with id '{id}'."
         ))
         .into_response(),
-        Err(InventoryLookupError::Conflict { id, providers }) => ApiError::new(
+        Err(InventoryError::Lookup(InventoryLookupError::Conflict { id, providers })) => ApiError::new(
             StatusCode::CONFLICT,
             format!(
                 "More than one provider matched sandbox id '{id}': {}.",
@@ -673,7 +669,7 @@ async fn retrieve_sandbox(
             ),
         )
         .into_response(),
-        Err(InventoryLookupError::ProviderUnavailable { id, errors }) => ApiError::new(
+        Err(InventoryError::Lookup(InventoryLookupError::ProviderUnavailable { id, errors })) => ApiError::new(
             StatusCode::BAD_GATEWAY,
             format!(
                 "Provider lookup for sandbox id '{id}' failed before a definitive result could be determined: {}.",
@@ -691,15 +687,8 @@ async fn retrieve_sandbox(
 async fn retrieve_run_sandbox(
     State(state): State<Arc<SandboxPorts>>,
     Path(id): Path<String>,
-    headers: HeaderMap,
+    Extension(scope): Extension<ProjectScope>,
 ) -> Response {
-    let (principal, scope) = match authenticate(&headers, false) {
-        Ok(value) => value,
-        Err(err) => return err.into_response(),
-    };
-    if !matches!(principal, Principal::User) {
-        return ApiError::forbidden().into_response();
-    }
     let run_id = match parse_run_id_path(&id) {
         Ok(id) => id,
         Err(err) => return err.into_response(),
@@ -717,6 +706,9 @@ async fn retrieve_run_sandbox(
                     "secret store operation failed",
                 )
                 .into_response(),
+                PortError::NotConnected(detail) => {
+                    ApiError::new(StatusCode::NOT_IMPLEMENTED, detail).into_response()
+                }
                 other => ApiError::new(StatusCode::CONFLICT, other.to_string()).into_response(),
             };
         }
@@ -741,15 +733,8 @@ async fn retrieve_run_sandbox(
 async fn list_sandbox_services(
     State(state): State<Arc<SandboxPorts>>,
     Path(id): Path<String>,
-    headers: HeaderMap,
+    Extension(scope): Extension<ProjectScope>,
 ) -> Response {
-    let (principal, scope) = match authenticate(&headers, false) {
-        Ok(value) => value,
-        Err(err) => return err.into_response(),
-    };
-    if !matches!(principal, Principal::User) {
-        return ApiError::forbidden().into_response();
-    }
     let run_id = match parse_run_id_path(&id) {
         Ok(id) => id,
         Err(err) => return err.into_response(),
@@ -813,15 +798,8 @@ fn push_unique(values: &mut Vec<String>, value: String) {
 async fn create_sandbox_vnc_preview(
     State(state): State<Arc<SandboxPorts>>,
     Path(id): Path<String>,
-    headers: HeaderMap,
+    Extension(scope): Extension<ProjectScope>,
 ) -> Response {
-    let (principal, scope) = match authenticate(&headers, false) {
-        Ok(value) => value,
-        Err(err) => return err.into_response(),
-    };
-    if !matches!(principal, Principal::User) {
-        return ApiError::forbidden().into_response();
-    }
     let run_id = match parse_run_id_path(&id) {
         Ok(id) => id,
         Err(err) => return err.into_response(),
@@ -897,30 +875,23 @@ struct SandboxFilesParams {
 async fn list_sandbox_files(
     State(state): State<Arc<SandboxPorts>>,
     Path(id): Path<String>,
-    headers: HeaderMap,
+    Extension(scope): Extension<ProjectScope>,
     Query(params): Query<SandboxFilesParams>,
 ) -> Response {
-    let (principal, scope) = match authenticate(&headers, false) {
-        Ok(value) => value,
-        Err(err) => return err.into_response(),
-    };
-    if !matches!(principal, Principal::User) {
-        return ApiError::forbidden().into_response();
-    }
     let run_id = match parse_run_id_path(&id) {
         Ok(id) => id,
         Err(err) => return err.into_response(),
     };
-    let (record, sandbox) = match reconnect_run_sandbox(&state, &scope, run_id).await {
-        Ok(value) => value,
+    let record = match load_record(&state, &scope, run_id).await {
+        Ok(record) => record,
         Err(err) => return err.into_response(),
     };
-    let path = match resolve_path(&params.path, &record.runtime.working_directory) {
-        Ok(path) => path,
+    let sandbox = match reconnect(&state, &scope, run_id, &record).await {
+        Ok(sandbox) => sandbox,
         Err(err) => return err.into_response(),
     };
     let depth = params.depth.unwrap_or(1).min(MAX_LIST_DEPTH);
-    match sandbox.list_dir(&path, depth).await {
+    match sandbox.list_dir(&params.path, depth).await {
         Ok(mut entries) => {
             entries.sort_by(|left, right| left.path.cmp(&right.path));
             Json(SandboxFileListResponse {
@@ -935,6 +906,7 @@ async fn list_sandbox_files(
             })
             .into_response()
         }
+        Err(PortError::PathEscape) => ApiError::bad_request("Path escapes the sandbox working directory.").into_response(),
         Err(err) => ApiError::not_found(err.to_string()).into_response(),
     }
 }
@@ -947,29 +919,22 @@ struct SandboxFileParams {
 async fn get_sandbox_file(
     State(state): State<Arc<SandboxPorts>>,
     Path(id): Path<String>,
-    headers: HeaderMap,
+    Extension(scope): Extension<ProjectScope>,
     Query(params): Query<SandboxFileParams>,
 ) -> Response {
-    let (principal, scope) = match authenticate(&headers, false) {
-        Ok(value) => value,
-        Err(err) => return err.into_response(),
-    };
-    if !matches!(principal, Principal::User) {
-        return ApiError::forbidden().into_response();
-    }
     let run_id = match parse_run_id_path(&id) {
         Ok(id) => id,
         Err(err) => return err.into_response(),
     };
-    let (record, sandbox) = match reconnect_run_sandbox(&state, &scope, run_id).await {
-        Ok(value) => value,
+    let record = match load_record(&state, &scope, run_id).await {
+        Ok(record) => record,
         Err(err) => return err.into_response(),
     };
-    let path = match resolve_path(&params.path, &record.runtime.working_directory) {
-        Ok(path) => path,
+    let sandbox = match reconnect(&state, &scope, run_id, &record).await {
+        Ok(sandbox) => sandbox,
         Err(err) => return err.into_response(),
     };
-    match sandbox.download(&path).await {
+    match sandbox.download(&params.path).await {
         Ok(bytes) => {
             let mut response = Response::new(axum::body::Body::from(bytes.clone()));
             response.headers_mut().insert(
@@ -981,6 +946,7 @@ async fn get_sandbox_file(
             }
             response
         }
+        Err(PortError::PathEscape) => ApiError::bad_request("Path escapes the sandbox working directory.").into_response(),
         Err(err) => ApiError::not_found(err.to_string()).into_response(),
     }
 }
@@ -988,17 +954,10 @@ async fn get_sandbox_file(
 async fn put_sandbox_file(
     State(state): State<Arc<SandboxPorts>>,
     Path(id): Path<String>,
-    headers: HeaderMap,
+    Extension(scope): Extension<ProjectScope>,
     Query(params): Query<SandboxFileParams>,
     body: Bytes,
 ) -> Response {
-    let (principal, scope) = match authenticate(&headers, false) {
-        Ok(value) => value,
-        Err(err) => return err.into_response(),
-    };
-    if !matches!(principal, Principal::User) {
-        return ApiError::forbidden().into_response();
-    }
     let run_id = match parse_run_id_path(&id) {
         Ok(id) => id,
         Err(err) => return err.into_response(),
@@ -1006,6 +965,12 @@ async fn put_sandbox_file(
     let projection = match state.runs.load_projection(&scope, run_id).await {
         Ok(projection) => projection,
         Err(PortError::RunNotFound) => return ApiError::not_found("Run not found.").into_response(),
+        Err(PortError::SandboxNotCreated) => {
+            return ApiError::not_found("Run sandbox was not created.").into_response();
+        }
+        Err(PortError::NotConnected(detail)) => {
+            return ApiError::new(StatusCode::NOT_IMPLEMENTED, detail).into_response();
+        }
         Err(err) => {
             return ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, err.to_string())
                 .into_response();
@@ -1022,246 +987,60 @@ async fn put_sandbox_file(
         Ok(sandbox) => sandbox,
         Err(err) => return err.into_response(),
     };
-    let path = match resolve_path(&params.path, &record.runtime.working_directory) {
-        Ok(path) => path,
-        Err(err) => return err.into_response(),
-    };
-    match sandbox.upload(&path, &body).await {
+    match sandbox.upload(&params.path, &body).await {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(PortError::PathEscape) => ApiError::bad_request("Path escapes the sandbox working directory.").into_response(),
         Err(err) => ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, err.to_string())
             .into_response(),
     }
 }
 
-async fn reconnect_run_sandbox(
-    state: &SandboxPorts,
-    scope: &ProjectScope,
-    run_id: RunId,
-) -> Result<(RunSandboxInstance, Arc<dyn SandboxHandle>), ApiError> {
-    let record = load_record(state, scope, run_id).await?;
-    let sandbox = reconnect(state, scope, run_id, &record).await?;
-    Ok((record, sandbox))
-}
-
-#[derive(Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
-enum TerminalClientControl {
-    Resize { cols: u16, rows: u16 },
-    Close,
-}
-
-pub(crate) enum TerminalClientMessage {
-    Resize(u16, u16),
-    Close,
-}
-
-pub(crate) fn parse_terminal_control_message(text: &str) -> Result<TerminalClientMessage, &'static str> {
-    if text.len() > MAX_TERMINAL_CONTROL_BYTES {
-        return Err("Terminal control message is too large.");
-    }
-    match serde_json::from_str::<TerminalClientControl>(text) {
-        Ok(TerminalClientControl::Resize { cols, rows }) if cols > 0 && rows > 0 => {
-            Ok(TerminalClientMessage::Resize(cols, rows))
+fn authorize(req: Request, next: Next, inventory: bool) -> impl Future<Output = Response> + Send {
+    async move {
+        let mut request = req;
+        let principal = request.extensions().get::<Principal>().cloned();
+        let scope = request.extensions().get::<ProjectScope>().cloned();
+        let (Some(principal), Some(scope)) = (principal, scope) else {
+            return ApiError::unauthorized().into_response();
+        };
+        if !principal.allows_scope(&scope) {
+            return ApiError::not_found("Project not found.").into_response();
         }
-        Ok(TerminalClientControl::Resize { .. }) => {
-            Err("Terminal resize dimensions must be greater than zero.")
+        match principal {
+            Principal::User { .. } => {}
+            Principal::Worker { has_agent_run_tools: true, .. } if inventory => {}
+            Principal::Worker { .. } => return ApiError::forbidden().into_response(),
         }
-        Ok(TerminalClientControl::Close) => Ok(TerminalClientMessage::Close),
-        Err(_) => Err("Invalid terminal control message."),
+        request.extensions_mut().insert(scope);
+        next.run(request).await
     }
 }
 
-fn terminal_server_text(message_type: &str, message: Option<&str>) -> WsMessage {
-    let payload = match message {
-        Some(message) => json!({ "type": message_type, "message": message }),
-        None => json!({ "type": message_type }),
-    };
-    WsMessage::Text(payload.to_string().into())
+async fn authorize_run(request: Request, next: Next) -> Response {
+    authorize(request, next, false).await
 }
 
-fn origin_allowed(headers: &HeaderMap) -> bool {
-    let Some(origin) = headers.get("origin").and_then(|value| value.to_str().ok()) else {
-        return true;
-    };
-    let Some(host) = headers.get("host").and_then(|value| value.to_str().ok()) else {
-        return false;
-    };
-    let Ok(origin_url) = url::Url::parse(origin) else {
-        return false;
-    };
-    let Ok(host_url) = url::Url::parse(&format!("{}://{host}", origin_url.scheme())) else {
-        return false;
-    };
-    origin_url.host_str() == host_url.host_str()
-        && origin_url.port_or_known_default() == host_url.port_or_known_default()
+async fn authorize_inventory(request: Request, next: Next) -> Response {
+    authorize(request, next, true).await
 }
 
-async fn run_terminal(
-    State(state): State<Arc<SandboxPorts>>,
-    Path(id): Path<String>,
-    headers: HeaderMap,
-    ws: WebSocketUpgrade,
-) -> Response {
-    let (principal, scope) = match authenticate(&headers, false) {
-        Ok(value) => value,
-        Err(err) => return err.into_response(),
-    };
-    if !matches!(principal, Principal::User) {
-        return ApiError::forbidden().into_response();
-    }
-    let run_id = match parse_run_id_path(&id) {
-        Ok(id) => id,
-        Err(err) => return err.into_response(),
-    };
-    if !origin_allowed(&headers) {
-        return ApiError::new(StatusCode::FORBIDDEN, "WebSocket origin is not allowed.")
-            .into_response();
-    }
-    let state = state.clone();
-    ws.on_upgrade(move |socket| terminal_websocket(socket, state, scope, run_id))
-}
-
-async fn terminal_websocket(
-    mut socket: WebSocket,
-    state: Arc<SandboxPorts>,
-    scope: ProjectScope,
-    run_id: RunId,
-) {
-    let record = match load_record(&state, &scope, run_id).await {
-        Ok(record) => record,
-        Err(err) => {
-            let message = err.status.canonical_reason().unwrap_or("Terminal unavailable");
-            let _ = socket.send(terminal_server_text("error", Some(message))).await;
-            return;
-        }
-    };
-    let sandbox = match reconnect(&state, &scope, run_id, &record).await {
-        Ok(sandbox) => sandbox,
-        Err(err) => {
-            let _ = socket
-                .send(terminal_server_text("error", Some(&err.detail)))
-                .await;
-            return;
-        }
-    };
-    if !sandbox.supports_terminal() {
-        let _ = socket
-            .send(terminal_server_text(
-                "error",
-                Some("Sandbox provider does not support terminals."),
-            ))
-            .await;
-        return;
-    }
-    let session = match sandbox.open_terminal(&record.runtime.working_directory).await {
-        Ok(session) => session,
-        Err(err) => {
-            let _ = socket
-                .send(terminal_server_text("error", Some(&format!("Failed to open sandbox terminal: {err}"))))
-                .await;
-            return;
-        }
-    };
-    if socket.send(terminal_server_text("ready", None)).await.is_err() {
-        let _ = session.close().await;
-        return;
-    }
-    loop {
-        tokio::select! {
-            message = socket.recv() => {
-                let Some(message) = message else { break; };
-                match message {
-                    Ok(WsMessage::Binary(bytes)) => {
-                        if let Err(err) = session.write_input(&bytes).await {
-                            let _ = socket.send(terminal_server_text("error", Some(&err.to_string()))).await;
-                            break;
-                        }
-                    }
-                    Ok(WsMessage::Text(text)) => {
-                        match parse_terminal_control_message(text.as_str()) {
-                            Ok(TerminalClientMessage::Resize(cols, rows)) => {
-                                if let Err(err) = session.resize(cols, rows).await {
-                                    let _ = socket.send(terminal_server_text("error", Some(&err.to_string()))).await;
-                                    break;
-                                }
-                            }
-                            Ok(TerminalClientMessage::Close) => {
-                                let _ = socket.send(terminal_server_text("closed", None)).await;
-                                break;
-                            }
-                            Err(message) => {
-                                let _ = socket.send(terminal_server_text("error", Some(message))).await;
-                            }
-                        }
-                    }
-                    Ok(WsMessage::Close(_)) => break,
-                    Ok(WsMessage::Ping(_) | WsMessage::Pong(_)) => {}
-                    Err(_) => break,
-                }
-            }
-            output = session.read_output() => {
-                match output {
-                    Ok(Some(bytes)) => {
-                        if socket.send(WsMessage::Binary(bytes.into())).await.is_err() {
-                            break;
-                        }
-                    }
-                    Ok(None) => {
-                        let _ = socket.send(terminal_server_text("closed", None)).await;
-                        break;
-                    }
-                    Err(err) => {
-                        let _ = socket.send(terminal_server_text("error", Some(&err.to_string()))).await;
-                        break;
-                    }
-                }
-            }
-        }
-    }
-    let _ = session.close().await;
-}
-
-fn authenticate(headers: &HeaderMap, allow_worker: bool) -> Result<(Principal, ProjectScope), ApiError> {
-    let principal_header = headers
-        .get("x-scarlett-principal")
-        .and_then(|value| value.to_str().ok())
-        .ok_or_else(ApiError::unauthorized)?;
-    let project = headers
-        .get("x-scarlett-project")
-        .and_then(|value| value.to_str().ok())
-        .filter(|value| !value.is_empty())
-        .ok_or_else(|| ApiError::bad_request("X-Scarlett-Project header is required."))?;
-    let org = headers
-        .get("x-scarlett-org")
-        .and_then(|value| value.to_str().ok())
-        .unwrap_or("local");
-    let scope = ProjectScope {
-        org: org.to_string(),
-        project: project.to_string(),
-    };
-    match principal_header {
-        "user" => Ok((Principal::User, scope)),
-        "worker" if allow_worker => {
-            let run_id = headers
-                .get("x-scarlett-worker-run")
-                .and_then(|value| value.to_str().ok())
-                .and_then(|text| RunId::parse(text).ok())
-                .ok_or_else(ApiError::unauthorized)?;
-            let has_tools = headers
-                .get("x-scarlett-worker-tools")
-                .and_then(|value| value.to_str().ok())
-                == Some("agent-run-tools");
-            Ok((Principal::Worker { run_id, has_agent_run_tools: has_tools }, scope))
-        }
-        _ => Err(ApiError::unauthorized()),
+pub(crate) fn validate_ttl_minutes(ttl_minutes: f64) -> Result<(), ApiError> {
+    if ttl_minutes.is_finite() && (1.0..=1440.0).contains(&ttl_minutes) {
+        Ok(())
+    } else {
+        Err(ApiError::bad_request(
+            "ttl_minutes must be between 1 and 1440.",
+        ))
     }
 }
 
-pub fn routes(state: Arc<SandboxPorts>) -> Router {
-    Router::new()
+pub fn routes<S>(state: Arc<SandboxPorts>) -> Router<S>
+where
+    S: Clone + Send + Sync + 'static,
+{
+    let run_routes = Router::new()
         .route("/runs/{id}/preview", post(generate_preview_url))
         .route("/runs/{id}/ssh", post(create_ssh_access))
-        .route("/runs/{id}/terminal", get(run_terminal))
         .route("/runs/{id}/sandbox", get(retrieve_run_sandbox))
         .route("/runs/{id}/sandbox/vnc", post(create_sandbox_vnc_preview))
         .route("/runs/{id}/sandbox/services", get(list_sandbox_services))
@@ -1270,8 +1049,14 @@ pub fn routes(state: Arc<SandboxPorts>) -> Router {
             "/runs/{id}/sandbox/file",
             get(get_sandbox_file).put(put_sandbox_file),
         )
+        .layer(middleware::from_fn(authorize_run));
+    let inventory_routes = Router::new()
         .route("/sandboxes", get(list_sandboxes))
         .route("/sandboxes/{id}", get(retrieve_sandbox))
+        .layer(middleware::from_fn(authorize_inventory));
+    Router::new()
+        .merge(run_routes)
+        .merge(inventory_routes)
         .with_state(state)
 }
 
@@ -1284,7 +1069,6 @@ pub struct RouteMetadata {
 pub const ROUTE_METADATA: &[RouteMetadata] = &[
     RouteMetadata { method: "POST", path: "/api/v1/runs/{id}/preview", operation: "generatePreviewUrl" },
     RouteMetadata { method: "POST", path: "/api/v1/runs/{id}/ssh", operation: "createRunSshAccess" },
-    RouteMetadata { method: "GET", path: "/api/v1/runs/{id}/terminal", operation: "runTerminal" },
     RouteMetadata { method: "GET", path: "/api/v1/runs/{id}/sandbox", operation: "retrieveRunSandbox" },
     RouteMetadata { method: "POST", path: "/api/v1/runs/{id}/sandbox/vnc", operation: "createSandboxVncPreview" },
     RouteMetadata { method: "GET", path: "/api/v1/runs/{id}/sandbox/services", operation: "listSandboxServices" },
@@ -1295,6 +1079,72 @@ pub const ROUTE_METADATA: &[RouteMetadata] = &[
     RouteMetadata { method: "GET", path: "/api/v1/sandboxes/{id}", operation: "retrieveSandbox" },
 ];
 
-pub fn register(router: Router, state: Arc<SandboxPorts>) -> Router {
+pub fn register<S>(router: Router<S>, state: Arc<SandboxPorts>) -> Router<S>
+where
+    S: Clone + Send + Sync + 'static,
+{
     router.nest("/api/v1", routes(state))
+}
+
+struct Unconnected;
+
+#[async_trait]
+impl RunPort for Unconnected {
+    async fn load_projection(
+        &self,
+        _scope: &ProjectScope,
+        _run_id: RunId,
+    ) -> Result<RunProjection, PortError> {
+        Err(PortError::NotConnected("Run records are not connected."))
+    }
+}
+
+#[async_trait]
+impl ProviderPort for Unconnected {
+    async fn attach(
+        &self,
+        _scope: &ProjectScope,
+        _run_id: RunId,
+        _record: &RunSandboxInstance,
+    ) -> Result<Arc<dyn SandboxHandle>, PortError> {
+        Err(PortError::NotConnected("Sandbox providers are not connected."))
+    }
+}
+
+struct UnconnectedInventory;
+
+#[async_trait]
+impl InventoryPort for UnconnectedInventory {
+    async fn list_managed(
+        &self,
+        _scope: &ProjectScope,
+    ) -> Result<SandboxListResponse, PortError> {
+        Err(PortError::NotConnected("Sandbox inventory is not connected."))
+    }
+
+    async fn get_managed_by_native_id(
+        &self,
+        _scope: &ProjectScope,
+        _native_id: &str,
+    ) -> Result<SandboxInfo, InventoryError> {
+        Err(InventoryError::Port(PortError::NotConnected(
+            "Sandbox inventory is not connected.",
+        )))
+    }
+}
+
+pub fn live_state() -> Arc<SandboxPorts> {
+    let unconnected = Arc::new(Unconnected);
+    Arc::new(SandboxPorts {
+        runs: unconnected.clone(),
+        providers: unconnected,
+        inventory: Arc::new(UnconnectedInventory),
+    })
+}
+
+pub fn router<S>() -> Router<S>
+where
+    S: Clone + Send + Sync + 'static,
+{
+    register(Router::new(), live_state())
 }

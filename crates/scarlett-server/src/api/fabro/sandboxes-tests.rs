@@ -1,5 +1,5 @@
 use std::collections::BTreeMap;
-use std::path::{Path as FsPath, PathBuf};
+use std::path::{Component, Path as FsPath, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -43,6 +43,19 @@ impl RunPort for FakeRuns {
     }
 }
 
+struct SandboxNotCreatedRuns;
+
+#[async_trait]
+impl RunPort for SandboxNotCreatedRuns {
+    async fn load_projection(
+        &self,
+        _scope: &ProjectScope,
+        _run_id: RunId,
+    ) -> Result<RunProjection, PortError> {
+        Err(PortError::SandboxNotCreated)
+    }
+}
+
 struct FakeSandbox {
     provider: String,
     files: std::sync::Mutex<BTreeMap<PathBuf, Vec<u8>>>,
@@ -53,7 +66,6 @@ struct FakeSandbox {
     shell_supported: bool,
     services_supported: bool,
     vnc_supported: bool,
-    terminal_supported: bool,
     listeners: Vec<ListeningPort>,
     fail_describe: bool,
     fail_reconnect: bool,
@@ -84,11 +96,36 @@ impl FakeSandbox {
             shell_supported: false,
             services_supported: true,
             vnc_supported: true,
-            terminal_supported: true,
             listeners: Vec::new(),
             fail_describe: false,
             fail_reconnect: false,
         }
+    }
+}
+
+fn resolve_fake_path(working_directory: &FsPath, requested: &str) -> Result<PathBuf, PortError> {
+    let requested = FsPath::new(requested);
+    let joined = if requested.is_absolute() {
+        requested.to_path_buf()
+    } else {
+        working_directory.join(requested)
+    };
+    let mut resolved = PathBuf::new();
+    for component in joined.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if !resolved.pop() {
+                    return Err(PortError::PathEscape);
+                }
+            }
+            other => resolved.push(other.as_os_str()),
+        }
+    }
+    if resolved.starts_with(working_directory) {
+        Ok(resolved)
+    } else {
+        Err(PortError::PathEscape)
     }
 }
 
@@ -160,7 +197,8 @@ impl SandboxHandle for FakeSandbox {
         Ok("https://preview.example.com/sb-1/6080?token=**redacted**".to_string())
     }
 
-    async fn list_dir(&self, path: &FsPath, _depth: usize) -> Result<Vec<FileEntry>, PortError> {
+    async fn list_dir(&self, requested_path: &str, _depth: usize) -> Result<Vec<FileEntry>, PortError> {
+        let path = resolve_fake_path(&self.working_dir, requested_path)?;
         let files = self.files.lock().map_err(|_| PortError::Provider("lock".to_string()))?;
         let prefix = path.to_string_lossy().to_string();
         let mut entries = Vec::new();
@@ -186,26 +224,20 @@ impl SandboxHandle for FakeSandbox {
         Ok(entries)
     }
 
-    async fn download(&self, path: &FsPath) -> Result<Vec<u8>, PortError> {
+    async fn download(&self, requested_path: &str) -> Result<Vec<u8>, PortError> {
+        let path = resolve_fake_path(&self.working_dir, requested_path)?;
         let files = self.files.lock().map_err(|_| PortError::Provider("lock".to_string()))?;
         files
-            .get(path)
+            .get(&path)
             .cloned()
             .ok_or_else(|| PortError::Provider("file not found".to_string()))
     }
 
-    async fn upload(&self, path: &FsPath, contents: &[u8]) -> Result<(), PortError> {
+    async fn upload(&self, requested_path: &str, contents: &[u8]) -> Result<(), PortError> {
+        let path = resolve_fake_path(&self.working_dir, requested_path)?;
         let mut files = self.files.lock().map_err(|_| PortError::Provider("lock".to_string()))?;
-        files.insert(path.to_path_buf(), contents.to_vec());
+        files.insert(path, contents.to_vec());
         Ok(())
-    }
-
-    fn supports_terminal(&self) -> bool {
-        self.terminal_supported
-    }
-
-    async fn open_terminal(&self, _working_dir: &str) -> Result<Arc<dyn TerminalSession>, PortError> {
-        Err(PortError::Provider("terminal not implemented in fake".to_string()))
     }
 }
 
@@ -236,25 +268,36 @@ struct FakeInventory {
 
 #[async_trait]
 impl InventoryPort for FakeInventory {
-    async fn list_managed(&self, _scope: &ProjectScope) -> SandboxListResponse {
-        self.response.clone()
+    async fn list_managed(
+        &self,
+        _scope: &ProjectScope,
+    ) -> Result<SandboxListResponse, PortError> {
+        Ok(self.response.clone())
     }
 
     async fn get_managed_by_native_id(
         &self,
         _scope: &ProjectScope,
         _native_id: &str,
-    ) -> Result<SandboxInfo, InventoryLookupError> {
+    ) -> Result<SandboxInfo, InventoryError> {
         match &self.lookup {
             Ok(info) => Ok(info.clone()),
-            Err(InventoryLookupError::NotFound { id }) => {
-                Err(InventoryLookupError::NotFound { id: id.clone() })
-            }
-            Err(InventoryLookupError::Conflict { id, providers }) => {
-                Err(InventoryLookupError::Conflict { id: id.clone(), providers: providers.clone() })
-            }
+            Err(InventoryLookupError::NotFound { id }) => Err(InventoryError::Lookup(
+                InventoryLookupError::NotFound { id: id.clone() },
+            )),
+            Err(InventoryLookupError::Conflict { id, providers }) => Err(InventoryError::Lookup(
+                InventoryLookupError::Conflict {
+                    id: id.clone(),
+                    providers: providers.clone(),
+                },
+            )),
             Err(InventoryLookupError::ProviderUnavailable { id, errors }) => {
-                Err(InventoryLookupError::ProviderUnavailable { id: id.clone(), errors: errors.clone() })
+                Err(InventoryError::Lookup(
+                    InventoryLookupError::ProviderUnavailable {
+                        id: id.clone(),
+                        errors: errors.clone(),
+                    },
+                ))
             }
         }
     }
@@ -276,13 +319,17 @@ fn other_run_id() -> RunId {
 }
 
 fn make_record(provider: &str) -> RunSandboxInstance {
+    make_record_at(provider, "/workspace/fabro")
+}
+
+fn make_record_at(provider: &str, working_directory: &str) -> RunSandboxInstance {
     RunSandboxInstance {
         provider: provider.to_string(),
         image: None,
         snapshot: None,
         runtime: SandboxRuntime {
             id: "sb-1".to_string(),
-            working_directory: "/workspace/fabro".to_string(),
+            working_directory: working_directory.to_string(),
             repo_cloned: Some(true),
             clone_origin_url: Some("https://example.com/repo.git".to_string()),
             clone_branch: Some("main".to_string()),
@@ -311,6 +358,25 @@ fn build_state(
     })
 }
 
+fn file_fixture(provider: &str) -> (tempfile::TempDir, FakeRuns, Arc<FakeSandbox>) {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let working = directory.path().join("workspace");
+    std::fs::create_dir(&working).expect("working directory");
+    let working = working.canonicalize().expect("canonical working directory");
+    let working_directory = working.to_string_lossy().into_owned();
+    let mut runs = FakeRuns::new();
+    runs.insert(
+        &test_scope(),
+        test_run_id(),
+        RunProjection {
+            sandbox: Some(make_record_at(provider, &working_directory)),
+            archived: false,
+        },
+    );
+    let sandbox = Arc::new(FakeSandbox::new(provider, &working_directory));
+    (directory, runs, sandbox)
+}
+
 fn empty_inventory() -> FakeInventory {
     FakeInventory {
         response: SandboxListResponse {
@@ -321,26 +387,35 @@ fn empty_inventory() -> FakeInventory {
     }
 }
 
-fn user_headers() -> Vec<(&'static str, &'static str)> {
-    vec![
-        ("x-scarlett-principal", "user"),
-        ("x-scarlett-project", "default"),
-        ("x-scarlett-org", "local"),
-    ]
+fn user_principal() -> Principal {
+    Principal::User {
+        org: test_scope().org,
+        project_ids: vec![test_scope().project],
+    }
+}
+
+fn worker_principal(has_agent_run_tools: bool) -> Principal {
+    Principal::Worker {
+        org: test_scope().org,
+        project_ids: vec![test_scope().project],
+        run_id: test_run_id(),
+        has_agent_run_tools,
+    }
 }
 
 fn build_request(method: &str, uri: &str, body: Option<serde_json::Value>) -> Request<Body> {
-    let mut builder = Request::builder().method(method).uri(uri);
-    for (key, value) in user_headers() {
-        builder = builder.header(key, value);
-    }
-    match body {
+    let builder = Request::builder().method(method).uri(uri);
+    let request = match body {
         Some(value) => builder
             .header("content-type", "application/json")
             .body(Body::from(value.to_string()))
             .expect("request"),
         None => builder.body(Body::empty()).expect("request"),
-    }
+    };
+    let (mut parts, body) = request.into_parts();
+    parts.extensions.insert(user_principal());
+    parts.extensions.insert(test_scope());
+    Request::from_parts(parts, body)
 }
 
 #[tokio::test]
@@ -369,26 +444,28 @@ async fn preview_url_returns_created_with_token() {
 
 #[tokio::test]
 async fn preview_url_rejects_invalid_port() {
-    let mut runs = FakeRuns::new();
-    runs.insert(&test_scope(), test_run_id(), RunProjection {
-        sandbox: Some(make_record("daytona")),
-        archived: false,
-    });
-    let sandbox = Arc::new(FakeSandbox::new("daytona", "/workspace/fabro"));
-    let state = build_state(runs, sandbox, empty_inventory());
-    let app = routes(state);
+    for port in [0, 70000, -1] {
+        let mut runs = FakeRuns::new();
+        runs.insert(&test_scope(), test_run_id(), RunProjection {
+            sandbox: Some(make_record("daytona")),
+            archived: false,
+        });
+        let sandbox = Arc::new(FakeSandbox::new("daytona", "/workspace/fabro"));
+        let state = build_state(runs, sandbox, empty_inventory());
+        let app = routes(state);
 
-    let request = build_request(
-        "POST",
-        &format!("/runs/{}/preview", test_run_id()),
-        Some(serde_json::json!({"port": 70000, "expires_in_secs": 60})),
-    );
-    let response = app.oneshot(request).await.expect("response");
-    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
-    let body = response.into_body().collect().await.expect("body").to_bytes();
-    let json: serde_json::Value = serde_json::from_slice(&body).expect("json");
-    assert_eq!(json["errors"][0]["detail"], "Port must fit in a u16.");
-    assert_eq!(json["errors"][0]["title"], "Bad Request");
+        let request = build_request(
+            "POST",
+            &format!("/runs/{}/preview", test_run_id()),
+            Some(serde_json::json!({"port": port, "expires_in_secs": 60})),
+        );
+        let response = app.oneshot(request).await.expect("response");
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST, "port={port}");
+        let body = response.into_body().collect().await.expect("body").to_bytes();
+        let json: serde_json::Value = serde_json::from_slice(&body).expect("json");
+        assert_eq!(json["errors"][0]["detail"], "Port must be between 1 and 65535.");
+        assert_eq!(json["errors"][0]["title"], "Bad Request");
+    }
 }
 
 #[tokio::test]
@@ -464,6 +541,46 @@ async fn ssh_access_local_provider_rejected() {
 }
 
 #[tokio::test]
+async fn ssh_access_rejects_invalid_ttl_before_provider_access() {
+    for ttl in [-1.0, 0.0, 1440.1] {
+        let mut runs = FakeRuns::new();
+        runs.insert(&test_scope(), test_run_id(), RunProjection {
+            sandbox: Some(make_record("docker")),
+            archived: false,
+        });
+        let sandbox = Arc::new(FakeSandbox::new("docker", "/workspace/fabro"));
+        let state = Arc::new(SandboxPorts {
+            runs: Arc::new(runs),
+            providers: Arc::new(FakeProvider {
+                sandbox,
+                fail_attach: true,
+            }),
+            inventory: Arc::new(empty_inventory()),
+        });
+        let app = routes(state);
+        let request = build_request(
+            "POST",
+            &format!("/runs/{}/ssh", test_run_id()),
+            Some(serde_json::json!({"ttl_minutes": ttl})),
+        );
+        let response = app.oneshot(request).await.expect("response");
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST, "ttl={ttl}");
+    }
+}
+
+#[test]
+fn ssh_access_ttl_accepts_bounds_and_rejects_non_finite_values() {
+    assert!(validate_ttl_minutes(1.0).is_ok());
+    assert!(validate_ttl_minutes(1440.0).is_ok());
+    for ttl in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        assert_eq!(
+            validate_ttl_minutes(ttl).expect_err("non-finite TTL").status,
+            StatusCode::BAD_REQUEST
+        );
+    }
+}
+
+#[tokio::test]
 async fn list_sandboxes_returns_inventory() {
     let inventory = FakeInventory {
         response: SandboxListResponse {
@@ -504,6 +621,94 @@ async fn list_sandboxes_returns_inventory() {
     let json: serde_json::Value = serde_json::from_slice(&body).expect("json");
     assert_eq!(json["data"].as_array().expect("data").len(), 1);
     assert_eq!(json["meta"]["provider_errors"].as_array().expect("errors").len(), 1);
+}
+
+#[tokio::test]
+async fn disconnected_inventory_returns_not_implemented() {
+    let app = routes(live_state());
+
+    for uri in ["/sandboxes", "/sandboxes/missing-id"] {
+        let response = app
+            .clone()
+            .oneshot(build_request("GET", uri, None))
+            .await
+            .expect("response");
+        assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED, "{uri}");
+        let body = response.into_body().collect().await.expect("body").to_bytes();
+        let json: serde_json::Value = serde_json::from_slice(&body).expect("json");
+        assert_eq!(json["errors"][0]["detail"], "Sandbox inventory is not connected.");
+    }
+}
+
+#[tokio::test]
+async fn inventory_worker_requires_agent_run_tools() {
+    let sandbox = Arc::new(FakeSandbox::new("daytona", "/workspace/fabro"));
+    let state = build_state(FakeRuns::new(), sandbox, empty_inventory());
+    let app = routes(state);
+
+    let request = |has_agent_run_tools: bool| {
+        let request = Request::builder()
+            .method("GET")
+            .uri("/sandboxes")
+            .body(Body::empty())
+            .expect("request");
+        let (mut parts, body) = request.into_parts();
+        parts.extensions.insert(worker_principal(has_agent_run_tools));
+        parts.extensions.insert(test_scope());
+        Request::from_parts(parts, body)
+    };
+    let response = app
+        .clone()
+        .oneshot(request(false))
+        .await
+        .expect("response");
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    let response = app
+        .oneshot(request(true))
+        .await
+        .expect("response");
+    assert_eq!(response.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn retrieve_sandbox_returns_provider_info() {
+    let inventory = FakeInventory {
+        response: SandboxListResponse {
+            data: Vec::new(),
+            meta: SandboxListMeta { provider_errors: Vec::new() },
+        },
+        lookup: Ok(SandboxInfo {
+            provider: "daytona".to_string(),
+            status: SandboxStatus {
+                id: "sb-1".to_string(),
+                state: SandboxState::Running,
+                provider_state: String::new(),
+                name: None,
+                error_reason: None,
+                region: None,
+                image: None,
+                snapshot: None,
+                web_url: None,
+                created_at: None,
+                updated_at: None,
+                labels: BTreeMap::new(),
+            },
+        }),
+    };
+    let sandbox = Arc::new(FakeSandbox::new("daytona", "/workspace/fabro"));
+    let state = build_state(FakeRuns::new(), sandbox, inventory);
+    let app = routes(state);
+
+    let response = app
+        .oneshot(build_request("GET", "/sandboxes/sb-1", None))
+        .await
+        .expect("response");
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = response.into_body().collect().await.expect("body").to_bytes();
+    let json: serde_json::Value = serde_json::from_slice(&body).expect("json");
+    assert_eq!(json["provider"], "daytona");
+    assert_eq!(json["status"]["id"], "sb-1");
+    assert_eq!(json["status"]["state"], "running");
 }
 
 #[tokio::test]
@@ -579,6 +784,56 @@ async fn retrieve_sandbox_provider_error_returns_502() {
     let request = build_request("GET", "/sandboxes/sb-1", None);
     let response = app.oneshot(request).await.expect("response");
     assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
+}
+
+#[tokio::test]
+async fn run_port_sandbox_not_created_returns_404() {
+    let sandbox = Arc::new(FakeSandbox::new("daytona", "/workspace/fabro"));
+    let state = Arc::new(SandboxPorts {
+        runs: Arc::new(SandboxNotCreatedRuns),
+        providers: Arc::new(FakeProvider {
+            sandbox,
+            fail_attach: false,
+        }),
+        inventory: Arc::new(empty_inventory()),
+    });
+    let app = routes(state);
+    let request = build_request("GET", &format!("/runs/{}/sandbox", test_run_id()), None);
+    let response = app.oneshot(request).await.expect("response");
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    let body = response.into_body().collect().await.expect("body").to_bytes();
+    let json: serde_json::Value = serde_json::from_slice(&body).expect("json");
+    assert_eq!(json["errors"][0]["detail"], "Run sandbox was not created.");
+}
+
+#[tokio::test]
+async fn put_file_sandbox_not_created_returns_404() {
+    let sandbox = Arc::new(FakeSandbox::new("daytona", "/workspace/fabro"));
+    let state = Arc::new(SandboxPorts {
+        runs: Arc::new(SandboxNotCreatedRuns),
+        providers: Arc::new(FakeProvider {
+            sandbox: sandbox.clone(),
+            fail_attach: false,
+        }),
+        inventory: Arc::new(empty_inventory()),
+    });
+    let app = routes(state);
+    let request = Request::builder()
+        .method("PUT")
+        .uri(format!("/runs/{}/sandbox/file?path=notes.txt", test_run_id()))
+        .body(Body::from("hello"))
+        .expect("request");
+    let (mut parts, body) = request.into_parts();
+    parts.extensions.insert(user_principal());
+    parts.extensions.insert(test_scope());
+    let request = Request::from_parts(parts, body);
+
+    let response = app.oneshot(request).await.expect("response");
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    let body = response.into_body().collect().await.expect("body").to_bytes();
+    let json: serde_json::Value = serde_json::from_slice(&body).expect("json");
+    assert_eq!(json["errors"][0]["detail"], "Run sandbox was not created.");
+    assert!(sandbox.files.lock().expect("lock").is_empty());
 }
 
 #[tokio::test]
@@ -731,24 +986,20 @@ async fn vnc_preview_non_daytona_returns_501() {
 
 #[tokio::test]
 async fn file_round_trip_put_then_get() {
-    let mut runs = FakeRuns::new();
-    runs.insert(&test_scope(), test_run_id(), RunProjection {
-        sandbox: Some(make_record("docker")),
-        archived: false,
-    });
-    let sandbox = Arc::new(FakeSandbox::new("docker", "/workspace/fabro"));
+    let (_directory, runs, sandbox) = file_fixture("docker");
     let state = build_state(runs, sandbox.clone(), empty_inventory());
     let app = routes(state);
 
     let put_request = Request::builder()
         .method("PUT")
         .uri(format!("/runs/{}/sandbox/file?path=notes.txt", test_run_id()))
-        .header("x-scarlett-principal", "user")
-        .header("x-scarlett-project", "default")
-        .header("x-scarlett-org", "local")
         .header("content-type", "application/octet-stream")
         .body(Body::from("hello"))
         .expect("request");
+    let (mut parts, body) = put_request.into_parts();
+    parts.extensions.insert(user_principal());
+    parts.extensions.insert(test_scope());
+    let put_request = Request::from_parts(parts, body);
     let put_response = app.clone().oneshot(put_request).await.expect("response");
     assert_eq!(put_response.status(), StatusCode::NO_CONTENT);
 
@@ -769,24 +1020,20 @@ async fn file_round_trip_put_then_get() {
 
 #[tokio::test]
 async fn path_escape_rejected_with_400() {
-    let mut runs = FakeRuns::new();
-    runs.insert(&test_scope(), test_run_id(), RunProjection {
-        sandbox: Some(make_record("docker")),
-        archived: false,
-    });
-    let sandbox = Arc::new(FakeSandbox::new("docker", "/workspace/fabro"));
+    let (_directory, runs, sandbox) = file_fixture("docker");
     let state = build_state(runs, sandbox.clone(), empty_inventory());
     let app = routes(state);
 
     let put_request = Request::builder()
         .method("PUT")
         .uri(format!("/runs/{}/sandbox/file?path=../outside.txt", test_run_id()))
-        .header("x-scarlett-principal", "user")
-        .header("x-scarlett-project", "default")
-        .header("x-scarlett-org", "local")
         .header("content-type", "application/octet-stream")
         .body(Body::from("x"))
         .expect("request");
+    let (mut parts, body) = put_request.into_parts();
+    parts.extensions.insert(user_principal());
+    parts.extensions.insert(test_scope());
+    let put_request = Request::from_parts(parts, body);
     let put_response = app.clone().oneshot(put_request).await.expect("response");
     assert_eq!(put_response.status(), StatusCode::BAD_REQUEST);
     let body = put_response.into_body().collect().await.expect("body").to_bytes();
@@ -801,17 +1048,52 @@ async fn path_escape_rejected_with_400() {
 }
 
 #[tokio::test]
+async fn sandbox_file_absolute_path_escape_rejected_by_provider() {
+    let (_directory, runs, sandbox) = file_fixture("docker");
+    let outside = tempfile::tempdir().expect("outside tempdir");
+    let outside_file = outside.path().join("passwd");
+    std::fs::write(&outside_file, b"secret").expect("outside file");
+    let state = build_state(runs, sandbox.clone(), empty_inventory());
+    let app = routes(state);
+    let escaped = outside_file.to_string_lossy().to_string();
+
+    for uri in [
+        format!("/runs/{}/sandbox/files?path={escaped}", test_run_id()),
+        format!("/runs/{}/sandbox/file?path={escaped}", test_run_id()),
+    ] {
+        let response = app
+            .clone()
+            .oneshot(build_request("GET", &uri, None))
+            .await
+            .expect("response");
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{uri}");
+    }
+
+    let request = Request::builder()
+        .method("PUT")
+        .uri(format!("/runs/{}/sandbox/file?path={escaped}", test_run_id()))
+        .header("content-type", "application/octet-stream")
+        .body(Body::from("x"))
+        .expect("request");
+    let (mut parts, body) = request.into_parts();
+    parts.extensions.insert(user_principal());
+    parts.extensions.insert(test_scope());
+    let request = Request::from_parts(parts, body);
+    let response = app.oneshot(request).await.expect("response");
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(std::fs::read(&outside_file).expect("outside file"), b"secret");
+    assert!(sandbox.files.lock().expect("lock").is_empty());
+}
+
+#[tokio::test]
 async fn list_files_returns_sorted_entries() {
-    let mut runs = FakeRuns::new();
-    runs.insert(&test_scope(), test_run_id(), RunProjection {
-        sandbox: Some(make_record("docker")),
-        archived: false,
-    });
-    let sandbox = Arc::new(FakeSandbox::new("docker", "/workspace/fabro"));
+    let (_directory, runs, sandbox) = file_fixture("docker");
+    std::fs::write(sandbox.working_dir.join("README.md"), b"hello world").expect("README");
+    std::fs::write(sandbox.working_dir.join("notes.txt"), b"notes").expect("notes");
     {
         let mut files = sandbox.files.lock().expect("lock");
-        files.insert(PathBuf::from("/workspace/fabro/README.md"), b"hello world".to_vec());
-        files.insert(PathBuf::from("/workspace/fabro/notes.txt"), b"notes".to_vec());
+        files.insert(sandbox.working_dir.join("README.md"), b"hello world".to_vec());
+        files.insert(sandbox.working_dir.join("notes.txt"), b"notes".to_vec());
     }
     let state = build_state(runs, sandbox, empty_inventory());
     let app = routes(state);
@@ -834,12 +1116,7 @@ async fn list_files_returns_sorted_entries() {
 
 #[tokio::test]
 async fn list_files_path_escape_rejected() {
-    let mut runs = FakeRuns::new();
-    runs.insert(&test_scope(), test_run_id(), RunProjection {
-        sandbox: Some(make_record("docker")),
-        archived: false,
-    });
-    let sandbox = Arc::new(FakeSandbox::new("docker", "/workspace/fabro"));
+    let (_directory, runs, sandbox) = file_fixture("docker");
     let state = build_state(runs, sandbox, empty_inventory());
     let app = routes(state);
 
@@ -854,12 +1131,7 @@ async fn list_files_path_escape_rejected() {
 
 #[tokio::test]
 async fn get_file_missing_returns_404() {
-    let mut runs = FakeRuns::new();
-    runs.insert(&test_scope(), test_run_id(), RunProjection {
-        sandbox: Some(make_record("docker")),
-        archived: false,
-    });
-    let sandbox = Arc::new(FakeSandbox::new("docker", "/workspace/fabro"));
+    let (_directory, runs, sandbox) = file_fixture("docker");
     let state = build_state(runs, sandbox, empty_inventory());
     let app = routes(state);
 
@@ -874,24 +1146,31 @@ async fn get_file_missing_returns_404() {
 
 #[tokio::test]
 async fn put_file_archived_run_returns_409() {
-    let mut runs = FakeRuns::new();
-    runs.insert(&test_scope(), test_run_id(), RunProjection {
-        sandbox: Some(make_record("docker")),
-        archived: true,
-    });
-    let sandbox = Arc::new(FakeSandbox::new("docker", "/workspace/fabro"));
+    let (_directory, mut runs, sandbox) = file_fixture("docker");
+    runs.insert(
+        &test_scope(),
+        test_run_id(),
+        RunProjection {
+            sandbox: Some(make_record_at(
+                "docker",
+                &sandbox.working_dir.to_string_lossy(),
+            )),
+            archived: true,
+        },
+    );
     let state = build_state(runs, sandbox, empty_inventory());
     let app = routes(state);
 
     let request = Request::builder()
         .method("PUT")
         .uri(format!("/runs/{}/sandbox/file?path=notes.txt", test_run_id()))
-        .header("x-scarlett-principal", "user")
-        .header("x-scarlett-project", "default")
-        .header("x-scarlett-org", "local")
         .header("content-type", "application/octet-stream")
         .body(Body::from("hello"))
         .expect("request");
+    let (mut parts, body) = request.into_parts();
+    parts.extensions.insert(user_principal());
+    parts.extensions.insert(test_scope());
+    let request = Request::from_parts(parts, body);
     let response = app.oneshot(request).await.expect("response");
     assert_eq!(response.status(), StatusCode::CONFLICT);
 }
@@ -911,58 +1190,136 @@ async fn project_isolation_foreign_run_returns_404() {
         .method("GET")
         .uri(format!("/runs/{}/sandbox", test_run_id()))
         .header("x-scarlett-principal", "user")
-        .header("x-scarlett-project", "other-project")
+        .header("x-scarlett-project", "default")
         .header("x-scarlett-org", "local")
         .body(Body::empty())
         .expect("request");
+    let (mut parts, body) = request.into_parts();
+    parts.extensions.insert(Principal::User {
+        org: "local".to_string(),
+        project_ids: vec!["default".to_string()],
+    });
+    parts.extensions.insert(ProjectScope {
+        org: "local".to_string(),
+        project: "other-project".to_string(),
+    });
+    let request = Request::from_parts(parts, body);
     let response = app.oneshot(request).await.expect("response");
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
     let body = response.into_body().collect().await.expect("body").to_bytes();
     let json: serde_json::Value = serde_json::from_slice(&body).expect("json");
-    assert_eq!(json["errors"][0]["detail"], "Run not found.");
+    assert_eq!(json["errors"][0]["detail"], "Project not found.");
 }
 
 #[tokio::test]
-async fn missing_auth_returns_401() {
+async fn missing_auth_returns_401_before_payload_validation() {
     let sandbox = Arc::new(FakeSandbox::new("daytona", "/workspace/fabro"));
     let state = build_state(FakeRuns::new(), sandbox, empty_inventory());
     let app = routes(state);
+    let id = test_run_id();
+    let requests = [
+        Request::builder()
+            .method("GET")
+            .uri(format!("/runs/{id}/sandbox"))
+            .body(Body::empty())
+            .expect("request"),
+        Request::builder()
+            .method("POST")
+            .uri(format!("/runs/{id}/preview"))
+            .header("content-type", "application/json")
+            .body(Body::from("not json"))
+            .expect("request"),
+        Request::builder()
+            .method("GET")
+            .uri(format!("/runs/{id}/sandbox/files"))
+            .body(Body::empty())
+            .expect("request"),
+        Request::builder()
+            .method("GET")
+            .uri(format!("/runs/{id}/sandbox/files?depth=not-a-number&path=."))
+            .body(Body::empty())
+            .expect("request"),
+    ];
 
+    for request in requests {
+        let response = app.clone().oneshot(request).await.expect("response");
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+        let body = response.into_body().collect().await.expect("body").to_bytes();
+        let json: serde_json::Value = serde_json::from_slice(&body).expect("json");
+        assert_eq!(json["errors"][0]["detail"], "Authentication required.");
+    }
+}
+
+#[tokio::test]
+async fn worker_principal_refused_on_every_run_scoped_route() {
+    let mut runs = FakeRuns::new();
+    runs.insert(&test_scope(), test_run_id(), RunProjection {
+        sandbox: Some(make_record("daytona")),
+        archived: false,
+    });
+    let sandbox = Arc::new(FakeSandbox::new("daytona", "/workspace/fabro"));
+    let state = build_state(runs, sandbox, empty_inventory());
+    let app = routes(state);
+    let id = test_run_id();
+    let requests = [
+        ("POST", format!("/runs/{id}/preview"), Some(serde_json::json!({"port": 3000, "expires_in_secs": 60}))),
+        ("POST", format!("/runs/{id}/ssh"), Some(serde_json::json!({"ttl_minutes": 60}))),
+        ("GET", format!("/runs/{id}/sandbox"), None),
+        ("GET", format!("/runs/{id}/sandbox/services"), None),
+        ("POST", format!("/runs/{id}/sandbox/vnc"), None),
+        ("GET", format!("/runs/{id}/sandbox/files?path=."), None),
+        ("GET", format!("/runs/{id}/sandbox/file?path=notes.txt"), None),
+        ("PUT", format!("/runs/{id}/sandbox/file?path=notes.txt"), None),
+    ];
+
+    for (method, uri, body) in requests {
+        let request = build_request(method, &uri, body);
+        let (mut parts, body) = request.into_parts();
+        parts.extensions.insert(worker_principal(true));
+        let request = Request::from_parts(parts, body);
+        let response = app.clone().oneshot(request).await.expect("response");
+        assert_eq!(response.status(), StatusCode::FORBIDDEN, "{method} {uri}");
+    }
+}
+
+#[tokio::test]
+async fn live_router_inventory_requires_server_identity() {
+    let storage = crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(
+        "postgres://factory@127.0.0.1:9/scarlett_test",
+    );
+    let app = crate::units::test_app(storage);
     let request = Request::builder()
         .method("GET")
-        .uri(format!("/runs/{}/sandbox", test_run_id()))
+        .uri("/api/v1/sandboxes")
+        .header("host", "localhost")
+        .header("origin", "http://localhost")
+        .header("x-scarlett-principal", "user")
+        .header("x-scarlett-project", "default")
+        .header("x-scarlett-org", "local")
         .body(Body::empty())
         .expect("request");
-    let response = app.oneshot(request).await.expect("response");
+    let response = app.clone().oneshot(request).await.expect("response");
     assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
     let body = response.into_body().collect().await.expect("body").to_bytes();
     let json: serde_json::Value = serde_json::from_slice(&body).expect("json");
     assert_eq!(json["errors"][0]["detail"], "Authentication required.");
-}
-
-#[tokio::test]
-async fn worker_principal_refused_on_user_routes() {
-    let mut runs = FakeRuns::new();
-    runs.insert(&test_scope(), test_run_id(), RunProjection {
-        sandbox: Some(make_record("docker")),
-        archived: false,
-    });
-    let sandbox = Arc::new(FakeSandbox::new("docker", "/workspace/fabro"));
-    let state = build_state(runs, sandbox, empty_inventory());
-    let app = routes(state);
 
     let request = Request::builder()
         .method("GET")
-        .uri(format!("/runs/{}/sandbox", test_run_id()))
-        .header("x-scarlett-principal", "worker")
-        .header("x-scarlett-project", "default")
-        .header("x-scarlett-org", "local")
-        .header("x-scarlett-worker-run", &test_run_id().to_string())
-        .header("x-scarlett-worker-tools", "agent-run-tools")
+        .uri("/api/v1/sandboxes")
+        .header("host", "localhost")
+        .header("origin", "http://localhost")
         .body(Body::empty())
         .expect("request");
+    let (mut parts, body) = request.into_parts();
+    parts.extensions.insert(user_principal());
+    parts.extensions.insert(test_scope());
+    let request = Request::from_parts(parts, body);
     let response = app.oneshot(request).await.expect("response");
-    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED);
+    let body = response.into_body().collect().await.expect("body").to_bytes();
+    let json: serde_json::Value = serde_json::from_slice(&body).expect("json");
+    assert_eq!(json["errors"][0]["detail"], "Sandbox inventory is not connected.");
 }
 
 #[tokio::test]
@@ -997,23 +1354,15 @@ fn ulid_rejects_invalid() {
 }
 
 #[test]
-fn resolve_path_contains_escape() {
-    let result = resolve_path("../outside", "/workspace/fabro");
-    assert!(result.is_err());
-    let result = resolve_path("foo/../../outside", "/workspace/fabro");
-    assert!(result.is_err());
-    let result = resolve_path("/etc/passwd", "/workspace/fabro");
-    assert!(result.is_err());
-}
-
-#[test]
-fn resolve_path_allows_normal() {
-    let result = resolve_path("notes.txt", "/workspace/fabro").expect("ok");
-    assert_eq!(result, PathBuf::from("/workspace/fabro/notes.txt"));
-    let result = resolve_path("./src/main.rs", "/workspace/fabro").expect("ok");
-    assert_eq!(result, PathBuf::from("/workspace/fabro/src/main.rs"));
-    let result = resolve_path("sub/../notes.txt", "/workspace/fabro").expect("ok");
-    assert_eq!(result, PathBuf::from("/workspace/fabro/notes.txt"));
+fn provider_path_resolution_preserves_remote_namespace() {
+    let base = FsPath::new("/remote/workspace");
+    assert!(resolve_fake_path(base, "../outside").is_err());
+    assert!(resolve_fake_path(base, "foo/../../outside").is_err());
+    assert!(resolve_fake_path(base, "/etc/passwd").is_err());
+    assert_eq!(resolve_fake_path(base, "notes.txt").expect("ok"), base.join("notes.txt"));
+    assert_eq!(resolve_fake_path(base, "./src/main.rs").expect("ok"), base.join("src/main.rs"));
+    assert_eq!(resolve_fake_path(base, "sub/../notes.txt").expect("ok"), base.join("notes.txt"));
+    assert_eq!(resolve_fake_path(base, "new.txt").expect("new upload"), base.join("new.txt"));
 }
 
 #[test]
@@ -1032,18 +1381,3 @@ fn vnc_url_shaping_idempotent() {
     assert_eq!(result, result2);
 }
 
-#[test]
-fn terminal_control_message_parsing() {
-    assert!(matches!(
-        parse_terminal_control_message(r#"{"type":"resize","cols":80,"rows":24}"#),
-        Ok(TerminalClientMessage::Resize(80, 24))
-    ));
-    assert!(matches!(
-        parse_terminal_control_message(r#"{"type":"close"}"#),
-        Ok(TerminalClientMessage::Close)
-    ));
-    assert!(parse_terminal_control_message(r#"{"type":"resize","cols":0,"rows":24}"#).is_err());
-    assert!(parse_terminal_control_message("not json").is_err());
-    let large = "x".repeat(MAX_TERMINAL_CONTROL_BYTES + 1);
-    assert!(parse_terminal_control_message(&large).is_err());
-}
