@@ -158,6 +158,32 @@ pub(crate) enum Route {
     SettingsPersonalModels { project_id: String },
     #[route("/factories/:project_id/settings/skills/:name")]
     SettingsSkill { project_id: String, name: String },
+    #[route("/factories/:project_id/settings/environments/new?:provider")]
+    SettingsEnvironmentsNew {
+        project_id: String,
+        provider: Option<String>,
+    },
+    #[route("/factories/:project_id/settings/environments/:environment_id/edit")]
+    SettingsEnvironmentsEdit {
+        project_id: String,
+        environment_id: String,
+    },
+    #[route("/factories/:project_id/settings/mcps/new?:..query")]
+    SettingsMcpsNew {
+        project_id: String,
+        query: McpNewQuery,
+    },
+    #[route("/factories/:project_id/settings/mcps/:mcp_id/edit")]
+    SettingsMcpsEdit { project_id: String, mcp_id: String },
+    #[route("/factories/:project_id/settings/variables/new")]
+    SettingsVariablesNew { project_id: String },
+    #[route("/factories/:project_id/settings/variables/:name/edit")]
+    SettingsVariablesEdit { project_id: String, name: String },
+    #[route("/factories/:project_id/settings/secrets/new?:name")]
+    SettingsSecretsNew {
+        project_id: String,
+        name: Option<String>,
+    },
     #[route("/factories/:project_id/settings/:section")]
     Settings { project_id: String, section: String },
     #[route("/factories/:project_id/user/new/:draft_session_id")]
@@ -252,6 +278,30 @@ pub(crate) enum Route {
     },
     #[route("/:..segments")]
     NotFound { segments: Vec<String> },
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct McpNewQuery {
+    pub(crate) transport: Option<String>,
+}
+
+impl From<&str> for McpNewQuery {
+    fn from(query: &str) -> Self {
+        let transport = query.split('&').find_map(|part| {
+            let (key, value) = part.split_once('=')?;
+            (key == "type").then(|| value.to_owned())
+        });
+        Self { transport }
+    }
+}
+
+impl std::fmt::Display for McpNewQuery {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if let Some(transport) = &self.transport {
+            write!(formatter, "type={transport}")?;
+        }
+        Ok(())
+    }
 }
 
 pub(crate) fn board_route(project_id: &str, board_id: &str, item: Option<String>) -> Route {

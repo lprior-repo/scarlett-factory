@@ -34,6 +34,7 @@ mod new_session;
 mod operations;
 mod overview;
 mod pages;
+mod parity;
 mod routes;
 mod rule_decisions;
 mod s3;

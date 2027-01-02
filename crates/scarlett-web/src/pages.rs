@@ -484,6 +484,76 @@ pub(crate) fn SettingsEnvironment(project_id: String) -> Element {
 }
 
 #[component]
+pub(crate) fn SettingsEnvironmentsNew(project_id: String, provider: Option<String>) -> Element {
+    rsx! { crate::parity::s10::EnvironmentNewScreen {
+        key: "{project_id}/environments/new/{provider:?}",
+        project_id: project_id.clone(),
+        client: crate::parity::s10::Client::http(project_id.clone()),
+        provider,
+    } }
+}
+
+#[component]
+pub(crate) fn SettingsEnvironmentsEdit(project_id: String, environment_id: String) -> Element {
+    rsx! { crate::parity::s10::EnvironmentEditScreen {
+        key: "{project_id}/environments/{environment_id}/edit",
+        project_id: project_id.clone(),
+        client: crate::parity::s10::Client::http(project_id.clone()),
+        environment_id,
+    } }
+}
+
+#[component]
+pub(crate) fn SettingsMcpsNew(project_id: String, query: crate::routes::McpNewQuery) -> Element {
+    let transport = query.transport;
+    rsx! { crate::parity::s10::McpNewScreen {
+        key: "{project_id}/mcps/new/{transport:?}",
+        project_id: project_id.clone(),
+        client: crate::parity::s10::Client::http(project_id.clone()),
+        transport,
+    } }
+}
+
+#[component]
+pub(crate) fn SettingsMcpsEdit(project_id: String, mcp_id: String) -> Element {
+    rsx! { crate::parity::s10::McpEditScreen {
+        key: "{project_id}/mcps/{mcp_id}/edit",
+        project_id: project_id.clone(),
+        client: crate::parity::s10::Client::http(project_id.clone()),
+        mcp_id,
+    } }
+}
+
+#[component]
+pub(crate) fn SettingsVariablesNew(project_id: String) -> Element {
+    rsx! { crate::parity::s10::VariableNewScreen {
+        key: "{project_id}/variables/new",
+        project_id: project_id.clone(),
+        client: crate::parity::s10::Client::http(project_id.clone()),
+    } }
+}
+
+#[component]
+pub(crate) fn SettingsVariablesEdit(project_id: String, name: String) -> Element {
+    rsx! { crate::parity::s10::VariableEditScreen {
+        key: "{project_id}/variables/{name}/edit",
+        project_id: project_id.clone(),
+        client: crate::parity::s10::Client::http(project_id.clone()),
+        name,
+    } }
+}
+
+#[component]
+pub(crate) fn SettingsSecretsNew(project_id: String, name: Option<String>) -> Element {
+    rsx! { crate::parity::s10::SecretNewScreen {
+        key: "{project_id}/secrets/new/{name:?}",
+        project_id: project_id.clone(),
+        client: crate::parity::s10::Client::http(project_id.clone()),
+        name,
+    } }
+}
+
+#[component]
 pub(crate) fn SettingsBoard(
     project_id: String,
     new: Option<String>,
