@@ -29,100 +29,18 @@ const ITEMS_BYTES: usize = 8 * 1024 * 1024;
 #[derive(Clone)]
 pub(super) struct ConversationScope(pub(super) String);
 
-#[cfg(test)]
-#[derive(Clone)]
-pub(super) struct MountedPrincipal {
-    pub org_id: String,
-    pub projects: Vec<Uuid>,
-}
-
-#[cfg(test)]
-fn project_unknown(headers: &HeaderMap) -> Response {
-    native_json(
-        StatusCode::NOT_FOUND,
-        json!({"error":"Project not found."}),
-        headers,
-    )
-}
-
-pub(super) async fn resolve_project(
+pub(super) fn resolve_project(
     headers: &HeaderMap,
     extensions: &Extensions,
 ) -> Result<Uuid, Response> {
-    #[cfg(not(test))]
-    {
-        let _ = extensions;
-        Err(native_json(
-            StatusCode::NOT_IMPLEMENTED,
-            json!({
-                "error":"Not implemented",
-                "operation":"PROJECT_PRINCIPAL_RESOLUTION",
-                "slice":"F2"
-            }),
-            headers,
-        ))
-    }
-    #[cfg(test)]
-    {
-        resolve_mounted_project(headers, extensions).await
-    }
-}
-
-#[cfg(test)]
-async fn resolve_mounted_project(
-    headers: &HeaderMap,
-    extensions: &Extensions,
-) -> Result<Uuid, Response> {
-    let Some(value) = headers
-        .get("x-scarlett-project")
-        .and_then(|value| value.to_str().ok())
-        .filter(|value| !value.is_empty())
-    else {
-        return Err(native_json(
-            StatusCode::BAD_REQUEST,
-            json!({"error":"Select a project with X-Scarlett-Project."}),
-            headers,
-        ));
-    };
-    let Ok(project_id) = Uuid::parse_str(value) else {
-        return Err(project_unknown(headers));
-    };
-    let Some(principal) = extensions.get::<MountedPrincipal>() else {
-        return Err(native_json(
-            StatusCode::NOT_IMPLEMENTED,
-            json!({
-                "error":"Not implemented",
-                "operation":"PROJECT_PRINCIPAL_RESOLUTION",
-                "slice":"F2"
-            }),
-            headers,
-        ));
-    };
-    if !principal.projects.contains(&project_id) {
-        return Err(project_unknown(headers));
-    }
-    let Some(pool) = extensions.get::<ProjectReads>() else {
-        return Err(internal_error(headers));
-    };
-    match sqlx::query_scalar::<_, bool>(
-        "SELECT EXISTS (SELECT 1 FROM public.factory_projects WHERE org_id = $1 AND id = $2)",
-    )
-    .bind(&principal.org_id)
-    .bind(project_id)
-    .fetch_one(&pool.pool)
-    .await
-    {
-        Ok(true) => Ok(project_id),
-        Ok(false) => Err(project_unknown(headers)),
-        Err(error) => {
-            tracing::warn!(%error, "project lookup failed");
-            Err(internal_error(headers))
-        }
-    }
+    extensions
+        .get::<super::parity::ProjectScope>()
+        .map(super::parity::ProjectScope::project_id)
+        .ok_or_else(|| internal_error(headers))
 }
 
 pub(super) async fn dispatch(request: Request, path: &str) -> Response {
-    let project_id = match resolve_project(request.headers(), request.extensions()).await {
+    let project_id = match resolve_project(request.headers(), request.extensions()) {
         Ok(project_id) => project_id,
         Err(response) => return response,
     };

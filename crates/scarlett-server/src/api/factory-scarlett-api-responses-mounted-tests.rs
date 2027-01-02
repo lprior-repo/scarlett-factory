@@ -13,7 +13,7 @@ use tokio::net::TcpListener;
 use tokio::process::Command;
 use tower::ServiceExt as _;
 
-use super::factory_scarlett_api_conversations::{ConversationScope, MountedPrincipal};
+use super::factory_scarlett_api_conversations::ConversationScope;
 
 const PROJECT: &str = "00000000-0000-4000-8000-000000000001";
 const PROJECT_B: &str = "00000000-0000-4000-8000-000000000002";
@@ -38,14 +38,11 @@ const JSON_OBJECT_INJECTION: &str = "JSON schema:\n{\"type\":\"object\",\"additi
 const UPSTREAM_ID: &str = "resp_fixture_upstream";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 
-fn mounted_principal() -> TestResult<MountedPrincipal> {
-    Ok(MountedPrincipal {
-        org_id: "local".to_owned(),
-        projects: vec![
-            uuid::Uuid::parse_str(PROJECT)?,
-            uuid::Uuid::parse_str(PROJECT_B)?,
-        ],
-    })
+fn loopback() -> crate::connection_metadata::ConnectionMetadata {
+    crate::connection_metadata::ConnectionMetadata::new(
+        std::net::SocketAddr::from(([127, 0, 0, 1], 12345)),
+        std::net::SocketAddr::from(([127, 0, 0, 1], 4111)),
+    )
 }
 
 type TestResult<T = ()> = Result<T, Box<dyn Error>>;
@@ -96,7 +93,7 @@ impl Fixture {
             .uri(path)
             .header("origin", "http://localhost")
             .header(header::HOST, "localhost")
-            .extension(mounted_principal()?);
+            .extension(loopback());
         if let Some(project) = project {
             builder = builder.header("x-scarlett-project", project);
         }
@@ -130,7 +127,7 @@ impl Fixture {
             .header(header::HOST, "localhost")
             .header("x-scarlett-project", PROJECT)
             .header(header::CONTENT_TYPE, "application/json")
-            .extension(mounted_principal()?);
+            .extension(loopback());
         if let Some(scope) = scope {
             builder = builder.extension(ConversationScope(scope.to_owned()));
         }
@@ -1612,10 +1609,31 @@ async fn child(url: &str) -> TestResult {
     lineage::check_inflight_deletion(&fixture).await?;
     check_prompt_composition(&fixture).await?;
     check_access_race(&fixture).await?;
+    check_remote_authentication(&fixture).await?;
     check_json_object(&fixture).await?;
     check_json_schema(&fixture).await?;
     check_disabled_tools(&fixture).await?;
     check_persisted_completion(&fixture).await
+}
+
+async fn check_remote_authentication(fixture: &Fixture) -> TestResult {
+    let mut request = Request::builder()
+        .method(Method::GET)
+        .uri(format!("{RESPONSES}/msg_remote"))
+        .header("origin", "http://localhost")
+        .header(header::HOST, "localhost")
+        .header("x-scarlett-project", PROJECT)
+        .body(Body::empty())?;
+    request
+        .extensions_mut()
+        .insert(crate::connection_metadata::ConnectionMetadata::new(
+            std::net::SocketAddr::from(([192, 0, 2, 1], 12345)),
+            std::net::SocketAddr::from(([127, 0, 0, 1], 4111)),
+        ));
+    let response =
+        tokio::time::timeout(REQUEST_TIMEOUT, fixture.router.clone().oneshot(request)).await??;
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    Ok(())
 }
 
 async fn check_persisted_completion(fixture: &Fixture) -> TestResult {

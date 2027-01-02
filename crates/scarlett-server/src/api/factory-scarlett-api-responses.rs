@@ -41,9 +41,7 @@ pub(super) async fn dispatch(request: Request, path: &str) -> Response {
     let project_id = match super::factory_scarlett_api_conversations::resolve_project(
         request.headers(),
         request.extensions(),
-    )
-    .await
-    {
+    ) {
         Ok(project_id) => project_id,
         Err(response) => return response,
     };
