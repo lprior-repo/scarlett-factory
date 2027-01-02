@@ -1,0 +1,414 @@
+nodes-independent-1	OK graph=94efd52dca3acc71/146 digest=f65bbc5793fbaac60a29c0238760e45c7e039e68daedb4619af44e71f9dc2f41 warnings=[] programs=08f44b07b5901a25/0
+nodes-forward-1	OK graph=94efd52dca3acc71/146 digest=f65bbc5793fbaac60a29c0238760e45c7e039e68daedb4619af44e71f9dc2f41 warnings=[] programs=08f44b07b5901a25/0
+nodes-backward-1	OK graph=94efd52dca3acc71/146 digest=f65bbc5793fbaac60a29c0238760e45c7e039e68daedb4619af44e71f9dc2f41 warnings=[] programs=08f44b07b5901a25/0
+nodes-scoped-1	OK graph=d2551a4f98152ccb/217 digest=2ca7c6760d2ec545fcf5046ba6c4c48daed96b850274f2363430d2d52d378eb8 warnings=[] programs=08f44b07b5901a25/0
+nodes-fresh-scoped-1	OK graph=d2551a4f98152ccb/217 digest=2ca7c6760d2ec545fcf5046ba6c4c48daed96b850274f2363430d2d52d378eb8 warnings=[] programs=08f44b07b5901a25/0
+nodes-independent-1999	OK graph=1f6fb1fb8829ea71/137792 digest=cc2413570100e5497524dd3d02a7ca1e485950d2dc72b373ae1883a07af4b052 warnings=[] programs=08f44b07b5901a25/0
+nodes-forward-1999	OK graph=fcb4d7d8d5b67176/272323 digest=1bd3cde7ae59bbdd22cb54eec8b497c07fca92533ade89dd75508d361ee87e26 warnings=[] programs=08f44b07b5901a25/0
+nodes-backward-1999	OK graph=9d0dfd7b2497af3f/272326 digest=17bffbabd619d49181509b24ba291bc1cee48409e27576dc2d435193b30d6fb2 warnings=[] programs=08f44b07b5901a25/0
+nodes-scoped-1999	ERR Error { message: "fresh_workspace is required for scope reentry", line: 5, column: 7 }
+nodes-fresh-scoped-1999	OK graph=9f59536b907a4ba1/318348 digest=4cae39a72bde42ccac353cf4c9f9837aa7f32b056ecd56c6fb70a4cd348c050e warnings=[Issue { code: "ScopeReentry", node: Some(NodeId(2)) }, Issue { code: "ScopeReentry", node: Some(NodeId(3)) }, Issue { code: "ScopeReentry", node: Some(NodeId(4)) }, Issue { code: "Scope...66b4dbdfa2c01e34/114864
+nodes-independent-2000	OK graph=e44a4adba2553f4d/137862 digest=2f051c8da0d6782a67711de54873a2f3e60608c0bc025457ef1feea9a78069c7 warnings=[] programs=08f44b07b5901a25/0
+nodes-forward-2000	OK graph=03a191223e689588/272462 digest=1779d7b9185941f67944cf0f147b77a5b3d3f32e814c3603acb6076d6d0fd671 warnings=[] programs=08f44b07b5901a25/0
+nodes-backward-2000	OK graph=c34638bed1a6c2a8/272465 digest=49d7919e73e56389d46f03f932fd0534a09d8da09f60c9dd3a6cda3581b1544a warnings=[] programs=08f44b07b5901a25/0
+nodes-scoped-2000	ERR Error { message: "fresh_workspace is required for scope reentry", line: 5, column: 7 }
+nodes-fresh-scoped-2000	OK graph=d44f1757d47347c9/318510 digest=bb827cd98b09972b0866fca3b3758b1793036521048420eb3d731dfca96ae2d7 warnings=[Issue { code: "ScopeReentry", node: Some(NodeId(2)) }, Issue { code: "ScopeReentry", node: Some(NodeId(3)) }, Issue { code: "ScopeReentry", node: Some(NodeId(4)) }, Issue { code: "Scope...b99ad5a693066239/114922
+nodes-independent-2001	ERR Error { message: "invalid node count", line: 2, column: 3 }
+nodes-forward-2001	ERR Error { message: "invalid node count", line: 2, column: 3 }
+nodes-backward-2001	ERR Error { message: "invalid node count", line: 2, column: 3 }
+nodes-scoped-2001	ERR Error { message: "invalid node count", line: 3, column: 3 }
+nodes-fresh-scoped-2001	ERR Error { message: "invalid node count", line: 3, column: 3 }
+expr-sum-2044	ERR "expression nesting exceeds 256"
+cond-sum-2044	ERR Error { message: "InvalidExpression", line: 1, column: 12 }
+items-sum-2044	ERR Error { message: "for_each.items: expression nesting exceeds 256", line: 1, column: 12 }
+expr-spaced-2044	ERR "unexpected trailing token"
+cond-spaced-2044	ERR Error { message: "InvalidExpression", line: 1, column: 12 }
+items-spaced-2044	ERR Error { message: "for_each.items: unexpected trailing token", line: 1, column: 12 }
+expr-dots-2044	ERR "expected expression"
+expr-list-2044	OK 0ead72fbf10ead0b/20426 prog b2715af0c41ccd62/21474
+expr-negations-2044	ERR "expression nesting exceeds 256"
+expr-path-2044	ERR "expression nesting exceeds 256"
+expr-open-string-2044	ERR "unterminated string"
+expr-unicode-2044	ERR "unexpected character at byte 2044"
+expr-sum-2045	ERR "expression nesting exceeds 256"
+cond-sum-2045	ERR Error { message: "InvalidExpression", line: 1, column: 12 }
+items-sum-2045	ERR Error { message: "for_each.items: expression nesting exceeds 256", line: 1, column: 12 }
+expr-spaced-2045	ERR "unexpected trailing token"
+cond-spaced-2045	ERR Error { message: "InvalidExpression", line: 1, column: 12 }
+items-spaced-2045	ERR Error { message: "for_each.items: unexpected trailing token", line: 1, column: 12 }
+expr-dots-2045	ERR "expected expression"
+expr-list-2045	OK ba08430c7631770e/20446 prog cc657f1414756c71/21495
+expr-negations-2045	ERR "expression nesting exceeds 256"
+expr-path-2045	ERR "expression nesting exceeds 256"
+expr-open-string-2045	ERR "unterminated string"
+expr-unicode-2045	ERR "unexpected character at byte 2045"
+expr-sum-2046	ERR "expression nesting exceeds 256"
+cond-sum-2046	ERR Error { message: "InvalidExpression", line: 1, column: 12 }
+items-sum-2046	ERR Error { message: "for_each.items: expression nesting exceeds 256", line: 1, column: 12 }
+expr-spaced-2046	ERR "unexpected trailing token"
+cond-spaced-2046	ERR Error { message: "InvalidExpression", line: 1, column: 12 }
+items-spaced-2046	ERR Error { message: "for_each.items: unexpected trailing token", line: 1, column: 12 }
+expr-dots-2046	ERR "expected expression"
+expr-list-2046	OK ba08430c7631770e/20446 prog cc657f1414756c71/21495
+expr-negations-2046	ERR "expression nesting exceeds 256"
+expr-path-2046	ERR "expression nesting exceeds 256"
+expr-open-string-2046	ERR "unterminated string"
+expr-unicode-2046	ERR "unexpected character at byte 2046"
+expr-sum-2047	ERR "expression nesting exceeds 256"
+cond-sum-2047	ERR Error { message: "InvalidExpression", line: 1, column: 12 }
+items-sum-2047	ERR Error { message: "for_each.items: expression nesting exceeds 256", line: 1, column: 12 }
+expr-spaced-2047	ERR "unexpected trailing token"
+cond-spaced-2047	ERR Error { message: "InvalidExpression", line: 1, column: 12 }
+items-spaced-2047	ERR Error { message: "for_each.items: unexpected trailing token", line: 1, column: 12 }
+expr-dots-2047	ERR "expected expression"
+expr-list-2047	OK 81c37f68b1fd594b/20466 prog b71e2099e5df3a94/21516
+expr-negations-2047	ERR "expression nesting exceeds 256"
+expr-path-2047	ERR "expression nesting exceeds 256"
+expr-open-string-2047	ERR "unterminated string"
+expr-unicode-2047	ERR "unexpected character at byte 2047"
+expr-sum-2048	ERR "expression nesting exceeds 256"
+cond-sum-2048	ERR Error { message: "InvalidExpression", line: 1, column: 12 }
+items-sum-2048	ERR Error { message: "for_each.items: expression nesting exceeds 256", line: 1, column: 12 }
+expr-spaced-2048	ERR "unexpected trailing token"
+cond-spaced-2048	ERR Error { message: "InvalidExpression", line: 1, column: 12 }
+items-spaced-2048	ERR Error { message: "for_each.items: unexpected trailing token", line: 1, column: 12 }
+expr-dots-2048	ERR "expected expression"
+expr-list-2048	OK 81c37f68b1fd594b/20466 prog b71e2099e5df3a94/21516
+expr-negations-2048	ERR "expression nesting exceeds 256"
+expr-path-2048	ERR "expression nesting exceeds 256"
+expr-open-string-2048	ERR "expression has too many tokens"
+expr-unicode-2048	ERR "expression has too many tokens"
+expr-sum-2049	ERR "expression has too many tokens"
+cond-sum-2049	ERR Error { message: "InvalidExpression", line: 1, column: 12 }
+items-sum-2049	ERR Error { message: "for_each.items: expression has too many tokens", line: 1, column: 12 }
+expr-spaced-2049	ERR "expression exceeds 4096 bytes"
+cond-spaced-2049	ERR Error { message: "InvalidExpression", line: 1, column: 12 }
+items-spaced-2049	ERR Error { message: "for_each.items: expression exceeds 4096 bytes", line: 1, column: 12 }
+expr-dots-2049	ERR "expression has too many tokens"
+expr-list-2049	ERR "expression has too many tokens"
+expr-negations-2049	ERR "expression has too many tokens"
+expr-path-2049	ERR "expression has too many tokens"
+expr-open-string-2049	ERR "expression has too many tokens"
+expr-unicode-2049	ERR "expression has too many tokens"
+expr-sum-2050	ERR "expression has too many tokens"
+cond-sum-2050	ERR Error { message: "InvalidExpression", line: 1, column: 12 }
+items-sum-2050	ERR Error { message: "for_each.items: expression has too many tokens", line: 1, column: 12 }
+expr-spaced-2050	ERR "expression exceeds 4096 bytes"
+cond-spaced-2050	ERR Error { message: "InvalidExpression", line: 1, column: 12 }
+items-spaced-2050	ERR Error { message: "for_each.items: expression exceeds 4096 bytes", line: 1, column: 12 }
+expr-dots-2050	ERR "expression has too many tokens"
+expr-list-2050	ERR "expression has too many tokens"
+expr-negations-2050	ERR "expression has too many tokens"
+expr-path-2050	ERR "expression has too many tokens"
+expr-open-string-2050	ERR "expression has too many tokens"
+expr-unicode-2050	ERR "expression has too many tokens"
+expr-sum-2051	ERR "expression has too many tokens"
+cond-sum-2051	ERR Error { message: "InvalidExpression", line: 1, column: 12 }
+items-sum-2051	ERR Error { message: "for_each.items: expression has too many tokens", line: 1, column: 12 }
+expr-spaced-2051	ERR "expression exceeds 4096 bytes"
+cond-spaced-2051	ERR Error { message: "InvalidExpression", line: 1, column: 12 }
+items-spaced-2051	ERR Error { message: "for_each.items: expression exceeds 4096 bytes", line: 1, column: 12 }
+expr-dots-2051	ERR "expression has too many tokens"
+expr-list-2051	ERR "expression has too many tokens"
+expr-negations-2051	ERR "expression has too many tokens"
+expr-path-2051	ERR "expression has too many tokens"
+expr-open-string-2051	ERR "expression has too many tokens"
+expr-unicode-2051	ERR "expression has too many tokens"
+expr-sum-2052	ERR "expression has too many tokens"
+cond-sum-2052	ERR Error { message: "InvalidExpression", line: 1, column: 12 }
+items-sum-2052	ERR Error { message: "for_each.items: expression has too many tokens", line: 1, column: 12 }
+expr-spaced-2052	ERR "expression exceeds 4096 bytes"
+cond-spaced-2052	ERR Error { message: "InvalidExpression", line: 1, column: 12 }
+items-spaced-2052	ERR Error { message: "for_each.items: expression exceeds 4096 bytes", line: 1, column: 12 }
+expr-dots-2052	ERR "expression has too many tokens"
+expr-list-2052	ERR "expression has too many tokens"
+expr-negations-2052	ERR "expression has too many tokens"
+expr-path-2052	ERR "expression has too many tokens"
+expr-open-string-2052	ERR "expression has too many tokens"
+expr-unicode-2052	ERR "expression has too many tokens"
+expr-bytes-letters-4094	ERR "unknown identifier: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa...55eee6fc7ba26e07/4120
+expr-bytes-string-4094	OK f8fc4286c6842419/4111 prog b3b1d721e71689c2/4134
+expr-bytes-blank-tail-4094	OK c9aa4512fd2c3868/18 prog 16b77633310acb59/38
+expr-bytes-wide-4094	ERR "unexpected character at byte 0"
+expr-bytes-letters-4095	ERR "unknown identifier: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa...a68a4a06144ad508/4121
+expr-bytes-string-4095	OK 8514af350a1c9ed7/4112 prog 24ff731f7696595b/4135
+expr-bytes-blank-tail-4095	OK c9aa4512fd2c3868/18 prog 16b77633310acb59/38
+expr-bytes-wide-4095	ERR "unexpected character at byte 0"
+expr-bytes-letters-4096	ERR "unknown identifier: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa...470164547a77a8d9/4122
+expr-bytes-string-4096	OK dcaa3ec3182dc551/4113 prog 33283bb4157488f0/4136
+expr-bytes-blank-tail-4096	OK c9aa4512fd2c3868/18 prog 16b77633310acb59/38
+expr-bytes-wide-4096	ERR "unexpected character at byte 0"
+expr-bytes-letters-4097	ERR "expression exceeds 4096 bytes"
+expr-bytes-string-4097	ERR "expression exceeds 4096 bytes"
+expr-bytes-blank-tail-4097	OK c9aa4512fd2c3868/18 prog 16b77633310acb59/38
+expr-bytes-wide-4097	ERR "unexpected character at byte 0"
+expr-bytes-letters-4098	ERR "expression exceeds 4096 bytes"
+expr-bytes-string-4098	ERR "expression exceeds 4096 bytes"
+expr-bytes-blank-tail-4098	OK c9aa4512fd2c3868/18 prog 16b77633310acb59/38
+expr-bytes-wide-4098	ERR "expression exceeds 4096 bytes"
+expr-parens-1	OK c9aa4512fd2c3868/18 prog 16b77633310acb59/38
+expr-lists-1	OK 67e747dba51a698b/26 prog ac1be2866a4b39bf/51
+expr-parens-63	OK c9aa4512fd2c3868/18 prog 16b77633310acb59/38
+expr-lists-63	OK 666b27e6a3db4dcb/522 prog e6fd9cfdcdc55c87/857
+expr-parens-64	OK c9aa4512fd2c3868/18 prog 16b77633310acb59/38
+expr-lists-64	OK 4f734553b3a38a68/530 prog f97a3d7443803c59/870
+expr-parens-65	OK c9aa4512fd2c3868/18 prog 16b77633310acb59/38
+expr-lists-65	OK f26ea5fa65f6028b/538 prog 98f95f52ccd44cbf/883
+expr-parens-255	OK c9aa4512fd2c3868/18 prog 16b77633310acb59/38
+expr-lists-255	OK eecde459ab02b8cb/2058 prog 1b8d8f6ac00c8d87/3353
+expr-parens-256	OK c9aa4512fd2c3868/18 prog 16b77633310acb59/38
+expr-lists-256	OK 7074de9004d98068/2066 prog 95dc73f675ce8f59/3366
+expr-parens-257	ERR "expression nesting exceeds 256"
+expr-lists-257	ERR "expression nesting exceeds 256"
+expr-parens-1000	ERR "expression nesting exceeds 256"
+expr-lists-1000	ERR "expression nesting exceeds 256"
+redirect-parallel-1-0	OK graph=0e2415dfe79e7e02/1344 digest=00a98496bc1e3fc06ec197a676683c93c6f59c38fd708012ee299144c48bb598 warnings=[] programs=f14797eba4f41dfa/9
+redirect-parallel-1-0	OK graph=0e2415dfe79e7e02/1344 digest=00a98496bc1e3fc06ec197a676683c93c6f59c38fd708012ee299144c48bb598 warnings=[] programs=f14797eba4f41dfa/9
+redirect-parallel-2-0	OK graph=0f0c664651f9f7b9/1393 digest=ca0f2809af0c1406b60a5a97ff95f4b69047fcca08c89f665c58051367bba80a warnings=[] programs=f14797eba4f41dfa/9
+redirect-parallel-2-1	OK graph=a49d06c889e687fb/1393 digest=f3ccc2569479526325b4f2a88d6f6faba20558c8c7eaa0f986a0ee7a6c0daf8b warnings=[] programs=f14797eba4f41dfa/9
+redirect-parallel-100-0	OK graph=1f1287061c536571/6587 digest=c1a6f1a4e5fa19363370b2c00b36b73615fe4382751347dd6619e8ca65dc7bf5 warnings=[] programs=f14797eba4f41dfa/9
+redirect-parallel-100-99	OK graph=bd39b13b6b5f3717/6587 digest=29571000d14f3c79f86091ebd405cd27bf9425e9c1545ab6e518b70739c438ec warnings=[] programs=f14797eba4f41dfa/9
+redirect-parallel-4093-0	OK graph=d8de0fc518975da0/232396 digest=7ee9ba5b5ea2d91a6a3f6d776c18a7abd04b0aacad5adfd78f1d0a3dda2edb51 warnings=[] programs=f14797eba4f41dfa/9
+redirect-parallel-4093-4092	OK graph=1148f35dbb568db2/232396 digest=2dd3c9e7be8cb1bd07d1d497ce32a8a0868767a5148f5f2a9bda792cef273315 warnings=[] programs=f14797eba4f41dfa/9
+redirect-parallel-4094-0	OK graph=3bd7389dd5cdde33/232453 digest=dbd5e97414b8607f8de5f57c7f12460aea44bfeb0271506f4507649ce5d4a232 warnings=[] programs=f14797eba4f41dfa/9
+redirect-parallel-4094-4093	OK graph=4b199de8709470d1/232453 digest=e840f246fefe54118c2caeb55adf541241551015f055bc2280c8a4782fc7fd57 warnings=[] programs=f14797eba4f41dfa/9
+redirect-select-2044	OK graph=c2043d158f841c34/95187 digest=800824f337d5f009103c1bb52cf9de97d6c76056019e9dde1e6ac9b22aec1b45 warnings=[] programs=342319c56c253345/10
+redirect-select-2045	OK graph=27f61a31f7a30faa/95234 digest=ff6700550be4baf559313cf0251d0effd94da0f3bd798b13225d5c3a26daf72b warnings=[] programs=342319c56c253345/10
+redirect-select-2046	OK graph=911b4bd21947cd24/95281 digest=a368a1cd68b82cc1bb5122da28899351628a12fa94993e0e949f277942bbb5c8 warnings=[] programs=342319c56c253345/10
+redirect-select-2047	OK graph=1605b5b866f9e4ac/95328 digest=91023b29dfd4fb03a5b4e095a3638c823a8c515e463a0c1005a773c6df713f1d warnings=[] programs=342319c56c253345/10
+scope-cycle-1-1	ERR [Issue { code: "InvalidScope", node: None }, Issue { code: "InvalidScope", node: None }]
+scope-cycle-2-1	ERR [Issue { code: "InvalidScope", node: None }, Issue { code: "InvalidScope", node: None }]
+scope-cycle-2-2	ERR [Issue { code: "InvalidScope", node: None }]
+scope-cycle-3-1	ERR [Issue { code: "InvalidScope", node: None }, Issue { code: "InvalidScope", node: None }, Issue { code: "InvalidScope", node: None }]
+scope-cycle-3-2	ERR [Issue { code: "InvalidScope", node: None }]
+scope-cycle-3-3	ERR [Issue { code: "InvalidScope", node: None }]
+scope-cycle-4-1	ERR [Issue { code: "InvalidScope", node: None }, Issue { code: "InvalidScope", node: None }, Issue { code: "InvalidScope", node: None }, Issue { code: "InvalidScope", node: None }]
+scope-cycle-4-2	ERR [Issue { code: "InvalidScope", node: None }, Issue { code: "InvalidScope", node: None }]
+scope-cycle-4-3	ERR [Issue { code: "InvalidScope", node: None }]
+scope-cycle-4-4	ERR [Issue { code: "InvalidScope", node: None }]
+scope-cycle-5-1	ERR [Issue { code: "InvalidScope", node: None }, Issue { code: "InvalidScope", node: None }, Issue { code: "InvalidScope", node: None }, Issue { code: "InvalidScope", node: None }, Issue { code: "InvalidScope", node: None }]
+scope-cycle-5-2	ERR [Issue { code: "InvalidScope", node: None }, Issue { code: "InvalidScope", node: None }, Issue { code: "InvalidScope", node: None }]
+scope-cycle-5-3	ERR [Issue { code: "InvalidScope", node: None }, Issue { code: "InvalidScope", node: None }]
+scope-cycle-5-4	ERR [Issue { code: "InvalidScope", node: None }]
+scope-cycle-5-5	ERR [Issue { code: "InvalidScope", node: None }]
+scope-chain-2	OK graph=44e3aa51f9f27220/170 digest=97f7af9734f83112348db4b696714c70c1652b668de339ca728f2866c1a012ae warnings=[] programs=08f44b07b5901a25/0
+scope-chain-6	OK graph=081531d713a448e8/270 digest=d332eb28573830045f97b71c92055e3564bba59f934d52245441f84c48e3b23e warnings=[] programs=08f44b07b5901a25/0
+scope-chain-7	OK graph=e2d9043063e71070/295 digest=4bd7a831e6d796d64583dd4cb8f1d5db869165c49b5163261b7d83f1d197cbc3 warnings=[] programs=08f44b07b5901a25/0
+scope-chain-8	OK graph=571b9601fd35ad76/320 digest=8daa70b92c0005384b544d27a0a477c43528711c17880cca278a8d5743d310c5 warnings=[] programs=08f44b07b5901a25/0
+quorum-0-0	ERR Error { message: "join.quorum must be a positive 32-bit integer", line: 2, column: 11 }
+quorum-0-1	ERR Error { message: "join.quorum must be a positive 32-bit integer", line: 3, column: 11 }
+quorum-0-2	ERR Error { message: "join.quorum must be a positive 32-bit integer", line: 4, column: 11 }
+quorum-0-3	ERR Error { message: "join.quorum must be a positive 32-bit integer", line: 5, column: 11 }
+quorum-1-0	ERR Error { message: "InvalidQuorum", line: 2, column: 11 }
+quorum-1-1	OK graph=b92b80990fe5bb6c/295 digest=954087f501650c6fec1e140f9cc7bf89f40838b8bc95e64c14ee87ce82a7d52c warnings=[] programs=08f44b07b5901a25/0
+quorum-1-2	OK graph=0d09e43055945dd9/423 digest=edd555df5b1a1921553cd1da99f7dd9327764e67dbd30214c4d572b4e5405ffe warnings=[] programs=08f44b07b5901a25/0
+quorum-1-3	OK graph=df818e1bc7783bd9/551 digest=9a31a8b9b13b3098f477df79073e0f089242d6025f07ecd398e52703a6e10f0c warnings=[] programs=08f44b07b5901a25/0
+quorum-2-0	ERR Error { message: "InvalidQuorum", line: 2, column: 11 }
+quorum-2-1	ERR Error { message: "InvalidQuorum", line: 3, column: 11 }
+quorum-2-2	OK graph=cbe97f073ea28578/423 digest=f3634f08f378330d9438eeec2cd8b4d45907d3bfac6c88b8f3f176c375e0a188 warnings=[] programs=08f44b07b5901a25/0
+quorum-2-3	OK graph=46ebcdaf126be0f2/551 digest=8194b810625f0d4d989ac36cd6dce7af83b779e200eb1f2486dc51cd1da06e88 warnings=[] programs=08f44b07b5901a25/0
+quorum-3-0	ERR Error { message: "InvalidQuorum", line: 2, column: 11 }
+quorum-3-1	ERR Error { message: "InvalidQuorum", line: 3, column: 11 }
+quorum-3-2	ERR Error { message: "InvalidQuorum", line: 4, column: 11 }
+quorum-3-3	OK graph=b36bb6471f214cfb/551 digest=64198d21364683fcade27a373dd65f894fee69b68e8c093d9d554700e5b89208 warnings=[] programs=08f44b07b5901a25/0
+quorum-4-0	ERR Error { message: "InvalidQuorum", line: 2, column: 11 }
+quorum-4-1	ERR Error { message: "InvalidQuorum", line: 3, column: 11 }
+quorum-4-2	ERR Error { message: "InvalidQuorum", line: 4, column: 11 }
+quorum-4-3	ERR Error { message: "InvalidQuorum", line: 5, column: 11 }
+quorum-entry-only-1	ERR Error { message: "InvalidQuorum", line: 1, column: 13 }
+quorum-entry-block-1	ERR Error { message: "InvalidQuorum", line: 3, column: 5 }
+quorum-entry-only-2	ERR Error { message: "InvalidQuorum", line: 1, column: 13 }
+quorum-entry-block-2	ERR Error { message: "InvalidQuorum", line: 3, column: 5 }
+quorum-entry-only-3	ERR Error { message: "InvalidQuorum", line: 1, column: 13 }
+quorum-entry-block-3	ERR Error { message: "InvalidQuorum", line: 3, column: 5 }
+random-workflow-0	ERR Error { message: "fresh_workspace is required for scope reentry", line: 8, column: 7 }
+random-workflow-1	OK graph=6729a68c173b256d/387 digest=b72c0fa5868b0aab5dcf67b972c145aa14f9e569a0b4239f8bb5896f1512da47 warnings=[] programs=6a37c3e589aba47d/1
+random-workflow-2	ERR Error { message: "UnmarkedCycle", line: 4, column: 7 }
+random-workflow-3	ERR Error { message: "InvalidQuorum", line: 2, column: 7 }
+random-workflow-4	ERR Error { message: "InvalidQuorum", line: 3, column: 7 }
+random-workflow-5	ERR Error { message: "ImpossibleJoin", line: 6, column: 7 }
+random-workflow-6	ERR Error { message: "InvalidQuorum", line: 3, column: 7 }
+random-workflow-7	ERR Error { message: "ImpossibleJoin", line: 6, column: 7 }
+random-workflow-8	ERR Error { message: "ImpossibleJoin", line: 6, column: 7 }
+random-workflow-9	ERR Error { message: "MissingEntry", line: 2, column: 3 }
+random-workflow-10	ERR Error { message: "InvalidQuorum", line: 8, column: 7 }
+random-workflow-11	ERR Error { message: "ImpossibleJoin", line: 6, column: 7 }
+random-workflow-12	OK graph=d4d64bdaa0a68f33/649 digest=18a85a62497726834a9093e82d5068a62c4cf00c7600f1b4fb9ac40af3a0fbe3 warnings=[] programs=6a37c3e589aba47d/1
+random-workflow-13	ERR Error { message: "InvalidQuorum", line: 3, column: 7 }
+random-workflow-14	ERR Error { message: "UnmarkedCycle", line: 3, column: 7 }
+random-workflow-15	ERR Error { message: "InvalidQuorum", line: 4, column: 7 }
+random-workflow-16	OK graph=4ee8b869332845c6/217 digest=5946f3c9aa715361d447440d432a28105d480649a1b99c0f31e93735d3acc8c5 warnings=[] programs=08f44b07b5901a25/0
+random-workflow-17	ERR Error { message: "InvalidQuorum", line: 4, column: 7 }
+random-workflow-18	ERR Error { message: "ImpossibleJoin", line: 5, column: 7 }
+random-workflow-19	ERR Error { message: "InvalidQuorum", line: 3, column: 7 }
+random-workflow-20	ERR Error { message: "MissingEntry", line: 3, column: 3 }
+random-workflow-21	ERR Error { message: "fresh_workspace is required for scope reentry", line: 9, column: 7 }
+random-workflow-22	ERR Error { message: "UnmarkedCycle", line: 3, column: 7 }
+random-workflow-23	ERR Error { message: "InvalidQuorum", line: 3, column: 7 }
+random-workflow-24	ERR Error { message: "UnmarkedCycle", line: 7, column: 7 }
+random-workflow-25	OK graph=3608a917432e12b6/424 digest=af7ffb130a65c8711e54d385966ab476d0273ecbf5d339a16a470bbc51973b51 warnings=[] programs=6a37c3e589aba47d/1
+random-workflow-26	OK graph=94efd52dca3acc71/146 digest=f65bbc5793fbaac60a29c0238760e45c7e039e68daedb4619af44e71f9dc2f41 warnings=[] programs=08f44b07b5901a25/0
+random-workflow-27	ERR Error { message: "InvalidQuorum", line: 3, column: 7 }
+random-workflow-28	OK graph=ed4c78604e540820/597 digest=2a8eb289b60d913f1c003832c07d4340428f6756e3b6660d8e60ebc16d5d921e warnings=[] programs=6a37c3e589aba47d/1
+random-workflow-29	ERR Error { message: "InvalidQuorum", line: 3, column: 7 }
+random-workflow-30	ERR Error { message: "fresh_workspace is required for scope reentry", line: 7, column: 7 }
+random-workflow-31	ERR Error { message: "MissingEntry", line: 3, column: 3 }
+random-workflow-32	ERR Error { message: "ImpossibleJoin", line: 5, column: 7 }
+random-workflow-33	ERR Error { message: "fresh_workspace is required for scope reentry", line: 8, column: 7 }
+random-workflow-34	ERR Error { message: "InvalidQuorum", line: 3, column: 7 }
+random-workflow-35	ERR Error { message: "fresh_workspace is required for scope reentry", line: 7, column: 7 }
+random-workflow-36	OK graph=94efd52dca3acc71/146 digest=f65bbc5793fbaac60a29c0238760e45c7e039e68daedb4619af44e71f9dc2f41 warnings=[] programs=08f44b07b5901a25/0
+random-workflow-37	ERR Error { message: "InvalidQuorum", line: 2, column: 7 }
+random-workflow-38	ERR Error { message: "InvalidQuorum", line: 3, column: 7 }
+random-workflow-39	OK graph=326c4982117a2de0/541 digest=6a48c5172efdc35477c42acf6e8fe9fa7ecd02631773f846a67f964083e18731 warnings=[] programs=6a37c3e589aba47d/1
+random-workflow-40	ERR Error { message: "InvalidQuorum", line: 2, column: 7 }
+random-workflow-41	ERR Error { message: "InvalidQuorum", line: 5, column: 7 }
+random-workflow-42	ERR Error { message: "InvalidEdge", line: 4, column: 7 }
+random-workflow-43	ERR Error { message: "fresh_workspace is required for scope reentry", line: 7, column: 7 }
+random-workflow-44	ERR Error { message: "ImpossibleJoin", line: 6, column: 7 }
+random-workflow-45	ERR Error { message: "fresh_workspace is required for scope reentry", line: 8, column: 7 }
+random-workflow-46	OK graph=80655c8ff80700b0/482 digest=4423d3fe4e581341d125ac32fddb814811b9d49e726ae7f0ffa4da7e3ce75d4d warnings=[] programs=08f44b07b5901a25/0
+random-workflow-47	ERR Error { message: "InvalidEdge", line: 4, column: 7 }
+random-workflow-48	OK graph=2a6160b173717f38/554 digest=ac880ef62eb2698e62e43673d80f840dd2ce6bc5ee877c8ac7a1543ccf061513 warnings=[] programs=6a37c3e589aba47d/1
+random-workflow-49	ERR Error { message: "InvalidQuorum", line: 4, column: 7 }
+random-workflow-50	ERR Error { message: "InvalidQuorum", line: 2, column: 7 }
+random-workflow-51	OK graph=94efd52dca3acc71/146 digest=f65bbc5793fbaac60a29c0238760e45c7e039e68daedb4619af44e71f9dc2f41 warnings=[] programs=08f44b07b5901a25/0
+random-workflow-52	ERR Error { message: "InvalidQuorum", line: 4, column: 7 }
+random-workflow-53	ERR Error { message: "ImpossibleJoin", line: 6, column: 7 }
+random-workflow-54	ERR Error { message: "MissingEntry", line: 2, column: 3 }
+random-workflow-55	ERR Error { message: "ImpossibleJoin", line: 3, column: 7 }
+random-workflow-56	OK graph=20a989c25e8608e4/206 digest=00927b2a3c07d0e289f8f6b400237eca3051cb64cd08ea7d4c3cbd661c130aa3 warnings=[] programs=08f44b07b5901a25/0
+random-workflow-57	ERR Error { message: "fresh_workspace is required for scope reentry", line: 6, column: 7 }
+random-workflow-58	OK graph=3d56b93d04ca54ee/340 digest=1ea7b42a762b71e588ee8dc78215a6cd09643d6ff0e3e253e1bc79f573225ec6 warnings=[] programs=08f44b07b5901a25/0
+random-workflow-59	ERR Error { message: "InvalidQuorum", line: 5, column: 7 }
+random-workflow-60	ERR Error { message: "fresh_workspace is required for scope reentry", line: 6, column: 7 }
+random-workflow-61	ERR Error { message: "UnmarkedCycle", line: 3, column: 7 }
+random-workflow-62	OK graph=0c437c37e1938f7f/340 digest=4b11d6e42e2b71a7b2c477c7325b3bd6470b161372efaed376eb2d17fd9069c1 warnings=[] programs=08f44b07b5901a25/0
+random-workflow-63	ERR Error { message: "ImpossibleJoin", line: 3, column: 7 }
+random-workflow-64	ERR Error { message: "ImpossibleJoin", line: 8, column: 7 }
+random-workflow-65	OK graph=e5139404b6bbe70c/230 digest=a2456c1fd95f663311d5ec70dd21cdeb22843ba587281c9ed87ffd9814fe8e97 warnings=[] programs=08f44b07b5901a25/0
+random-workflow-66	ERR Error { message: "InvalidQuorum", line: 2, column: 7 }
+random-workflow-67	ERR Error { message: "InvalidQuorum", line: 4, column: 7 }
+random-workflow-68	OK graph=dcfd3ce9ddbac2dd/747 digest=be93def9f3ca5855b11dba37bfdc2e7c65cc7ac302c522d0937dc655a362a4e5 warnings=[] programs=6a37c3e589aba47d/1
+random-workflow-69	OK graph=091f10a7e8b731e0/951 digest=289c22f417a59ae23d3bb4c8c51a92cb34dec79b72a7bc9e0b5b11e312c92fc2 warnings=[] programs=6a37c3e589aba47d/1
+random-workflow-70	ERR Error { message: "UnmarkedCycle", line: 2, column: 7 }
+random-workflow-71	ERR Error { message: "InvalidQuorum", line: 2, column: 7 }
+random-workflow-72	ERR Error { message: "MissingEntry", line: 3, column: 3 }
+random-workflow-73	OK graph=6d132115c16001cd/581 digest=4718b75e1bda273774cd7d67ddfef172b5fbac04d4bd269c466d3e824f431835 warnings=[] programs=6a37c3e589aba47d/1
+random-workflow-74	ERR Error { message: "UnmarkedCycle", line: 2, column: 7 }
+random-workflow-75	OK graph=1226d3907e30777b/557 digest=41154fea6d2ca8bb8de6944f42786cd3877beaed41f5f2976ea840aa1eaf2ef2 warnings=[] programs=6a37c3e589aba47d/1
+random-workflow-76	OK graph=92eac66d3e67ca03/351 digest=4631e1a86ba352b353387d736c97ec1f1c3a3ccd8047e9149f11b51989bf64df warnings=[] programs=6a37c3e589aba47d/1
+random-workflow-77	OK graph=6e248cfc13640cd8/360 digest=32453bdff7d9af20162ace1ba4eb55109ed20798927a46608eeba2bf6666c2c5 warnings=[] programs=08f44b07b5901a25/0
+random-workflow-78	OK graph=67f0d12cae1182cf/477 digest=5155fee7bd2e59276ce78bdafd7ac6cadfff83a4076b3995f5d1c11b1bbe0f2c warnings=[] programs=08f44b07b5901a25/0
+random-workflow-79	OK graph=a5609676a6644cef/169 digest=f65bbc5793fbaac60a29c0238760e45c7e039e68daedb4619af44e71f9dc2f41 warnings=[] programs=08f44b07b5901a25/0
+random-workflow-80	ERR Error { message: "fresh_workspace is required for scope reentry", line: 6, column: 7 }
+random-workflow-81	OK graph=1846e28e7c7981d0/678 digest=e40ed62c738009e2d52f2fa39ee809710a412749027b8a368f036a946a5167c2 warnings=[] programs=6a37c3e589aba47d/1
+random-workflow-82	ERR Error { message: "MissingEntry", line: 3, column: 3 }
+random-workflow-83	ERR Error { message: "fresh_workspace is required for scope reentry", line: 3, column: 7 }
+random-workflow-84	ERR Error { message: "MissingEntry", line: 2, column: 3 }
+random-workflow-85	ERR Error { message: "MissingEntry", line: 2, column: 3 }
+random-workflow-86	OK graph=6c02b06ae73f3ef4/343 digest=c93a7ff66d835b6afa7fe3945c02154e0bac71bc8e0c19a36bcdc3466cfd6c3c warnings=[] programs=08f44b07b5901a25/0
+random-workflow-87	ERR Error { message: "fresh_workspace is required for scope reentry", line: 9, column: 7 }
+random-workflow-88	OK graph=f949994bda1b93a9/209 digest=650552b82806d7aa12290ec4371e0fb6172b0f5f37ebade04ec165f84336ec02 warnings=[] programs=08f44b07b5901a25/0
+random-workflow-89	ERR Error { message: "ImpossibleJoin", line: 5, column: 7 }
+random-workflow-90	ERR Error { message: "InvalidQuorum", line: 3, column: 7 }
+random-workflow-91	ERR Error { message: "fresh_workspace is required for scope reentry", line: 6, column: 7 }
+random-workflow-92	ERR Error { message: "InvalidQuorum", line: 6, column: 7 }
+random-workflow-93	ERR Error { message: "fresh_workspace is required for scope reentry", line: 8, column: 7 }
+random-workflow-94	OK graph=94efd52dca3acc71/146 digest=f65bbc5793fbaac60a29c0238760e45c7e039e68daedb4619af44e71f9dc2f41 warnings=[] programs=08f44b07b5901a25/0
+random-workflow-95	ERR Error { message: "UnmarkedCycle", line: 2, column: 7 }
+random-workflow-96	ERR Error { message: "InvalidQuorum", line: 4, column: 7 }
+random-workflow-97	ERR Error { message: "LoopJoin", line: 4, column: 7 }
+random-workflow-98	OK graph=573cb1c325e6f2e7/229 digest=883a60f3469ed072e037ef530f206cf64229d4748e370c0eaec30adb43c205f3 warnings=[] programs=08f44b07b5901a25/0
+random-workflow-99	ERR Error { message: "MissingEntry", line: 3, column: 3 }
+random-workflow-100	ERR Error { message: "LoopBudget", line: 4, column: 7 }
+random-workflow-101	OK graph=0a8cba6bb70cdd16/207 digest=a2456c1fd95f663311d5ec70dd21cdeb22843ba587281c9ed87ffd9814fe8e97 warnings=[] programs=08f44b07b5901a25/0
+random-workflow-102	ERR Error { message: "fresh_workspace is required for scope reentry", line: 5, column: 7 }
+random-workflow-103	OK graph=079a7ae0713ea65a/305 digest=a13eba390579341c8b3163546699e93b9719bdc2cb701efc4439cbb76fbeaf9a warnings=[] programs=08f44b07b5901a25/0
+random-workflow-104	OK graph=c7b49cdcf3966407/698 digest=fe022b0737474e0cd3c7685f4cb2efa6a3cf4e3128906241fdb1e1b37b1fa904 warnings=[Issue { code: "ScopeReentry", node: Some(NodeId(3)) }] programs=6a37c3e589aba47d/1
+random-workflow-105	ERR Error { message: "fresh_workspace is required for scope reentry", line: 5, column: 7 }
+random-workflow-106	ERR Error { message: "InvalidQuorum", line: 4, column: 7 }
+random-workflow-107	ERR Error { message: "ImpossibleJoin", line: 6, column: 7 }
+random-workflow-108	ERR Error { message: "InvalidQuorum", line: 2, column: 7 }
+random-workflow-109	ERR Error { message: "InvalidEdge", line: 2, column: 7 }
+random-workflow-110	ERR Error { message: "InvalidEdge", line: 6, column: 7 }
+random-workflow-111	ERR Error { message: "fresh_workspace is required for scope reentry", line: 3, column: 7 }
+random-workflow-112	OK graph=94efd52dca3acc71/146 digest=f65bbc5793fbaac60a29c0238760e45c7e039e68daedb4619af44e71f9dc2f41 warnings=[] programs=08f44b07b5901a25/0
+random-workflow-113	OK graph=b3fe3cbdbf2e2a66/269 digest=99f69a96d12e4336fd6498e073b4d69cbd73b42bd1b2610be52b833276a891c5 warnings=[] programs=08f44b07b5901a25/0
+random-workflow-114	ERR Error { message: "fresh_workspace is required for scope reentry", line: 4, column: 7 }
+random-workflow-115	OK graph=191cc5f1d175af3f/182 digest=6b4fd6ec9f8d290ba4309674eaaec29118eb8382de722ebd6105816113b6eff8 warnings=[] programs=08f44b07b5901a25/0
+random-workflow-116	OK graph=94efd52dca3acc71/146 digest=f65bbc5793fbaac60a29c0238760e45c7e039e68daedb4619af44e71f9dc2f41 warnings=[] programs=08f44b07b5901a25/0
+random-workflow-117	ERR Error { message: "InvalidQuorum", line: 3, column: 7 }
+random-workflow-118	ERR Error { message: "fresh_workspace is required for scope reentry", line: 7, column: 7 }
+random-workflow-119	ERR Error { message: "fresh_workspace is required for scope reentry", line: 5, column: 7 }
+random-workflow-120	ERR Error { message: "LoopBudget", line: 4, column: 7 }
+random-workflow-121	ERR Error { message: "UnmarkedCycle", line: 3, column: 7 }
+random-workflow-122	ERR Error { message: "ImpossibleJoin", line: 4, column: 7 }
+random-workflow-123	ERR Error { message: "UnmarkedCycle", line: 7, column: 7 }
+random-workflow-124	OK graph=b14bc76db34d6568/512 digest=d4129836540b4d71588a961be3467da65462367bb1640445c000d6a07658ea32 warnings=[] programs=6a37c3e589aba47d/1
+random-workflow-125	ERR Error { message: "ImpossibleJoin", line: 5, column: 7 }
+random-workflow-126	ERR Error { message: "fresh_workspace is required for scope reentry", line: 9, column: 7 }
+random-workflow-127	ERR Error { message: "InvalidQuorum", line: 2, column: 7 }
+random-workflow-128	ERR Error { message: "UnmarkedCycle", line: 2, column: 7 }
+random-workflow-129	ERR Error { message: "InvalidQuorum", line: 4, column: 7 }
+random-workflow-130	ERR Error { message: "ImpossibleJoin", line: 8, column: 7 }
+random-workflow-131	ERR Error { message: "ImpossibleJoin", line: 4, column: 7 }
+random-workflow-132	ERR Error { message: "MissingEntry", line: 3, column: 3 }
+random-workflow-133	OK graph=e5139404b6bbe70c/230 digest=a2456c1fd95f663311d5ec70dd21cdeb22843ba587281c9ed87ffd9814fe8e97 warnings=[] programs=08f44b07b5901a25/0
+random-workflow-134	ERR Error { message: "InvalidQuorum", line: 7, column: 7 }
+random-workflow-135	OK graph=cad8dcfcdf699a4e/1075 digest=505791282d67490a98afa6d915951fa91ee50827de0c70c3fb2152e4f8a45998 warnings=[] programs=6a37c3e589aba47d/1
+random-workflow-136	ERR Error { message: "InvalidQuorum", line: 4, column: 7 }
+random-workflow-137	ERR Error { message: "fresh_workspace is required for scope reentry", line: 5, column: 7 }
+random-workflow-138	ERR Error { message: "LoopJoin", line: 4, column: 7 }
+random-workflow-139	ERR Error { message: "InvalidQuorum", line: 4, column: 7 }
+random-workflow-140	OK graph=8a7078a1aece64a4/207 digest=ba6ba1f89601ebcb7e187b4c73bd3d850636365050d111739d092e763e493238 warnings=[] programs=08f44b07b5901a25/0
+random-workflow-141	ERR Error { message: "fresh_workspace is required for scope reentry", line: 3, column: 7 }
+random-workflow-142	ERR Error { message: "InvalidQuorum", line: 4, column: 7 }
+random-workflow-143	ERR Error { message: "fresh_workspace is required for scope reentry", line: 3, column: 7 }
+random-workflow-144	OK graph=a5609676a6644cef/169 digest=f65bbc5793fbaac60a29c0238760e45c7e039e68daedb4619af44e71f9dc2f41 warnings=[] programs=08f44b07b5901a25/0
+random-workflow-145	ERR Error { message: "MissingEntry", line: 3, column: 3 }
+random-workflow-146	ERR Error { message: "MissingEntry", line: 3, column: 3 }
+random-workflow-147	ERR Error { message: "fresh_workspace is required for scope reentry", line: 3, column: 7 }
+random-workflow-148	ERR Error { message: "MissingEntry", line: 3, column: 3 }
+random-workflow-149	OK graph=5f8ad1a7fabebee8/862 digest=25f4e62e4be7d8fbb530db4959e4124512a3d44435dd7230de683142326170ad warnings=[] programs=6a37c3e589aba47d/1
+random-workflow-150	ERR Error { message: "InvalidQuorum", line: 3, column: 7 }
+random-workflow-151	ERR Error { message: "ImpossibleJoin", line: 5, column: 7 }
+random-workflow-152	ERR Error { message: "UnmarkedCycle", line: 3, column: 7 }
+random-workflow-153	OK graph=4d4420cd4ffdb75e/436 digest=427211e4a611def615f02bb10a22941f7d5d7bac90ad8d9c1c068e1ee0e5bbe3 warnings=[] programs=6a37c3e589aba47d/1
+random-workflow-154	ERR Error { message: "LoopJoin", line: 4, column: 7 }
+random-workflow-155	OK graph=97204e185f1ed123/317 digest=4b11d6e42e2b71a7b2c477c7325b3bd6470b161372efaed376eb2d17fd9069c1 warnings=[] programs=08f44b07b5901a25/0
+random-workflow-156	ERR Error { message: "InvalidQuorum", line: 4, column: 7 }
+random-workflow-157	ERR Error { message: "InvalidQuorum", line: 3, column: 7 }
+random-workflow-158	OK graph=0c1b75cf218122ba/350 digest=9a2d576e15833f9fc4eab9f1c5e6ad0bd1b09fe29d61e07a2e7cd9338d63ecf1 warnings=[] programs=6a37c3e589aba47d/1
+random-workflow-159	ERR Error { message: "fresh_workspace is required for scope reentry", line: 9, column: 7 }
+reentry-reported	ERR Error { message: "fresh_workspace is required for scope reentry", line: 5, column: 7 }
+random-scope-graph-0	ERR [Issue { code: "UnknownScope", node: Some(NodeId(0)) }]
+random-scope-graph-1	ERR [Issue { code: "UnknownScope", node: Some(NodeId(2)) }]
+random-scope-graph-2	ERR [Issue { code: "UnknownScope", node: None }]
+random-scope-graph-3	ERR [Issue { code: "UnknownScope", node: Some(NodeId(0)) }]
+random-scope-graph-4	ERR [Issue { code: "UnknownScope", node: None }]
+random-scope-graph-5	ERR [Issue { code: "UnknownScope", node: Some(NodeId(1)) }]
+random-scope-graph-6	ERR [Issue { code: "UnknownScope", node: Some(NodeId(1)) }]
+random-scope-graph-7	ERR [Issue { code: "UnknownScope", node: Some(NodeId(1)) }]
+random-scope-graph-8	ERR [Issue { code: "InvalidScope", node: None }, Issue { code: "InvalidScope", node: None }, Issue { code: "InvalidScope", node: None }]
+random-scope-graph-9	ERR [Issue { code: "InvalidScope", node: None }, Issue { code: "InvalidScope", node: None }]
+random-scope-graph-10	ERR [Issue { code: "UnknownScope", node: Some(NodeId(1)) }]
+random-scope-graph-11	OK graph=11648d13f3c5bbb7/430 digest=887e05e57dfa425a10d0771437777eda45ec5092916119bdea6eece189444bc9 warnings=[] programs=08f44b07b5901a25/0
+random-scope-graph-12	ERR [Issue { code: "UnknownScope", node: Some(NodeId(1)) }]
+random-scope-graph-13	ERR [Issue { code: "UnknownScope", node: Some(NodeId(1)) }]
+random-scope-graph-14	ERR [Issue { code: "UnknownScope", node: Some(NodeId(1)) }]
+random-scope-graph-15	ERR [Issue { code: "UnknownScope", node: None }]
+random-scope-graph-16	OK graph=75b074a8a568c90c/380 digest=07109b999f1d0ee982aed7d85988ea1ac9dcd227a172024f554b011ec8ff4d92 warnings=[] programs=08f44b07b5901a25/0
+random-scope-graph-17	ERR [Issue { code: "InvalidScope", node: None }, Issue { code: "InvalidScope", node: None }]
+random-scope-graph-18	ERR [Issue { code: "UnknownScope", node: None }]
+random-scope-graph-19	ERR [Issue { code: "InvalidScope", node: None }]
+random-scope-graph-20	ERR [Issue { code: "UnknownScope", node: None }, Issue { code: "UnknownScope", node: Some(NodeId(0)) }, Issue { code: "UnknownScope", node: Some(NodeId(1)) }]
+random-scope-graph-21	ERR [Issue { code: "UnknownScope", node: None }, Issue { code: "UnknownScope", node: Some(NodeId(1)) }]
+random-scope-graph-22	ERR [Issue { code: "UnknownScope", node: Some(NodeId(0)) }]
+random-scope-graph-23	OK graph=8089f52298a2a300/144 digest=8c834919951dfabc758de40c5854ee1f542e88e5347a07be956c82ad7fe1e687 warnings=[] programs=08f44b07b5901a25/0
+random-scope-graph-24	OK graph=8089f52298a2a300/144 digest=8c834919951dfabc758de40c5854ee1f542e88e5347a07be956c82ad7fe1e687 warnings=[] programs=08f44b07b5901a25/0
+random-scope-graph-25	ERR [Issue { code: "UnknownScope", node: Some(NodeId(0)) }]
+random-scope-graph-26	OK graph=8089f52298a2a300/144 digest=8c834919951dfabc758de40c5854ee1f542e88e5347a07be956c82ad7fe1e687 warnings=[] programs=08f44b07b5901a25/0
+random-scope-graph-27	ERR [Issue { code: "UnknownScope", node: Some(NodeId(0)) }]
+random-scope-graph-28	OK graph=da2ff16172b7f4ac/405 digest=ac78e0c988eaefc82800bb0a7f050f1ae343d8038291763b5e6247fc3924b29d warnings=[] programs=08f44b07b5901a25/0
+random-scope-graph-29	ERR [Issue { code: "UnknownScope", node: None }, Issue { code: "UnknownScope", node: Some(NodeId(0)) }, Issue { code: "UnknownScope", node: Some(NodeId(2)) }]

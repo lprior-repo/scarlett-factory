@@ -1,7 +1,7 @@
 use sqlx::{PgPool, Postgres, Row, Transaction};
 use uuid::Uuid;
 
-use super::inbox::enqueue_locked;
+use super::{effect_receipt, inbox::enqueue_locked, types::StepKey};
 
 pub async fn heartbeat(pool: &PgPool, machine: &str) -> Result<bool, sqlx::Error> {
     if machine.is_empty() {
@@ -46,6 +46,14 @@ async fn sweep_inner(pool: &PgPool, limit: i64, version: Option<i32>) -> Result<
              SELECT machine FROM flow.machine m
              WHERE machine <> '' AND (lost_at IS NULL OR $2::integer IS NOT NULL)
                AND seen_at <= statement_timestamp() - interval '10 minutes'
+               AND NOT EXISTS (
+                   SELECT 1 FROM flow.step s
+                   JOIN flow.run r USING (run_id, execution, shard)
+                   JOIN flow.effect_receipt e USING (run_id, execution, firing, attempt, claim_no)
+                   WHERE s.machine = m.machine AND s.state = 'running' AND s.repeat = 'never'
+                     AND s.signal IS NULL AND r.status = 'running'
+                     AND e.outcome IS NULL AND e.checked_at IS NULL
+               )
                AND ($2::integer IS NULL OR EXISTS (
                    SELECT 1 FROM flow.shard h WHERE h.engine_version=$2 AND (
                        EXISTS (SELECT 1 FROM flow.step s WHERE s.shard=h.shard AND s.machine=m.machine
@@ -168,7 +176,7 @@ async fn settle_steps(
     machines: &[&str],
     limit: Option<i64>,
 ) -> Result<usize, sqlx::Error> {
-    let steps = sqlx::query_as::<_, (Uuid, i32, i64, i32, String)>(
+    let steps = sqlx::query_as::<_, (Uuid, i32, i64, i32, String, Option<i64>)>(
         "WITH targets AS MATERIALIZED (
              SELECT s.run_id, s.execution, s.firing, s.attempt, s.signal
              FROM flow.step s JOIN flow.run r USING (run_id, execution, shard)
@@ -197,7 +205,8 @@ async fn settle_steps(
                )
              RETURNING s.run_id, s.execution, s.firing, s.attempt,
                 CASE t.signal WHEN 'cancel' THEN 'cancelled' WHEN 'kill' THEN 'killed'
-                     ELSE 'workspace_lost' END AS class
+                     ELSE 'workspace_lost' END AS class,
+                CASE WHEN s.repeat = 'never' AND t.signal IS NULL THEN s.claim_no - 1 END AS once
          ), cleared AS (
              DELETE FROM flow.timer t USING settled s
              WHERE (t.run_id, t.execution, t.firing, t.attempt) =
@@ -212,13 +221,14 @@ async fn settle_steps(
     .fetch_all(&mut **tx)
     .await?;
     let count = steps.len();
-    for (run_id, execution, firing, attempt, class) in steps {
+    for (run_id, execution, firing, attempt, class, once) in steps {
         let loss = StepLoss {
             run_id,
             execution,
             firing,
             attempt,
             class,
+            once,
         };
         enqueue_step_loss(tx, loss).await?;
     }
@@ -231,6 +241,7 @@ struct StepLoss {
     firing: i64,
     attempt: i32,
     class: String,
+    once: Option<i64>,
 }
 
 async fn enqueue_step_loss(
@@ -242,10 +253,24 @@ async fn enqueue_step_loss(
         "settled steps always carry a loss class"
     );
     let key = format!("step:{}:{}:{}", loss.execution, loss.firing, loss.attempt);
-    let body = format!(
-        "{{\"class\":\"{}\",\"execution\":{},\"firing\":{},\"attempt\":{}}}",
-        loss.class, loss.execution, loss.firing, loss.attempt
-    );
+    let recorded = match loss.once {
+        Some(claim_no) => {
+            let step = StepKey {
+                run_id: loss.run_id,
+                execution: loss.execution,
+                firing: loss.firing,
+                attempt: loss.attempt,
+            };
+            effect_receipt::recorded(tx, step, claim_no).await?
+        }
+        None => None,
+    };
+    let body = recorded.unwrap_or_else(|| {
+        format!(
+            "{{\"class\":\"{}\",\"execution\":{},\"firing\":{},\"attempt\":{}}}",
+            loss.class, loss.execution, loss.firing, loss.attempt
+        )
+    });
     if !enqueue_locked(tx, loss.run_id, &key, &body).await? {
         return Err(sqlx::Error::Protocol(
             "workspace_lost step inbox conflict".into(),

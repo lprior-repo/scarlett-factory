@@ -1,2 +1,2 @@
-mastra-reference:https://mastra.ai/reference/agent-controller/agent-controller-class | pending | agent-controller | parity/source/mastra-reference.md:11 | AgentController Class | - | -
-mastra-reference:https://mastra.ai/reference/agent-controller/session | pending | agent-controller | parity/source/mastra-reference.md:12 | Session Class | - | -
+mastra-reference:https://mastra.ai/reference/agent-controller/agent-controller-class | pending | agent-controller | docs/src/content/en/reference/sidebars.js:30 | AgentController Class | - | -
+mastra-reference:https://mastra.ai/reference/agent-controller/session | pending | agent-controller | docs/src/content/en/reference/sidebars.js:34 | Session Class | - | -

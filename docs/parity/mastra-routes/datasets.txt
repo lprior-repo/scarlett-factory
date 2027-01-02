@@ -1,33 +1,33 @@
-mastra-routes:DELETE /datasets/:datasetId | pending | datasets | packages/server/src/server/handlers/datasets.ts:441 | - | - | -
-mastra-routes:DELETE /datasets/:datasetId/experiments/:experimentId | pending | datasets | packages/server/src/server/handlers/datasets.ts:1255 | - | - | -
-mastra-routes:DELETE /datasets/:datasetId/items/:itemId | pending | datasets | packages/server/src/server/handlers/datasets.ts:728 | - | - | -
-mastra-routes:DELETE /datasets/:datasetId/items/:itemId/purge | pending | datasets | packages/server/src/server/handlers/datasets.ts:692 | - | - | -
-mastra-routes:DELETE /datasets/:datasetId/items/batch | pending | datasets | packages/server/src/server/handlers/datasets.ts:1589 | - | - | -
-mastra-routes:DELETE /experiments/:experimentId | pending | datasets | packages/server/src/server/handlers/datasets.ts:870 | - | - | -
-mastra-routes:GET /datasets | pending | datasets | packages/server/src/server/handlers/datasets.ts:247 | - | - | -
-mastra-routes:GET /datasets/:datasetId | pending | datasets | packages/server/src/server/handlers/datasets.ts:338 | - | - | -
-mastra-routes:GET /datasets/:datasetId/experiments | pending | datasets | packages/server/src/server/handlers/datasets.ts:913 | - | - | -
-mastra-routes:GET /datasets/:datasetId/experiments/:experimentId | pending | datasets | packages/server/src/server/handlers/datasets.ts:1227 | - | - | -
-mastra-routes:GET /datasets/:datasetId/experiments/:experimentId/results | pending | datasets | packages/server/src/server/handlers/datasets.ts:1314 | - | - | -
-mastra-routes:GET /datasets/:datasetId/items | pending | datasets | packages/server/src/server/handlers/datasets.ts:478 | - | - | -
-mastra-routes:GET /datasets/:datasetId/items/:itemId | pending | datasets | packages/server/src/server/handlers/datasets.ts:590 | - | - | -
-mastra-routes:GET /datasets/:datasetId/items/:itemId/history | pending | datasets | packages/server/src/server/handlers/datasets.ts:1469 | - | - | -
-mastra-routes:GET /datasets/:datasetId/items/:itemId/versions/:datasetVersion | pending | datasets | packages/server/src/server/handlers/datasets.ts:1498 | - | - | -
-mastra-routes:GET /datasets/:datasetId/versions | pending | datasets | packages/server/src/server/handlers/datasets.ts:1442 | - | - | -
-mastra-routes:GET /experiments | pending | datasets | packages/server/src/server/handlers/datasets.ts:761 | - | - | -
-mastra-routes:GET /experiments/:experimentId | pending | datasets | packages/server/src/server/handlers/datasets.ts:835 | - | - | -
-mastra-routes:GET /experiments/review-summary | pending | datasets | packages/server/src/server/handlers/datasets.ts:804 | - | - | -
-mastra-routes:PATCH /datasets/:datasetId | pending | datasets | packages/server/src/server/handlers/datasets.ts:364 | - | - | -
-mastra-routes:PATCH /datasets/:datasetId/experiments/:experimentId | pending | datasets | packages/server/src/server/handlers/datasets.ts:1289 | - | - | -
-mastra-routes:PATCH /datasets/:datasetId/experiments/:experimentId/results/:resultId | pending | datasets | packages/server/src/server/handlers/datasets.ts:1358 | - | - | -
-mastra-routes:PATCH /datasets/:datasetId/items/:itemId | pending | datasets | packages/server/src/server/handlers/datasets.ts:618 | - | - | -
-mastra-routes:POST /datasets | pending | datasets | packages/server/src/server/handlers/datasets.ts:282 | - | - | -
-mastra-routes:POST /datasets/:datasetId/compare | pending | datasets | packages/server/src/server/handlers/datasets.ts:1408 | - | - | -
-mastra-routes:POST /datasets/:datasetId/experiments | pending | datasets | packages/server/src/server/handlers/datasets.ts:951 | - | - | -
-mastra-routes:POST /datasets/:datasetId/experiments/:experimentId/finalize | pending | datasets | packages/server/src/server/handlers/datasets.ts:1202 | - | - | -
-mastra-routes:POST /datasets/:datasetId/experiments/:experimentId/items/:itemId/run | pending | datasets | packages/server/src/server/handlers/datasets.ts:1096 | - | - | -
-mastra-routes:POST /datasets/:datasetId/experiments/:experimentId/results | pending | datasets | packages/server/src/server/handlers/datasets.ts:1143 | - | - | -
-mastra-routes:POST /datasets/:datasetId/generate-items | pending | datasets | packages/server/src/server/handlers/datasets.ts:1634 | - | - | -
-mastra-routes:POST /datasets/:datasetId/items | pending | datasets | packages/server/src/server/handlers/datasets.ts:516 | - | - | -
-mastra-routes:POST /datasets/:datasetId/items/batch | pending | datasets | packages/server/src/server/handlers/datasets.ts:1533 | - | - | -
-mastra-routes:POST /datasets/cluster-failures | pending | datasets | packages/server/src/server/handlers/datasets.ts:1770 | - | - | -
+mastra-routes:DELETE /datasets/:datasetId | pending | datasets | packages/server/src/server/handlers/datasets.ts:441 | MA11 DELETE_DATASET_ROUTE | - | -
+mastra-routes:DELETE /datasets/:datasetId/experiments/:experimentId | pending | datasets | packages/server/src/server/handlers/datasets.ts:1255 | MA11 DELETE_EXPERIMENT_ROUTE | - | -
+mastra-routes:DELETE /datasets/:datasetId/items/:itemId | pending | datasets | packages/server/src/server/handlers/datasets.ts:728 | MA11 DELETE_ITEM_ROUTE | - | -
+mastra-routes:DELETE /datasets/:datasetId/items/:itemId/purge | pending | datasets | packages/server/src/server/handlers/datasets.ts:692 | MA11 PURGE_ITEM_ROUTE | - | -
+mastra-routes:DELETE /datasets/:datasetId/items/batch | pending | datasets | packages/server/src/server/handlers/datasets.ts:1589 | MA11 BATCH_DELETE_ITEMS_ROUTE | - | -
+mastra-routes:DELETE /experiments/:experimentId | pending | datasets | packages/server/src/server/handlers/datasets.ts:870 | MA11 DELETE_ANY_EXPERIMENT_ROUTE | - | -
+mastra-routes:GET /datasets | pending | datasets | packages/server/src/server/handlers/datasets.ts:247 | MA11 LIST_DATASETS_ROUTE | - | -
+mastra-routes:GET /datasets/:datasetId | pending | datasets | packages/server/src/server/handlers/datasets.ts:338 | MA11 GET_DATASET_ROUTE | - | -
+mastra-routes:GET /datasets/:datasetId/experiments | pending | datasets | packages/server/src/server/handlers/datasets.ts:913 | MA11 LIST_EXPERIMENTS_ROUTE | - | -
+mastra-routes:GET /datasets/:datasetId/experiments/:experimentId | pending | datasets | packages/server/src/server/handlers/datasets.ts:1227 | MA11 GET_EXPERIMENT_ROUTE | - | -
+mastra-routes:GET /datasets/:datasetId/experiments/:experimentId/results | pending | datasets | packages/server/src/server/handlers/datasets.ts:1314 | MA11 LIST_EXPERIMENT_RESULTS_ROUTE | - | -
+mastra-routes:GET /datasets/:datasetId/items | pending | datasets | packages/server/src/server/handlers/datasets.ts:478 | MA11 LIST_ITEMS_ROUTE | - | -
+mastra-routes:GET /datasets/:datasetId/items/:itemId | pending | datasets | packages/server/src/server/handlers/datasets.ts:590 | MA11 GET_ITEM_ROUTE | - | -
+mastra-routes:GET /datasets/:datasetId/items/:itemId/history | pending | datasets | packages/server/src/server/handlers/datasets.ts:1469 | MA11 LIST_ITEM_VERSIONS_ROUTE | - | -
+mastra-routes:GET /datasets/:datasetId/items/:itemId/versions/:datasetVersion | pending | datasets | packages/server/src/server/handlers/datasets.ts:1498 | MA11 GET_ITEM_VERSION_ROUTE | - | -
+mastra-routes:GET /datasets/:datasetId/versions | pending | datasets | packages/server/src/server/handlers/datasets.ts:1442 | MA11 LIST_DATASET_VERSIONS_ROUTE | - | -
+mastra-routes:GET /experiments | pending | datasets | packages/server/src/server/handlers/datasets.ts:761 | MA11 LIST_ALL_EXPERIMENTS_ROUTE | - | -
+mastra-routes:GET /experiments/:experimentId | pending | datasets | packages/server/src/server/handlers/datasets.ts:835 | MA11 GET_ANY_EXPERIMENT_ROUTE | - | -
+mastra-routes:GET /experiments/review-summary | pending | datasets | packages/server/src/server/handlers/datasets.ts:804 | MA11 EXPERIMENT_REVIEW_SUMMARY_ROUTE | - | -
+mastra-routes:PATCH /datasets/:datasetId | pending | datasets | packages/server/src/server/handlers/datasets.ts:364 | MA11 UPDATE_DATASET_ROUTE | - | -
+mastra-routes:PATCH /datasets/:datasetId/experiments/:experimentId | pending | datasets | packages/server/src/server/handlers/datasets.ts:1289 | MA11 UPDATE_EXPERIMENT_ROUTE | - | -
+mastra-routes:PATCH /datasets/:datasetId/experiments/:experimentId/results/:resultId | pending | datasets | packages/server/src/server/handlers/datasets.ts:1358 | MA11 UPDATE_EXPERIMENT_RESULT_ROUTE | - | -
+mastra-routes:PATCH /datasets/:datasetId/items/:itemId | pending | datasets | packages/server/src/server/handlers/datasets.ts:618 | MA11 UPDATE_ITEM_ROUTE | - | -
+mastra-routes:POST /datasets | pending | datasets | packages/server/src/server/handlers/datasets.ts:282 | MA11 CREATE_DATASET_ROUTE | - | -
+mastra-routes:POST /datasets/:datasetId/compare | pending | datasets | packages/server/src/server/handlers/datasets.ts:1408 | MA11 COMPARE_EXPERIMENTS_ROUTE | - | -
+mastra-routes:POST /datasets/:datasetId/experiments | pending | datasets | packages/server/src/server/handlers/datasets.ts:951 | MA11 TRIGGER_EXPERIMENT_ROUTE | - | -
+mastra-routes:POST /datasets/:datasetId/experiments/:experimentId/finalize | pending | datasets | packages/server/src/server/handlers/datasets.ts:1202 | MA11 FINALIZE_EXPERIMENT_ROUTE | - | -
+mastra-routes:POST /datasets/:datasetId/experiments/:experimentId/items/:itemId/run | pending | datasets | packages/server/src/server/handlers/datasets.ts:1096 | MA11 RUN_EXPERIMENT_ITEM_ROUTE | - | -
+mastra-routes:POST /datasets/:datasetId/experiments/:experimentId/results | pending | datasets | packages/server/src/server/handlers/datasets.ts:1143 | MA11 SUBMIT_EXPERIMENT_RESULT_ROUTE | - | -
+mastra-routes:POST /datasets/:datasetId/generate-items | pending | datasets | packages/server/src/server/handlers/datasets.ts:1634 | MA11 GENERATE_ITEMS_ROUTE | - | -
+mastra-routes:POST /datasets/:datasetId/items | pending | datasets | packages/server/src/server/handlers/datasets.ts:516 | MA11 ADD_ITEM_ROUTE | - | -
+mastra-routes:POST /datasets/:datasetId/items/batch | pending | datasets | packages/server/src/server/handlers/datasets.ts:1533 | MA11 BATCH_INSERT_ITEMS_ROUTE | - | -
+mastra-routes:POST /datasets/cluster-failures | pending | datasets | packages/server/src/server/handlers/datasets.ts:1770 | MA11 CLUSTER_FAILURES_ROUTE | - | -

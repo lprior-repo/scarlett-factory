@@ -55,7 +55,11 @@ fn render_field(text: &str) -> &str {
 }
 
 fn parse_field(text: &str) -> String {
-    if text == EMPTY { String::new() } else { text.to_string() }
+    if text == EMPTY {
+        String::new()
+    } else {
+        text.to_string()
+    }
 }
 
 impl Row {
@@ -88,8 +92,23 @@ impl Row {
 
     pub fn parse(line: &str) -> Result<Row, String> {
         let mut parts = line.splitn(FIELDS, SEPARATOR);
-        let (Some(id), Some(status), Some(area), Some(location), Some(title), Some(tests), Some(notes)) =
-            (parts.next(), parts.next(), parts.next(), parts.next(), parts.next(), parts.next(), parts.next())
+        let (
+            Some(id),
+            Some(status),
+            Some(area),
+            Some(location),
+            Some(title),
+            Some(tests),
+            Some(notes),
+        ) = (
+            parts.next(),
+            parts.next(),
+            parts.next(),
+            parts.next(),
+            parts.next(),
+            parts.next(),
+            parts.next(),
+        )
         else {
             return Err(format!("expected {FIELDS} fields separated by ' | '"));
         };
@@ -102,7 +121,11 @@ impl Row {
             area: area.to_string(),
             location: parse_field(location),
             title: parse_field(title),
-            tests: parse_field(tests).split(',').filter(|test| !test.is_empty()).map(str::to_string).collect(),
+            tests: parse_field(tests)
+                .split(',')
+                .filter(|test| !test.is_empty())
+                .map(str::to_string)
+                .collect(),
             notes: parse_field(notes),
         })
     }

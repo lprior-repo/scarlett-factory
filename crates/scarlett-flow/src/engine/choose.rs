@@ -13,9 +13,19 @@ pub(super) fn propose(
         .get(firing.node.as_usize())
         .ok_or(ErrorKind::UnknownFiring)?;
     let context = env::after(s, id)?;
+    propose_groups(s, node, &context, &|_| true, errors)
+}
+
+pub(super) fn propose_groups(
+    s: &State,
+    node: &Node,
+    context: &env::Context<'_>,
+    keep: &dyn Fn(&Edge) -> bool,
+    errors: &mut Vec<ErrorKind>,
+) -> Result<Vec<Proposal>, ErrorKind> {
     let mut proposals = Vec::with_capacity(node.groups.len());
     for (group_index, group) in node.groups.iter().enumerate() {
-        let proposal = propose_group(s, group_index, group, &context, errors)?;
+        let proposal = propose_group(s, group_index, group, context, keep, errors)?;
         proposals.push(proposal);
     }
     Ok(proposals)
@@ -26,9 +36,10 @@ fn propose_group(
     group_index: usize,
     group: &Group,
     context: &env::Context<'_>,
+    keep: &dyn Fn(&Edge) -> bool,
     errors: &mut Vec<ErrorKind>,
 ) -> Result<Proposal, ErrorKind> {
-    let selected = select_tier(s, group, context, errors)?;
+    let selected = select_tier(s, group, context, keep, errors)?;
     let (tier, rule, candidates) = match selected {
         Some((tier_index, rule, candidates)) => {
             let tier = u32::try_from(tier_index).map_err(|_| ErrorKind::UnknownFiring)?;
@@ -48,10 +59,11 @@ fn select_tier(
     s: &State,
     group: &Group,
     context: &env::Context<'_>,
+    keep: &dyn Fn(&Edge) -> bool,
     errors: &mut Vec<ErrorKind>,
 ) -> Result<Option<(usize, Rule, Vec<Candidate>)>, ErrorKind> {
     for (tier_index, tier) in group.tiers.iter().enumerate() {
-        let candidates = collect_tier_candidates(s, tier, context, errors)?;
+        let candidates = collect_tier_candidates(s, tier, context, keep, errors)?;
         if let Some(candidates) = candidates {
             return Ok(Some((tier_index, tier.rule, candidates)));
         }
@@ -63,6 +75,7 @@ fn collect_tier_candidates(
     s: &State,
     tier: &Tier,
     context: &env::Context<'_>,
+    keep: &dyn Fn(&Edge) -> bool,
     errors: &mut Vec<ErrorKind>,
 ) -> Result<Option<Vec<Candidate>>, ErrorKind> {
     let mut candidates: Vec<Candidate> = Vec::new();
@@ -70,7 +83,7 @@ fn collect_tier_candidates(
         let Some(edge) = s.live().graph().edges.get(edge_id.as_usize()) else {
             continue;
         };
-        if !s.live().edge_active(edge.id) {
+        if !s.live().edge_active(edge.id) || !keep(edge) {
             continue;
         }
         if let Some(source) = edge.when.as_deref() {

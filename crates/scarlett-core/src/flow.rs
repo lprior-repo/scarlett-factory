@@ -1,8 +1,6 @@
 use serde::Serialize;
 use std::collections::BTreeMap;
-
 pub mod weekly;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum PhaseKind {
@@ -10,7 +8,6 @@ pub enum PhaseKind {
     Working,
     Terminal,
 }
-
 impl PhaseKind {
     pub fn parse(s: &str) -> Option<PhaseKind> {
         match s {
@@ -21,19 +18,16 @@ impl PhaseKind {
         }
     }
 }
-
 #[derive(Debug, Clone, PartialEq)]
 pub struct Phase {
     pub key: String,
     pub kind: PhaseKind,
 }
-
 #[derive(Debug, Clone, PartialEq)]
 pub struct Board {
     pub key: String,
     pub phases: Vec<Phase>,
 }
-
 impl Board {
     pub fn completed_phase(&self) -> Option<&str> {
         let terminal = |key: &str| {
@@ -50,14 +44,12 @@ impl Board {
             .map(|p| p.key.as_str())
     }
 }
-
 #[derive(Debug, Clone, PartialEq)]
 pub struct Stay {
     pub stage: String,
     pub entered_ms: i64,
     pub exited_ms: Option<i64>,
 }
-
 #[derive(Debug, Clone, PartialEq)]
 pub struct Card {
     pub id: String,
@@ -65,7 +57,6 @@ pub struct Card {
     pub kind: Option<String>,
     pub history: Vec<Stay>,
 }
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RunOutcome {
     Complete,
@@ -73,32 +64,26 @@ pub enum RunOutcome {
     Interrupted,
     Unknown,
 }
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RunEnd {
-    /// The run has not ended yet.
     Open,
     At {
         ended_ms: i64,
         outcome: RunOutcome,
     },
-    /// The run is over, but nothing recorded when or how it ended.
     Lost,
 }
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Run {
     pub card_id: String,
     pub started_ms: i64,
     pub end: RunEnd,
 }
-
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct Window {
     pub since_ms: i64,
     pub until_ms: i64,
 }
-
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct PhaseFlow {
     pub key: String,
@@ -107,7 +92,6 @@ pub struct PhaseFlow {
     pub dwell_ms: i64,
     pub flow_dwell_ms: i64,
 }
-
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct BoardFlow {
     pub board: String,
@@ -116,14 +100,11 @@ pub struct BoardFlow {
     pub flow_time_p50_ms: Option<i64>,
     pub flow_time_p85_ms: Option<i64>,
     pub flow_time_count: u32,
-    /// Recorded run time over flow time, for the cards in `efficiency_count`.
     pub efficiency: Option<f64>,
     pub efficiency_count: u32,
     pub phases: Vec<PhaseFlow>,
     pub constraint: Option<String>,
 }
-
-/// Outcomes, at the cutoff, of the runs that started inside the window.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize)]
 pub struct RunFlow {
     pub started: u32,
@@ -132,10 +113,8 @@ pub struct RunFlow {
     pub interrupted: u32,
     pub unknown: u32,
     pub running: u32,
-    /// Complete runs over every run that is no longer running.
     pub success_rate: Option<f64>,
 }
-
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct FlowReport {
     pub window: Window,
@@ -144,27 +123,23 @@ pub struct FlowReport {
     pub unknown_board_cards: u32,
     pub unknown_phase_stays: u32,
 }
-
 pub(super) struct Resolved {
     phase: usize,
     start: i64,
     end: i64,
     open_at_cutoff: bool,
 }
-
 struct PreparedStay<'a> {
     entered_ms: i64,
     exited_ms: Option<i64>,
     phase: Option<usize>,
     stage: &'a str,
 }
-
 struct PreparedCard<'a> {
     card: &'a Card,
     board: Option<usize>,
     stays: Vec<PreparedStay<'a>>,
 }
-
 pub struct PreparedFlow<'a> {
     boards: &'a [Board],
     cards: Vec<PreparedCard<'a>>,
@@ -174,7 +149,6 @@ pub struct PreparedFlow<'a> {
     completed_phase: Vec<Option<usize>>,
     unknown_board_cards: u32,
 }
-
 fn resolve(card: &PreparedCard<'_>, until_ms: i64) -> Vec<Resolved> {
     let end = card
         .stays
@@ -199,7 +173,6 @@ fn resolve(card: &PreparedCard<'_>, until_ms: i64) -> Vec<Resolved> {
         })
         .collect()
 }
-
 impl<'a> PreparedFlow<'a> {
     pub fn new(boards: &'a [Board], cards: &'a [Card], runs: &'a [Run]) -> Self {
         let mut card_runs = BTreeMap::new();
@@ -263,11 +236,9 @@ impl<'a> PreparedFlow<'a> {
             unknown_board_cards,
         }
     }
-
     pub(super) fn resolve_card(&self, index: usize, until_ms: i64) -> Vec<Resolved> {
         resolve(&self.cards[index], until_ms)
     }
-
     pub fn compute(&self, window: Window) -> FlowReport {
         let unknown_phase_stays = self
             .cards
@@ -295,13 +266,11 @@ impl<'a> PreparedFlow<'a> {
         }
     }
 }
-
 fn overlap(start: i64, end: i64, from: i64, to: i64) -> i64 {
     let lo = start.max(from);
     let hi = end.min(to);
     hi.saturating_sub(lo).max(0)
 }
-
 fn nearest_rank(sorted: &[i64], percent: usize) -> Option<i64> {
     let n = sorted.len();
     if n == 0 {
@@ -310,9 +279,6 @@ fn nearest_rank(sorted: &[i64], percent: usize) -> Option<i64> {
     let rank = n.saturating_mul(percent).div_ceil(100);
     sorted.get(rank.saturating_sub(1)).copied()
 }
-
-/// Time between `from` and `to` in which at least one run was active, or `None`
-/// when no run was recorded by `to` or one of them has no known end.
 fn active_time(runs: &[&Run], from: i64, to: i64) -> Option<i64> {
     let mut spans = Vec::with_capacity(runs.len());
     for run in runs.iter().filter(|run| run.started_ms <= to) {
@@ -335,7 +301,6 @@ fn active_time(runs: &[&Run], from: i64, to: i64) -> Option<i64> {
     }
     Some(active)
 }
-
 fn run_flow<'a>(runs: impl IntoIterator<Item = &'a Run>, window: Window) -> RunFlow {
     let mut flow = RunFlow::default();
     for run in runs {
@@ -360,7 +325,6 @@ fn run_flow<'a>(runs: impl IntoIterator<Item = &'a Run>, window: Window) -> RunF
     flow.success_rate = (finished > 0).then(|| f64::from(flow.complete) / f64::from(finished));
     flow
 }
-
 fn board_flow(
     prepared: &PreparedFlow<'_>,
     board_index: usize,
@@ -370,7 +334,6 @@ fn board_flow(
     let completed_phase = prepared.completed_phase[board_index];
     let mut ordered = prepared.board_cards[board_index].clone();
     ordered.sort_by(|a, b| prepared.cards[*a].card.id.cmp(&prepared.cards[*b].card.id));
-
     let mut dwell = vec![0i64; board.phases.len()];
     let mut flow_dwell = vec![0i64; board.phases.len()];
     let mut load = vec![0u32; board.phases.len()];
@@ -381,12 +344,10 @@ fn board_flow(
     let mut measured_total = 0i64;
     let mut efficiency_count = 0u32;
     let mut sitting = vec![0u32; board.phases.len()];
-
     for (card_number, card_index) in ordered.into_iter().enumerate() {
         let card = &prepared.cards[card_index];
         let stays = resolve(card, window.until_ms);
         let kind_of = |i: usize| board.phases.get(i).map(|p| p.kind);
-
         for s in &stays {
             if kind_of(s.phase) != Some(PhaseKind::Terminal)
                 && let Some(d) = dwell.get_mut(s.phase)
@@ -394,7 +355,6 @@ fn board_flow(
                 *d = d.saturating_add(overlap(s.start, s.end, window.since_ms, window.until_ms));
             }
         }
-
         let marker = u32::try_from(card_number)
             .unwrap_or(u32::MAX)
             .saturating_add(1);
@@ -410,7 +370,6 @@ fn board_flow(
                 }
             }
         }
-
         let flow_start = stays
             .iter()
             .find(|s| kind_of(s.phase) == Some(PhaseKind::Working))
@@ -425,7 +384,6 @@ fn board_flow(
                 }
             }
         }
-
         let completed_at = completed_phase
             .and_then(|cp| stays.iter().find(|s| s.phase == cp))
             .map(|s| s.start);
@@ -443,7 +401,6 @@ fn board_flow(
             .unwrap_or_else(|| "untyped".to_owned());
         let slot = by_kind.entry(label).or_insert(0);
         *slot = slot.saturating_add(1);
-
         let Some(flow_start) = flow_start else {
             continue;
         };
@@ -463,11 +420,9 @@ fn board_flow(
             efficiency_count = efficiency_count.saturating_add(1);
         }
     }
-
     flow_times.sort_unstable();
     let efficiency =
         (measured_total > 0).then(|| (active_total as f64 / measured_total as f64).clamp(0.0, 1.0));
-
     let phases: Vec<PhaseFlow> = board
         .phases
         .iter()
@@ -480,7 +435,6 @@ fn board_flow(
             flow_dwell_ms: flow_dwell.get(i).copied().unwrap_or(0),
         })
         .collect();
-
     let mut constraint: Option<&PhaseFlow> = None;
     for p in &phases {
         if p.kind == PhaseKind::Terminal || p.flow_dwell_ms <= 0 {
@@ -491,7 +445,6 @@ fn board_flow(
         }
     }
     let constraint = constraint.map(|p| p.key.clone());
-
     BoardFlow {
         board: board.key.clone(),
         completed,
@@ -505,15 +458,12 @@ fn board_flow(
         constraint,
     }
 }
-
 pub fn compute_flow(boards: &[Board], cards: &[Card], runs: &[Run], window: Window) -> FlowReport {
     PreparedFlow::new(boards, cards, runs).compute(window)
 }
-
 #[cfg(test)]
 mod same_timestamp_transitions {
     use super::*;
-
     #[test]
     fn same_timestamp_transitions_keep_zero_duration_and_flow_time() {
         let board = Board {
@@ -583,7 +533,6 @@ mod same_timestamp_transitions {
 #[cfg(test)]
 mod prepared_cutoffs {
     use super::*;
-
     #[test]
     fn prepared_view_preserves_metrics_across_cutoffs() {
         let board = Board {
@@ -634,11 +583,9 @@ mod prepared_cutoffs {
         assert_eq!(late.boards[0].flow_time_p50_ms, Some(10));
     }
 }
-
 #[cfg(test)]
 mod unknown_cutoff {
     use super::*;
-
     #[test]
     fn future_unknown_phase_does_not_rewrite_old_report() {
         let board = Board {
@@ -695,7 +642,6 @@ mod unknown_cutoff {
         );
     }
 }
-
 pub fn percent(fraction: f64) -> String {
     format!("{:.1}%", fraction * 100.0)
 }
