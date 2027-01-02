@@ -12,6 +12,7 @@ use tokio::time::Instant;
 
 use super::{native_json, native_raw_json};
 
+use scarlett_runtime::pg::memory_api::MemoryScope;
 use scarlett_runtime::pg::workflow_history_import::NATIVE_AGENT_STREAM as WORKFLOW;
 const MAX_EVENTS: i32 = 65_536;
 const MAX_RUN_BYTES: usize = 16 * 1024 * 1024;
@@ -40,6 +41,7 @@ pub(super) struct Claim<'a> {
     pub(super) run_id: &'a str,
     pub(super) owner: &'a str,
     pub(super) scope: Option<(&'a str, &'a str)>,
+    pub(super) tenant: Option<&'a MemoryScope>,
     pub(super) headers: &'a HeaderMap,
     pub(super) journal: Option<Journal>,
 }
@@ -67,6 +69,7 @@ impl Claim<'_> {
             self.run_id,
             self.owner,
             self.scope,
+            self.tenant,
             self.headers,
         )
         .await
@@ -114,6 +117,7 @@ impl Journal {
         run_id: &str,
         owner: &str,
         scope: Option<(&str, &str)>,
+        tenant: Option<&MemoryScope>,
         headers: &HeaderMap,
     ) -> Result<Self, Response> {
         let lease = match scope {
@@ -211,7 +215,11 @@ impl Journal {
                 }
             };
         }
-        let snapshot = json!({"agentId":agent_id,"owner":owner,"status":"running","threadId":thread,"resourceId":resource,"count":0});
+        let mut snapshot = json!({"agentId":agent_id,"owner":owner,"status":"running","threadId":thread,"resourceId":resource,"count":0});
+        if let Some(tenant) = tenant {
+            snapshot["orgId"] = Value::String(tenant.org_id().to_owned());
+            snapshot["projectId"] = Value::String(tenant.project_id().to_string());
+        }
         let result = sqlx::query(
             r#"INSERT INTO public.scarlett_workflow_snapshot
             (workflow_name,run_id,"resourceId",snapshot,"createdAt","updatedAt")

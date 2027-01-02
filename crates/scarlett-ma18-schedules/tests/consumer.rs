@@ -6,7 +6,7 @@ use scarlett_ma18_schedules::ports::*;
 use scarlett_ma18_schedules::service::ScheduleService;
 use scarlett_ma18_schedules::tasks::BackgroundTaskService;
 use scarlett_ma18_schedules::{
-    BackgroundStatus, ScheduleFilter, Status, TriggerFilter, UpdateSchedule,
+    BackgroundStatus, ScheduleFilter, Status, TriggerFilter, TriggerOutcome, UpdateSchedule,
 };
 
 fn schedules(store: &MemoryStore, clock: i64) -> ScheduleService {
@@ -155,6 +155,294 @@ async fn one_tick_records_one_trigger_and_settles_once() {
     assert_eq!(triggers[0].scheduled_fire_at, 9_000);
 }
 
+struct SlowScheduler {
+    started: std::sync::Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
+    release: Arc<tokio::sync::Notify>,
+}
+
+#[async_trait::async_trait]
+impl Scheduler for SlowScheduler {
+    async fn fire(
+        &self,
+        _scope: &ProjectScope,
+        _schedule: &Schedule,
+        fire: &Fire,
+    ) -> Result<FireOutcome, PortError> {
+        if let Some(started) = self.started.lock().unwrap().take() {
+            let _ = started.send(());
+        }
+        self.release.notified().await;
+        Ok(FireOutcome {
+            run_id: Some(fire.claim_id.clone()),
+            outcome: TriggerOutcome::Published,
+            error: None,
+        })
+    }
+}
+
+#[derive(Clone)]
+struct TestClock(Arc<std::sync::Mutex<i64>>);
+
+impl Clock for TestClock {
+    fn now_ms(&self) -> i64 {
+        *self.0.lock().unwrap()
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn slow_fire_renews_its_lease_and_settles_after_recovery_deadline() {
+    let store = MemoryStore::default();
+    let (started, running) = tokio::sync::oneshot::channel();
+    let release = Arc::new(tokio::sync::Notify::new());
+    let clock = TestClock(Arc::new(std::sync::Mutex::new(10_000)));
+    let service = Arc::new(ScheduleService::new(
+        Arc::new(store.clone()),
+        Arc::new(SlowScheduler {
+            started: std::sync::Mutex::new(Some(started)),
+            release: Arc::clone(&release),
+        }),
+        Arc::new(AllowCatalog),
+        Arc::new(NoRuns),
+        Arc::new(clock.clone()),
+        Arc::new(SequentialIds::default()),
+    ));
+    let mut schedule = workflow_schedule("schedule_a", scope(1).project, 1_000);
+    schedule.next_fire_at = 9_000;
+    store.insert(&scope(1), schedule).await.unwrap();
+    let pending = service.claim_next(&scope(1), None).await.unwrap().unwrap();
+    let fire = tokio::spawn({
+        let service = Arc::clone(&service);
+        let scope = scope(1);
+        async move { service.execute_pending(&scope, pending).await }
+    });
+    running.await.unwrap();
+    let step = RECOVERY_LEASE_MS / 3;
+    for renewal in 1..=4_i64 {
+        let now = 10_000 + renewal * step;
+        *clock.0.lock().unwrap() = now;
+        tokio::time::advance(std::time::Duration::from_millis(
+            u64::try_from(step).unwrap(),
+        ))
+        .await;
+        lease_reached(&store, now).await;
+    }
+    assert!(!fire.is_finished());
+    let stolen = store.take_pending(&scope(1), 250_000, None).await.unwrap();
+    assert!(stolen.is_none(), "renewed fire must not be recoverable");
+    release.notify_one();
+    assert!(fire.await.unwrap().unwrap());
+    let triggers = store
+        .list_triggers(&scope(1), "schedule_a", &TriggerFilter::default())
+        .await
+        .unwrap();
+    assert_eq!(triggers.len(), 1);
+    assert_eq!(triggers[0].outcome, TriggerOutcome::Published);
+}
+
+async fn lease_reached(store: &MemoryStore, expected: i64) {
+    for _ in 0..16 {
+        let triggers = store
+            .list_triggers(&scope(1), "schedule_a", &TriggerFilter::default())
+            .await
+            .unwrap();
+        if triggers
+            .first()
+            .is_some_and(|trigger| trigger.actual_fire_at == expected)
+        {
+            return;
+        }
+        tokio::task::yield_now().await;
+    }
+    panic!("running fire did not renew its lease to {expected}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn stolen_fire_cannot_settle_over_its_new_owner() {
+    let store = MemoryStore::default();
+    let (started, running) = tokio::sync::oneshot::channel();
+    let release = Arc::new(tokio::sync::Notify::new());
+    let clock = TestClock(Arc::new(std::sync::Mutex::new(10_000)));
+    let service = Arc::new(ScheduleService::new(
+        Arc::new(store.clone()),
+        Arc::new(SlowScheduler {
+            started: std::sync::Mutex::new(Some(started)),
+            release: Arc::clone(&release),
+        }),
+        Arc::new(AllowCatalog),
+        Arc::new(NoRuns),
+        Arc::new(clock.clone()),
+        Arc::new(SequentialIds::default()),
+    ));
+    let mut schedule = workflow_schedule("schedule_a", scope(1).project, 1_000);
+    schedule.next_fire_at = 9_000;
+    store.insert(&scope(1), schedule).await.unwrap();
+    let pending = service.claim_next(&scope(1), None).await.unwrap().unwrap();
+    let fire = tokio::spawn({
+        let service = Arc::clone(&service);
+        let scope = scope(1);
+        async move { service.execute_pending(&scope, pending).await }
+    });
+    running.await.unwrap();
+    let stolen_at = 10_000 + RECOVERY_LEASE_MS + 1;
+    *clock.0.lock().unwrap() = stolen_at;
+    let stolen = store
+        .take_pending(&scope(1), stolen_at, None)
+        .await
+        .unwrap();
+    assert!(stolen.is_some(), "expired fire should be recoverable");
+    release.notify_one();
+    assert!(!fire.await.unwrap().unwrap());
+    let triggers = store
+        .list_triggers(&scope(1), "schedule_a", &TriggerFilter::default())
+        .await
+        .unwrap();
+    assert_eq!(triggers.len(), 1);
+    assert_eq!(triggers[0].outcome, TriggerOutcome::Running);
+    assert_eq!(triggers[0].actual_fire_at, stolen_at);
+}
+
+#[tokio::test]
+async fn concurrent_dispatch_fires_one_occurrence_once() {
+    let store = MemoryStore::default();
+    let first = schedules(&store, 10_000);
+    let second = schedules(&store, 10_000);
+    let mut schedule = workflow_schedule("schedule_a", scope(1).project, 1_000);
+    schedule.next_fire_at = 9_000;
+    store.insert(&scope(1), schedule).await.unwrap();
+    let (left, right) = tokio::join!(
+        first.dispatch_due(&scope(1)),
+        second.dispatch_due(&scope(1))
+    );
+    assert_eq!(left.unwrap() + right.unwrap(), 1);
+    assert_eq!(store.state.lock().unwrap().fires.len(), 1);
+    let triggers = store
+        .list_triggers(&scope(1), "schedule_a", &TriggerFilter::default())
+        .await
+        .unwrap();
+    assert_eq!(triggers.len(), 1);
+    assert_eq!(triggers[0].outcome, TriggerOutcome::Published);
+}
+
+#[tokio::test]
+async fn outage_skips_missed_occurrences_and_fires_once() {
+    let store = MemoryStore::default();
+    let service = schedules(&store, 10_000);
+    let mut schedule = workflow_schedule("schedule_a", scope(1).project, 1_000);
+    schedule.next_fire_at = 1_000;
+    store.insert(&scope(1), schedule).await.unwrap();
+    assert_eq!(service.dispatch_due(&scope(1)).await.unwrap(), 1);
+    let triggers = store
+        .list_triggers(&scope(1), "schedule_a", &TriggerFilter::default())
+        .await
+        .unwrap();
+    assert_eq!(triggers.len(), 1);
+    assert_eq!(triggers[0].scheduled_fire_at, 1_000);
+    let stored = scarlett_ma18_schedules::ScheduleStore::get(&store, &scope(1), "schedule_a")
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(stored.next_fire_at > 10_000);
+    assert_eq!(service.dispatch_due(&scope(1)).await.unwrap(), 0);
+}
+
+#[tokio::test]
+async fn abandoned_occurrence_is_recovered_and_stale_worker_cannot_settle_it() {
+    let store = MemoryStore::default();
+    let mut schedule = workflow_schedule("schedule_a", scope(1).project, 1_000);
+    schedule.next_fire_at = 9_000;
+    store.insert(&scope(1), schedule).await.unwrap();
+    assert_eq!(store.enqueue_due(&scope(1), 10_000, 10).await.unwrap(), 1);
+    let abandoned = store
+        .take_pending(&scope(1), 10_000, None)
+        .await
+        .unwrap()
+        .unwrap();
+    let recovered = store
+        .take_pending(&scope(1), 10_000 + RECOVERY_LEASE_MS, None)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(abandoned.fire.claim_id, recovered.fire.claim_id);
+    let stale = store
+        .finish_pending(
+            &scope(1),
+            &abandoned.trigger,
+            FireOutcome {
+                run_id: Some("stale".to_owned()),
+                outcome: TriggerOutcome::Published,
+                error: None,
+            },
+            10_000 + RECOVERY_LEASE_MS,
+        )
+        .await
+        .unwrap();
+    assert!(!stale);
+    let settled = store
+        .finish_pending(
+            &scope(1),
+            &recovered.trigger,
+            FireOutcome {
+                run_id: Some("recovered".to_owned()),
+                outcome: TriggerOutcome::Published,
+                error: None,
+            },
+            10_000 + RECOVERY_LEASE_MS,
+        )
+        .await
+        .unwrap();
+    assert!(settled);
+    let triggers = store
+        .list_triggers(&scope(1), "schedule_a", &TriggerFilter::default())
+        .await
+        .unwrap();
+    assert_eq!(triggers.len(), 1);
+    assert_eq!(triggers[0].run_id.as_deref(), Some("recovered"));
+}
+
+#[tokio::test]
+async fn stale_update_conflicts_and_pause_preserves_claim() {
+    let store = MemoryStore::default();
+    let service = schedules(&store, 1_000);
+    let mut schedule = workflow_schedule("schedule_a", scope(1).project, 1_000);
+    schedule.claim_id = Some("claim".to_owned());
+    schedule.claimed_at = Some(900);
+    store.insert(&scope(1), schedule).await.unwrap();
+    let current = scarlett_ma18_schedules::ScheduleStore::get(&store, &scope(1), "schedule_a")
+        .await
+        .unwrap()
+        .unwrap();
+    let mut next = current.clone();
+    next.updated_at = 2_000;
+    next.metadata = Some(serde_json::json!({"revision": 1}));
+    store.update(&scope(1), &current, next).await.unwrap();
+    let mut stale = current.clone();
+    stale.metadata = Some(serde_json::json!({"revision": 2}));
+    let error = store.update(&scope(1), &current, stale).await.unwrap_err();
+    assert!(matches!(error, PortError::Conflict(_)));
+    let (paused, _) = service
+        .pause(&principal(), &scope(1), "schedule_a")
+        .await
+        .unwrap();
+    assert_eq!(paused.status, Status::Paused);
+    assert_eq!(paused.claim_id.as_deref(), Some("claim"));
+    assert_eq!(paused.claimed_at, Some(900));
+    let patched = service
+        .update(
+            &principal(),
+            &scope(1),
+            "schedule_a",
+            UpdateSchedule {
+                metadata: Some(serde_json::json!({"revision": 3})),
+                ..UpdateSchedule::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(patched.next_fire_at, current.next_fire_at);
+    assert_eq!(patched.claim_id.as_deref(), Some("claim"));
+    assert_eq!(patched.target, current.target);
+}
+
 #[tokio::test]
 async fn manual_workflow_run_does_not_advance_cadence() {
     let store = MemoryStore::default();
@@ -196,9 +484,10 @@ async fn resume_is_scoped_and_only_once() {
         ("org".to_owned(), scope(1).project, "task".to_owned()),
         suspended_task("task", scope(1).project, None),
     );
+    let runner = MemoryRunner::new(store.clone(), 50);
     let service = BackgroundTaskService::new(
         Arc::new(store.clone()),
-        Arc::new(MemoryRunner::new(store.clone(), 50)),
+        Arc::new(runner.clone()),
         Arc::new(MemoryEvents::default()),
     );
     let resumed = service
@@ -217,6 +506,17 @@ async fn resume_is_scoped_and_only_once() {
         resumed.resume_data,
         Some(serde_json::json!({"approve":true}))
     );
+    let publication = &runner.publications.lock().unwrap()[0];
+    assert_eq!(publication["type"], "background-task-resumed");
+    assert_eq!(publication["payload"]["taskId"], "task");
+    assert_eq!(publication["payload"]["agentId"], resumed.agent_id);
+    assert_eq!(publication["payload"]["runId"], resumed.run_id);
+    assert_eq!(publication["payload"]["resourceId"], resumed.resource_id);
+    assert_eq!(
+        publication["payload"]["resumeData"],
+        serde_json::json!({"approve":true})
+    );
+    assert_eq!(publication["payload"]["suspendedAt"], 2);
     let error = service
         .resume(&principal(), &scope(1), "task", serde_json::json!({}), None)
         .await

@@ -246,7 +246,7 @@ pub async fn count_messages(
     .map_err(Into::into)
 }
 
-const SCOPED_MESSAGES: &str = r#"SELECT json_build_object('id', id, 'content', content, 'role', role, 'createdAt', to_char(COALESCE("createdAtZ", "createdAt") AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), 'threadId', thread_id, 'resourceId', "resourceId", 'type', type) FROM scarlett_messages WHERE thread_id = $1 AND "resourceId" = $2"#;
+pub(crate) const SCOPED_MESSAGES: &str = r#"SELECT json_build_object('id', id, 'content', content, 'role', role, 'createdAt', to_char(COALESCE("createdAtZ", "createdAt") AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), 'threadId', thread_id, 'resourceId', "resourceId", 'type', type) FROM scarlett_messages WHERE thread_id = $1 AND "resourceId" = $2"#;
 
 pub async fn list_messages(
     pool: &PgPool,
@@ -296,7 +296,7 @@ pub async fn unobserved_messages(
     Ok(project_messages(messages))
 }
 
-fn project_messages(mut messages: Vec<Value>) -> Vec<Value> {
+pub(crate) fn project_messages(mut messages: Vec<Value>) -> Vec<Value> {
     for message in &mut messages {
         if let Some(content) = message.get_mut("content")
             && let Value::String(raw) = std::mem::replace(content, Value::Null)
