@@ -441,68 +441,21 @@ impl AsyncTurn<'_, '_, '_> {
             Some(text) => text,
             None => DENIED_TOOL_REASON,
         };
-        self.emit_result_part(
-            batch,
-            call,
-            args,
-            call_index,
-            &result,
-            is_denied,
-            denied_text,
-        )
-        .await?;
-        self.emit_tool_end(call, &result, is_denied).await?;
-        self.store_result(batch, call, args, &result, denied_text, is_denied);
-        self.cancel_after_result(batch).await
-    }
-
-    async fn emit_result_part(
-        &mut self,
-        batch: &ToolBatch,
-        call: &CallAcc,
-        args: &Value,
-        call_index: usize,
-        result: &Value,
-        is_denied: bool,
-        denied_text: &str,
-    ) -> Result<(), ControllerRoundError> {
         let part = if is_denied {
             denied_call_part(&call.id, &call.name, args, denied_text)
         } else {
-            result_part(&call.id, &call.name, args, result)
+            result_part(&call.id, &call.name, args, &result)
         };
-        self.emit(json!({"type":"message_update","id":batch.mid,"event":{"type":"part","index":batch.base+call_index,"part":part}})).await.map_err(ControllerRoundError::Direct)
-    }
-
-    async fn emit_tool_end(
-        &mut self,
-        call: &CallAcc,
-        result: &Value,
-        is_denied: bool,
-    ) -> Result<(), ControllerRoundError> {
+        self.emit(json!({"type":"message_update","id":batch.mid,"event":{"type":"part","index":batch.base+call_index,"part":part}})).await.map_err(ControllerRoundError::Direct)?;
         let is_error = match result.get("isError") {
             Some(Value::Bool(flag)) => *flag,
             _ => false,
         };
-        let tool_end = if is_denied {
-            json!({"type":"tool_end","threadId":self.config.thread_id,"toolCallId":call.id,"result":result,"isError":is_error,"denied":true})
+        if is_denied {
+            self.emit(json!({"type":"tool_end","threadId":self.config.thread_id,"toolCallId":call.id,"result":result,"isError":is_error,"denied":true})).await.map_err(ControllerRoundError::Direct)?;
         } else {
-            json!({"type":"tool_end","threadId":self.config.thread_id,"toolCallId":call.id,"result":result,"isError":is_error})
-        };
-        self.emit(tool_end)
-            .await
-            .map_err(ControllerRoundError::Direct)
-    }
-
-    fn store_result(
-        &mut self,
-        batch: &mut ToolBatch,
-        call: &mut CallAcc,
-        args: &Value,
-        result: &Value,
-        denied_text: &str,
-        is_denied: bool,
-    ) {
+            self.emit(json!({"type":"tool_end","threadId":self.config.thread_id,"toolCallId":call.id,"result":result,"isError":is_error})).await.map_err(ControllerRoundError::Direct)?;
+        }
         if is_denied {
             batch.stored.push(denied_tool_part(
                 &call.id,
@@ -516,7 +469,7 @@ impl AsyncTurn<'_, '_, '_> {
                 &call.id,
                 &call.name,
                 args,
-                result,
+                &result,
                 &batch.now,
                 !self.config.yolo,
             ));
@@ -524,13 +477,14 @@ impl AsyncTurn<'_, '_, '_> {
         let wire_result = if is_denied {
             truncate_head_tail(denied_text, WIRE_TOOL_RESULT_MAX_BYTES)
         } else {
-            truncate_wire_tool_result(result, WIRE_TOOL_RESULT_MAX_BYTES)
+            truncate_wire_tool_result(&result, WIRE_TOOL_RESULT_MAX_BYTES)
         };
         batch
             .tool_rows
             .push(json!({"role":"tool","tool_call_id":call.id,"content":wire_result}));
         call.args = canonicalize_wire_tool_args(&call.args, args);
         batch.wire.push(json!({"id":call.id,"type":"function","function":{"name":call.name,"arguments":call.args}}));
+        self.cancel_after_result(batch).await
     }
 
     async fn cancel_after_result(
@@ -565,7 +519,7 @@ impl AsyncTurn<'_, '_, '_> {
             };
             parts.extend(std::mem::take(&mut batch.stored));
             self.open = Some(Open {
-                mid: batch.mid,
+                mid: batch.mid.clone(),
                 parts,
                 live: batch.base + batch.call_count,
             });

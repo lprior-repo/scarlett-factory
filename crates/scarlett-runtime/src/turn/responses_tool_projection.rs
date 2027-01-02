@@ -145,7 +145,6 @@ fn call_and_result(
         "toolName": call.name,
         "type": "tool-result",
         "output": call_output(call),
-        "providerOptions": metadata,
     });
     (call_part, result_part)
 }
@@ -288,6 +287,66 @@ fn db_message(ctx: &Context<'_>, parts: &[Value]) -> Value {
     })
 }
 
+struct StepSink<'a> {
+    content: Vec<Value>,
+    calls_json: Vec<Value>,
+    results_json: Vec<Value>,
+    messages: &'a mut Vec<Value>,
+}
+
+fn push_tool_call(sink: &mut StepSink<'_>, call: &ToolCall, part: &Value, run_id: &str) {
+    let metadata = part.get("callProviderMetadata");
+    let input = part.get("input");
+    let (call_part, mut result_part) = call_and_result(call, metadata, input);
+    sink.messages
+        .push(json!({"content":[call_part],"role":"assistant"}));
+    sink.content.push(call_part);
+    sink.content.push(result_part.clone());
+    let options = match metadata {
+        Some(value) => value.clone(),
+        None => Value::Null,
+    };
+    if let Some(fields) = result_part.as_object_mut() {
+        fields.insert("providerOptions".to_owned(), options);
+    }
+    sink.messages
+        .push(json!({"content":[result_part],"role":"tool"}));
+    let call_event = json!({
+        "from": "AGENT",
+        "payload": {
+            "args": input,
+            "providerMetadata": {"openai": {"itemId": call.item_id}},
+            "toolCallId": call.call_id,
+            "toolName": call.name,
+        },
+        "runId": run_id,
+        "type": "tool-call",
+    });
+    if let Ok(result) = &call.result {
+        let mut event = call_event.clone();
+        if let Some(kind) = event.get_mut("type") {
+            *kind = Value::from("tool-result");
+        }
+        if let Some(payload) = event.get_mut("payload").and_then(Value::as_object_mut) {
+            payload.insert("result".to_owned(), result.clone());
+        }
+        sink.results_json.push(event);
+    }
+    sink.calls_json.push(call_event);
+}
+
+fn push_text_part(sink: &mut StepSink<'_>, text: &str, ui_prefix: &[Value]) {
+    let part = match ui_prefix.last() {
+        Some(part) => part,
+        None => return,
+    };
+    let meta = part.get("providerMetadata");
+    let part = json!({"type":"text","text":text,"providerOptions":meta});
+    sink.messages
+        .push(json!({"role":"assistant","content":[part]}));
+    sink.content.push(part);
+}
+
 fn step_value(
     index: usize,
     step: &Step,
@@ -297,45 +356,25 @@ fn step_value(
     ui_prefix: &[Value],
     messages: &mut Vec<Value>,
 ) -> (Value, Value) {
-    let mut content = Vec::with_capacity(step.calls.len() * 2);
-    let mut calls_json = Vec::with_capacity(step.calls.len());
-    let mut results_json = Vec::with_capacity(step.calls.len());
+    let mut sink = StepSink {
+        content: Vec::with_capacity(step.calls.len() * 2),
+        calls_json: Vec::with_capacity(step.calls.len()),
+        results_json: Vec::with_capacity(step.calls.len()),
+        messages,
+    };
     for (call, part) in step.calls.iter().zip(ui_parts) {
-        let metadata = &part["callProviderMetadata"];
-        let (call_part, mut result_part) = call_and_result(call, metadata, &part["input"]);
-        messages.push(json!({"content":[call_part],"role":"assistant"}));
-        content.push(call_part);
-        content.push(result_part.clone());
-        result_part["providerOptions"] = metadata.clone();
-        messages.push(json!({"content":[result_part],"role":"tool"}));
-        let call_event = json!({
-            "from": "AGENT",
-            "payload": {
-                "args": part["input"],
-                "providerMetadata": {"openai": {"itemId": call.item_id}},
-                "toolCallId": call.call_id,
-                "toolName": call.name,
-            },
-            "runId": ctx.run_id,
-            "type": "tool-call",
-        });
-        if let Ok(result) = &call.result {
-            let mut event = call_event.clone();
-            event["type"] = "tool-result".into();
-            event["payload"]["result"] = result.clone();
-            results_json.push(event);
-        }
-        calls_json.push(call_event);
+        push_tool_call(&mut sink, call, part, ctx.run_id);
     }
     let text = output_text(&step.response);
-    if let Some(text) = text
-        && let Some(part) = ui_prefix.last()
-    {
-        let meta = &part["providerMetadata"];
-        let part = json!({"type":"text","text":text,"providerOptions":meta});
-        messages.push(json!({"role":"assistant","content":[part]}));
-        content.push(part);
+    if let Some(text) = text {
+        push_text_part(&mut sink, text, ui_prefix);
     }
+    let StepSink {
+        content,
+        calls_json,
+        results_json,
+        messages,
+    } = sink;
     let usage = usage_of(&step.response);
     let step_response = json!({
         "body": step.response,
@@ -363,7 +402,7 @@ fn step_value(
         "staticToolCalls": [],
         "staticToolResults": [],
         "stepType": if index == 0 { "initial" } else { "tool-result" },
-        "text": text.unwrap_or_default(),
+        "text": match text { Some(text) => text, None => "" },
         "toolCalls": calls_json,
         "toolResults": results_json,
         "usage": usage,
@@ -382,20 +421,30 @@ pub fn project(steps: &Steps, ctx: &Context<'_>) -> Result<Value, FactoryError> 
     let mut tool_results = Vec::new();
     let mut messages = Vec::new();
     for (index, step) in steps.iter().enumerate() {
-        let (value, usage) = step_value(
-            index,
-            step,
-            ctx,
-            &assistant,
-            &ui_all[ui_starts[index]..ui_call_ends[index]],
-            &ui_all[..ui_ends[index]],
-            &mut messages,
-        );
-        if let Some(calls) = value["toolCalls"].as_array() {
-            tool_calls.extend(calls.iter().cloned());
+        let start = match ui_starts.get(index) {
+            Some(start) => *start,
+            None => return Err(FactoryError::new("missing tool response start")),
+        };
+        let call_end = match ui_call_ends.get(index) {
+            Some(end) => *end,
+            None => return Err(FactoryError::new("missing tool response end")),
+        };
+        let end = match ui_ends.get(index) {
+            Some(end) => *end,
+            None => return Err(FactoryError::new("missing tool response end")),
+        };
+        let (parts, prefix) = match (ui_all.get(start..call_end), ui_all.get(..end)) {
+            (Some(parts), Some(prefix)) => (parts, prefix),
+            _ => return Err(FactoryError::new("tool response part range is out of bounds")),
+        };
+        let (value, usage) = step_value(index, step, ctx, &assistant, parts, prefix, &mut messages);
+        match value.get("toolCalls").and_then(Value::as_array) {
+            Some(calls) => tool_calls.extend(calls.iter().cloned()),
+            None => {}
         }
-        if let Some(results) = value["toolResults"].as_array() {
-            tool_results.extend(results.iter().cloned());
+        match value.get("toolResults").and_then(Value::as_array) {
+            Some(results) => tool_results.extend(results.iter().cloned()),
+            None => {}
         }
         usages.push(usage);
         step_values.push(value);
@@ -418,17 +467,17 @@ pub fn project(steps: &Steps, ctx: &Context<'_>) -> Result<Value, FactoryError> 
 
     Ok(json!({
         "files": [],
-        "finishReason": last["finishReason"],
+        "finishReason": last.get("finishReason"),
         "messages": [user, assistant],
-        "providerMetadata": last["providerMetadata"],
+        "providerMetadata": last.get("providerMetadata"),
         "reasoning": [],
         "rememberedMessages": [],
-        "request": last["request"],
-        "response": last["response"],
+        "request": last.get("request"),
+        "response": last.get("response"),
         "runId": ctx.run_id,
         "sources": [],
         "steps": step_values,
-        "text": last["text"],
+        "text": last.get("text"),
         "toolCalls": tool_calls,
         "toolResults": tool_results,
         "totalUsage": total_usage,
