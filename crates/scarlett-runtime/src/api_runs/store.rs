@@ -282,7 +282,7 @@ pub async fn start(pool: &PgPool, scope: &Scope, mut start: Start) -> Result<Run
     };
     let mut tx = pool.begin().await?;
     let (run_id, was_replayed) = create_in(
-        &mut tx, scope, &start, &workflow, &key, &digest, requested, true, None,
+        &mut tx, scope, &start, &workflow, &key, &digest, requested, true,
     )
     .await?;
     tx.commit().await?;
@@ -405,30 +405,12 @@ async fn create_in(
     .bind(retry_source)
     .execute(&mut **tx)
     .await?;
-    if let Some(source) = retry_source {
-        let claimed = sqlx::query(
-            "WITH claimed AS (
-                 UPDATE public.scarlett_api_runs SET superseded_by = $4
-                 WHERE org = $1 AND project_id = $2 AND run_id = $3 AND superseded_by IS NULL
-                 RETURNING run_id
-             ) SELECT count(*) FROM claimed",
-        )
-        .bind(scope.org())
-        .bind(scope.project())
-        .bind(source)
-        .bind(run_id)
-        .fetch_one(&mut **tx)
-        .await?
-        .try_get::<i64, _>(0)?;
-        if claimed != 1 {
-            return Err(ApiRunError::Conflict);
-        }
-    } else if submitted {
+    if submitted {
         match owner::hold(tx, scope.project(), run_id, owner::HoldReason::Submitted).await? {
-            owner::HoldChange::Changed => {}
-            owner::HoldChange::Unchanged
-            | owner::HoldChange::Missing
-            | owner::HoldChange::Ended => return Err(ApiRunError::Conflict),
+            owner::HoldChange::Changed | owner::HoldChange::Unchanged => {}
+            owner::HoldChange::Missing | owner::HoldChange::Ended => {
+                return Err(ApiRunError::Conflict);
+            }
         }
     }
     if let Some(name) = &start.alias {
@@ -444,7 +426,7 @@ pub(crate) async fn retry_in(
     new_id: Uuid,
 ) -> Result<Uuid, ApiRunError> {
     let row = sqlx::query(
-        "SELECT f.status, m.archived_at, m.superseded_by, m.title, m.parent_run,
+        "SELECT f.status, m.archived_at, m.title, m.parent_run,
                 m.labels, m.settings, m.source, m.context
          FROM public.scarlett_api_runs m
          JOIN flow.run f ON f.run_id = m.run_id AND f.project_id = m.project_id
@@ -467,7 +449,6 @@ pub(crate) async fn retry_in(
     if row
         .try_get::<Option<DateTime<Utc>>, _>("archived_at")?
         .is_some()
-        || row.try_get::<Option<Uuid>, _>("superseded_by")?.is_some()
     {
         return Err(ApiRunError::Conflict);
     }
@@ -506,18 +487,6 @@ pub(crate) async fn retry_in(
     )
     .await?;
     if replayed || run_id != new_id {
-        return Err(ApiRunError::Conflict);
-    }
-    let claimed: Option<Uuid> = sqlx::query_scalar(
-        "SELECT superseded_by FROM public.scarlett_api_runs
-         WHERE org = $1 AND project_id = $2 AND run_id = $3",
-    )
-    .bind(scope.org())
-    .bind(scope.project())
-    .bind(source)
-    .fetch_one(&mut **tx)
-    .await?;
-    if claimed != Some(new_id) {
         return Err(ApiRunError::Conflict);
     }
     Ok(run_id)

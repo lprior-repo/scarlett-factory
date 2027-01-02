@@ -201,10 +201,16 @@ fn project(
 }
 
 fn pending_control(snapshot: &owner::ControlSnapshot) -> Option<ControlKind> {
-    if snapshot.cancel_pending && snapshot.status == "running" {
-        Some(ControlKind::Cancel)
-    } else {
-        None
+    if snapshot.status != "running" {
+        return None;
+    }
+    if snapshot.cancel_pending {
+        return Some(ControlKind::Cancel);
+    }
+    match snapshot.control_pending.as_deref() {
+        Some("pause") => Some(ControlKind::Pause),
+        Some("unpause") => Some(ControlKind::Unpause),
+        _ => None,
     }
 }
 
@@ -249,9 +255,12 @@ fn authorize(run: &Run, actor: &Actor, command: &Command) -> Result<(), ControlE
         }
         return Ok(());
     }
-    let Actor::Worker { run_id } = actor else {
+    let Actor::Worker { run_id, run_tools } = actor else {
         return Ok(());
     };
+    if *run_tools {
+        return Ok(());
+    }
     let own = run.id == *run_id;
     let start_child = matches!(command, Command::Start { resume: false })
         && run.parent_id.as_ref() == Some(run_id);
@@ -323,6 +332,22 @@ async fn cancel(
     Ok(applied)
 }
 
+async fn request_pending(
+    tx: &mut Transaction<'_, Postgres>,
+    scope: &Scope,
+    id: &RunId,
+    command: &str,
+) -> Result<(), ControlError> {
+    let requested = owner::request_control_in(tx, scope.project(), decode_id(id)?, command)
+        .await
+        .map_err(store_error)?;
+    if requested {
+        Ok(())
+    } else {
+        Err(conflict("Run is already terminal."))
+    }
+}
+
 async fn start(
     tx: &mut Transaction<'_, Postgres>,
     scope: &Scope,
@@ -342,7 +367,7 @@ async fn start(
             run.status
         )));
     }
-    if matches!(actor, Actor::Worker { run_id } if run.parent_id.as_ref() == Some(run_id)) {
+    if matches!(actor, Actor::Worker { run_id, .. } if run.parent_id.as_ref() == Some(run_id)) {
         hold_result(
             owner::hold(tx, scope.project(), decode_id(id)?, HoldReason::Approval)
                 .await
@@ -420,9 +445,7 @@ async fn retry(
         .await
         .map_err(|error| match error {
             ApiRunError::Active => conflict(format!("run {} must be terminal to retry", id)),
-            ApiRunError::Conflict => {
-                conflict("Run has already been retried or the new id conflicts.")
-            }
+            ApiRunError::Conflict => conflict("The new run id conflicts with an existing run."),
             other => api_error(other),
         })?;
     Ok(Applied {
@@ -520,43 +543,35 @@ impl ControlStore for PgControlStore {
                     }
                     Command::Pause => {
                         let run = get_in(&mut tx, scope, id).await?;
+                        unarchived(&run)?;
                         if run.pending_control.is_some() {
                             return Err(conflict("Run control request is already pending."));
                         }
-                        if !matches!(run.status, Status::Running | Status::Blocked) {
-                            return Err(conflict("Run is not pausable."));
+                        match run.status {
+                            Status::Running | Status::Blocked => {
+                                request_pending(&mut tx, scope, id, "pause").await?;
+                                let mut applied = completed(get_in(&mut tx, scope, id).await?);
+                                applied.run.pending_control = Some(ControlKind::Pause);
+                                applied.result = ResultKind::Accepted;
+                                Ok(applied)
+                            }
+                            _ => Err(conflict("Run is not pausable.")),
                         }
-                        hold_result(
-                            owner::hold(
-                                &mut tx,
-                                scope.project(),
-                                decode_id(id)?,
-                                HoldReason::Paused,
-                            )
-                            .await
-                            .map_err(store_error)?,
-                        )?;
-                        Ok(completed(get_in(&mut tx, scope, id).await?))
                     }
                     Command::Unpause => {
                         let run = get_in(&mut tx, scope, id).await?;
+                        unarchived(&run)?;
                         if run.pending_control.is_some() {
                             return Err(conflict("Run control request is already pending."));
                         }
                         if !matches!(run.status, Status::Paused { .. }) {
                             return Err(conflict("Run is not paused."));
                         }
-                        hold_result(
-                            owner::release(
-                                &mut tx,
-                                scope.project(),
-                                decode_id(id)?,
-                                HoldReason::Paused,
-                            )
-                            .await
-                            .map_err(store_error)?,
-                        )?;
-                        Ok(completed(get_in(&mut tx, scope, id).await?))
+                        request_pending(&mut tx, scope, id, "unpause").await?;
+                        let mut applied = completed(get_in(&mut tx, scope, id).await?);
+                        applied.run.pending_control = Some(ControlKind::Unpause);
+                        applied.result = ResultKind::Accepted;
+                        Ok(applied)
                     }
                     Command::Steer { .. } => Err(unsupported("Steering")),
                     Command::Interrupt { .. } => Err(unsupported("Interrupting")),

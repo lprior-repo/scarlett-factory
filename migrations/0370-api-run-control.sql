@@ -4,6 +4,24 @@ ALTER TABLE public.scarlett_api_runs
 
 DO $$
 BEGIN
+    IF EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conname = 'scarlett_api_runs_retried_from_fk'
+          AND conrelid = 'public.scarlett_api_runs'::regclass
+          AND pg_get_constraintdef(oid) NOT LIKE 'FOREIGN KEY (retried_from)%'
+    ) THEN
+        ALTER TABLE public.scarlett_api_runs
+            DROP CONSTRAINT scarlett_api_runs_retried_from_fk;
+    END IF;
+    IF EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conname = 'scarlett_api_runs_superseded_by_fk'
+          AND conrelid = 'public.scarlett_api_runs'::regclass
+          AND pg_get_constraintdef(oid) NOT LIKE 'FOREIGN KEY (superseded_by)%'
+    ) THEN
+        ALTER TABLE public.scarlett_api_runs
+            DROP CONSTRAINT scarlett_api_runs_superseded_by_fk;
+    END IF;
     IF NOT EXISTS (
         SELECT 1 FROM pg_constraint
         WHERE conname = 'scarlett_api_runs_retried_from_fk'
@@ -11,8 +29,8 @@ BEGIN
     ) THEN
         ALTER TABLE public.scarlett_api_runs
             ADD CONSTRAINT scarlett_api_runs_retried_from_fk
-            FOREIGN KEY (org, project_id, retried_from)
-            REFERENCES public.scarlett_api_runs (org, project_id, run_id)
+            FOREIGN KEY (retried_from)
+            REFERENCES public.scarlett_api_runs (run_id)
             ON DELETE SET NULL;
     END IF;
     IF NOT EXISTS (
@@ -22,16 +40,17 @@ BEGIN
     ) THEN
         ALTER TABLE public.scarlett_api_runs
             ADD CONSTRAINT scarlett_api_runs_superseded_by_fk
-            FOREIGN KEY (org, project_id, superseded_by)
-            REFERENCES public.scarlett_api_runs (org, project_id, run_id)
+            FOREIGN KEY (superseded_by)
+            REFERENCES public.scarlett_api_runs (run_id)
             ON DELETE SET NULL;
     END IF;
 END
 $$;
 
-CREATE UNIQUE INDEX IF NOT EXISTS scarlett_api_runs_retried_from
-    ON public.scarlett_api_runs (org, project_id, retried_from)
+DROP INDEX IF EXISTS scarlett_api_runs_retried_from;
+CREATE INDEX IF NOT EXISTS scarlett_api_runs_retried_from
+    ON public.scarlett_api_runs (retried_from)
     WHERE retried_from IS NOT NULL;
 CREATE INDEX IF NOT EXISTS scarlett_api_runs_superseded_by
-    ON public.scarlett_api_runs (org, project_id, superseded_by)
+    ON public.scarlett_api_runs (superseded_by)
     WHERE superseded_by IS NOT NULL;

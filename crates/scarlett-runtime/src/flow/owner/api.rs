@@ -12,7 +12,9 @@ mod suspend;
 pub use super::visualization::preview_with_diagnostics;
 pub use answer::{answer_execution, answer_execution_in};
 pub use calculation::PreparedCalculation;
-pub use control::{ControlQuestion, ControlSnapshot, control_snapshot, control_snapshot_in};
+pub use control::{
+    ControlQuestion, ControlSnapshot, control_snapshot, control_snapshot_in, request_control_in,
+};
 pub use diagnostic::SourceDiagnostic;
 pub use hold::{
     Discarded, HoldChange, HoldReason, deny_api, discard, discard_api, hold, holds, release,

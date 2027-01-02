@@ -88,7 +88,7 @@ fn cancel(run: &Run) -> Result<Applied, ControlError> {
 }
 
 fn approval_required(run: &Run, actor: &Actor) -> bool {
-    matches!(actor, Actor::Worker { run_id } if run.parent_id.as_ref() == Some(run_id))
+    matches!(actor, Actor::Worker { run_id, .. } if run.parent_id.as_ref() == Some(run_id))
 }
 
 fn start(run: &Run, actor: &Actor, resume: bool) -> Result<Applied, ControlError> {
@@ -432,7 +432,11 @@ pub fn transition(
     if command.user_only() {
         require_user(actor)?;
     }
-    if let Actor::Worker { run_id } = actor {
+    if let Actor::Worker {
+        run_id,
+        run_tools: false,
+    } = actor
+    {
         let own_run = run_id == &run.id;
         let start_child = matches!(command, Command::Start { resume: false })
             && run.parent_id.as_ref() == Some(run_id);

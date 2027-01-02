@@ -108,11 +108,6 @@ pub async fn discard_api(
     if locked.execution != 0 || locked.next_seq != 0 {
         return Ok(Discarded::Started);
     }
-    let held = holds::placed(tx, run, HoldReason::Submitted).await?
-        || holds::placed(tx, run, HoldReason::Approval).await?;
-    if locked.parent.is_some() && !held {
-        return Ok(Discarded::Released);
-    }
     if holds::finish(tx, run, Some(locked.parent), "cancelled", "null").await? {
         Ok(Discarded::Discarded)
     } else {

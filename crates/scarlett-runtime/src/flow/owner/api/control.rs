@@ -22,6 +22,7 @@ pub struct ControlSnapshot {
     pub holds: Vec<HoldReason>,
     pub questions: Vec<ControlQuestion>,
     pub cancel_pending: bool,
+    pub control_pending: Option<String>,
 }
 
 pub async fn control_snapshot(
@@ -73,6 +74,13 @@ pub async fn control_snapshot_in(
     .bind(execution)
     .fetch_one(&mut **tx)
     .await?;
+    let control_pending = sqlx::query_scalar::<_, String>(
+        "SELECT command FROM flow.run_control
+         WHERE run_id = $1 AND acknowledged_at IS NULL",
+    )
+    .bind(run)
+    .fetch_optional(&mut **tx)
+    .await?;
     Ok(Some(ControlSnapshot {
         status,
         execution,
@@ -81,7 +89,44 @@ pub async fn control_snapshot_in(
         holds,
         questions,
         cancel_pending,
+        control_pending,
     }))
+}
+
+pub async fn request_control_in(
+    tx: &mut Transaction<'_, Postgres>,
+    project: &str,
+    run: Uuid,
+    command: &str,
+) -> Result<bool, sqlx::Error> {
+    if !matches!(command, "pause" | "unpause") {
+        return Err(super::invalid("unknown run control"));
+    }
+    let locked = sqlx::query_scalar::<_, String>(
+        "SELECT status FROM flow.run
+         WHERE project_id = $1 AND run_id = $2 AND engine_version = $3 FOR NO KEY UPDATE",
+    )
+    .bind(project)
+    .bind(run)
+    .bind(ENGINE_VERSION)
+    .fetch_optional(&mut **tx)
+    .await?;
+    if locked.as_deref() != Some("running") {
+        return Ok(false);
+    }
+    sqlx::query(
+        "INSERT INTO flow.run_control (run_id, command, requested_at, acknowledged_at)
+         VALUES ($1, $2, clock_timestamp(), NULL)
+         ON CONFLICT (run_id) DO UPDATE
+         SET command = EXCLUDED.command,
+             requested_at = clock_timestamp(),
+             acknowledged_at = NULL",
+    )
+    .bind(run)
+    .bind(command)
+    .execute(&mut **tx)
+    .await?;
+    Ok(true)
 }
 
 async fn pending_questions(

@@ -125,7 +125,7 @@ fn context(worker: Option<RunId>) -> ControlContext {
         scope: Scope::new("org", "project").unwrap(),
         actor: worker.map_or_else(
             || Actor::User("user".to_owned()),
-            |run_id| Actor::Worker { run_id },
+            |run_id| Actor::worker(run_id),
         ),
     }
 }

@@ -124,7 +124,30 @@ pub use super::Scope;
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Actor {
     User(String),
-    Worker { run_id: RunId },
+    Worker { run_id: RunId, run_tools: bool },
+}
+
+impl Actor {
+    pub fn worker(run_id: RunId) -> Self {
+        Self::Worker {
+            run_id,
+            run_tools: false,
+        }
+    }
+
+    pub fn run_tools_worker(run_id: RunId) -> Self {
+        Self::Worker {
+            run_id,
+            run_tools: true,
+        }
+    }
+
+    pub fn manages_runs(&self) -> bool {
+        matches!(self, Self::Worker {
+            run_tools: true,
+            ..
+        })
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -636,7 +659,9 @@ fn require_user(actor: &Actor) -> Result<(), ControlError> {
 
 fn read_authorized(run: &Run, actor: &Actor) -> bool {
     match actor {
-        Actor::Worker { run_id } => run.id == *run_id || run.parent_id.as_ref() == Some(run_id),
+        Actor::Worker { run_id, run_tools } => {
+            *run_tools || run.id == *run_id || run.parent_id.as_ref() == Some(run_id)
+        }
         Actor::User(_) => true,
     }
 }

@@ -512,7 +512,7 @@ async fn start_approve_and_deny_enforce_state_and_actor_rules() {
     let mut child = run(RUN_B, Status::Submitted);
     child.parent_id = Some(id(RUN_A));
     store.seed(&scope(), child);
-    let worker = Actor::Worker { run_id: id(RUN_A) };
+    let worker = Actor::worker(id(RUN_A));
     let pending = execute(
         &store,
         &scope(),
@@ -837,7 +837,7 @@ async fn worker_tokens_cannot_control_an_unrelated_run() {
     let store = FakeStore::default();
     store.seed(&scope(), live(RUN_A));
     store.seed(&scope(), live(RUN_B));
-    let worker = Actor::Worker { run_id: id(RUN_A) };
+    let worker = Actor::worker(id(RUN_A));
     let error = execute(&store, &scope(), &id(RUN_B), &worker, Command::Cancel, None)
         .await
         .unwrap_err();
@@ -885,7 +885,7 @@ async fn competing_pauses_fan_in_to_one_commit() {
 
 #[tokio::test]
 async fn worker_tokens_cannot_use_user_only_operations_on_their_own_run() {
-    let worker = Actor::Worker { run_id: id(RUN_A) };
+    let worker = Actor::worker(id(RUN_A));
     let cases = [
         (Status::PendingApproval, Command::Approve),
         (Status::PendingApproval, Command::Deny { reason: None }),

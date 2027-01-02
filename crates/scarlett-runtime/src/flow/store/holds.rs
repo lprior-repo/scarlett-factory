@@ -254,6 +254,7 @@ pub(crate) async fn finish(
     if changed {
         for statement in [
             "DELETE FROM flow.hold WHERE run_id = $1",
+            "DELETE FROM flow.run_control WHERE run_id = $1",
             "UPDATE flow.inbox SET applied_at = clock_timestamp()
              WHERE run_id = $1 AND applied_at IS NULL",
         ] {

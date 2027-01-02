@@ -72,8 +72,12 @@ impl ControlApi {
         let Some(pool) = &self.pool else {
             return ControlContext::from_parts(parts);
         };
-        let principal = ApiPrincipal::resolve(pool, &Request::from_parts(parts.clone(), axum::body::Body::empty()), jiff::Timestamp::now())
-            .await?;
+        let principal = ApiPrincipal::resolve(
+            pool,
+            &axum::extract::Request::from_parts(parts.clone(), axum::body::Body::empty()),
+            jiff::Timestamp::now(),
+        )
+        .await?;
         let scope = ProjectScope::from_headers(pool, &principal, &parts.headers).await?;
         principal.confine_worker_dispatch(&parts.method, parts.uri.path())?;
         ControlContext::from_authenticated(&principal, &scope)
@@ -108,7 +112,10 @@ impl ControlContext {
         Self::from_authenticated(principal, project)
     }
 
-    fn from_authenticated(principal: &ApiPrincipal, project: &ProjectScope) -> Result<Self, ApiError> {
+    fn from_authenticated(
+        principal: &ApiPrincipal,
+        project: &ProjectScope,
+    ) -> Result<Self, ApiError> {
         let scope = Scope::new(project.org_id(), project.project_id().to_string())
             .map_err(|_| ApiError::not_found("Run not found."))?;
         let actor = match principal.kind() {
@@ -116,6 +123,7 @@ impl ControlContext {
                 let id = scarlett_runtime::api_runs::uuid_to_ulid(*run_id).to_string();
                 Actor::Worker {
                     run_id: RunId::from_str(&id)?,
+                    run_tools: principal.run_tools(),
                 }
             }
             _ => Actor::User(principal.user_id().to_owned()),
@@ -181,31 +189,49 @@ impl ControlApi {
 }
 
 pub fn routes(api: ControlApi) -> Router {
-    if api.pool.is_some() {
-        let pool = api.pool.clone().unwrap_or_else(|| sqlx::PgPoolOptions::new().connect_lazy("postgres://localhost/scarlett").unwrap_or_else(|error| panic!("pool: {error}")));
-        return api.router().layer(middleware::from_fn(move |request: axum::extract::Request, next: axum::middleware::Next| {
+    let router = api
+        .router()
+        .layer(middleware::from_fn(crate::units::parity::request_id::layer));
+    let Some(pool) = api.pool.clone() else {
+        return router;
+    };
+    router.layer(middleware::from_fn(
+        move |request: axum::extract::Request, next: axum::middleware::Next| {
             let pool = pool.clone();
             async move {
-                let request_id = request.extensions().get::<RequestId>().copied().unwrap_or_default();
+                let request_id = request
+                    .extensions()
+                    .get::<RequestId>()
+                    .copied()
+                    .unwrap_or_default();
                 let (mut parts, body) = request.into_parts();
-                let principal = match ApiPrincipal::resolve(&pool, &axum::extract::Request::from_parts(parts.clone(), axum::body::Body::empty()), jiff::Timestamp::now()).await {
+                let principal = match ApiPrincipal::resolve(
+                    &pool,
+                    &axum::extract::Request::from_parts(parts.clone(), axum::body::Body::empty()),
+                    jiff::Timestamp::now(),
+                )
+                .await
+                {
                     Ok(principal) => principal,
                     Err(error) => return error.encode_fabro(Some(request_id)),
                 };
-                let scope = match ProjectScope::from_headers(&pool, &principal, &parts.headers).await {
-                    Ok(scope) => scope,
-                    Err(error) => return error.encode_fabro(Some(request_id)),
-                };
-                if let Err(error) = principal.confine_worker_dispatch(&parts.method, parts.uri.path()) {
+                let scope =
+                    match ProjectScope::from_headers(&pool, &principal, &parts.headers).await {
+                        Ok(scope) => scope,
+                        Err(error) => return error.encode_fabro(Some(request_id)),
+                    };
+                if let Err(error) =
+                    principal.confine_worker_dispatch(&parts.method, parts.uri.path())
+                {
                     return error.encode_fabro(Some(request_id));
                 }
                 parts.extensions.insert(principal);
                 parts.extensions.insert(scope);
-                next.run(axum::extract::Request::from_parts(parts, body)).await
+                next.run(axum::extract::Request::from_parts(parts, body))
+                    .await
             }
-        })).layer(middleware::from_fn(crate::units::parity::request_id::layer));
-    }
-    api.router().layer(middleware::from_fn(crate::units::parity::request_id::layer))
+        },
+    ))
 }
 
 #[derive(Debug, Deserialize)]

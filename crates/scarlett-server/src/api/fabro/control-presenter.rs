@@ -6,11 +6,41 @@ use super::control::RunPresenter;
 use super::runs::codec::RunId as LegacyRunId;
 use super::runs::port::RunView;
 use super::runs::shape::{FailureReason, RunRecord, RunStatus, run_json};
+use scarlett_runtime::api_runs::control::ControlKind;
 use scarlett_runtime::api_runs::control::{ControlError, Run, RunId, Scope, Status};
 use scarlett_runtime::api_runs::{
     ApiRunError, FailureReason as StoredFailureReason, Scope as ApiScope, get, timing, uuid_to_ulid,
 };
 use serde_json::{Value, json};
+
+fn pending_control_json(control: Option<ControlKind>) -> Value {
+    match control {
+        Some(control) => json!(format!("{control:?}").to_lowercase()),
+        None => Value::Null,
+    }
+}
+
+#[cfg(test)]
+mod pending_control_tests {
+    use super::*;
+
+    #[test]
+    fn pending_control_is_a_json_string_or_null() {
+        assert_eq!(
+            pending_control_json(Some(ControlKind::Cancel)),
+            json!("cancel")
+        );
+        assert_eq!(
+            pending_control_json(Some(ControlKind::Pause)),
+            json!("pause")
+        );
+        assert_eq!(
+            pending_control_json(Some(ControlKind::Unpause)),
+            json!("unpause")
+        );
+        assert_eq!(pending_control_json(None), Value::Null);
+    }
+}
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -173,10 +203,7 @@ impl RunPresenter for NativeRunPresenter {
                 body["lifecycle"]["status"]["reason"] = json!(reason);
                 body["lifecycle"]["error"] = json!({ "message": reason });
             }
-            body["lifecycle"]["pending_control"] = match run.pending_control {
-                Some(control) => json!({ "kind": format!("{control:?}").to_lowercase() }),
-                None => Value::Null,
-            };
+            body["lifecycle"]["pending_control"] = pending_control_json(run.pending_control);
             body["lifecycle"]["revision"] = json!(run.revision);
             body["lifecycle"]["channel"] = match run.channel {
                 scarlett_runtime::api_runs::control::ControlChannel::None => {

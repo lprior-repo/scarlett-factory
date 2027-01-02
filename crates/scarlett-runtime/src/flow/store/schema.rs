@@ -9,8 +9,11 @@ const RUN_STREAM_SQL: &str = include_str!("../../../../../migrations/0320-run-st
 const RUN_STREAM_RECORD_FK_SQL: &str =
     include_str!("../../../../../migrations/0321-run-stream-record-fk.sql");
 const EFFECT_RECEIPT_SQL: &str = include_str!("../../../../../migrations/0380-effect-receipt.sql");
+const RUN_CONTROL_SQL: &str = include_str!("../../../../../migrations/0460-flow-run-control.sql");
+const API_RUN_CONTROL_SQL: &str =
+    include_str!("../../../../../migrations/0370-api-run-control.sql");
 
-fn migrations() -> [&'static str; 7] {
+fn migrations() -> [&'static str; 9] {
     let migrations = [
         SCHEMA_SQL,
         FLOW_AWAKEABLES_DDL,
@@ -19,8 +22,10 @@ fn migrations() -> [&'static str; 7] {
         RUN_STREAM_SQL,
         RUN_STREAM_RECORD_FK_SQL,
         EFFECT_RECEIPT_SQL,
+        RUN_CONTROL_SQL,
+        API_RUN_CONTROL_SQL,
     ];
-    assert!(migrations.len() == 7);
+    assert!(migrations.len() == 9);
     assert!(migrations.iter().all(|migration| !migration.is_empty()));
     migrations
 }
@@ -33,7 +38,7 @@ pub async fn install(pool: &PgPool) -> Result<(), sqlx::Error> {
 
 pub async fn install_in(tx: &mut Transaction<'_, Postgres>) -> Result<(), sqlx::Error> {
     let migrations = migrations();
-    assert!(migrations.len() == 7);
+    assert!(migrations.len() == 9);
     assert!(migrations.iter().all(|migration| !migration.is_empty()));
     sqlx::query("SELECT pg_advisory_xact_lock($1)")
         .bind(SCHEMA_LOCK_KEY)
@@ -60,5 +65,12 @@ mod tests {
         assert!(RUN_STREAM_SQL.contains("CREATE TABLE IF NOT EXISTS flow.run_stream"));
         assert!(migrations().contains(&RUN_STREAM_RECORD_FK_SQL));
         assert!(RUN_STREAM_RECORD_FK_SQL.contains("ON UPDATE CASCADE"));
+        assert!(migrations().contains(&RUN_CONTROL_SQL));
+        assert!(RUN_CONTROL_SQL.contains("CREATE TABLE IF NOT EXISTS flow.run_control"));
+        assert!(migrations().contains(&API_RUN_CONTROL_SQL));
+        assert!(API_RUN_CONTROL_SQL.contains("FOREIGN KEY (retried_from)"));
+        assert!(
+            API_RUN_CONTROL_SQL.contains("DROP INDEX IF EXISTS scarlett_api_runs_retried_from")
+        );
     }
 }

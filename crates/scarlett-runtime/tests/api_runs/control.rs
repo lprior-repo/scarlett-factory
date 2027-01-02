@@ -159,6 +159,15 @@ async fn status(pool: &PgPool, run: Uuid) -> Result<String, sqlx::Error> {
         .await
 }
 
+async fn pending_controls(pool: &PgPool, run: Uuid) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT count(*) FROM flow.run_control WHERE run_id = $1 AND acknowledged_at IS NULL",
+    )
+    .bind(run)
+    .fetch_one(pool)
+    .await
+}
+
 #[tokio::test]
 async fn created_runs_are_submitted_until_started() -> TestResult {
     let pool = pool().await?;
@@ -260,9 +269,7 @@ async fn approval_child(
         .apply(
             scope,
             &id(child.id)?,
-            &Actor::Worker {
-                run_id: id(root.id)?,
-            },
+            &Actor::worker(id(root.id)?),
             Command::Start { resume: false },
         )
         .await?;
@@ -351,31 +358,64 @@ async fn approval_held_child_can_be_cancelled() -> TestResult {
 }
 
 #[tokio::test]
+async fn approved_unstarted_child_can_still_be_cancelled() -> TestResult {
+    let pool = pool().await?;
+    let api_scope = scope("demo")?;
+    let scope = Scope::new("acme", "demo")?;
+    let store = PgControlStore::new(pool.clone());
+    let (_root, child) = approval_child(&pool, &api_scope, &scope, &store).await?;
+    must_apply(&store, &scope, child, Command::Approve).await;
+    assert_eq!(status(&pool, child).await?, "running");
+    let applied = must_apply(&store, &scope, child, Command::Cancel).await;
+    assert_eq!(applied.result, ResultKind::Completed);
+    assert_eq!(
+        applied.run.status,
+        Status::Failed {
+            reason: Some("cancelled".to_owned()),
+        }
+    );
+    assert_eq!(status(&pool, child).await?, "cancelled");
+    assert_eq!(holds(&pool, child).await?, 0);
+    assert_eq!(cancels(&pool, child).await?, 0);
+    Ok(())
+}
+
+#[tokio::test]
 async fn overlapping_pause_and_unpause_serialize_on_the_run_row() -> TestResult {
     let pool = pool().await?;
     let scope = scope("demo")?;
     let store = PgControlStore::new(pool.clone());
-    let (run, _owner) = running(&pool, &store, &scope, "pause-race").await?;
+    let (run, mut owner) = running(&pool, &store, &scope, "pause-race").await?;
     let [paused, unpaused] =
         simultaneous(&store, &scope, run, Command::Pause, Command::Unpause).await?;
-    let paused_holds: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM flow.hold WHERE run_id = $1 AND reason = 'paused'",
-    )
-    .bind(run)
-    .fetch_one(&pool)
-    .await?;
-    let projected = store.get(&scope, &id(run)?).await?.status;
-    match (&paused, &unpaused) {
-        (Ok(_), Ok(_)) => {
-            assert_eq!(paused_holds, 0);
-            assert!(!matches!(projected, Status::Paused { .. }));
-        }
-        (Ok(_), Err(ControlError::Conflict { .. })) => {
-            assert_eq!(paused_holds, 1);
-            assert!(matches!(projected, Status::Paused { .. }));
-        }
-        other => return Err(format!("commands did not serialize: {other:?}").into()),
-    }
+    assert!(paused.is_ok(), "pause was rejected: {paused:?}");
+    assert!(
+        matches!(unpaused, Err(ControlError::Conflict { .. })),
+        "unpause must observe the pending pause: {unpaused:?}"
+    );
+    assert_eq!(pending_controls(&pool, run).await?, 1);
+    assert_eq!(holds(&pool, run).await?, 0);
+    assert_eq!(
+        store.get(&scope, &id(run)?).await?.pending_control,
+        Some(ControlKind::Pause)
+    );
+    owner.tick().await?;
+    assert_eq!(pending_controls(&pool, run).await?, 0);
+    assert_eq!(holds(&pool, run).await?, 1);
+    assert!(matches!(
+        store.get(&scope, &id(run)?).await?.status,
+        Status::Paused { .. }
+    ));
+    let resumed = must_apply(&store, &scope, run, Command::Unpause).await;
+    assert_eq!(resumed.result, ResultKind::Accepted);
+    assert_eq!(resumed.run.pending_control, Some(ControlKind::Unpause));
+    owner.tick().await?;
+    assert_eq!(holds(&pool, run).await?, 0);
+    assert_eq!(pending_controls(&pool, run).await?, 0);
+    assert!(!matches!(
+        store.get(&scope, &id(run)?).await?.status,
+        Status::Paused { .. }
+    ));
     assert_eq!(status(&pool, run).await?, "running");
     Ok(())
 }
@@ -429,7 +469,8 @@ async fn pause_racing_engine_finish_never_resurrects_a_terminal_run() -> TestRes
     .bind(run)
     .fetch_one(&pool)
     .await?;
-    assert!(paused_holds <= 1);
+    assert_eq!(paused_holds, 0);
+    assert_eq!(pending_controls(&pool, run).await?, 0);
     assert!(matches!(
         apply(&store, &scope, run, Command::Unpause).await,
         Err(ControlError::Conflict { .. })
@@ -505,6 +546,8 @@ async fn cancel_of_a_started_paused_run_is_carried_out_by_the_engine() -> TestRe
     let store = PgControlStore::new(pool.clone());
     let (run, mut owner) = running(&pool, &store, &scope, "paused-cancel").await?;
     must_apply(&store, &scope, run, Command::Pause).await;
+    owner.tick().await?;
+    assert_eq!(holds(&pool, run).await?, 1);
     let applied = must_apply(&store, &scope, run, Command::Cancel).await;
     assert_eq!(applied.result, ResultKind::Accepted);
     assert_eq!(applied.run.pending_control, Some(ControlKind::Cancel));
@@ -559,21 +602,130 @@ async fn pausing_twice_places_one_hold_and_needs_one_resume() -> TestResult {
     let pool = pool().await?;
     let scope = scope("demo")?;
     let store = PgControlStore::new(pool.clone());
-    let (run, _owner) = running(&pool, &store, &scope, "double-pause").await?;
-    must_apply(&store, &scope, run, Command::Pause).await;
+    let (run, mut owner) = running(&pool, &store, &scope, "double-pause").await?;
+    let paused = must_apply(&store, &scope, run, Command::Pause).await;
+    assert_eq!(paused.result, ResultKind::Accepted);
+    assert_eq!(paused.run.pending_control, Some(ControlKind::Pause));
+    assert_eq!(holds(&pool, run).await?, 0);
     assert!(matches!(
         apply(&store, &scope, run, Command::Pause).await,
         Err(ControlError::Conflict { .. })
     ));
+    owner.tick().await?;
     assert_eq!(holds(&pool, run).await?, 1);
+    assert_eq!(pending_controls(&pool, run).await?, 0);
     let resumed = must_apply(&store, &scope, run, Command::Unpause).await;
-    assert!(!matches!(resumed.run.status, Status::Paused { .. }));
+    assert_eq!(resumed.result, ResultKind::Accepted);
+    assert_eq!(resumed.run.pending_control, Some(ControlKind::Unpause));
+    assert_eq!(holds(&pool, run).await?, 1);
+    owner.tick().await?;
+    assert!(!matches!(
+        store.get(&scope, &id(run)?).await?.status,
+        Status::Paused { .. }
+    ));
     assert_eq!(holds(&pool, run).await?, 0);
     Ok(())
 }
 
 #[tokio::test]
-async fn retry_copies_spec_and_claims_source_atomically() -> TestResult {
+async fn pending_pause_survives_owner_restart() -> TestResult {
+    let pool = pool().await?;
+    let scope = scope("demo")?;
+    let store = PgControlStore::new(pool.clone());
+    let (run, owner) = running(&pool, &store, &scope, "pause-restart").await?;
+    must_apply(&store, &scope, run, Command::Pause).await;
+    assert_eq!(holds(&pool, run).await?, 0);
+    drop(owner);
+    let shard: i16 = sqlx::query_scalar("SELECT shard FROM flow.run WHERE run_id = $1")
+        .bind(run)
+        .fetch_one(&pool)
+        .await?;
+    sqlx::query(
+        "UPDATE flow.shard SET lease_until = clock_timestamp() - interval '1 second' WHERE shard = $1",
+    )
+    .bind(shard)
+    .execute(&pool)
+    .await?;
+    let mut replacement = Owner::new(
+        pool.clone(),
+        "control-pause-restart-replacement".to_owned(),
+        "test".to_owned(),
+        StandardPolicy::default(),
+    );
+    assert!(replacement.claim(shard).await?);
+    assert_eq!(holds(&pool, run).await?, 0);
+    replacement.tick().await?;
+    assert_eq!(holds(&pool, run).await?, 1);
+    assert_eq!(pending_controls(&pool, run).await?, 0);
+    assert!(matches!(
+        store.get(&scope, &id(run)?).await?.status,
+        Status::Paused { .. }
+    ));
+    Ok(())
+}
+
+#[tokio::test]
+async fn run_tools_worker_controls_runs_only_inside_its_project() -> TestResult {
+    let pool = pool().await?;
+    let api_scope = scope("demo")?;
+    let scope = Scope::new("acme", "demo")?;
+    let store = PgControlStore::new(pool.clone());
+    let first = start(&pool, &api_scope, request("worker-a", "Worker A")).await?;
+    let second = start(&pool, &api_scope, request("worker-b", "Worker B")).await?;
+    let worker = Actor::run_tools_worker(id(first.id)?);
+    let applied = store
+        .apply(
+            &scope,
+            &id(second.id)?,
+            &worker,
+            Command::Start { resume: false },
+            None,
+        )
+        .await?;
+    assert_eq!(applied.run.status, Status::Runnable);
+    let cancelled = store
+        .apply(&scope, &id(second.id)?, &worker, Command::Cancel, None)
+        .await?;
+    assert_eq!(cancelled.result, ResultKind::Completed);
+    assert_eq!(status(&pool, second.id).await?, "cancelled");
+    let foreign = Scope::new("acme", "other")?;
+    assert!(matches!(
+        store
+            .apply(
+                &foreign,
+                &id(second.id)?,
+                &worker,
+                Command::Start { resume: true },
+                None,
+            )
+            .await,
+        Err(ControlError::NotFound)
+    ));
+    let ordinary = Actor::worker(id(first.id)?);
+    assert!(matches!(
+        store
+            .apply(&scope, &id(first.id)?, &ordinary, Command::Cancel, None,)
+            .await,
+        Ok(_)
+    ));
+    let unrelated = start(&pool, &api_scope, request("worker-c", "Worker C")).await?;
+    assert!(matches!(
+        store
+            .apply(&scope, &id(unrelated.id)?, &ordinary, Command::Cancel, None)
+            .await,
+        Err(ControlError::NotFound)
+    ));
+    assert!(matches!(
+        store
+            .apply(&scope, &id(first.id)?, &worker, Command::Pause, None)
+            .await,
+        Err(ControlError::UserRequired)
+    ));
+    Ok(())
+}
+
+#[tokio::test]
+async fn retry_copies_spec_and_marks_retry_ancestry() -> TestResult {
     let pool = pool().await?;
     let api_scope = scope("demo")?;
     let scope = Scope::new("acme", "demo")?;
@@ -597,7 +749,7 @@ async fn retry_copies_spec_and_claims_source_atomically() -> TestResult {
     assert_eq!(inserted.id, id(new_id)?);
     assert_eq!(inserted.retried_from, Some(id(source.id)?));
     assert_eq!(inserted.status, Status::Runnable);
-    assert_eq!(applied.run.superseded_by, Some(id(new_id)?));
+    assert_eq!(applied.run.superseded_by, None);
     let queued: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM flow.inbox
          WHERE run_id = $1 AND dedupe_key = 'start' AND applied_at IS NULL)",
@@ -614,7 +766,7 @@ async fn retry_copies_spec_and_claims_source_atomically() -> TestResult {
 }
 
 #[tokio::test]
-async fn concurrent_retry_has_exactly_one_winner() -> TestResult {
+async fn concurrent_retries_with_distinct_ids_both_succeed() -> TestResult {
     let pool = pool().await?;
     let api_scope = scope("demo")?;
     let scope = Scope::new("acme", "demo")?;
@@ -639,32 +791,67 @@ async fn concurrent_retry_has_exactly_one_winner() -> TestResult {
             .await
         }));
     }
-    let mut winners = Vec::new();
-    let mut conflicts = 0;
+    let mut retried = Vec::new();
     for task in tasks {
         match task.await? {
-            Ok(applied) => winners.push(applied.inserted.expect("inserted run").id),
-            Err(ControlError::Conflict { .. }) => conflicts += 1,
+            Ok(applied) => retried.push(applied.inserted.expect("inserted run").id),
             Err(other) => return Err(other.into()),
         }
     }
-    assert_eq!(conflicts, 1);
-    assert_eq!(winners.len(), 1);
-    let winner = &winners[0];
+    retried.sort();
+    let mut expected = vec![first, second];
+    expected.sort();
+    assert_eq!(retried, expected);
+    let children: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM public.scarlett_api_runs WHERE retried_from = $1")
+            .bind(source.id)
+            .fetch_one(&pool)
+            .await?;
+    assert_eq!(children, 2);
+    let claimed: Option<Uuid> =
+        sqlx::query_scalar("SELECT superseded_by FROM public.scarlett_api_runs WHERE run_id = $1")
+            .bind(source.id)
+            .fetch_one(&pool)
+            .await?;
+    assert_eq!(claimed, None);
+    Ok(())
+}
+
+#[tokio::test]
+async fn retrying_twice_with_the_same_new_id_conflicts() -> TestResult {
+    let pool = pool().await?;
+    let api_scope = scope("demo")?;
+    let scope = Scope::new("acme", "demo")?;
+    let store = PgControlStore::new(pool.clone());
+    let source = start(&pool, &api_scope, request("source", "Source")).await?;
+    finish(&pool, source.id, "success").await?;
+    let new_id = api_runs::ulid_to_uuid(Ulid::new());
+    must_apply(
+        &store,
+        &scope,
+        source.id,
+        Command::Retry {
+            new_id: id(new_id)?,
+        },
+    )
+    .await;
+    assert!(matches!(
+        apply(
+            &store,
+            &scope,
+            source.id,
+            Command::Retry {
+                new_id: id(new_id)?,
+            },
+        )
+        .await,
+        Err(ControlError::Conflict { .. })
+    ));
     let children: i64 =
         sqlx::query_scalar("SELECT count(*) FROM public.scarlett_api_runs WHERE retried_from = $1")
             .bind(source.id)
             .fetch_one(&pool)
             .await?;
     assert_eq!(children, 1);
-    let claimed: Option<Uuid> =
-        sqlx::query_scalar("SELECT superseded_by FROM public.scarlett_api_runs WHERE run_id = $1")
-            .bind(source.id)
-            .fetch_one(&pool)
-            .await?;
-    assert_eq!(
-        claimed.map(|run| api_runs::uuid_to_ulid(run).to_string()),
-        Some(winner.as_str().to_owned())
-    );
     Ok(())
 }

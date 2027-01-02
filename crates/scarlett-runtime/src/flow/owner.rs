@@ -11,7 +11,7 @@ use uuid::Uuid;
 use self::concurrency::{ConcurrencyController, ConcurrencyError, DispatchAction, RateLimiter};
 use super::steps::{Job, Noop, Signals, StepInput, StepKind, results};
 use super::store::{
-    budget, group, holds, inbox,
+    budget, controls, group, holds, inbox,
     observability::Counters,
     rejections::{self, Rejection}, runs, shard, timers,
     types::{Lease, Message, Save, Scope, ShardLease, StepKey},
@@ -269,7 +269,14 @@ impl<P: Policy> Owner<P> {
         } else {
             true
         };
-        let inputs = self.gather(part, *remaining, check_timers).await?;
+        let mut inputs = self.gather(part, *remaining, check_timers).await?;
+        let requested = controls::pending(&self.pool, &part.lease, BATCH_I64).await?;
+        for (run, _) in &requested {
+            inputs.entry(*run).or_default();
+        }
+        if !controls::acknowledge(&self.pool, &part.lease, &requested).await? {
+            return Ok((0, false));
+        }
         let runs: Vec<Uuid> = inputs.keys().take(*remaining).copied().collect();
         let held = holds::among(&self.pool, &runs).await?;
         let mut views = BTreeMap::<String, PolicyView>::new();
