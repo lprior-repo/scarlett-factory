@@ -267,6 +267,13 @@ pub(super) async fn abort(
     send(request).await
 }
 
+pub(super) fn turn_body(messages: Vec<Value>, resource_id: &str, thread_id: &str) -> Value {
+    json!({
+        "messages": messages,
+        "memory": {"resource": resource_id, "thread": thread_id},
+    })
+}
+
 pub(super) fn history(messages: &[Message], extra: Option<(&str, &str)>) -> Vec<Value> {
     let mut total = 0usize;
     let mut wire = Vec::new();
@@ -286,4 +293,26 @@ pub(super) fn history(messages: &[Message], extra: Option<(&str, &str)>) -> Vec<
         wire.push(json!({"role": role, "content": text}));
     }
     wire
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn turn_body_matches_server_stream_shape() {
+        let body = turn_body(vec![json!({"role": "user", "content": "hi"})], "res-1", "thread-1");
+        assert_eq!(body["messages"][0]["role"], "user");
+        assert_eq!(body["messages"][0]["content"], "hi");
+        assert_eq!(body["memory"]["resource"], "res-1");
+        assert_eq!(body["memory"]["thread"], "thread-1");
+    }
+
+    #[test]
+    fn history_builds_role_content_turns() {
+        let wire = history(&[], Some(("user", "hello")));
+        assert_eq!(wire.len(), 1);
+        assert_eq!(wire[0]["role"], "user");
+        assert_eq!(wire[0]["content"], "hello");
+    }
 }

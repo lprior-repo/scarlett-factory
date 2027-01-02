@@ -129,9 +129,6 @@ async fn read_stream(
             drain_frames(&mut pending, |frame| {
                 accept_frame(frame, &mut state, &mut on_update)
             })?;
-            if !pending.trim().is_empty() {
-                accept_frame(&pending, &mut state, &mut on_update)?;
-            }
             break;
         }
         chunks += 1;
@@ -165,10 +162,26 @@ fn finish_state(state: StreamState) -> Result<StreamTurn, String> {
     if let Some(message) = state.failure {
         return Err(message);
     }
-    if state.finished && state.done {
+    if state.finished && !state.turn.text.trim().is_empty() {
         return Ok(state.turn);
     }
+    if state.finished {
+        return Err("The agent finished without a reply.".into());
+    }
     Err("Chat stream ended without a successful terminal event.".into())
+}
+
+fn event_text(event: &Value) -> Option<String> {
+    event.pointer("/payload/text").and_then(Value::as_str).map(str::to_owned)
+        .or_else(|| event.pointer("/payload/delta").and_then(Value::as_str).map(str::to_owned))
+        .or_else(|| event.pointer("/payload/data/text").and_then(Value::as_str).map(str::to_owned))
+}
+
+fn event_error(event: &Value) -> Option<String> {
+    event.pointer("/payload/error/message").and_then(Value::as_str).map(str::to_owned)
+        .or_else(|| event.pointer("/payload/error").and_then(Value::as_str).map(str::to_owned))
+        .or_else(|| event.pointer("/payload/message").and_then(Value::as_str).map(str::to_owned))
+        .or_else(|| event.get("error").and_then(Value::as_str).map(str::to_owned))
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -213,7 +226,7 @@ fn accept_frame(
     if frame.len() > MAX_EVENT_BYTES {
         return Err("Chat stream contained an oversized event.".into());
     }
-    if state.failure.is_some() || state.aborted {
+    if state.failure.is_some() || state.aborted || state.finished {
         return Ok(());
     }
     let data = frame
@@ -237,25 +250,20 @@ fn accept_frame(
         .map_err(|_| "Chat stream returned malformed event data.".to_owned())?;
     match event.get("type").and_then(Value::as_str) {
         Some("text-delta") => {
-            let text = event
-                .pointer("/payload/text")
-                .and_then(Value::as_str)
+            let text = event_text(&event)
                 .ok_or_else(|| "Chat stream returned an invalid text event.".to_owned())?;
             let length = state.turn.text.chars().count().saturating_add(text.chars().count());
             if length > MAX_REPLY_CHARS {
                 return Err("Chat turn exceeded the reply size limit.".into());
             }
-            state.turn.text.push_str(text);
-            on_update(StreamUpdate::Text(text.to_owned()));
+            state.turn.text.push_str(&text);
+            on_update(StreamUpdate::Text(text));
         }
         Some("finish") => state.finished = true,
         Some("error") => {
             state.failure = Some(
-                event
-                    .pointer("/payload/error/message")
-                    .and_then(Value::as_str)
-                    .unwrap_or("The agent could not complete this chat turn.")
-                    .to_owned(),
+                event_error(&event)
+                    .unwrap_or_else(|| "The agent could not complete this chat turn.".to_owned()),
             );
         }
         Some("abort") => state.aborted = true,
@@ -268,4 +276,43 @@ fn accept_frame(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn text_delta_reads_payload_text() {
+        let event = serde_json::from_str(r#"{"type":"text-delta","runId":"r1","from":"AGENT","payload":{"id":"t1","text":"hello"}}"#).unwrap();
+        assert_eq!(event_text(&event).as_deref(), Some("hello"));
+    }
+
+    #[test]
+    fn error_reads_payload_error_message() {
+        let event = serde_json::from_str(r#"{"type":"error","runId":"r1","from":"AGENT","payload":{"error":{"message":"boom"}}}"#).unwrap();
+        assert_eq!(event_error(&event).as_deref(), Some("boom"));
+    }
+
+    #[test]
+    fn finish_state_accepts_finished_without_done() {
+        let mut state = StreamState::default();
+        state.finished = true;
+        state.turn.text = "hi".into();
+        assert_eq!(finish_state(state).unwrap().text, "hi");
+    }
+
+    #[test]
+    fn finish_state_rejects_a_reply_without_text() {
+        let state = StreamState {
+            finished: true,
+            ..StreamState::default()
+        };
+        assert!(finish_state(state).is_err());
+    }
+
+    #[test]
+    fn finish_state_rejects_no_terminal_event() {
+        assert!(finish_state(StreamState::default()).is_err());
+    }
 }

@@ -1,6 +1,8 @@
 mod client;
 mod stream;
 
+const CSS: &str = include_str!("live_chats.css");
+
 use dioxus::prelude::*;
 use serde_json::json;
 
@@ -64,6 +66,7 @@ pub(super) fn Chat(project_id: String, chat_id: Option<String>) -> Element {
     let snapshot = loaded.read();
 
     rsx! {
+        style { {CSS} }
         section { class: "live-chats", aria_label: "Chats",
             match &*snapshot {
                 None => rsx! { p { role: "status", "Loading chat…" } },
@@ -324,7 +327,6 @@ fn Conversation(project_id: String, loaded: Loaded) -> Element {
                     }
                     let generation = state.next_generation();
                     let prior = state.messages.peek().clone();
-                    put(state.draft, String::new());
                     put(state.busy, true);
                     put(state.error, None);
                     put(state.reply, Some(String::new()));
@@ -471,10 +473,7 @@ async fn submit(
     } else {
         client::history(&history, None)
     };
-    let body = json!({
-        "messages": history,
-        "memory": {"resource": loaded.resource_id, "thread": loaded.thread.id},
-    });
+    let body = client::turn_body(history, &loaded.resource_id, &loaded.thread.id);
     let update_state = state;
     let result = stream::send(&project, &loaded.agent.id, &body, move |update| {
         if !update_state.current(generation) {
@@ -497,7 +496,10 @@ async fn submit(
         return;
     }
     match result {
-        Ok(_) if code_agent => reload(state, project, loaded, generation, None).await,
+        Ok(_) if code_agent => {
+            put(state.draft, String::new());
+            reload(state, project, loaded, generation, None).await
+        }
         Ok(turn) if read_only => {
             if let Some(message) = state.pending_user.peek().clone() {
                 edit(state.messages, |messages| messages.push(message));
@@ -505,6 +507,7 @@ async fn submit(
             edit(state.messages, |messages| {
                 messages.push(local_message(generation, "assistant", &turn.text));
             });
+            put(state.draft, String::new());
             state.clear_turn();
         }
         Ok(turn) => {
@@ -520,6 +523,7 @@ async fn submit(
             {
                 Ok(message) if state.current(generation) => {
                     edit(state.messages, |messages| messages.push(message));
+                    put(state.draft, String::new());
                     state.clear_turn();
                 }
                 Ok(_) => {}
