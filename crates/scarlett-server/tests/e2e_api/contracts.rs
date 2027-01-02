@@ -272,9 +272,10 @@ async fn create_read_update_delete_keeps_what_was_sent_and_matches_the_upstream_
         let name = resource.name;
         for (index, bad) in resource.bad_creates.iter().enumerate() {
             let refused = stack.post(&owner, resource.collection, bad).await?;
-            if refused.status != 400 && refused.status != 422 {
+            let error_field = refused.json.get("error").is_some_and(|v| v.is_string());
+            if !(refused.status == 400 || refused.status == 422) || !error_field {
                 failures.push(format!(
-                    "{name}: bad create #{index} answered {} {}",
+                    "{name}: bad create #{index} answered {} (error field: {error_field}) {}",
                     refused.status, refused.text
                 ));
             }
@@ -283,6 +284,9 @@ async fn create_read_update_delete_keeps_what_was_sent_and_matches_the_upstream_
             .post(&owner, resource.collection, &resource.create)
             .await?;
         if !stat(&created, 200, &format!("{name} create"), &mut failures) {
+            failures.push(format!(
+                "{name}: create stage failed, skipping remaining stages for this resource"
+            ));
             continue;
         }
         check(

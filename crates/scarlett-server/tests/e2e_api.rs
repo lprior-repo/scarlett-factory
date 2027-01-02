@@ -1,12 +1,12 @@
 mod agent_streams;
 mod agent_surface;
 mod bodies;
+mod body_assertions;
 mod cases;
 mod contracts;
-mod coverage;
 mod costs;
+mod coverage;
 mod data_surface;
-mod body_assertions;
 #[allow(dead_code)]
 mod e2e_support;
 mod fabro;
@@ -16,13 +16,14 @@ mod isolation;
 mod journeys;
 mod run_artifacts;
 mod run_controls;
-mod run_petri;
 mod run_lineage;
 mod run_models;
+mod run_petri;
 mod run_reads;
 mod safety;
 mod schedules;
 mod sockets;
+mod stored_surface;
 mod v1_misc;
 mod web_surface;
 mod webfs;
@@ -48,6 +49,8 @@ pub enum Kind {
     Stream,
     External,
     Upstream501(&'static str),
+    Exact(u16),
+    Sandbox(u16),
 }
 
 pub fn normalize(path: &str) -> String {
@@ -199,18 +202,24 @@ async fn attempt(
     caller: &Caller,
     method: &str,
     path: &str,
-    kind: Kind,
+    _kind: Kind,
     template: &str,
 ) -> anyhow::Result<Option<Call>> {
     let body = write_body(method, template);
     let call = stack.call(caller, method, path, body.as_ref());
-    if kind == Kind::Stream {
-        return Ok(tokio::time::timeout(STREAM_WINDOW, call)
-            .await
-            .ok()
-            .transpose()?);
-    }
     Ok(Some(call.await?))
+}
+
+async fn stream_probe(
+    stack: &Stack,
+    caller: &Caller,
+    method: &str,
+    path: &str,
+    template: &str,
+) -> anyhow::Result<Option<(u16, rig_reqwest::reqwest::header::HeaderMap)>> {
+    let body = write_body(method, template);
+    let probe = stack.probe_headers(caller, method, path, body.as_ref());
+    Ok(tokio::time::timeout(STREAM_WINDOW, probe).await.ok().transpose()?)
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -225,15 +234,67 @@ async fn every_operation_answers_signed_in_and_signed_out() -> anyhow::Result<()
     let mut not_json = Vec::new();
     let mut open_anonymous = Vec::new();
     let mut wrong_501 = Vec::new();
+    let mut unexpected = Vec::new();
+    let mut stream_timeouts = Vec::new();
     for (method, template, kind) in cases::CASES {
         let label = format!("{method} {template}");
         let path = fill(template, &Uuid::new_v4().to_string());
+        if *kind == Kind::Stream {
+            let Some((status, headers)) =
+                stream_probe(&stack, &signed_in, method, &path, template).await?
+            else {
+                stream_timeouts.push(format!("{label} (stream timeout before headers)"));
+                continue;
+            };
+            let accepted = status == 200
+                && headers
+                    .get("content-type")
+                    .and_then(|v| v.to_str().ok())
+                    .is_some_and(|ct| ct.contains("text/event-stream"));
+            if !accepted {
+                if status >= 500 {
+                    server_errors.push(format!("{label} -> {status} (kind {kind:?})"));
+                } else {
+                    unexpected.push(format!("{label} -> {status} (kind {kind:?})"));
+                }
+            }
+            if matches!(kind, Kind::Read | Kind::Write | Kind::Stream) {
+                match stream_probe(&stack, &Caller::Anonymous, method, &path, template).await? {
+                    None => {
+                        stream_timeouts.push(format!("{label} (anonymous stream timeout before headers)"))
+                    }
+                    Some((status, _)) => {
+                        if !matches!(status, 401 | 403) {
+                            open_anonymous.push(format!("{label} -> {status}"));
+                        }
+                    }
+                }
+            }
+            continue;
+        }
         let Some(call) = attempt(&stack, &signed_in, method, &path, *kind, template).await? else {
+            stream_timeouts.push(format!("{label} (stream timeout before headers)"));
             continue;
         };
         let accepted = match (kind, call.status) {
-            (Kind::Upstream501(_), 501) => true,
-            (Kind::Upstream501(line), 400..=499) if line.starts_with("sandbox") => true,
+            (Kind::Upstream501(line), 501) => true,
+            (Kind::Upstream501(line), status) if line.starts_with("sandbox:") => {
+                let want: Option<u16> = line.rsplit(':').next().and_then(|n| n.parse().ok());
+                match want {
+                    Some(want) => {
+                        if status == want {
+                            true
+                        } else {
+                            wrong_501.push(format!("{label} -> {status} (sandbox:{want})"));
+                            false
+                        }
+                    }
+                    None => {
+                        wrong_501.push(format!("{label} -> {status} ({line})"));
+                        false
+                    }
+                }
+            }
             (Kind::Upstream501(line), status) => {
                 wrong_501.push(format!("{label} -> {status} ({line})"));
                 false
@@ -243,29 +304,36 @@ async fn every_operation_answers_signed_in_and_signed_out() -> anyhow::Result<()
                 false
             }
             (Kind::External, 502 | 503) => true,
-            (_, 500..) => {
-                server_errors.push(format!("{label} -> {}", call.status));
-                false
+            (Kind::External, _) => false,
+            (Kind::Read | Kind::Public | Kind::Write, 200..=299) => {
+                if call.json.is_null() && !call.text.trim_start().starts_with('<') {
+                    not_json.push(label.clone());
+                }
+                true
             }
-            (Kind::Read | Kind::Public, 200..=299)
-                if call.json.is_null() && !call.text.trim_start().starts_with('<') =>
-            {
-                not_json.push(label.clone());
-                false
-            }
-            _ => true,
+            (Kind::Exact(want), status) => status == want,
+            (Kind::Sandbox(want), status) => status == want,
+            (Kind::Read | Kind::Public | Kind::Write, _) => false,
+            (_, _) => false,
         };
         if accepted {
             call.confirm();
+        } else if call.status >= 500 {
+            server_errors.push(format!("{label} -> {} (kind {kind:?})", call.status));
+        } else if !matches!(kind, Kind::Upstream501(_) | Kind::Stream) && call.status != 501 {
+            unexpected.push(format!("{label} -> {} (kind {kind:?})", call.status));
         }
-        if matches!(kind, Kind::Read | Kind::Write | Kind::Stream) {
-            if let Some(anonymous) =
-                attempt(&stack, &Caller::Anonymous, method, &path, *kind, template).await?
-            {
-                if matches!(anonymous.status, 401 | 403) {
-                    anonymous.confirm();
-                } else {
-                    open_anonymous.push(format!("{label} -> {}", anonymous.status));
+        if matches!(kind, Kind::Read | Kind::Write) {
+            match attempt(&stack, &Caller::Anonymous, method, &path, *kind, template).await? {
+                None => {
+                    stream_timeouts.push(format!("{label} (anonymous stream timeout before headers)"))
+                }
+                Some(anonymous) => {
+                    if matches!(anonymous.status, 401 | 403) {
+                        anonymous.confirm();
+                    } else {
+                        open_anonymous.push(format!("{label} -> {}", anonymous.status));
+                    }
                 }
             }
         }
@@ -274,8 +342,10 @@ async fn every_operation_answers_signed_in_and_signed_out() -> anyhow::Result<()
         ("501 without upstream justification", unjustified_501),
         ("wrong answer for justified 501", wrong_501),
         ("server errors", server_errors),
+        ("unexpected status", unexpected),
         ("2xx read without JSON", not_json),
         ("answers without sign-in", open_anonymous),
+        ("stream timeout before headers", stream_timeouts),
     ]
     .into_iter()
     .filter(|(_, rows)| !rows.is_empty())

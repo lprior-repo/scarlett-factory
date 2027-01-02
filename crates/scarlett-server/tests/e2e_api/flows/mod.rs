@@ -1,11 +1,11 @@
-mod boards;
 mod agents;
+mod boards;
 mod controller;
+mod fabro_config;
 mod observability;
 mod runs;
 mod webfactory;
 mod workflows;
-mod fabro_config;
 
 use std::collections::HashMap;
 
@@ -40,7 +40,9 @@ impl Step {
             op,
             path: path.to_owned(),
             body_kind: match &body {
-                Some(body) if body.as_object().is_some_and(|body| body.is_empty()) => BodyKind::EmptyJson,
+                Some(body) if body.as_object().is_some_and(|body| body.is_empty()) => {
+                    BodyKind::EmptyJson
+                }
                 Some(_) => BodyKind::Json,
                 None => BodyKind::None,
             },
@@ -138,7 +140,9 @@ pub fn no_body(method: &str, path: &str) -> bool {
         let Some((step_method, step_path)) = step.op.split_once(' ') else {
             return false;
         };
-        step_method == method && crate::normalize(step_path) == path && step.body_kind == BodyKind::None
+        step_method == method
+            && crate::normalize(step_path) == path
+            && step.body_kind == BodyKind::None
     })
 }
 
@@ -148,7 +152,9 @@ pub fn empty_json(method: &str, path: &str) -> bool {
         let Some((step_method, step_path)) = step.op.split_once(' ') else {
             return false;
         };
-        step_method == method && crate::normalize(step_path) == path && step.body_kind == BodyKind::EmptyJson
+        step_method == method
+            && crate::normalize(step_path) == path
+            && step.body_kind == BodyKind::EmptyJson
     })
 }
 
@@ -232,7 +238,9 @@ pub async fn run(
             let want = match serde_json::from_str(&want) {
                 Ok(want) => want,
                 Err(error) => {
-                    failures.push(format!("{label}: invalid filled {pointer} expectation: {error}"));
+                    failures.push(format!(
+                        "{label}: invalid filled {pointer} expectation: {error}"
+                    ));
                     valid = false;
                     continue;
                 }
@@ -297,14 +305,23 @@ pub async fn run(
 #[ignore = "requires SCARLETT_TEST_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
 async fn write_flows_return_real_bodies_and_read_back() -> anyhow::Result<()> {
     let stack = Stack::start_with(vec![
-        ("SCARLETT_VECTOR_STORE_NAME".to_owned(), "flow-vectors".to_owned()),
-        ("SCARLETT_VECTOR_SCHEMA".to_owned(), "flow_vectors".to_owned()),
+        (
+            "SCARLETT_VECTOR_STORE_NAME".to_owned(),
+            "flow-vectors".to_owned(),
+        ),
+        (
+            "SCARLETT_VECTOR_SCHEMA".to_owned(),
+            "flow_vectors".to_owned(),
+        ),
     ])
     .await?;
     let mine = stack.project("flows-owner").await?;
     let member = Caller::project(mine);
     let mut vars = HashMap::new();
-    vars.insert("provider_url".to_owned(), stack.provider().base().to_owned());
+    vars.insert(
+        "provider_url".to_owned(),
+        stack.provider().base().to_owned(),
+    );
     let failures = run(&stack, &member, &mut vars, all_steps()).await;
     anyhow::ensure!(failures.is_empty(), "{}", failures.join("\n"));
     Ok(())
