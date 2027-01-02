@@ -1120,7 +1120,6 @@ async fn execute(
             let knowledge = factory_agent_knowledge_context::verified_run(
                 &scope,
                 agent_id,
-                &run_id,
                 stored.as_ref().map(memory::Run::thread_scope),
             );
             tool_run_result(
