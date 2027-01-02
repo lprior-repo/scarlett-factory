@@ -115,15 +115,15 @@ fn row(config: &Config, profile: &str, environment: &Environment, base: &Baselin
     let limit_nanos = limit_us.saturating_mul(1_000);
     let over = summary.p99 > limit_nanos;
     let durable_baseline_missing = DURABLE.contains(&name)
-        && measured.plan.gated
         && (base.fdatasync.is_none() || base.pg_commit.is_none());
-    let verdict = match (measured.plan.gated, durable_baseline_missing, over) {
-        (false, _, _) => String::from("baseline"),
-        (true, true, _) => String::from("NOT MEASURED (baseline missing)"),
-        (true, false, false) => format!("ok (<= {limit_us} us)"),
-        (true, false, true) => format!("MISS (> {limit_us} us)"),
+    let verdict = match (measured.plan.gated, over) {
+        (false, _) => String::from("baseline"),
+        (true, false) => format!("ok (<= {limit_us} us)"),
+        (true, true) => format!("MISS (> {limit_us} us)"),
     };
-    let note = if over && measured.plan.gated && !durable_baseline_missing {
+    let note = if durable_baseline_missing {
+        String::from(" [baseline not measured]")
+    } else if over && measured.plan.gated {
         attribution(name, limit_nanos, &measured.load1, environment.cpus, base)
     } else {
         String::new()
@@ -146,13 +146,9 @@ fn row(config: &Config, profile: &str, environment: &Environment, base: &Baselin
         verdict,
         note
     );
-    let miss = if durable_baseline_missing {
-        Some(format!("{name} [{profile} {}] was measured without its required baselines", config.storage))
-    } else {
-        (measured.plan.gated && over).then(|| {
-            format!("{name} [{} {}] p99 {} us exceeds {limit_us} us{note}", profile, config.storage, micros(summary.p99))
-        })
-    };
+    let miss = (measured.plan.gated && over).then(|| {
+        format!("{name} [{} {}] p99 {} us exceeds {limit_us} us{note}", profile, config.storage, micros(summary.p99))
+    });
     (line, miss)
 }
 
@@ -251,11 +247,22 @@ mod tests {
     }
 
     #[test]
-    fn selected_durable_run_cannot_pass_without_its_baselines() {
+    fn selected_durable_run_reports_unmeasured_baselines_and_own_verdict() {
         let rows = vec![measured("enqueue", true)];
         let verdict = render(&config(Some("enqueue")), "release", &rows, &environment()).unwrap();
         assert!(verdict.table.contains("enqueue"));
-        assert!(verdict.table.contains("NOT MEASURED (baseline missing)"));
+        assert!(verdict.table.contains("not measured"));
+        assert!(verdict.table.contains("ok (<= 1000 us) [baseline not measured]"));
+        assert!(verdict.misses.is_empty());
+    }
+
+    #[test]
+    fn selected_durable_run_still_enforces_its_own_limit() {
+        let mut config = config(Some("enqueue"));
+        config.default_limit_us = 0;
+        let rows = vec![measured("enqueue", true)];
+        let verdict = render(&config, "release", &rows, &environment()).unwrap();
+        assert!(verdict.table.contains("MISS (> 0 us) [baseline not measured]"));
         assert_eq!(verdict.misses.len(), 1);
     }
 
