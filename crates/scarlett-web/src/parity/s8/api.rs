@@ -445,9 +445,9 @@ pub struct Schedule {
     pub agent_id: Option<String>,
     #[serde(default)]
     pub cron: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "optional_timestamp")]
     pub run_at: Option<i64>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "optional_timestamp")]
     pub end_at: Option<i64>,
     #[serde(default)]
     pub timezone: Option<String>,
@@ -545,7 +545,11 @@ fn optional_timestamp<'de, D>(deserializer: D) -> Result<Option<i64>, D::Error>
 where
     D: serde::Deserializer<'de>,
 {
-    Ok(parse_timestamp(&Value::deserialize(deserializer)?))
+    let value = Value::deserialize(deserializer)?;
+    if value.is_null() {
+        return Ok(None);
+    }
+    parse_timestamp(&value).map(Some).ok_or_else(|| serde::de::Error::custom("expected a millisecond timestamp or RFC3339 timestamp"))
 }
 
 fn parse_timestamp(value: &Value) -> Option<i64> {
@@ -602,8 +606,11 @@ impl AutomationRun {
     }
 
     pub fn repository(&self) -> String {
-        self.repository.as_ref().and_then(|repository| repository.name.as_deref()).unwrap_or("unknown")
-            .rsplit('/').next().unwrap_or("unknown").to_owned()
+        self.repository.as_ref().and_then(|repository| repository.name.as_deref()).unwrap_or("unknown").to_owned()
+    }
+
+    pub fn repository_label(&self) -> String {
+        self.repository().rsplit('/').next().unwrap_or("unknown").to_owned()
     }
 
     pub fn status(&self) -> &str {
@@ -624,7 +631,7 @@ impl AutomationRun {
             || self.status().to_lowercase().contains(&query)
             || self.pull_request.as_ref().is_some_and(|pr| format!("#{}", pr.number).contains(&query)))
             && (status.is_empty() || status == "all" || self.status() == status)
-            && (repo.is_empty() || repo == "all" || self.repository() == repo)
+            && (repo.is_empty() || repo == "all" || self.repository() == repo || self.repository_label() == repo)
     }
 }
 
@@ -698,6 +705,7 @@ struct AutomationRunsMeta {
     total: Option<u64>,
 }
 
+#[derive(Clone, Debug)]
 pub struct AutomationRuns {
     pub data: Vec<AutomationRun>,
     pub has_more: bool,
@@ -792,12 +800,62 @@ mod tests {
     #[test]
     fn timestamps_accept_mastra_numbers_and_iso_strings() {
         let schedule: Schedule = serde_json::from_value(json!({
-            "id": "once", "status": "active", "nextFireAt": "2027-01-01T00:00:00.000Z"
+            "id": "once", "status": "active", "nextFireAt": "2027-01-01T00:00:00.000Z",
+            "runAt": "2027-01-01T00:00:00Z", "endAt": "2027-01-02T00:00:00Z"
         })).unwrap();
         assert!(schedule.next_fire_at.is_some());
+        assert_eq!(schedule.run_at, Some(1_798_761_600_000));
+        assert_eq!(schedule.end_at, Some(1_798_848_000_000));
+        let null_timestamp: Schedule = serde_json::from_value(json!({
+            "id": "once", "status": "active", "runAt": null, "endAt": null
+        })).unwrap();
+        assert_eq!(null_timestamp.run_at, None);
+        assert_eq!(null_timestamp.end_at, None);
         let trigger: ScheduleTrigger = serde_json::from_value(json!({
             "id": "t", "scheduledFireAt": 1000, "actualFireAt": "1970-01-01T00:16:45.000Z", "outcome": "published"
         })).unwrap();
         assert_eq!(trigger.actual_fire_at, 1_005_000);
+    }
+
+    #[test]
+    fn server_schedule_dto_uses_numeric_timestamps_and_strict_list_decoding() {
+        let list: ScheduleList = serde_json::from_value(json!({"schedules": [{
+            "id": "deploy-nightly", "workflowId": "deploy", "cron": "0 9 * * *",
+            "runAt": 1_798_761_600_000_i64, "endAt": 1_798_848_000_000_i64,
+            "timezone": "UTC", "status": "active", "nextFireAt": 1_798_761_600_000_i64,
+            "lastFireAt": 1_798_758_000_000_i64,
+            "lastRun": {"id": "run-1", "runId": "run-1", "status": "succeeded", "durationMs": 1200}
+        }]})).unwrap();
+        let schedule = &list.schedules[0];
+        assert_eq!(schedule.run_at, Some(1_798_761_600_000));
+        assert_eq!(schedule.end_at, Some(1_798_848_000_000));
+        assert_eq!(schedule.next_fire_at, Some(1_798_761_600_000));
+        assert_eq!(schedule.last_fire_at, Some(1_798_758_000_000));
+
+        let malformed = serde_json::from_value::<ScheduleList>(json!({"schedules": [
+            {"id": "valid", "status": "active", "nextFireAt": 1000},
+            {"id": "broken", "status": "active", "runAt": "not-a-timestamp"}
+        ]}));
+        assert!(malformed.is_err(), "a malformed real schedule field must reject the DTO");
+    }
+
+    #[test]
+    fn chrono_optional_fraction_parsing_is_pinned() {
+        let parsed = chrono::NaiveDateTime::parse_from_str("2027-01-02T00:00:00", "%Y-%m-%dT%H:%M:%S%.f");
+        assert!(parsed.is_ok(), "chrono %.f should accept a bare seconds field: {parsed:?}");
+        let naive: Result<Schedule, _> = serde_json::from_value(json!({
+            "id": "once", "status": "active", "endAt": "2027-01-02T00:00:00"
+        }));
+        assert!(naive.is_err(), "naive ISO is not a contracted schedule timestamp");
+    }
+
+    #[test]
+    fn optional_timestamps_reject_malformed_values() {
+        for malformed in [json!("not-a-timestamp"), json!("2027-99-01T00:00:00Z"), json!({}), json!([]), json!(true)] {
+            let result = serde_json::from_value::<Schedule>(json!({
+                "id": "once", "status": "active", "runAt": malformed
+            }));
+            assert!(result.is_err(), "malformed runAt should fail: {malformed}");
+        }
     }
 }

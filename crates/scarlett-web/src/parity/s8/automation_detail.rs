@@ -1,6 +1,11 @@
+use std::cmp::Ordering;
+use std::future::Future;
+use std::pin::Pin;
+use std::rc::Rc;
+
 use dioxus::prelude::*;
 
-use super::api::{self, Automation, AutomationRun};
+use super::api::{self, Automation, AutomationRun, AutomationRuns, RequestError};
 use super::common::QueryParams;
 use super::common_ui::{ErrorState, Loading, Toast, access_error, automations_path, navigate, replace_query, request_error};
 
@@ -50,6 +55,84 @@ pub fn visible_optional_columns(query: &QueryParams) -> Vec<&'static str> {
         .into_iter().filter(|column| !hidden.split(',').any(|value| value.trim() == *column)).collect()
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RunSort {
+    Status,
+    Repo,
+    Title,
+    Workflow,
+    #[default]
+    Created,
+    Updated,
+    Elapsed,
+    Size,
+    Changes,
+}
+
+impl RunSort {
+    pub fn from_query(value: &str) -> Self {
+        match value {
+            "status" => Self::Status,
+            "repo" => Self::Repo,
+            "title" => Self::Title,
+            "workflow" => Self::Workflow,
+            "created_at" => Self::Created,
+            "updated_at" => Self::Updated,
+            "elapsed" => Self::Elapsed,
+            "size" => Self::Size,
+            "changes" => Self::Changes,
+            _ => Self::Created,
+        }
+    }
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Status => "status",
+            Self::Repo => "repo",
+            Self::Title => "title",
+            Self::Workflow => "workflow",
+            Self::Created => "created_at",
+            Self::Updated => "updated_at",
+            Self::Elapsed => "elapsed",
+            Self::Size => "size",
+            Self::Changes => "changes",
+        }
+    }
+
+    fn compare(self, left: &AutomationRun, right: &AutomationRun) -> Ordering {
+        match self {
+            Self::Status => left.status().cmp(right.status()),
+            Self::Repo => left.repository().cmp(&right.repository()),
+            Self::Title => left.title().cmp(right.title()),
+            Self::Workflow => left.workflow().cmp(right.workflow()),
+            Self::Created => left.timestamps.created_at_ms().cmp(&right.timestamps.created_at_ms()),
+            Self::Updated => left.timestamps.last_event_at_ms().cmp(&right.timestamps.last_event_at_ms()),
+            Self::Elapsed => left.timing.as_ref().map(|timing| timing.wall_time_ms).cmp(&right.timing.as_ref().map(|timing| timing.wall_time_ms)),
+            Self::Size => run_size_rank(left.size.as_deref()).cmp(&run_size_rank(right.size.as_deref())),
+            Self::Changes => left.diff.as_ref().map(|diff| diff.files_changed).cmp(&right.diff.as_ref().map(|diff| diff.files_changed)),
+        }
+    }
+}
+
+fn run_size_rank(size: Option<&str>) -> u8 {
+    match size.unwrap_or_default().to_ascii_uppercase().as_str() {
+        "XS" => 1,
+        "S" => 2,
+        "M" => 3,
+        "L" => 4,
+        "XL" => 5,
+        _ => 0,
+    }
+}
+
+pub fn sorted_runs<'a>(mut runs: Vec<&'a AutomationRun>, sort: RunSort, ascending: bool) -> Vec<&'a AutomationRun> {
+    runs.sort_by(|left, right| {
+        let ordering = sort.compare(left, right).then_with(|| left.id.cmp(&right.id));
+        if ascending { ordering } else { ordering.reverse() }
+    });
+    runs
+}
+
 pub fn filtered_runs<'a>(runs: &'a [AutomationRun], query: &str, status: &str, repo: &str, created: &str, now_ms: f64) -> Vec<&'a AutomationRun> {
     let cutoff = created_cutoff_ms(created, now_ms);
     runs.iter().filter(|run| {
@@ -57,17 +140,165 @@ pub fn filtered_runs<'a>(runs: &'a [AutomationRun], query: &str, status: &str, r
     }).collect()
 }
 
+#[derive(Clone, Debug)]
+struct RunRouteSnapshot {
+    params: QueryParams,
+    page: u32,
+    page_size: u32,
+    sort: RunSort,
+    ascending: bool,
+}
+
+impl RunRouteSnapshot {
+    fn from_location(location: &str) -> Self {
+        let params = QueryParams::from_location(location);
+        Self {
+            page: parse_page(&params.value("page")),
+            page_size: parse_page_size(&params.value("size")),
+            sort: RunSort::from_query(&params.value("sort")),
+            ascending: params.value("direction") == "asc",
+            params,
+        }
+    }
+
+    fn direction(&self) -> &'static str {
+        if self.ascending { "asc" } else { "desc" }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct RunRequestKey {
+    automation_id: String,
+    page: u32,
+    page_size: u32,
+}
+
+impl RunRequestKey {
+    fn new(automation_id: &str, snapshot: &RunRouteSnapshot) -> Self {
+        Self { automation_id: automation_id.to_owned(), page: snapshot.page, page_size: snapshot.page_size }
+    }
+}
+
+#[derive(Clone, Debug)]
+struct RunRequest {
+    key: RunRequestKey,
+    snapshot: RunRouteSnapshot,
+}
+
+impl PartialEq for RunRequest {
+    fn eq(&self, other: &Self) -> bool {
+        self.key == other.key
+    }
+}
+
+#[derive(Clone, Debug)]
+struct RunData {
+    key: RunRequestKey,
+    generation: u64,
+    page: AutomationRuns,
+}
+
+#[derive(Clone, Debug)]
+struct RunError {
+    key: RunRequestKey,
+    generation: u64,
+    error: RequestError,
+}
+
+#[derive(Clone, Debug, Default)]
+struct RunResultsState {
+    active_key: Option<RunRequestKey>,
+    generation: u64,
+    request: u64,
+    data: Option<RunData>,
+    error: Option<RunError>,
+}
+
+impl RunResultsState {
+    fn begin_request(&mut self, key: RunRequestKey) -> (u64, u64) {
+        if self.active_key.as_ref() != Some(&key) {
+            self.generation = self.generation.wrapping_add(1);
+            self.active_key = Some(key);
+            self.data = None;
+            self.error = None;
+        }
+        self.request = self.request.wrapping_add(1);
+        (self.generation, self.request)
+    }
+
+    fn finish_request(&mut self, key: RunRequestKey, generation: u64, request: u64, result: Result<AutomationRuns, RequestError>) {
+        if self.active_key.as_ref() != Some(&key) || self.generation != generation || self.request != request {
+            return;
+        }
+        match result {
+            Ok(page) => {
+                self.data = Some(RunData { key, generation, page });
+                self.error = None;
+            }
+            Err(error) => self.error = Some(RunError { key, generation, error }),
+        }
+    }
+
+    fn data(&self, key: &RunRequestKey) -> Option<&AutomationRuns> {
+        self.data.as_ref().filter(|data| &data.key == key && data.generation == self.generation).map(|data| &data.page)
+    }
+
+    fn error(&self, key: &RunRequestKey) -> Option<&RequestError> {
+        self.error.as_ref().filter(|error| &error.key == key && error.generation == self.generation).map(|error| &error.error)
+    }
+}
+
+type RunFetchFuture = Pin<Box<dyn Future<Output = Result<AutomationRuns, RequestError>>>>;
+
+#[derive(Clone)]
+struct RunFetcher(Rc<dyn Fn(String, u32, u32) -> RunFetchFuture>);
+
+impl Default for RunFetcher {
+    fn default() -> Self {
+        Self(Rc::new(|id, limit, offset| Box::pin(api::automation_runs(&id, limit, offset))))
+    }
+}
+
+#[derive(Clone, Copy)]
+struct RunResults {
+    refresh: Signal<u32>,
+    state: Signal<RunResultsState>,
+    request: Memo<RunRequest>,
+}
+
+fn use_run_results(automation_id: String, router: dioxus::router::RouterContext) -> RunResults {
+    let mut refresh = use_signal(|| 0_u32);
+    let request = use_memo(move || {
+        let snapshot = RunRouteSnapshot::from_location(&router.full_route_string());
+        RunRequest {
+            key: RunRequestKey::new(&automation_id, &snapshot),
+            snapshot,
+        }
+    });
+    let mut state = use_signal(RunResultsState::default);
+    let fetcher = try_consume_context::<RunFetcher>().unwrap_or_default();
+    let _resource = use_resource(move || async move {
+        refresh();
+        let request = request();
+        let key = request.key.clone();
+        let snapshot = request.snapshot;
+        let (generation, sequence) = state.write().begin_request(key.clone());
+        let offset = snapshot.page.saturating_sub(1).saturating_mul(snapshot.page_size);
+        let result = fetcher.0(key.automation_id.clone(), snapshot.page_size, offset).await;
+        state.write().finish_request(key, generation, sequence, result);
+    });
+    RunResults { refresh, state, request }
+}
+
 #[component]
 pub fn AutomationDetailScreen(project_id: String, id: String) -> Element {
-    let params = super::common_ui::current_query();
-    let search = params.value("search");
-    let status = params.value("status");
-    let repo = params.value("repo");
-    let created = params.value("created");
-    let sort = params.value("sort");
-    let direction = params.value("direction");
-    let page = parse_page(&params.value("page"));
-    let page_size = parse_page_size(&params.value("size"));
+    let router = dioxus::router::use_router();
+    let location = router.full_route_string();
+    let snapshot = RunRouteSnapshot::from_location(&location);
+    let search = snapshot.params.value("search");
+    let status = snapshot.params.value("status");
+    let repo = snapshot.params.value("repo");
+    let created = snapshot.params.value("created");
     let mut refresh = use_signal(|| 0_u32);
     let mut running = use_signal(|| false);
     let mut toast = use_signal(|| None::<(String, bool)>);
@@ -79,22 +310,23 @@ pub fn AutomationDetailScreen(project_id: String, id: String) -> Element {
             api::automation(&id).await
         }
     });
-    let mut run_refresh = use_signal(|| 0_u32);
-    let runs = use_resource(move || {
-        let id = id.clone();
-        async move {
-            run_refresh();
-            api::automation_runs(&id, page_size, (page - 1).saturating_mul(page_size)).await
-        }
-    });
+    let run_results = use_run_results(id.clone(), router);
+    let mut run_refresh = run_results.refresh;
     let current = automation.read().as_ref().cloned();
-    let run_data = runs.read().as_ref().map(|result| result.as_ref().map(|page| (page.data.clone(), page.has_more)).map_err(Clone::clone));
+    let run_key = RunRequestKey::new(&id, &snapshot);
+    let run_state = run_results.state();
+    let run_page = run_state.data(&run_key).cloned();
+    let run_error = run_state.error(&run_key).cloned();
     let path = automations_path(&project_id);
     let detail_path = current.as_ref().and_then(|result| result.as_ref().ok()).map(|record| format!("{path}/{}", api::encode(&record.id))).unwrap_or_else(|| path.clone());
     let search_path = detail_path.clone();
     let status_path = detail_path.clone();
     let repo_path = detail_path.clone();
     let created_path = detail_path.clone();
+    let search_params = snapshot.params.clone();
+    let status_params = snapshot.params.clone();
+    let repo_params = snapshot.params.clone();
+    let created_params = snapshot.params.clone();
 
     rsx! {
         main { class: "s8-page", "data-testid": "automation-detail-screen",
@@ -131,20 +363,20 @@ pub fn AutomationDetailScreen(project_id: String, id: String) -> Element {
                     form { class: "s8-filters", onsubmit: |event| event.prevent_default(),
                         label { r#for: "run-search", "Search runs" }
                         input { id: "run-search", r#type: "search", placeholder: "Search runs…", value: "{search}",
-                            oninput: move |event| replace_query(search_path.clone(), &super::common_ui::current_query(), &[("search", Some(event.value())), ("page", None)]) }
+                            oninput: move |event| replace_query(search_path.clone(), &search_params, &[("search", Some(event.value())), ("page", None)]) }
                         label { r#for: "run-status", "Status" }
-                        select { id: "run-status", value: "{status}", onchange: move |event| replace_query(status_path.clone(), &super::common_ui::current_query(), &[("status", Some(event.value())), ("page", None)]),
+                        select { id: "run-status", value: "{status}", onchange: move |event| replace_query(status_path.clone(), &status_params, &[("status", Some(event.value())), ("page", None)]),
                             option { value: "", "All statuses" }
                             for value in ["pending", "runnable", "starting", "running", "succeeded", "failed", "terminated", "archived"] {
                                 option { value: "{value}", "{value}" }
                             }
                         }
                         label { r#for: "run-repo", "Repo" }
-                        select { id: "run-repo", value: "{repo}", onchange: move |event| replace_query(repo_path.clone(), &super::common_ui::current_query(), &[("repo", Some(event.value())), ("page", None)]),
+                        select { id: "run-repo", value: "{repo}", onchange: move |event| replace_query(repo_path.clone(), &repo_params, &[("repo", Some(event.value())), ("page", None)]),
                             option { value: "", "All repos" }
                         }
                         label { r#for: "run-created", "Time" }
-                        select { id: "run-created", value: "{created}", onchange: move |event| replace_query(created_path.clone(), &super::common_ui::current_query(), &[("created", Some(event.value())), ("page", None)]),
+                        select { id: "run-created", value: "{created}", onchange: move |event| replace_query(created_path.clone(), &created_params, &[("created", Some(event.value())), ("page", None)]),
                             option { value: "", "All time" }
                             option { value: "today", "Today" }
                             option { value: "1h", "Last hour" }
@@ -154,29 +386,23 @@ pub fn AutomationDetailScreen(project_id: String, id: String) -> Element {
                         }
                         button { r#type: "button", aria_label: "Refresh runs", title: "Refresh", onclick: move |_| *run_refresh.write() = run_refresh().wrapping_add(1), "Refresh" }
                     }
-                    if let Some(cause) = run_data.as_ref().and_then(|result| result.as_ref().err()) {
+                    if let Some(cause) = &run_error {
                         if let Some(element) = access_error(cause) {
                             {element}
                         } else {
                             ErrorState { title: "Couldn't load runs".to_owned(), message: format!("Server returned {}.", cause.status.map(|status| status.to_string()).unwrap_or_else(|| "an error".to_owned())), on_retry: move |_| *run_refresh.write() = run_refresh().wrapping_add(1) }
                         }
-                    } else if run_data.is_none() {
-                        Loading { message: "Loading runs…".to_owned() }
-                    } else {
+                    }
+                    if let Some(run_page) = run_page {
                         RunsTable {
                             project_id: project_id.clone(),
                             automation_id: record.id.clone(),
-                            runs: run_data.as_ref().and_then(|result| result.as_ref().ok()).map(|(runs, _)| runs.clone()).unwrap_or_default(),
-                            query: search.clone(),
-                            status: status.clone(),
-                            repo: repo.clone(),
-                            created: created.clone(),
-                            sort,
-                            direction,
-                            page,
-                            page_size,
-                            has_more: run_data.as_ref().and_then(|result| result.as_ref().ok()).is_some_and(|(_, has_more)| *has_more),
+                            runs: run_page.data,
+                            snapshot: snapshot.clone(),
+                            has_more: run_page.has_more,
                         }
+                    } else if run_error.is_none() {
+                        Loading { message: "Loading runs…".to_owned() }
                     }
                 }
             }
@@ -235,35 +461,40 @@ fn RunsTable(
     project_id: String,
     automation_id: String,
     runs: Vec<AutomationRun>,
-    query: String,
-    status: String,
-    repo: String,
-    created: String,
-    sort: String,
-    direction: String,
-    page: u32,
-    page_size: u32,
+    snapshot: RunRouteSnapshot,
     has_more: bool,
 ) -> Element {
-    let params = super::common_ui::current_query();
     let detail = format!("{}/{}", automations_path(&project_id), api::encode(&automation_id));
-    let rows = filtered_runs(&runs, &query, &status, &repo, &created, js_sys::Date::now());
-    let columns = visible_optional_columns(&params);
+    let filtered = filtered_runs(
+        &runs,
+        &snapshot.params.value("search"),
+        &snapshot.params.value("status"),
+        &snapshot.params.value("repo"),
+        &snapshot.params.value("created"),
+        js_sys::Date::now(),
+    );
+    let rows = sorted_runs(filtered, snapshot.sort, snapshot.ascending);
+    let match_count = rows.len();
+    let columns = visible_optional_columns(&snapshot.params);
+    let page = snapshot.page;
+    let page_size = snapshot.page_size;
+    let sort = snapshot.sort.key();
+    let direction = snapshot.direction();
     rsx! {
         div { class: "s8-table-scroll",
             table { class: "s8-table",
                 thead { tr {
-                    th { scope: "col", "Status" }
-                    if columns.contains(&"created_by") { th { "By" } }
-                    th { "Repo" }
-                    th { "Title" }
-                    if columns.contains(&"workflow") { th { "Workflow" } }
-                    th { "Created" }
-                    if columns.contains(&"updated") { th { "Updated" } }
-                    if columns.contains(&"elapsed") { th { "Elapsed" } }
-                    if columns.contains(&"size") { th { "Size" } }
-                    if columns.contains(&"changes") { th { "Changes" } }
-                    if columns.contains(&"pr") { th { "PR" } }
+                    RunSortHeader { label: "Status".to_owned(), sort_key: RunSort::Status, snapshot: snapshot.clone(), path: detail.clone() }
+                    if columns.contains(&"created_by") { th { scope: "col", "By" } }
+                    RunSortHeader { label: "Repo".to_owned(), sort_key: RunSort::Repo, snapshot: snapshot.clone(), path: detail.clone() }
+                    RunSortHeader { label: "Title".to_owned(), sort_key: RunSort::Title, snapshot: snapshot.clone(), path: detail.clone() }
+                    if columns.contains(&"workflow") { RunSortHeader { label: "Workflow".to_owned(), sort_key: RunSort::Workflow, snapshot: snapshot.clone(), path: detail.clone() } }
+                    RunSortHeader { label: "Created".to_owned(), sort_key: RunSort::Created, snapshot: snapshot.clone(), path: detail.clone() }
+                    if columns.contains(&"updated") { RunSortHeader { label: "Updated".to_owned(), sort_key: RunSort::Updated, snapshot: snapshot.clone(), path: detail.clone() } }
+                    if columns.contains(&"elapsed") { RunSortHeader { label: "Elapsed".to_owned(), sort_key: RunSort::Elapsed, snapshot: snapshot.clone(), path: detail.clone() } }
+                    if columns.contains(&"size") { RunSortHeader { label: "Size".to_owned(), sort_key: RunSort::Size, snapshot: snapshot.clone(), path: detail.clone() } }
+                    if columns.contains(&"changes") { RunSortHeader { label: "Changes".to_owned(), sort_key: RunSort::Changes, snapshot: snapshot.clone(), path: detail.clone() } }
+                    if columns.contains(&"pr") { th { scope: "col", "PR" } }
                     th { "Actions" }
                 } }
                 tbody {
@@ -271,7 +502,7 @@ fn RunsTable(
                         tr { key: "{run.id}",
                             td { "{run.status()}" }
                             if columns.contains(&"created_by") { td { "—" } }
-                            td { "{run.repository()}" }
+                            td { "{run.repository_label()}" }
                             td { a { href: super::common_ui::run_path(&run.id), "{run.title()}" } }
                             if columns.contains(&"workflow") { td { "{run.workflow()}" } }
                             td { "{super::common::format_timestamp(run.timestamps.created_at_ms().unwrap_or_default())}" }
@@ -288,17 +519,36 @@ fn RunsTable(
         }
         if runs.is_empty() {
             div { class: "s8-empty", h3 { "No runs yet" } p { "When this automation runs, the runs will appear here." } }
-        } else if filtered_runs(&runs, &query, &status, &repo, &created, js_sys::Date::now()).is_empty() {
+        } else if match_count == 0 {
             p { class: "s8-empty", "No matching runs" }
         }
         if page > 1 || has_more {
             nav { aria_label: "Runs pages",
-                if page > 1 { a { href: super::common::with_query(&detail, &params.update(&[("page", Some((page - 1).to_string()))])), "Previous" } }
+                if page > 1 { a { href: super::common::with_query(&detail, &snapshot.params.update(&[("page", Some((page - 1).to_string()))])), "Previous" } }
                 span { "Page {page}" }
-                if has_more { a { href: super::common::with_query(&detail, &params.update(&[("page", Some((page + 1).to_string()))])), "Next" } }
+                if has_more { a { href: super::common::with_query(&detail, &snapshot.params.update(&[("page", Some((page + 1).to_string()))])), "Next" } }
             }
         }
         span { class: "s8-sort-state", "data-sort": "{sort}", "data-direction": "{direction}", "data-page-size": "{page_size}" }
+    }
+}
+
+#[component]
+fn RunSortHeader(label: String, sort_key: RunSort, snapshot: RunRouteSnapshot, path: String) -> Element {
+    let selected = snapshot.sort == sort_key;
+    let next_ascending = if selected { !snapshot.ascending } else { false };
+    let destination = super::common::with_query(&path, &snapshot.params.update(&[
+        ("sort", Some(sort_key.key().to_owned())),
+        ("direction", Some(if next_ascending { "asc" } else { "desc" }.to_owned())),
+        ("page", None),
+    ]));
+    let state = if selected && snapshot.ascending { "ascending" } else if selected { "descending" } else { "none" };
+    let next_direction = if next_ascending { "ascending" } else { "descending" };
+    let aria_label = format!("{label}, {state}, sort {next_direction}");
+    rsx! {
+        th { scope: "col", aria_sort: state,
+            a { href: destination, aria_label: "{aria_label}", "{label}" }
+        }
     }
 }
 
@@ -333,6 +583,40 @@ mod tests {
         assert_eq!(parse_page_size("100"), 100);
         assert_eq!(format_duration(1_200), "1.2s");
         assert_eq!(format_duration(90_000), "1m 30s");
+    }
+
+    #[test]
+    fn url_sort_direction_and_page_control_rendered_rows() {
+        let runs: Vec<AutomationRun> = ["c", "a", "b"].into_iter().map(|id| {
+            serde_json::from_value(serde_json::json!({
+                "id": id,
+                "title": id,
+                "lifecycle": {"status": {"kind": id}, "archived": false},
+                "timestamps": {"created_at": "2027-01-01T00:00:00Z"},
+                "workflow": {"name": "Patch"}
+            })).unwrap()
+        }).collect();
+        let filtered = filtered_runs(&runs, "", "", "", "", 0.0);
+        let sorted = sorted_runs(filtered, RunSort::Status, true);
+        assert_eq!(sorted.iter().map(|run| run.id.as_str()).collect::<Vec<_>>(), ["a", "b", "c"]);
+        assert_eq!(RunSort::from_query("status").key(), "status");
+        assert_eq!(RunSort::from_query("created_at").key(), "created_at");
+        assert_eq!(RunSort::from_query("unknown"), RunSort::Created);
+    }
+
+    #[test]
+    fn size_sort_uses_run_size_rank() {
+        let runs: Vec<AutomationRun> = ["XL", "M", "XS"].into_iter().map(|size| {
+            serde_json::from_value(serde_json::json!({
+                "id": size,
+                "size": size,
+                "lifecycle": {"status": {"kind": "succeeded"}, "archived": false},
+                "timestamps": {"created_at": "2027-01-01T00:00:00Z"},
+                "workflow": {"name": "Patch"}
+            })).unwrap()
+        }).collect();
+        let sorted = sorted_runs(runs.iter().collect(), RunSort::Size, true);
+        assert_eq!(sorted.iter().map(|run| run.id.as_str()).collect::<Vec<_>>(), ["XS", "M", "XL"]);
     }
 
     #[test]

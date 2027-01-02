@@ -160,6 +160,18 @@ enum Route {
     },
     #[route("/factories/:project_id/schedules")]
     Schedules { project_id: String },
+    #[route("/factories/:project_id/automations")]
+    Automations { project_id: String },
+    #[route("/factories/:project_id/automations/new")]
+    AutomationNew { project_id: String },
+    #[route("/factories/:project_id/automations/:id/edit")]
+    AutomationEdit { project_id: String, id: String },
+    #[route("/factories/:project_id/automations/:id")]
+    AutomationDetail { project_id: String, id: String },
+    #[route("/factories/:project_id/schedules/:schedule_id")]
+    ScheduleDetail { project_id: String, schedule_id: String },
+    #[route("/factories/:project_id/workflows/:workflow_id/schedules")]
+    WorkflowSchedules { project_id: String, workflow_id: String },
     #[route("/factories/:project_id/knowledge")]
     Knowledge { project_id: String },
     #[route("/factories/:project_id/settings")]
@@ -648,8 +660,43 @@ fn Datasets(project_id: String, dataset_id: Option<String>) -> Element {
 
 #[component]
 fn Schedules(project_id: String) -> Element {
-    let child =
-        rsx! { schedules::SchedulesScreen { key: "{project_id}", project_id: project_id.clone() } };
+    let child = rsx! { schedules::SchedulesScreen { key: "{project_id}", project_id: project_id.clone() } };
+    rsx! { FactoryShell { project_id, active: "schedules".to_string(), child } }
+}
+
+#[component]
+fn Automations(project_id: String) -> Element {
+    let child = rsx! { parity::s8::AutomationsScreen { project_id: project_id.clone() } };
+    rsx! { FactoryShell { project_id, active: "automations".to_string(), child } }
+}
+
+#[component]
+fn AutomationNew(project_id: String) -> Element {
+    let child = rsx! { parity::s8::AutomationNewScreen { project_id: project_id.clone() } };
+    rsx! { FactoryShell { project_id, active: "automations".to_string(), child } }
+}
+
+#[component]
+fn AutomationEdit(project_id: String, id: String) -> Element {
+    let child = rsx! { parity::s8::AutomationEditScreen { project_id: project_id.clone(), id } };
+    rsx! { FactoryShell { project_id, active: "automations".to_string(), child } }
+}
+
+#[component]
+fn AutomationDetail(project_id: String, id: String) -> Element {
+    let child = rsx! { parity::s8::AutomationDetailScreen { project_id: project_id.clone(), id } };
+    rsx! { FactoryShell { project_id, active: "automations".to_string(), child } }
+}
+
+#[component]
+fn ScheduleDetail(project_id: String, schedule_id: String) -> Element {
+    let child = rsx! { parity::s8::ScheduleDetailScreen { project_id: project_id.clone(), schedule_id } };
+    rsx! { FactoryShell { project_id, active: "schedules".to_string(), child } }
+}
+
+#[component]
+fn WorkflowSchedules(project_id: String, workflow_id: String) -> Element {
+    let child = rsx! { parity::s8::SchedulesListScreen { project_id: project_id.clone(), workflow_id: Some(workflow_id) } };
     rsx! { FactoryShell { project_id, active: "schedules".to_string(), child } }
 }
 
@@ -937,7 +984,8 @@ fn Sidebar(active: String) -> Element {
     let attention_selected = matches!(route, Route::Attention { .. });
     let metrics_selected = matches!(route, Route::Metrics { .. } | Route::Overview { .. });
     let audit_selected = matches!(route, Route::Audit { .. });
-    let schedules_selected = matches!(route, Route::Schedules { .. });
+    let schedules_selected = matches!(route, Route::Schedules { .. } | Route::ScheduleDetail { .. } | Route::WorkflowSchedules { .. });
+    let automations_selected = matches!(route, Route::Automations { .. } | Route::AutomationNew { .. } | Route::AutomationEdit { .. } | Route::AutomationDetail { .. });
     let features = use_context::<Resource<Result<api::Features, api::ApiError>>>();
     let shell = use_context::<FactoryShellData>();
     let shell = shell.read();
@@ -971,6 +1019,7 @@ fn Sidebar(active: String) -> Element {
                     NavItem { to: Route::Attention { project_id: project.id.clone() }, active: attention_selected, icon: Icon::Attention, label: "Needs Attention" }
                     NavItem { to: Route::Metrics { project_id: project.id.clone() }, active: metrics_selected, icon: Icon::Operations, label: "Operations" }
                     NavItem { to: Route::Audit { project_id: project.id.clone() }, active: audit_selected, icon: Icon::Audit, label: "Audit" }
+                    NavItem { to: Route::Automations { project_id: project.id.clone() }, active: automations_selected, icon: Icon::Workflow, label: "Automations" }
                     NavItem { to: Route::Schedules { project_id: project.id.clone() }, active: schedules_selected, icon: Icon::Calendar, label: "Schedules" }
                     NavItem { to: Route::Fleet { project_id: project.id.clone() }, active: matches!(route, Route::Fleet { .. }), icon: Icon::Fleet, label: "Fleet" }
                 }

@@ -208,9 +208,47 @@ pub fn valid_sha(value: &str) -> bool {
 }
 
 pub fn valid_cron(value: &str) -> bool {
-    let value = value.trim();
-    value.split_whitespace().count() == 5
-        && value.bytes().all(|byte| byte.is_ascii_digit() || b"*/,- \t".contains(&byte))
+    let fields: Vec<_> = value.split_whitespace().collect();
+    let ranges = [(0, 59), (0, 23), (1, 31), (1, 12), (0, 7)];
+    fields.len() == ranges.len()
+        && fields.iter().zip(ranges).all(|(field, (minimum, maximum))| valid_cron_field(field, minimum, maximum))
+}
+
+fn valid_cron_field(field: &str, minimum: u32, maximum: u32) -> bool {
+    !field.is_empty() && field.split(',').all(|item| {
+        let mut parts = item.split('/');
+        let base = parts.next().unwrap_or_default();
+        let step = parts.next();
+        let valid_step = step.is_none_or(|step| {
+            !step.is_empty() && step.bytes().all(|byte| byte.is_ascii_digit())
+                && step.parse::<u32>().ok().is_some_and(|step| step > 0)
+        });
+        if parts.next().is_some() || !valid_step {
+            return false;
+        }
+        if base == "*" {
+            return true;
+        }
+        let mut bounds = base.split('-');
+        let number = |value: &str| {
+            (!value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()))
+                .then(|| value.parse::<u32>().ok()).flatten()
+        };
+        let first = bounds.next().and_then(number);
+        let second = bounds.next().map(number);
+        if bounds.next().is_some() {
+            return false;
+        }
+        match (first, second) {
+            (Some(first), None) => (minimum..=maximum).contains(&first),
+            (Some(first), Some(Some(last))) => {
+                (minimum..=maximum).contains(&first)
+                    && (minimum..=maximum).contains(&last)
+                    && first <= last
+            }
+            _ => false,
+        }
+    })
 }
 
 pub fn describe_cron(expression: &str) -> String {
@@ -546,6 +584,17 @@ mod tests {
         assert_eq!(describe_cron("bad"), "Waiting for a valid expression…");
         assert_eq!(describe_cron("0 9 * * 1-5"), "Weekdays 9:00");
         assert_eq!(describe_cron("15 2 * * *"), "Computed when saved");
+        assert!(valid_cron("*/15 0-23/2 1,15 * 1-5"));
+        assert!(valid_cron("0 9 * * 7"));
+        assert!(!valid_cron("999 999 999 999 999"));
+        assert!(!valid_cron("0 24 * * *"));
+        assert!(!valid_cron("0 9 * * 1-"));
+        assert!(!valid_cron("0 9 * * 5-1"));
+        assert!(!valid_cron("0 9 * * */0"));
+        assert!(!valid_cron("0 9 * * 1,,2"));
+        assert!(!valid_cron("+1 9 * * *"));
+        assert!(!valid_cron("0 9 * * * /2"));
+        assert_eq!(describe_cron("999 999 999 999 999"), "Waiting for a valid expression…");
         let mut values = AutomationFormValues::default();
         assert!(!is_form_valid(&values));
         values.rename("Fix Build".into());
