@@ -1,5 +1,6 @@
 mod background_tasks;
 mod datasets;
+mod vectors;
 
 use serde_json::Value;
 
