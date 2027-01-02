@@ -690,88 +690,231 @@ async fn a_crash_at_each_admission_step_leaves_nothing() {
     }
 }
 
-#[tokio::test]
-async fn startup_reconciliation_finishes_or_removes_interrupted_rows() {
-    let pool = pool().await;
-    let org = format!("reconcile-{}", Uuid::new_v4());
-    let orphan_project = ProjectScope::new(org.as_str(), Uuid::new_v4());
-    let orphan_version = version(&pool, &orphan_project).await;
-    let orphan_id = Ulid(ulid::Ulid::new());
-    let orphan_request = intent(orphan_version.id);
-    let orphan = prepare(
-        orphan_id,
-        &orphan_request,
-        &orphan_version,
-        "Orphan title".to_owned(),
-    )
-    .unwrap();
-    let orphan_digest = super::super::definitions_pg::digest_of(&orphan, &orphan_request);
+fn pending_definition(
+    stored: &StoredVersion,
+    title: &str,
+) -> (PreparedDefinition, RunIntent, [u8; 32]) {
+    let request = intent(stored.id);
+    let definition = prepare(Ulid(ulid::Ulid::new()), &request, stored, title.to_owned()).unwrap();
+    let digest = super::super::definitions_pg::digest_of(&definition, &request);
+    (definition, request, digest)
+}
+
+async fn store_pending(
+    pool: &PgPool,
+    project: &ProjectScope,
+    definition: &PreparedDefinition,
+    request: &RunIntent,
+) {
+    let digest = super::super::definitions_pg::digest_of(definition, request);
     store_definition(
         &mut pool.acquire().await.unwrap(),
-        &orphan_project,
-        &orphan,
+        project,
+        definition,
         &principal(),
-        &orphan_digest,
+        &digest,
     )
     .await
     .unwrap();
+}
 
-    let half_project = ProjectScope::new(org.as_str(), Uuid::new_v4());
-    let half_version = version(&pool, &half_project).await;
-    let half_id = Ulid(ulid::Ulid::new());
-    let half_request = intent(half_version.id);
-    let half = prepare(
-        half_id,
-        &half_request,
-        &half_version,
-        "Half title".to_owned(),
-    )
-    .unwrap();
-    let half_digest = super::super::definitions_pg::digest_of(&half, &half_request);
-    let half_scope = Scope::new(org.as_str(), half_project.project().to_string()).unwrap();
+async fn store_interrupted(
+    pool: &PgPool,
+    project: &ProjectScope,
+    definition: &PreparedDefinition,
+    request: &RunIntent,
+    native_request: &RunIntent,
+) {
+    let digest = super::super::definitions_pg::digest_of(definition, request);
+    let run_scope = Scope::new(project.org(), project.project().to_string()).unwrap();
     let mut transaction = pool.begin().await.unwrap();
-    store_definition(
-        &mut transaction,
-        &half_project,
-        &half,
-        &principal(),
-        &half_digest,
-    )
-    .await
-    .unwrap();
+    store_definition(&mut transaction, project, definition, &principal(), &digest)
+        .await
+        .unwrap();
     crate::api_runs::accept_in(
         &mut transaction,
-        &half_scope,
-        super::super::definitions_pg::start_of(&half, &half_request),
+        &run_scope,
+        super::super::definitions_pg::start_of(definition, native_request),
         Some(&principal()),
     )
     .await
     .unwrap();
     transaction.commit().await.unwrap();
-    assert!(matches!(
-        get(&pool, &half_project, half_id).await,
-        Err(DefinitionError::NotFound(_))
-    ));
+}
+
+async fn definition_row(
+    pool: &PgPool,
+    project: &ProjectScope,
+    run_id: Ulid,
+) -> Option<(Option<Uuid>, bool, Option<Vec<u8>>)> {
+    sqlx::query_as(
+        "SELECT native_run_id, started_at IS NOT NULL AS started, request_digest
+         FROM public.scarlett_api_run_definitions
+         WHERE org = $1 AND project_id = $2 AND run_id = $3",
+    )
+    .bind(project.org())
+    .bind(project.project())
+    .bind(run_id.to_string())
+    .fetch_optional(pool)
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn startup_reconciliation_preserves_native_runs_and_grace_period_orphans() {
+    let pool = pool().await;
+    let org = format!("reconcile-{}", Uuid::new_v4());
+    let project = ProjectScope::new(org.as_str(), Uuid::new_v4());
+    let stored = version(&pool, &project).await;
+
+    let (null_definition, null_request, null_digest) = pending_definition(&stored, "Null digest");
+    store_interrupted(
+        &pool,
+        &project,
+        &null_definition,
+        &null_request,
+        &null_request,
+    )
+    .await;
+    sqlx::query(
+        "UPDATE public.scarlett_api_run_definitions SET request_digest = NULL
+         WHERE org = $1 AND project_id = $2 AND run_id = $3",
+    )
+    .bind(project.org())
+    .bind(project.project())
+    .bind(null_definition.run_id.to_string())
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let (mismatch_definition, mismatch_request, mismatch_digest) =
+        pending_definition(&stored, "Mismatched digest");
+    let mut native_request = mismatch_request.clone();
+    native_request.goal = Some("Changed native request".to_owned());
+    let native_mismatch_digest =
+        super::super::definitions_pg::digest_of(&mismatch_definition, &native_request);
+    assert_ne!(mismatch_digest, native_mismatch_digest);
+    store_interrupted(
+        &pool,
+        &project,
+        &mismatch_definition,
+        &mismatch_request,
+        &native_request,
+    )
+    .await;
+
+    let (live_definition, live_request, live_digest) =
+        pending_definition(&stored, "Matching digest");
+    store_interrupted(
+        &pool,
+        &project,
+        &live_definition,
+        &live_request,
+        &live_request,
+    )
+    .await;
+
+    let (young_definition, young_request, young_digest) =
+        pending_definition(&stored, "Young orphan");
+    store_pending(&pool, &project, &young_definition, &young_request).await;
+    let (old_definition, old_request, _) = pending_definition(&stored, "Old orphan");
+    store_pending(&pool, &project, &old_definition, &old_request).await;
+    sqlx::query(
+        "UPDATE public.scarlett_api_run_definitions
+         SET created_at = now() - interval '2 hours'
+         WHERE org = $1 AND project_id = $2 AND run_id = $3",
+    )
+    .bind(project.org())
+    .bind(project.project())
+    .bind(old_definition.run_id.to_string())
+    .execute(&pool)
+    .await
+    .unwrap();
 
     let resolved = super::super::definitions_pg::reconcile_scoped(&pool, Some(org.as_str()))
         .await
         .unwrap();
-    assert_eq!(resolved, 2);
+    assert_eq!(resolved, 4);
+
+    let (native_id, started, digest) = definition_row(&pool, &project, null_definition.run_id)
+        .await
+        .unwrap();
+    assert_eq!(
+        native_id,
+        Some(super::super::ulid_to_uuid(null_definition.run_id.0))
+    );
+    assert!(started);
+    assert_eq!(digest.as_deref(), Some(null_digest.as_slice()));
+    assert_eq!(
+        get(&pool, &project, null_definition.run_id)
+            .await
+            .unwrap()
+            .run_id,
+        null_definition.run_id
+    );
+
+    let (native_id, started, digest) = definition_row(&pool, &project, mismatch_definition.run_id)
+        .await
+        .unwrap();
+    assert_eq!(
+        native_id,
+        Some(super::super::ulid_to_uuid(mismatch_definition.run_id.0))
+    );
+    assert!(started);
+    assert_eq!(digest.as_deref(), Some(mismatch_digest.as_slice()));
     assert!(matches!(
-        get(&pool, &orphan_project, orphan_id).await,
+        get(&pool, &project, mismatch_definition.run_id).await,
         Err(DefinitionError::NotFound(_))
     ));
-    assert!(matches!(
-        super::super::get(
-            &pool,
-            &Scope::new(org.as_str(), orphan_project.project().to_string()).unwrap(),
-            super::super::ulid_to_uuid(orphan_id.0)
-        )
-        .await,
-        Err(ApiRunError::NotFound)
-    ));
-    let repaired = get(&pool, &half_project, half_id).await.unwrap();
-    assert_eq!(repaired.run_id, half_id);
+    let run_scope = Scope::new(project.org(), project.project().to_string()).unwrap();
+    let native = super::super::get(
+        &pool,
+        &run_scope,
+        super::super::ulid_to_uuid(mismatch_definition.run_id.0),
+    )
+    .await
+    .unwrap();
+    assert_eq!(native.context.unwrap()["goal"], "Changed native request");
+    let stored_native_digest: Vec<u8> = sqlx::query_scalar(
+        "SELECT request_digest FROM public.scarlett_api_runs
+         WHERE org = $1 AND project_id = $2 AND run_id = $3",
+    )
+    .bind(project.org())
+    .bind(project.project().to_string())
+    .bind(super::super::ulid_to_uuid(mismatch_definition.run_id.0))
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(stored_native_digest, native_mismatch_digest);
+
+    let (native_id, started, digest) = definition_row(&pool, &project, live_definition.run_id)
+        .await
+        .unwrap();
+    assert_eq!(
+        native_id,
+        Some(super::super::ulid_to_uuid(live_definition.run_id.0))
+    );
+    assert!(started);
+    assert_eq!(digest.as_deref(), Some(live_digest.as_slice()));
+    assert_eq!(
+        get(&pool, &project, live_definition.run_id)
+            .await
+            .unwrap()
+            .run_id,
+        live_definition.run_id
+    );
+
+    let (native_id, started, digest) = definition_row(&pool, &project, young_definition.run_id)
+        .await
+        .unwrap();
+    assert_eq!(native_id, None);
+    assert!(!started);
+    assert_eq!(digest.as_deref(), Some(young_digest.as_slice()));
+    assert!(
+        definition_row(&pool, &project, old_definition.run_id)
+            .await
+            .is_none()
+    );
     assert_eq!(
         super::super::definitions_pg::reconcile_scoped(&pool, Some(org.as_str()))
             .await
