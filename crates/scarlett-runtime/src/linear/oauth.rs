@@ -171,6 +171,48 @@ pub fn token_form(
     form
 }
 
+fn nonnegative_float_to_i64(value: f64) -> Option<i64> {
+    if !value.is_finite() || value < 0.0 || value > 9_223_372_036_854_775_808.0 {
+        return None;
+    }
+    if value == 9_223_372_036_854_775_808.0 {
+        return Some(i64::MAX);
+    }
+    if value < 1.0 {
+        return Some(0);
+    }
+    let bits = value.to_bits();
+    let exponent = match i32::try_from((bits >> 52) & 0x7ff) {
+        Ok(exponent) => exponent - 1023,
+        Err(_) => return None,
+    };
+    let mantissa = (bits & 0x000f_ffff_ffff_ffff) | 0x0010_0000_0000_0000;
+    let shift = 52 - exponent;
+    let magnitude = if shift >= 0 {
+        let shift = match u32::try_from(shift) {
+            Ok(shift) => shift,
+            Err(_) => return None,
+        };
+        match mantissa.checked_shr(shift) {
+            Some(magnitude) => magnitude,
+            None => return None,
+        }
+    } else {
+        let shift = match u32::try_from(-shift) {
+            Ok(shift) => shift,
+            Err(_) => return None,
+        };
+        match mantissa.checked_shl(shift) {
+            Some(magnitude) => magnitude,
+            None => return None,
+        }
+    };
+    match i64::try_from(magnitude) {
+        Ok(value) => Some(value),
+        Err(_) => None,
+    }
+}
+
 pub fn normalize_token_response(
     response: &HttpResponse,
     label: &'static str,
@@ -184,11 +226,12 @@ pub fn normalize_token_response(
     }
     let body: Value =
         serde_json::from_str(&response.body).map_err(|e| LinearError::Transport(e.to_string()))?;
-    let access_token = body["access_token"]
-        .as_str()
+    let access_token = body
+        .get("access_token")
+        .and_then(Value::as_str)
         .filter(|t| !t.is_empty())
         .ok_or(LinearError::TokenNoAccessToken { label })?;
-    let expires_at_ms = match body["expires_in"].as_f64() {
+    let expires_at_ms = match body.get("expires_in").and_then(Value::as_f64) {
         Some(secs) => {
             // Linear supplies a duration in seconds. Refuse nonsensical or
             // unrepresentable values rather than allowing float-to-int
@@ -199,12 +242,15 @@ pub fn normalize_token_response(
                 ));
             }
             let lifetime_ms = (secs * 1000.0).floor();
-            if lifetime_ms > i64::MAX as f64 {
-                return Err(LinearError::Transport(
-                    "Linear returned an unrepresentable token lifetime".to_owned(),
-                ));
-            }
-            Some(now_ms.checked_add(lifetime_ms as i64).ok_or_else(|| {
+            let lifetime_ms = match nonnegative_float_to_i64(lifetime_ms) {
+                Some(lifetime_ms) => lifetime_ms,
+                None => {
+                    return Err(LinearError::Transport(
+                        "Linear returned an unrepresentable token lifetime".to_owned(),
+                    ));
+                }
+            };
+            Some(now_ms.checked_add(lifetime_ms).ok_or_else(|| {
                 LinearError::Transport("Linear token expiry is out of range".to_owned())
             })?)
         }
@@ -212,9 +258,12 @@ pub fn normalize_token_response(
     };
     Ok(TokenSet {
         access_token: access_token.to_owned(),
-        refresh_token: body["refresh_token"].as_str().map(str::to_owned),
+        refresh_token: body
+            .get("refresh_token")
+            .and_then(Value::as_str)
+            .map(str::to_owned),
         expires_at_ms,
-        scope: body["scope"].as_str().map(str::to_owned),
+        scope: body.get("scope").and_then(Value::as_str).map(str::to_owned),
     })
 }
 
