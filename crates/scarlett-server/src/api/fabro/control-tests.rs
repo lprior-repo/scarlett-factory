@@ -198,11 +198,34 @@ async fn send(
 }
 
 #[tokio::test]
+async fn missing_principal_is_a_fabro_401_with_request_id() {
+    let fake = Fake::default();
+    let router = ControlApi::new(Arc::new(fake), Arc::new(Presenter))
+        .router()
+        .layer(axum::middleware::from_fn(
+            crate::units::parity::request_id::layer,
+        ));
+    let (status, body, headers) =
+        send(router, "POST", &format!("/api/v1/runs/{A}/cancel"), None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(body["errors"][0]["detail"], "Authentication required.");
+    assert_eq!(
+        body["request_id"],
+        headers["x-request-id"].to_str().unwrap()
+    );
+}
+
+#[tokio::test]
 async fn terminal_cancel_returns_fabro_409_and_request_id() {
     let fake = Fake::default();
     fake.seed(make(A, Status::Succeeded));
-    let (status, body, headers) =
-        send(app(&fake), "POST", &format!("/api/v1/runs/{A}/cancel"), None).await;
+    let (status, body, headers) = send(
+        app(&fake),
+        "POST",
+        &format!("/api/v1/runs/{A}/cancel"),
+        None,
+    )
+    .await;
     assert_eq!(status, StatusCode::CONFLICT);
     assert_eq!(
         body["errors"][0]["detail"],
@@ -215,9 +238,21 @@ async fn terminal_cancel_returns_fabro_409_and_request_id() {
 async fn live_cancel_is_accepted_and_unknown_run_is_404() {
     let fake = Fake::default();
     fake.seed(live(A));
-    let (status, _, _) = send(app(&fake), "POST", &format!("/api/v1/runs/{A}/cancel"), None).await;
+    let (status, _, _) = send(
+        app(&fake),
+        "POST",
+        &format!("/api/v1/runs/{A}/cancel"),
+        None,
+    )
+    .await;
     assert_eq!(status, StatusCode::ACCEPTED);
-    let (status, body, _) = send(app(&fake), "POST", &format!("/api/v1/runs/{B}/cancel"), None).await;
+    let (status, body, _) = send(
+        app(&fake),
+        "POST",
+        &format!("/api/v1/runs/{B}/cancel"),
+        None,
+    )
+    .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert_eq!(body["errors"][0]["detail"], "Run not found.");
 }
@@ -260,7 +295,8 @@ async fn steer_of_submitted_run_is_coded_409() {
 async fn pause_reports_paused_through_presenter() {
     let fake = Fake::default();
     fake.seed(live(A));
-    let (status, body, _) = send(app(&fake), "POST", &format!("/api/v1/runs/{A}/pause"), None).await;
+    let (status, body, _) =
+        send(app(&fake), "POST", &format!("/api/v1/runs/{A}/pause"), None).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["id"], A);
     assert_eq!(body["lifecycle"]["status"]["kind"], "paused");
@@ -351,7 +387,13 @@ async fn fork_returns_lineage_and_timeline_lists_entries() {
     assert_eq!(body["source_run_id"], A);
     assert_eq!(body["target"], "@1");
     assert_eq!(body["checkpoint_sha"], "sha-1");
-    let (status, body, _) = send(app(&fake), "GET", &format!("/api/v1/runs/{A}/timeline"), None).await;
+    let (status, body, _) = send(
+        app(&fake),
+        "GET",
+        &format!("/api/v1/runs/{A}/timeline"),
+        None,
+    )
+    .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["entries"][0]["node_name"], "build");
     assert_eq!(body["forked_from"], Value::Null);
@@ -392,8 +434,17 @@ async fn worker_cannot_read_an_unrelated_run_timeline_or_questions() {
     fake.seed(live(B));
     let router = ControlApi::new(Arc::new(fake), Arc::new(Presenter))
         .router()
-        .layer(axum::Extension(context(Some(A.parse().unwrap()))));
-    let (status, body, _) = send(router.clone(), "GET", &format!("/api/v1/runs/{A}/timeline"), None).await;
+        .layer(axum::Extension(context(Some(A.parse().unwrap()))))
+        .layer(axum::middleware::from_fn(
+            crate::units::parity::request_id::layer,
+        ));
+    let (status, body, _) = send(
+        router.clone(),
+        "GET",
+        &format!("/api/v1/runs/{A}/timeline"),
+        None,
+    )
+    .await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
     assert_eq!(body["errors"][0]["detail"], "Authentication required.");
     let (status, _, _) = send(router, "GET", &format!("/api/v1/runs/{B}/questions"), None).await;
@@ -462,7 +513,13 @@ async fn request_ids_are_unique_random_uuids() {
     let fake = Fake::default();
     let mut seen = Vec::new();
     for _ in 0..2 {
-        let (_, body, headers) = send(app(&fake), "POST", &format!("/api/v1/runs/{A}/cancel"), None).await;
+        let (_, body, headers) = send(
+            app(&fake),
+            "POST",
+            &format!("/api/v1/runs/{A}/cancel"),
+            None,
+        )
+        .await;
         let value = headers["x-request-id"].to_str().unwrap().to_owned();
         assert_eq!(body["request_id"], value);
         let id = uuid::Uuid::parse_str(&value).unwrap();

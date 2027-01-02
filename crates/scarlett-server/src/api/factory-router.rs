@@ -1025,6 +1025,17 @@ pub(super) fn router_with_provider_registry(
         .merge(factory_api_provider_routes::router(provider_registry))
         .merge(factory_web_source_control_routes::router())
         .merge(super::fabro::fb07::router(projects.pool.clone()))
+        .merge(super::fabro::control::routes(
+            super::fabro::control::ControlApi::production(
+                Arc::new(scarlett_runtime::api_runs::pg_control::PgControlStore::new(
+                    projects.pool.clone(),
+                )),
+                Arc::new(super::fabro::control_presenter::NativeRunPresenter::new(
+                    projects.pool.clone(),
+                )),
+                projects.pool.clone(),
+            ),
+        ))
         .layer(Extension(Arc::new(
             factory_scarlett_api_stored_agents::models::Selections::new(projects.pool.clone()),
         )))

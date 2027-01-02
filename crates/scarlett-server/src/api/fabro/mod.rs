@@ -1,5 +1,7 @@
 pub(crate) mod artifacts;
 pub(crate) mod control;
+#[path = "control-presenter.rs"]
+mod control_presenter;
 pub(crate) mod fb01;
 pub(crate) mod fb02;
 pub(crate) mod fb03;
@@ -17,4 +19,5 @@ pub(crate) mod fb14;
 pub(crate) mod fb15;
 pub(crate) mod fb16;
 pub(crate) mod fb17;
+pub(crate) mod runs;
 pub(crate) mod terminal;
