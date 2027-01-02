@@ -74,6 +74,58 @@ fn name_only_patch_omits_saved_target_and_conditions() {
 }
 
 #[test]
+fn unchanged_rule_save_ignores_dom_target_select_values() {
+    let target: Target = serde_json::from_value(serde_json::json!({
+        "boardKey": "work", "phaseKey": "planning", "moveToBoardKey": "archive",
+        "joinClosedIssue": true
+    }))
+    .unwrap();
+    let form_data = FormData::new(Submitted(&[
+        ("name", "original"),
+        ("enabled", "on"),
+        ("work_item.opened", "on"),
+        ("target-board", "first-board"),
+        ("target-phase", "first-board::first-phase"),
+        ("target-move-board", "first-board"),
+    ]));
+    let event = Event::new(std::rc::Rc::new(form_data), false);
+    let fields = RuleFields::read(&event, &STATUS_EVENTS, &target).unwrap();
+    assert_eq!(fields.target_board, "work");
+    assert_eq!(fields.phase.as_deref(), Some("planning"));
+    assert_eq!(fields.move_to_board.as_deref(), Some("archive"));
+    assert!(fields.join_closed_issue);
+    assert!(!fields.target_changed(&target));
+    let patch = route_patch(
+        &fields,
+        "original",
+        true,
+        &target,
+        &["work_item.opened"],
+        false,
+        12,
+    );
+    assert_eq!(
+        serde_json::to_value(patch).unwrap(),
+        serde_json::json!({"expectedRevision": 12})
+    );
+}
+
+#[test]
+fn edited_target_preserves_selected_phase_and_move() {
+    let extra = serde_json::Map::new();
+    let target = edited_target("work", "work::planning", "archive", true, &extra).unwrap();
+    assert_eq!(target.board_key, "work");
+    assert_eq!(target.phase_key.as_deref(), Some("planning"));
+    assert_eq!(target.move_to_board_key.as_deref(), Some("archive"));
+    assert!(target.join_closed_issue);
+    let cleared = edited_target("work", "", "", false, &extra).unwrap();
+    assert_eq!(cleared.phase_key, None);
+    assert_eq!(cleared.move_to_board_key, None);
+    assert!(edited_target("work", "other::planning", "", false, &extra).is_err());
+    assert!(edited_target("work", "planning", "", false, &extra).is_err());
+}
+
+#[test]
 fn condition_roundtrip_edits_operator_values_and_preserves_only_supported_groups() {
     let saved = serde_json::json!({
         "operator": "OR",
