@@ -94,7 +94,7 @@ pub(crate) const OPERATIONS: &[Operation] = &[
         method: "POST",
         path: "/api/a2a/:agentId",
         slice: "MA21",
-        state: crate::units::parity::State::Typed501,
+        state: State::ExistingSurface,
         public: false,
         body_limit: 4718592,
     },
@@ -154,6 +154,7 @@ pub(crate) const OPERATIONS: &[Operation] = &[
 pub(crate) fn router() -> Router {
     crate::units::parity::typed501_router_for(OPERATIONS)
         .merge(agent_card::routes())
+        .merge(super::a2a::routes())
         .merge(channel_routes())
 }
 
@@ -165,34 +166,7 @@ mod tests {
     };
     use tower::ServiceExt;
 
-    use super::{OPERATIONS, router};
-    use crate::units::parity::sample_path;
-
-    #[tokio::test]
-    async fn deferred_ma21_operations_name_their_dependencies()
-    -> Result<(), Box<dyn std::error::Error>> {
-        assert_eq!(OPERATIONS.len(), 6);
-        let app = router();
-        for operation in OPERATIONS
-            .iter()
-            .filter(|operation| operation.state == crate::units::parity::State::Typed501)
-        {
-            let request = Request::builder()
-                .method(operation.method)
-                .uri(sample_path(operation.path))
-                .body(Body::empty())?;
-            let response = app.clone().oneshot(request).await?;
-            assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED);
-            let body = axum::body::to_bytes(response.into_body(), 4096).await?;
-            let body: serde_json::Value = serde_json::from_slice(&body)?;
-            assert_eq!(
-                body["dependency"],
-                "scarlett_runtime::api_runs::{PgEventSource, follow}"
-            );
-            assert_eq!(body["slice"], "MA21");
-        }
-        Ok(())
-    }
+    use super::router;
 
     #[tokio::test]
     async fn empty_channel_registry_matches_the_no_adapter_contract()

@@ -1,13 +1,16 @@
 use axum::{
     Json, Router,
-    extract::{Path, Request},
+    extract::{Extension, Path, Request},
     http::{HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
     routing::get,
 };
 use serde_json::{Value, json};
 
-use crate::units::parity::{ApiError, ApiPrincipal, ProjectScope};
+use crate::units::{
+    ProjectReads,
+    parity::{ApiError, ApiPrincipal, ProjectScope, mastra::stored_scope::StoredScope},
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ProtocolVersion {
@@ -22,13 +25,19 @@ pub(crate) fn routes() -> Router {
     )
 }
 
-async fn agent_card(Path(agent_id): Path<String>, request: Request) -> Response {
-    if request.extensions().get::<ApiPrincipal>().is_none()
-        || request.extensions().get::<ProjectScope>().is_none()
-    {
+async fn agent_card(
+    Extension(storage): Extension<ProjectReads>,
+    Path(agent_id): Path<String>,
+    request: Request,
+) -> Response {
+    let Some(principal) = request.extensions().get::<ApiPrincipal>() else {
         let error = ApiError::unauthorized();
         return card_response(error.status(), error.encode_mastra());
-    }
+    };
+    let Some(project) = request.extensions().get::<ProjectScope>() else {
+        let error = ApiError::unauthorized();
+        return card_response(error.status(), error.encode_mastra());
+    };
     let version = match protocol_version(request.headers()) {
         Ok(version) => version,
         Err(error) => {
@@ -50,11 +59,22 @@ async fn agent_card(Path(agent_id): Path<String>, request: Request) -> Response 
             ApiError::not_found(format!("Agent with id {agent_id} not found")).encode_mastra(),
         );
     }
-    let Some(agent) = built_in_agent(&agent_id) else {
-        return card_response(
-            StatusCode::NOT_FOUND,
-            ApiError::not_found(format!("Agent with id {agent_id} not found")).encode_mastra(),
-        );
+    let stored_scope =
+        StoredScope::new(project.org_id(), project.project_id(), principal.user_id());
+    let agent = match published_agent(&storage, &stored_scope, principal.user_id(), &agent_id).await
+    {
+        Ok(Some(agent)) => agent,
+        Ok(None) => {
+            return card_response(
+                StatusCode::NOT_FOUND,
+                ApiError::not_found(format!("Agent with id {agent_id} not found")).encode_mastra(),
+            );
+        }
+        Err(error) => {
+            tracing::warn!(%error, "A2A agent card lookup failed");
+            let error = ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "Agent lookup failed");
+            return card_response(error.status(), error.encode_mastra());
+        }
     };
     let origin = crate::units::factory_public_origin::trusted_origin(request.headers());
     let url = origin.map_or_else(
@@ -64,6 +84,34 @@ async fn agent_card(Path(agent_id): Path<String>, request: Request) -> Response 
     card_response(
         StatusCode::OK,
         Json(make_card(&agent, &agent_id, url, version)).into_response(),
+    )
+}
+
+async fn published_agent(
+    storage: &ProjectReads,
+    scope: &StoredScope,
+    caller: &str,
+    agent_id: &str,
+) -> Result<Option<Value>, sqlx::Error> {
+    if let Some(agent) = built_in_agent(agent_id) {
+        return Ok(Some(agent));
+    }
+    Ok(
+        crate::units::factory_scarlett_api_stored_agents::get_resolved_in(
+            &storage.pool,
+            Some(scope),
+            agent_id,
+            "published",
+        )
+        .await?
+        .filter(|agent| {
+            agent["status"] == "published"
+                && crate::units::factory_scarlett_api_agent_generate::visible(
+                    agent["authorId"].as_str(),
+                    agent["visibility"].as_str(),
+                    caller,
+                )
+        }),
     )
 }
 
@@ -137,7 +185,7 @@ fn make_card(agent: &Value, agent_id: &str, url: String, version: ProtocolVersio
                 {"url":url,"protocolBinding":"JSONRPC","protocolVersion":"1.0"}
             ],
             "capabilities": {
-                "streaming":false,
+                "streaming":true,
                 "pushNotifications":false,
                 "extensions":[],
                 "extendedAgentCard":false
@@ -159,7 +207,7 @@ fn make_card(agent: &Value, agent_id: &str, url: String, version: ProtocolVersio
         "security":[],
         "securitySchemes":{},
         "capabilities": {
-            "streaming":false,
+            "streaming":true,
             "pushNotifications":false,
             "stateTransitionHistory":false,
             "extensions":[]
@@ -192,6 +240,7 @@ mod tests {
     use crate::{
         connection_metadata::ConnectionMetadata,
         units::{
+            factory_scarlett_api_agent_controller::test_support,
             factory_scarlett_api_gate,
             parity::{CredentialKind, CredentialStore, NewCredential, ProjectScope},
         },
@@ -294,9 +343,11 @@ mod tests {
             SocketAddr::new(peer, 12345),
             SocketAddr::new(IpAddr::from([127, 0, 0, 1]), 4111),
         ));
+        let mut storage = test_support::storage_at("postgres://factory@localhost/scarlett_test");
+        storage.pool = fixture.pool.clone();
         let app = routes()
             .layer(axum::middleware::from_fn(factory_scarlett_api_gate::handle))
-            .layer(axum::Extension(fixture.pool.clone()));
+            .layer(axum::Extension(storage));
         Ok(app.oneshot(request).await?)
     }
 
@@ -328,9 +379,7 @@ mod tests {
                 default_project_id: None,
                 run_id: None,
                 sandbox_inventory: false,
-                expires_at: Timestamp::now()
-                    .checked_add(1.hours())
-                    .ok_or("timestamp")?,
+                expires_at: Timestamp::now().checked_add(1.hours()).ok_or("timestamp")?,
                 created_at: Timestamp::now(),
             })
             .await?;
@@ -352,7 +401,7 @@ mod tests {
     }
 
     #[test]
-    fn built_in_card_does_not_advertise_deferred_execution() {
+    fn built_in_card_advertises_mounted_execution() {
         let agent = built_in_agent("code-agent").unwrap_or_else(|| panic!("code agent"));
         let card = make_card(
             &agent,
@@ -361,7 +410,7 @@ mod tests {
             ProtocolVersion::V03,
         );
         assert_eq!(card["name"], "code-agent");
-        assert_eq!(card["capabilities"]["streaming"], false);
+        assert_eq!(card["capabilities"]["streaming"], true);
         assert_eq!(card["capabilities"]["pushNotifications"], false);
         assert!(
             card["skills"]
