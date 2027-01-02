@@ -240,8 +240,16 @@ pub(super) async fn dispatch(
         Some(_) => "generate",
         None => action,
     };
-    if !matches!(action, "generate" | "stream" | "signals" | "stream/ui")
-        || request.method() != Method::POST
+    if !matches!(
+        action,
+        "generate"
+            | "stream"
+            | "signals"
+            | "send-message"
+            | "queue-message"
+            | "queue-signal"
+            | "stream/ui"
+    ) || request.method() != Method::POST
     {
         return plain_not_found(&headers);
     }
@@ -319,7 +327,11 @@ pub(super) async fn dispatch(
         Ok(result) => result,
         Err(response) => return response,
     };
-    if action != "signals" && agent_id != "code-agent" {
+    if !matches!(
+        action,
+        "signals" | "send-message" | "queue-message" | "queue-signal"
+    ) && agent_id != "code-agent"
+    {
         let has_id = |key: &str| input.get(key).is_some_and(|value| !value.is_null());
         if has_id("threadId") != has_id("resourceId") || has_id("threadid") || has_id("resourceid")
         {
