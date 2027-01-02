@@ -300,12 +300,8 @@ fn required_revision(
 }
 
 fn validate_path_id(kind: ConfigurationKind, value: &str) -> Result<(), RouteError> {
-    ConfigurationId::new(kind, value.to_owned()).map_err(|_| {
-        RouteError::bad_request(format!(
-            "invalid {} id: {value} must match [a-z0-9][a-z0-9-]{{0,62}}",
-            kind.noun(),
-        ))
-    })?;
+    ConfigurationId::new(kind, value.to_owned())
+        .map_err(|error| RouteError::bad_request(error.to_string()))?;
     Ok(())
 }
 

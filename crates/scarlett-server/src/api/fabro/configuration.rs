@@ -7,7 +7,6 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use sha2::{Digest, Sha256};
-use sqlx::PgPool;
 use thiserror::Error;
 
 #[path = "configuration_http.rs"]
@@ -15,6 +14,10 @@ pub mod configuration_http;
 mod configuration_service;
 mod configuration_store;
 mod configuration_validation;
+
+#[cfg(test)]
+#[path = "configuration-tests.rs"]
+mod configuration_tests;
 
 pub use crate::units::parity::ProjectScope as Scope;
 pub use configuration_service::ConfigurationService;
@@ -39,7 +42,7 @@ impl ConfigurationKind {
 
 #[derive(Debug, Error)]
 pub enum ConfigurationError {
-    #[error("invalid {kind} id: {value:?}", kind = .kind.noun())]
+    #[error("{kind} id {value:?} must match [a-z0-9][a-z0-9-]{{0,62}}", kind = .kind.noun())]
     InvalidId {
         kind: ConfigurationKind,
         value: String,
@@ -299,6 +302,7 @@ pub enum McpTransport {
         #[serde(default)]
         protocol: McpHttpProtocol,
         command: Vec<String>,
+        #[serde(deserialize_with = "deserialize_port")]
         port: u16,
         env: HashMap<String, String>,
     },
@@ -617,7 +621,7 @@ pub struct ImageSettings {
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum DockerfileSource {
     Inline { value: String },
-    Path { path: String },
+    Path { path: serde_json::Value },
 }
 
 impl DockerfileSource {
@@ -698,6 +702,7 @@ impl Default for LifecycleSettings {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct EnvironmentSettings {
+    #[serde(deserialize_with = "deserialize_provider")]
     pub provider: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cwd: Option<String>,
@@ -713,6 +718,7 @@ pub struct EnvironmentSettings {
 #[serde(deny_unknown_fields)]
 pub struct EnvironmentCreateRequest {
     pub id: String,
+    #[serde(deserialize_with = "deserialize_provider")]
     pub provider: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cwd: Option<String>,
@@ -745,6 +751,72 @@ pub struct Environment {
     pub revision: ConfigurationRevision,
     #[serde(flatten)]
     pub settings: EnvironmentSettings,
+}
+
+fn deserialize_port<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u16, D::Error> {
+    let port = u16::deserialize(deserializer)?;
+    if port == 0 {
+        return Err(serde::de::Error::custom("port must be between 1 and 65535"));
+    }
+    Ok(port)
+}
+
+fn normalize_provider(value: &str) -> Result<String, String> {
+    let raw = value;
+    let value = raw.trim().to_ascii_lowercase();
+    let reason = if value.is_empty() {
+        Some("must not be empty")
+    } else if value.len() > 64 {
+        Some("exceeds 64 bytes")
+    } else if !value
+        .bytes()
+        .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+        || value.starts_with('-')
+        || value.ends_with('-')
+    {
+        Some("must be lowercase ASCII letters, digits, and interior hyphens")
+    } else {
+        None
+    };
+    reason.map_or(Ok(value), |reason| {
+        Err(format!("invalid sandbox provider kind {raw:?}: {reason}"))
+    })
+}
+
+fn deserialize_provider<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<String, D::Error> {
+    normalize_provider(&String::deserialize(deserializer)?).map_err(serde::de::Error::custom)
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct RunDefaults {
+    pub environments: Vec<Environment>,
+    pub mcp_servers: Vec<McpServer>,
+}
+
+impl RunDefaults {
+    pub fn environment(&self, id: &str) -> Result<&Environment, ConfigurationError> {
+        let id = ConfigurationId::new(ConfigurationKind::Environment, id)?;
+        self.environments
+            .iter()
+            .find(|environment| environment.id == id)
+            .ok_or(ConfigurationError::NotFound {
+                kind: ConfigurationKind::Environment,
+                id,
+            })
+    }
+
+    pub fn mcp_server(&self, id: &str) -> Result<&McpServer, ConfigurationError> {
+        let id = ConfigurationId::new(ConfigurationKind::McpServer, id)?;
+        self.mcp_servers
+            .iter()
+            .find(|server| server.id == id)
+            .ok_or(ConfigurationError::NotFound {
+                kind: ConfigurationKind::McpServer,
+                id,
+            })
+    }
 }
 
 pub trait HostProcessPolicy: Send + Sync {
