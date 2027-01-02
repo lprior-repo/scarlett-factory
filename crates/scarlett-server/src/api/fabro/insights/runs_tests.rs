@@ -105,7 +105,7 @@ async fn add_receipt(
     attempt: i32,
     provider: Option<&str>,
     model: Option<&str>,
-    tokens: Option<(i64, i64, i64, i64)>,
+    tokens: Option<(i64, i64, i64, i64, i64, i64)>,
     started_at: Option<&str>,
     seconds: Option<i32>,
     cost: Option<i64>,
@@ -113,11 +113,11 @@ async fn add_receipt(
     sqlx::query(
         "INSERT INTO flow.model_receipt (
              run_id, execution, firing, attempt, provider, model,
-             input_tokens, output_tokens, cached_input_tokens, reasoning_tokens,
-             started_at, finished_at, cost_microusd)
-         VALUES ($1, 0, $2, $3, $4, $5, $6, $7, $8, $9, $10::timestamptz,
-                 CASE WHEN $11::float8 IS NULL OR $10::timestamptz IS NULL THEN NULL
-                      ELSE $10::timestamptz + make_interval(secs => $11) END, $12)
+             input_tokens, output_tokens, cached_input_tokens, cache_write_tokens,
+             long_cache_write_tokens, reasoning_tokens, started_at, finished_at, cost_microusd)
+         VALUES ($1, 0, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::timestamptz,
+                 CASE WHEN $13::float8 IS NULL OR $12::timestamptz IS NULL THEN NULL
+                      ELSE $12::timestamptz + make_interval(secs => $13) END, $14)
          ON CONFLICT (run_id, execution, firing, attempt) DO NOTHING",
     )
     .bind(run)
@@ -129,6 +129,8 @@ async fn add_receipt(
     .bind(tokens.map(|tokens| tokens.1))
     .bind(tokens.map(|tokens| tokens.2))
     .bind(tokens.map(|tokens| tokens.3))
+    .bind(tokens.map(|tokens| tokens.4))
+    .bind(tokens.map(|tokens| tokens.5))
     .bind(started_at)
     .bind(seconds.map(f64::from))
     .bind(cost)
@@ -167,7 +169,7 @@ async fn usage_sums_retries_without_replay_duplicates_and_hides_foreign_projects
             attempt,
             Some("embedded"),
             Some("model-a"),
-            Some((8, 5, 3, 2)),
+            Some((8, 5, 3, 0, 0, 2)),
             Some("2026-12-01T00:00:00Z"),
             Some(2 + i32::from(attempt)),
             Some(10),
@@ -181,7 +183,7 @@ async fn usage_sums_retries_without_replay_duplicates_and_hides_foreign_projects
         1,
         Some("embedded"),
         Some("model-a"),
-        Some((100, 100, 0, 0)),
+        Some((100, 100, 0, 0, 0, 0)),
         Some("2026-12-01T00:00:00Z"),
         Some(100),
         Some(1000),
@@ -206,7 +208,7 @@ async fn usage_sums_retries_without_replay_duplicates_and_hides_foreign_projects
         0,
         Some("embedded"),
         Some("secret"),
-        Some((1000, 1000, 0, 0)),
+        Some((1000, 1000, 0, 0, 0, 0)),
         Some("2026-12-01T00:00:00Z"),
         Some(1),
         Some(1000),
@@ -220,13 +222,15 @@ async fn usage_sums_retries_without_replay_duplicates_and_hides_foreign_projects
     assert_eq!(
         usage["totals"]["usage"]["tokens"],
         json!({
-            "input": 16, "output": 10, "reasoning": 4, "cache_read": 6
+            "input": 16, "output": 10, "reasoning": 4, "cache_read": 6,
+            "cache_write": 0, "long_cache_write": 0
         })
     );
     assert_eq!(usage["totals"]["usage"]["cost"]["usd_micros"], 20);
     assert_eq!(usage["stages"].as_array().unwrap().len(), 2);
     assert_eq!(usage["stages"][1]["stage"]["id"], "propose");
     assert_eq!(usage["stages"][1]["timing"]["wall_time_ms"], 5000);
+    assert_eq!(usage["totals"]["timing"]["wall_time_ms"], 60_000);
     assert_eq!(usage["stages"][0]["stage"]["id"], "legacy");
     assert_eq!(usage["stages"][0]["started_at"], Value::Null);
     assert!(
@@ -261,7 +265,7 @@ async fn aggregate_usage_uses_completed_runs_and_window_edges() {
             0,
             Some("embedded"),
             Some("model-a"),
-            Some((i64::from(day), 0, 0, 0)),
+            Some((i64::from(day), 0, 0, 0, 0, 0)),
             Some("2026-12-01T00:00:00Z"),
             Some(1),
             None,
@@ -284,6 +288,207 @@ async fn aggregate_usage_uses_completed_runs_and_window_edges() {
         .unwrap();
     assert_eq!(all["totals"]["runs"], 2);
     assert_eq!(all["totals"]["usage"]["tokens"]["input"], 3);
+}
+
+#[tokio::test]
+async fn unknown_receipt_counters_do_not_look_like_zero() {
+    let pool = with_run_records().await;
+    let project = scope(1);
+    let records = StoredRuns(pool.clone());
+    let run = add_run(
+        &pool,
+        &project,
+        "build",
+        "success",
+        "2026-12-01T00:00:00Z",
+        Some(60),
+    )
+    .await;
+    for (execution, node) in [(1, "known"), (2, "unknown")] {
+        add_step(&pool, &project, run, execution, 0, node, "done").await;
+    }
+    add_receipt(
+        &pool,
+        run,
+        1,
+        0,
+        Some("embedded"),
+        Some("model-a"),
+        Some((8, 5, 3, 0, 0, 2)),
+        Some("2026-12-01T00:00:00Z"),
+        Some(2),
+        Some(20),
+    )
+    .await;
+    add_receipt(
+        &pool,
+        run,
+        2,
+        0,
+        None,
+        None,
+        None,
+        Some("2026-12-01T00:00:01Z"),
+        Some(2),
+        None,
+    )
+    .await;
+    let usage = records.run_usage(project, run).await.unwrap().unwrap();
+    assert_eq!(usage["stages"][0]["usage"]["tokens"]["input"], 8);
+    assert_eq!(usage["stages"][1]["usage"]["tokens"]["input"], Value::Null);
+    assert_eq!(usage["totals"]["usage"]["tokens"]["input"], Value::Null);
+    assert!(usage["totals"]["usage"].get("cost").is_none());
+}
+
+#[tokio::test]
+async fn known_cost_does_not_require_token_counts() {
+    let pool = with_run_records().await;
+    let project = scope(1);
+    let records = StoredRuns(pool.clone());
+    let run = add_run(
+        &pool,
+        &project,
+        "build",
+        "success",
+        "2026-12-01T00:00:00Z",
+        Some(60),
+    )
+    .await;
+    add_step(&pool, &project, run, 1, 0, "propose", "done").await;
+    add_receipt(
+        &pool,
+        run,
+        1,
+        0,
+        Some("embedded"),
+        Some("model-a"),
+        None,
+        Some("2026-12-01T00:00:00Z"),
+        Some(2),
+        Some(9),
+    )
+    .await;
+    let usage = records.run_usage(project, run).await.unwrap().unwrap();
+    assert_eq!(usage["totals"]["usage"]["tokens"]["input"], Value::Null);
+    assert_eq!(usage["totals"]["usage"]["cost"]["usd_micros"], 9);
+}
+
+#[tokio::test]
+async fn cache_write_tokens_are_stored_and_reported_separately() {
+    let pool = with_run_records().await;
+    let project = scope(1);
+    let records = StoredRuns(pool.clone());
+    let run = add_run(
+        &pool,
+        &project,
+        "build",
+        "success",
+        "2026-12-01T00:00:00Z",
+        Some(60),
+    )
+    .await;
+    add_step(&pool, &project, run, 1, 0, "propose", "done").await;
+    add_receipt(
+        &pool,
+        run,
+        1,
+        0,
+        Some("embedded"),
+        Some("model-a"),
+        Some((11, 5, 5, 7, 2, 2)),
+        Some("2026-12-01T00:00:00Z"),
+        Some(2),
+        Some(13),
+    )
+    .await;
+    let usage = records.run_usage(project, run).await.unwrap().unwrap();
+    assert_eq!(
+        usage["totals"]["usage"]["tokens"],
+        json!({
+            "input": 11,
+            "output": 5,
+            "reasoning": 2,
+            "cache_read": 5,
+            "cache_write": 7,
+            "long_cache_write": 2
+        })
+    );
+}
+
+#[tokio::test]
+async fn cancelled_call_without_an_end_has_a_stable_unknown_duration() {
+    let pool = with_run_records().await;
+    let project = scope(1);
+    let records = StoredRuns(pool.clone());
+    let run = add_run(
+        &pool,
+        &project,
+        "build",
+        "cancelled",
+        "2026-12-01T00:00:00Z",
+        Some(60),
+    )
+    .await;
+    add_step(&pool, &project, run, 1, 0, "propose", "dropped").await;
+    add_receipt(
+        &pool,
+        run,
+        1,
+        0,
+        Some("embedded"),
+        Some("model-a"),
+        Some((8, 5, 3, 0, 0, 2)),
+        Some("2026-12-01T00:00:00Z"),
+        None,
+        Some(20),
+    )
+    .await;
+    let first = records
+        .run_usage(project.clone(), run)
+        .await
+        .unwrap()
+        .unwrap();
+    let second = records.run_usage(project, run).await.unwrap().unwrap();
+    assert_eq!(first, second);
+    assert_eq!(first["totals"]["timing"]["inference_time_ms"], Value::Null);
+}
+
+#[tokio::test]
+async fn run_wall_time_is_not_the_sum_of_parallel_stages() {
+    let pool = with_run_records().await;
+    let project = scope(1);
+    let records = StoredRuns(pool.clone());
+    let run = add_run(
+        &pool,
+        &project,
+        "build",
+        "success",
+        "2026-12-01T00:00:00Z",
+        Some(60),
+    )
+    .await;
+    for (execution, node, started) in [
+        (1, "first", "2026-12-01T00:00:10Z"),
+        (2, "second", "2026-12-01T00:00:20Z"),
+    ] {
+        add_step(&pool, &project, run, execution, 0, node, "done").await;
+        add_receipt(
+            &pool,
+            run,
+            execution,
+            0,
+            Some("embedded"),
+            Some("model-a"),
+            Some((1, 1, 0, 0, 0, 0)),
+            Some(started),
+            Some(40),
+            None,
+        )
+        .await;
+    }
+    let usage = records.run_usage(project, run).await.unwrap().unwrap();
+    assert_eq!(usage["totals"]["timing"]["wall_time_ms"], 60_000);
+    assert_eq!(usage["totals"]["timing"]["inference_time_ms"], 80_000);
 }
 
 async fn rows(pool: &PgPool, project: &Scope, sql: &str) -> Value {
