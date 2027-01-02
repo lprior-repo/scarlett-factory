@@ -84,7 +84,7 @@ pub(crate) async fn load(
     let vault = VaultStore::from_config_key(pool.clone(), raw_key)?;
     let scope = VaultScope::new("local", "local")?;
     let mut values = HashMap::new();
-    for (name, stored) in fb02::runtime_secret_names() {
+    for &(name, stored) in fb02::runtime_secret_names() {
         if let Some(value) = vault.secret_value(&scope, stored).await? {
             values.insert(name.to_owned(), value);
         }

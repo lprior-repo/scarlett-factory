@@ -501,7 +501,7 @@ pub(super) async fn finish(
     .await?;
     if projects.is_empty() {
         factory_projects::create_in(
-            &mut **transaction,
+            &mut *transaction,
             ORG,
             ORG,
             NewProject {
@@ -556,9 +556,8 @@ fn runtime_state(state: &Value, secrets: &Value) -> Result<Value, StoreError> {
         &["provider", "root", "bucket", "region", "credential_mode"],
     );
     let sandbox = sanitize(state.get("sandbox"), &["provider", "allow_local"]);
-    let github = state.get("github").cloned().unwrap_or(Value::Null);
     let mut github = sanitize(
-        Some(github),
+        state.get("github"),
         &[
             "strategy",
             "username",

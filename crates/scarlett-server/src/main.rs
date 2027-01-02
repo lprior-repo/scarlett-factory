@@ -846,7 +846,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         Some(interactive.into()),
     );
     let projects = units::ProjectReads {
-        pool,
+        pool: pool.clone(),
         fleet_config: fleet_config.clone(),
         integrations,
         session_repository_registered: version_control_configured
