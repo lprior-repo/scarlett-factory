@@ -8,6 +8,7 @@ pub async fn install(transaction: &mut Transaction<'_, Postgres>) -> Result<(), 
         include_str!("../../../../../migrations/0310-api-credentials.sql"),
         include_str!("../../../../../migrations/0330-mcp-tasks.sql"),
         include_str!("../../../../../migrations/0350-stored-mcp-prompt-isolation.sql"),
+        include_str!("../../../../../migrations/0430-agent-run-tools.sql"),
     ] {
         sqlx::raw_sql(migration).execute(&mut **transaction).await?;
     }

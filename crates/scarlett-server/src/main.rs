@@ -1,6 +1,8 @@
 use rig_reqwest::reqwest;
 mod catalog_environment;
 mod gitlab_group_review;
+mod connection_metadata;
+mod request_view;
 mod health_mode;
 mod launch_environment;
 mod launch_root;
@@ -665,7 +667,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     .map_err(|error| -> Box<dyn Error> { error.message.into() })?
     {
         Some(config) => Some(Arc::new(
-            units::factory_scarlett_api_vector_pg::VectorPgStore::open(pool.clone(), config)
+            units::factory_scarlett_api_vector_pg::VectorPgStore::open_http(pool.clone(), config)
                 .await
                 .map_err(|error| -> Box<dyn Error> { error.message.into() })?,
         )),

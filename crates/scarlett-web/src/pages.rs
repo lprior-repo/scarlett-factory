@@ -7,6 +7,7 @@ use crate::{
     board_settings, card_page, create_board, datasets,
     features::{self, Availability, Feature},
     fleet, intake, knowledge, overview, parity,
+    parity::s9::{S9Page, ScreenKind},
     routes::{Route, config_route, return_to_route, skills_route},
     rule_decisions, s3, schedules, sessions, settings,
     shell::{ErrorNotice, FactoryShell, Redirect},
@@ -423,6 +424,47 @@ pub(crate) fn Knowledge(project_id: String) -> Element {
 }
 
 #[component]
+pub(crate) fn KnowledgeExplorer(
+    instance: Option<String>,
+    page: Option<String>,
+    item: Option<String>,
+    view: Option<String>,
+) -> Element {
+    let projects = use_resource(api::projects);
+    match &*projects.read() {
+        Some(Ok(list)) => {
+            let Some(project) = list.first() else {
+                return rsx! { Redirect { to: Route::Onboarding {} } };
+            };
+            let query = [
+                ("instance", instance),
+                ("page", page),
+                ("item", item),
+                ("view", view),
+            ]
+            .into_iter()
+            .filter_map(|(key, value)| {
+                value
+                    .filter(|value| !value.is_empty())
+                    .map(|value| format!("{key}={}", api::encode(&value)))
+            })
+            .collect::<Vec<_>>()
+            .join("&");
+            rsx! {
+                parity::s18::screen::KnowledgeScreen {
+                    key: "{project.id}",
+                    project_id: project.id.clone(),
+                    organization: project.name.clone(),
+                    initial_query: query,
+                }
+            }
+        }
+        Some(Err(error)) => rsx! { ErrorNotice { message: error.to_string() } },
+        None => rsx! { p { role: "status", "Loading factories…" } },
+    }
+}
+
+#[component]
 pub(crate) fn RuleDecisions(
     project_id: String,
     group: Option<String>,
@@ -534,6 +576,63 @@ pub(crate) fn WorkNewSkill(project_id: String) -> Element {
 pub(crate) fn BoardNewSkill(project_id: String, board_id: String) -> Element {
     let _ = board_id;
     rsx! { Redirect { to: Route::Settings { project_id, section: "new-skill".into() } } }
+}
+
+pub(crate) fn platform_screen(section: &str) -> Option<ScreenKind> {
+    Some(match section {
+        "server" => ScreenKind::Server,
+        "models" => ScreenKind::Models,
+        "integrations" => ScreenKind::Integrations,
+        "sandboxes" => ScreenKind::Sandboxes,
+        "security" => ScreenKind::Security,
+        "storage" => ScreenKind::Storage,
+        "monitoring" => ScreenKind::Monitoring,
+        "live-events" => ScreenKind::LiveEvents,
+        _ => return None,
+    })
+}
+
+#[component]
+pub(crate) fn PlatformSettings(project_id: String) -> Element {
+    platform_page(project_id, ScreenKind::SettingsIndex)
+}
+
+#[component]
+pub(crate) fn PlatformSettingsSection(project_id: String, section: String) -> Element {
+    match platform_screen(&section) {
+        Some(kind) => platform_page(project_id, kind),
+        None if crate::parity::s9::platform::is_project_settings(&section) => {
+            rsx! { Redirect { to: Route::Settings { project_id, section } } }
+        }
+        None => {
+            let child = rsx! { ui::ErrorPage {
+                title: "Settings section not found".to_string(),
+                message: format!("No platform settings section named “{section}”."),
+                child: None,
+            } };
+            rsx! { FactoryShell { project_id, active: "settings".to_string(), child } }
+        }
+    }
+}
+
+#[component]
+pub(crate) fn V2Settings(project_id: String) -> Element {
+    platform_page(project_id, ScreenKind::V2Settings)
+}
+
+#[component]
+pub(crate) fn StudioSettings(project_id: String) -> Element {
+    platform_page(project_id, ScreenKind::MastraSettings)
+}
+
+#[component]
+pub(crate) fn StudioResources(project_id: String) -> Element {
+    platform_page(project_id, ScreenKind::MastraResources)
+}
+
+fn platform_page(project_id: String, kind: ScreenKind) -> Element {
+    let child = rsx! { S9Page { project_id: project_id.clone(), kind } };
+    rsx! { FactoryShell { project_id, active: "settings".to_string(), child } }
 }
 
 #[component]

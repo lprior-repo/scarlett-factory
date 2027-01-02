@@ -49,7 +49,7 @@ pub(super) async fn objective(
         ),
         Ok(Some((owner, _))) if resource_id.is_some_and(|id| id != owner) => native_json(
             StatusCode::FORBIDDEN,
-            json!({"error":"Access denied: thread resource mismatch"}),
+            json!({"error":"Access denied: thread belongs to a different resource"}),
             headers,
         ),
         Ok(Some((_, goal))) => native_json(StatusCode::OK, goal_response(goal), headers),
@@ -207,7 +207,7 @@ pub(super) async fn suspended_runs(
             {
                 return native_json(
                     StatusCode::FORBIDDEN,
-                    json!({"error":"Access denied: thread resource mismatch"}),
+                    json!({"error":"Access denied: thread belongs to a different resource"}),
                     request.headers(),
                 );
             }
@@ -767,7 +767,7 @@ VALUES ($1, 'goal', $2, now(), now())"#,
         assert_eq!(status, StatusCode::FORBIDDEN);
         assert_eq!(
             body,
-            json!({"error": "Access denied: thread resource mismatch"})
+            json!({"error": "Access denied: thread belongs to a different resource"})
         );
 
         let (status, body) = get_json(
@@ -1028,7 +1028,7 @@ VALUES ($1, 'goal', $2, now(), now())"#,
         assert_eq!(status, StatusCode::FORBIDDEN);
         assert_eq!(
             body,
-            json!({"error": "Access denied: thread resource mismatch"})
+            json!({"error": "Access denied: thread belongs to a different resource"})
         );
 
         let (status, body) = get_json(

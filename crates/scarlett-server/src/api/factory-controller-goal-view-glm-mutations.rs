@@ -21,6 +21,16 @@ const WRITE_GOAL_SQL: &str = r#"WITH owner AS (
 INSERT INTO scarlett_thread_state AS goal ("threadId", type, value, "createdAt", "updatedAt")
 SELECT $1, $3, $4, stamp.at, stamp.at FROM owner, stamp
 ON CONFLICT ("threadId", type) DO UPDATE
+SET value = EXCLUDED.value, "updatedAt" = EXCLUDED."updatedAt"
+RETURNING value"#;
+const PRESERVE_GOAL_SQL: &str = r#"WITH owner AS (
+    SELECT id FROM scarlett_threads WHERE id = $1 AND "resourceId" = $2 FOR KEY SHARE
+), stamp AS (
+    SELECT date_trunc('milliseconds', clock_timestamp()) AS at
+)
+INSERT INTO scarlett_thread_state AS goal ("threadId", type, value, "createdAt", "updatedAt")
+SELECT $1, $3, $4, stamp.at, stamp.at FROM owner, stamp
+ON CONFLICT ("threadId", type) DO UPDATE
 SET value = CASE
         WHEN goal.value->'objective' = EXCLUDED.value->'objective'
             AND jsonb_typeof(goal.value->'runsUsed') = 'number'
@@ -259,12 +269,94 @@ fn invalid_body(field: &str, expected: &str, received: &str, headers: &HeaderMap
 
 use scarlett_core::domain::js_text::json_type_name as json_kind;
 
+pub(in crate::units) async fn set_agent_goal(
+    pool: &PgPool,
+    thread: &str,
+    resource: &str,
+    body: Option<&Value>,
+) -> Result<Option<Value>, sqlx::Error> {
+    let fields = body.unwrap_or(&Value::Null);
+    let mut goal = goal_from_body(body);
+    goal.as_object_mut().map(|goal| goal.remove("maxRuns"));
+    if let Some(runs) = fields
+        .get("maxRuns")
+        .and_then(Value::as_f64)
+        .filter(|runs| *runs > 0.0)
+    {
+        goal.insert("maxRuns".to_owned(), json!(runs));
+    }
+    if fields.get("judgeModelId").is_some() {
+        goal.insert(
+            "judgeModelId".to_owned(),
+            fields.get("judgeModelId").cloned().unwrap_or(Value::Null),
+        );
+    }
+    write_goal(pool, thread, resource, Value::Object(goal)).await
+}
+
+pub(in crate::units) async fn update_agent_goal(
+    pool: &PgPool,
+    thread: &str,
+    resource: &str,
+    body: Option<&Value>,
+) -> Result<Option<Value>, sqlx::Error> {
+    let mut transaction = pool.begin().await?;
+    let stored = sqlx::query_scalar::<_, Value>(READ_GOAL_FOR_UPDATE_SQL)
+        .bind(thread)
+        .bind(resource)
+        .bind(GOAL_STATE_TYPE)
+        .fetch_optional(&mut *transaction)
+        .await?;
+    let Some(mut goal) = stored.filter(valid_goal) else {
+        transaction.commit().await?;
+        return Ok(None);
+    };
+    let fields = body.unwrap_or(&Value::Null);
+    let was_paused = goal.get("status").and_then(Value::as_str) == Some("paused");
+    for field in ["judgeModelId", "status"] {
+        if let Some(value) = fields.get(field) {
+            goal[field] = value.clone();
+        }
+    }
+    if let Some(runs) = fields
+        .get("maxRuns")
+        .and_then(Value::as_f64)
+        .filter(|runs| *runs > 0.0)
+    {
+        goal["maxRuns"] = json!(runs);
+    }
+    if goal.get("status").and_then(Value::as_str) != Some("paused") || !was_paused {
+        goal.as_object_mut().map(|goal| goal.remove("pausedReason"));
+    }
+    goal["updatedAt"] = json!(chrono::Utc::now().timestamp_millis());
+    let updated = sqlx::query_scalar::<_, Value>(UPDATE_GOAL_SQL)
+        .bind(thread)
+        .bind(resource)
+        .bind(goal)
+        .bind(GOAL_STATE_TYPE)
+        .fetch_optional(&mut *transaction)
+        .await?;
+    transaction.commit().await?;
+    Ok(updated)
+}
+
 pub(in crate::units) async fn set_goal(
     pool: &PgPool,
     thread: &str,
     resource: &str,
     body: Option<&Value>,
 ) -> Result<Option<Value>, sqlx::Error> {
+    write_goal_with_sql(
+        pool,
+        thread,
+        resource,
+        Value::Object(goal_from_body(body)),
+        PRESERVE_GOAL_SQL,
+    )
+    .await
+}
+
+fn goal_from_body(body: Option<&Value>) -> Map<String, Value> {
     let fields = body.unwrap_or(&Value::Null);
     let now = chrono::Utc::now().timestamp_millis();
     let mut goal = Map::from_iter([
@@ -289,11 +381,30 @@ pub(in crate::units) async fn set_goal(
     if let Some(max_runs) = fields.get("maxRuns").and_then(normalized_max_runs) {
         goal.insert("maxRuns".to_owned(), json!(max_runs));
     }
-    sqlx::query_scalar::<_, Value>(WRITE_GOAL_SQL)
+    goal
+}
+
+async fn write_goal(
+    pool: &PgPool,
+    thread: &str,
+    resource: &str,
+    goal: Value,
+) -> Result<Option<Value>, sqlx::Error> {
+    write_goal_with_sql(pool, thread, resource, goal, WRITE_GOAL_SQL).await
+}
+
+async fn write_goal_with_sql(
+    pool: &PgPool,
+    thread: &str,
+    resource: &str,
+    goal: Value,
+    sql: &str,
+) -> Result<Option<Value>, sqlx::Error> {
+    sqlx::query_scalar::<_, Value>(sql)
         .bind(thread)
         .bind(resource)
         .bind(GOAL_STATE_TYPE)
-        .bind(Value::Object(goal))
+        .bind(goal)
         .fetch_optional(pool)
         .await
 }

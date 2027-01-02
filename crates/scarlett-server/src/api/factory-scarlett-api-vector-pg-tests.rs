@@ -23,6 +23,8 @@ use scarlett_runtime::embed::semantic_index::{LocalEmbedderIdentity, SemanticInd
 
 const REQUEST_LIMIT: Duration = Duration::from_secs(10);
 const STORE_NAME: &str = "factory-vectors";
+const PROJECT_A: &str = "a1000000-0000-4000-8000-000000000001";
+const PROJECT_B: &str = "b1000000-0000-4000-8000-000000000002";
 
 fn staged_prefix() -> Result<PathBuf, Box<dyn Error>> {
     let prefix = std::env::var_os("SCARLETT_PGVECTOR_TEST_PREFIX")
@@ -52,11 +54,22 @@ async fn request(
     path: &str,
     body: Option<Value>,
 ) -> Result<Response, Box<dyn Error>> {
+    request_project(router, method, path, PROJECT_A, body).await
+}
+
+async fn request_project(
+    router: &Router,
+    method: Method,
+    path: &str,
+    project: &str,
+    body: Option<Value>,
+) -> Result<Response, Box<dyn Error>> {
     let builder = Request::builder()
         .method(method)
         .uri(path)
         .header("origin", "http://localhost")
-        .header(header::HOST, "localhost");
+        .header(header::HOST, "localhost")
+        .header("x-scarlett-project", project);
     let request = match body {
         Some(value) => builder
             .header(header::CONTENT_TYPE, "application/json")
@@ -103,6 +116,15 @@ async fn database(with_extension: bool) -> Result<(ReplayDb, PgPool), Box<dyn Er
             .execute(&pool)
             .await?;
     }
+    crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
+    for project in [PROJECT_A, PROJECT_B] {
+        sqlx::query(
+            "INSERT INTO factory_projects (id, org_id, created_by, name, created_at, updated_at) VALUES ($1::uuid, 'local', 'local', 'Vector fixture', now(), now())",
+        )
+        .bind(project)
+        .execute(&pool)
+        .await?;
+    }
     Ok((db, pool))
 }
 
@@ -111,13 +133,33 @@ async fn mounted(
     pool: &PgPool,
     config: Option<VectorPgConfig>,
 ) -> Result<Router, Box<dyn Error>> {
+    mounted_mode(db, pool, config, false).await
+}
+
+async fn mounted_http(
+    db: &ReplayDb,
+    pool: &PgPool,
+    config: Option<VectorPgConfig>,
+) -> Result<Router, Box<dyn Error>> {
+    mounted_mode(db, pool, config, true).await
+}
+
+async fn mounted_mode(
+    db: &ReplayDb,
+    pool: &PgPool,
+    config: Option<VectorPgConfig>,
+    http_projects: bool,
+) -> Result<Router, Box<dyn Error>> {
     let mut storage =
         crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&db.url());
     if let Some(config) = config {
+        let store = if http_projects {
+            VectorPgStore::open_http(pool.clone(), config).await
+        } else {
+            VectorPgStore::open(pool.clone(), config).await
+        };
         storage.vector_store = Some(Arc::new(
-            VectorPgStore::open(pool.clone(), config)
-                .await
-                .map_err(|error| std::io::Error::other(error.message))?,
+            store.map_err(|error| std::io::Error::other(error.message))?,
         ));
     }
     let (_shutdown, shutdown_rx) = watch::channel(false);
@@ -155,8 +197,36 @@ async fn describe(
     index: &str,
     status: StatusCode,
 ) -> Result<Value, Box<dyn Error>> {
+    describe_as(router, index, PROJECT_A, status).await
+}
+
+async fn describe_as(
+    router: &Router,
+    index: &str,
+    project: &str,
+    status: StatusCode,
+) -> Result<Value, Box<dyn Error>> {
     let path = format!("/api/vector/{STORE_NAME}/indexes/{index}");
-    json_body(request(router, Method::GET, &path, None).await?, status).await
+    json_body(
+        request_project(router, Method::GET, &path, project, None).await?,
+        status,
+    )
+    .await
+}
+
+async fn post_as(
+    router: &Router,
+    path: &str,
+    project: &str,
+    body: Value,
+    status: StatusCode,
+) -> Result<Value, Box<dyn Error>> {
+    let path = format!("/api/vector/{STORE_NAME}/{path}");
+    json_body(
+        request_project(router, Method::POST, &path, project, Some(body)).await?,
+        status,
+    )
+    .await
 }
 
 #[tokio::test]
@@ -1086,6 +1156,17 @@ async fn semantic_binding_uses_catalog_identity_and_blocks_raw_access() -> Resul
         )
         .await
         .map_err(|error| std::io::Error::other(error.message))?;
+    let http = VectorPgStore::open_http(pool.clone(), vector_config())
+        .await
+        .map_err(|error| std::io::Error::other(error.message))?
+        .project(PROJECT_A.parse()?)
+        .map_err(|error| std::io::Error::other(error.message))?;
+    assert_eq!(
+        http.list_indexes()
+            .await
+            .map_err(|error| std::io::Error::other(error.message))?,
+        json!([])
+    );
     let response = store
         .query_semantic(
             &json!({"indexName":"semantic","queryVector":[1,0]}),
@@ -1379,37 +1460,426 @@ async fn body_validation_precedes_store_dispatch() -> Result<(), Box<dyn Error>>
         json!({"error":"Unknown error"})
     );
 
-    for (path, body) in [
-        (
-            "create-index",
-            json!({"indexName":"extra","dimension":2,"unexpected":true}),
-        ),
-        (
-            "upsert",
-            json!({"indexName":"extra","vectors":[[1,0]],"unexpected":true}),
-        ),
-        (
+    post(
+        &router,
+        "create-index",
+        json!({"indexName":"extra","dimension":2,"unexpected":true}),
+        StatusCode::OK,
+    )
+    .await?;
+    post(
+        &router,
+        "upsert",
+        json!({"indexName":"extra","vectors":[[1,0]],"metadata":[],"unexpected":true}),
+        StatusCode::OK,
+    )
+    .await?;
+    post(
+        &router,
+        "query",
+        json!({"indexName":"extra","queryVector":[1,0],"unexpected":true}),
+        StatusCode::OK,
+    )
+    .await?;
+    post(
+        &router,
+        "create-index",
+        json!({"indexName":"extra","dimension":2}),
+        StatusCode::OK,
+    )
+    .await?;
+    let upserted = post(
+        &router,
+        "upsert",
+        json!({"indexName":"extra","vectors":[[1,0]]}),
+        StatusCode::OK,
+    )
+    .await?;
+    assert_eq!(
+        post(
+            &router,
             "query",
-            json!({"indexName":"extra","queryVector":[1,0],"unexpected":true}),
-        ),
-    ] {
-        let response =
-            request(&router, Method::POST, &format!("{base}/{path}"), Some(body)).await?;
-        assert_eq!(
-            json_body(response, StatusCode::BAD_REQUEST).await?,
-            json!({
-                "error":"Invalid request body",
-                "issues":[{"field":"unexpected","message":"Unrecognized field"}]
-            })
-        );
-    }
+            json!({"indexName":"extra","queryVector":[1,0]}),
+            StatusCode::OK,
+        )
+        .await?,
+        json!([{"id":upserted["ids"][0].clone(),"score":1,"metadata":{}}])
+    );
     assert_eq!(
         json_body(
             request(&router, Method::GET, &format!("{base}/indexes"), None).await?,
             StatusCode::OK,
         )
         .await?,
-        json!([])
+        json!(["extra"])
+    );
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires disposable PostgreSQL with pgvector via SCARLETT_PGVECTOR_TEST_PREFIX"]
+async fn ma17_http_startup_refuses_unmapped_legacy_rows() -> Result<(), Box<dyn Error>> {
+    let (_db, pool) = database(true).await?;
+    let legacy = VectorPgStore::open(pool.clone(), vector_config())
+        .await
+        .map_err(|error| std::io::Error::other(error.message))?;
+    legacy
+        .create_index(&json!({"indexName":"legacy","dimension":2}))
+        .await
+        .map_err(|error| std::io::Error::other(error.message))?;
+    legacy
+        .upsert(&json!({"indexName":"legacy","ids":["sentinel"],"vectors":[[1,0]]}))
+        .await
+        .map_err(|error| std::io::Error::other(error.message))?;
+    let Err(error) = VectorPgStore::open_http(pool.clone(), vector_config()).await else {
+        panic!("project-isolated HTTP startup adopted unmapped legacy rows");
+    };
+    assert_eq!(error.status, 409);
+    assert!(
+        error
+            .message
+            .contains("legacy rows without project ownership")
+    );
+    let sentinel: String = sqlx::query_scalar(
+        "SELECT vector_id FROM owned_vectors.legacy WHERE namespace = 'default'",
+    )
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(sentinel, "sentinel");
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires disposable PostgreSQL with pgvector via SCARLETT_PGVECTOR_TEST_PREFIX"]
+async fn ma17_vector_project_isolation_validation_and_restart() -> Result<(), Box<dyn Error>> {
+    let (db, pool) = database(true).await?;
+    let router = mounted_http(&db, &pool, Some(vector_config())).await?;
+    let base = format!("/api/vector/{STORE_NAME}");
+    post(
+        &router,
+        "create-index",
+        json!({"indexName":"ma17","dimension":4,"metric":"cosine"}),
+        StatusCode::OK,
+    )
+    .await?;
+    post(
+        &router,
+        "upsert",
+        json!({"indexName":"ma17","ids":["near","far"],"vectors":[[1,0,0,0],[0,1,0,0]],"metadata":[{"project":"a"},{"project":"a"}]}),
+        StatusCode::OK,
+    )
+    .await?;
+    post_as(
+        &router,
+        "create-index",
+        PROJECT_B,
+        json!({"indexName":"ma17","dimension":4,"metric":"cosine"}),
+        StatusCode::OK,
+    )
+    .await?;
+    post_as(
+        &router,
+        "upsert",
+        PROJECT_B,
+        json!({"indexName":"ma17","ids":["near"],"vectors":[[0,0,1,0]],"metadata":[{"project":"b"}]}),
+        StatusCode::OK,
+    )
+    .await?;
+    assert_eq!(
+        describe(&router, "ma17", StatusCode::OK).await?["count"],
+        json!(2)
+    );
+    assert_eq!(
+        describe_as(&router, "ma17", PROJECT_B, StatusCode::OK).await?["count"],
+        json!(1)
+    );
+    let nearest = post(
+        &router,
+        "query",
+        json!({"indexName":"ma17","queryVector":[1,0,0,0],"topK":2}),
+        StatusCode::OK,
+    )
+    .await?;
+    assert_eq!(nearest[0]["id"], json!("near"));
+    assert_eq!(nearest[0]["score"], json!(1));
+    assert_eq!(nearest[1]["id"], json!("far"));
+    let other = post_as(
+        &router,
+        "query",
+        PROJECT_B,
+        json!({"indexName":"ma17","queryVector":[0,0,1,0],"topK":2}),
+        StatusCode::OK,
+    )
+    .await?;
+    assert_eq!(other.as_array().map(Vec::len), Some(1));
+    assert_eq!(other[0]["metadata"], json!({"project":"b"}));
+    assert_eq!(
+        describe_as(&router, "ma17", PROJECT_B, StatusCode::OK).await?["metric"],
+        json!("cosine")
+    );
+    let wrong = post(
+        &router,
+        "upsert",
+        json!({"indexName":"ma17","vectors":[[1,0,0]]}),
+        StatusCode::BAD_REQUEST,
+    )
+    .await?;
+    assert_eq!(
+        wrong["error"],
+        json!(
+            "Vector dimension mismatch: Index \"ma17\" expects 4 dimensions but got 3 dimensions. Either use a matching embedding model or delete and recreate the index with the new dimension."
+        )
+    );
+    let capped = post(
+        &router,
+        "query",
+        json!({"indexName":"ma17","queryVector":[1,0,0,0],"topK":1001}),
+        StatusCode::INTERNAL_SERVER_ERROR,
+    )
+    .await?;
+    assert_eq!(
+        capped["error"],
+        json!("Query topK 1001 exceeds configured maximum 1000.")
+    );
+    let missing = json_body(
+        request(
+            &router,
+            Method::DELETE,
+            &format!("{base}/indexes/ghost"),
+            None,
+        )
+        .await?,
+        StatusCode::OK,
+    )
+    .await?;
+    assert_eq!(missing, json!({"success":true}));
+    let absent_request = Request::builder()
+        .method(Method::GET)
+        .uri(format!("{base}/indexes"))
+        .header("origin", "http://localhost")
+        .header(header::HOST, "localhost")
+        .body(Body::empty())?;
+    let absent = json_body(
+        timeout(REQUEST_LIMIT, router.clone().oneshot(absent_request)).await??,
+        StatusCode::BAD_REQUEST,
+    )
+    .await?;
+    assert_eq!(
+        absent,
+        json!({"error":"Project is required: send the X-Scarlett-Project header.","code":"project_required"})
+    );
+    let unknown = json_body(
+        request_project(
+            &router,
+            Method::GET,
+            &format!("{base}/indexes"),
+            "c1000000-0000-4000-8000-000000000003",
+            None,
+        )
+        .await?,
+        StatusCode::NOT_FOUND,
+    )
+    .await?;
+    assert_eq!(unknown, json!({"error":"Project not found"}));
+    let duplicate = Request::builder()
+        .method(Method::GET)
+        .uri(format!("{base}/indexes"))
+        .header("origin", "http://localhost")
+        .header(header::HOST, "localhost")
+        .header("x-scarlett-project", PROJECT_A)
+        .header("x-scarlett-project", PROJECT_B)
+        .body(Body::empty())?;
+    let response = timeout(REQUEST_LIMIT, router.clone().oneshot(duplicate)).await??;
+    assert_eq!(
+        json_body(response, StatusCode::BAD_REQUEST).await?["error"],
+        json!("X-Scarlett-Project must be sent at most once")
+    );
+    let deleted = json_body(
+        request_project(
+            &router,
+            Method::DELETE,
+            &format!("{base}/indexes/ma17"),
+            PROJECT_B,
+            None,
+        )
+        .await?,
+        StatusCode::OK,
+    )
+    .await?;
+    assert_eq!(deleted, json!({"success":true}));
+    assert_eq!(
+        describe(&router, "ma17", StatusCode::OK).await?["count"],
+        json!(2)
+    );
+    assert_eq!(
+        describe_as(&router, "ma17", PROJECT_B, StatusCode::NOT_FOUND).await?["error"],
+        json!(
+            "Vector index \"ma17\" does not exist in this store; legacy relations are not adopted"
+        )
+    );
+    drop(router);
+    let restarted = mounted_http(&db, &pool, Some(vector_config())).await?;
+    assert_eq!(
+        describe(&restarted, "ma17", StatusCode::OK).await?["count"],
+        json!(2)
+    );
+    let persisted = post(
+        &restarted,
+        "query",
+        json!({"indexName":"ma17","queryVector":[1,0,0,0],"topK":1}),
+        StatusCode::OK,
+    )
+    .await?;
+    assert_eq!(persisted[0]["id"], json!("near"));
+
+    post_as(
+        &restarted,
+        "create-index",
+        PROJECT_B,
+        json!({"indexName":"ma17","dimension":2,"metric":"euclidean"}),
+        StatusCode::OK,
+    )
+    .await?;
+    assert_eq!(
+        describe_as(&restarted, "ma17", PROJECT_B, StatusCode::OK).await?,
+        json!({"dimension":2,"count":0,"metric":"euclidean"})
+    );
+    assert_eq!(
+        describe(&restarted, "ma17", StatusCode::OK).await?,
+        json!({"dimension":4,"count":2,"metric":"cosine"})
+    );
+    assert_eq!(
+        json_body(
+            request_project(
+                &restarted,
+                Method::GET,
+                &format!("{base}/indexes"),
+                PROJECT_A,
+                None,
+            )
+            .await?,
+            StatusCode::OK,
+        )
+        .await?,
+        json!(["ma17"])
+    );
+    post_as(
+        &restarted,
+        "create-index",
+        PROJECT_B,
+        json!({"indexName":"only_b","dimension":2}),
+        StatusCode::OK,
+    )
+    .await?;
+    assert_eq!(
+        json_body(
+            request_project(
+                &restarted,
+                Method::GET,
+                &format!("{base}/indexes"),
+                PROJECT_A,
+                None,
+            )
+            .await?,
+            StatusCode::OK,
+        )
+        .await?,
+        json!(["ma17"])
+    );
+    assert_eq!(
+        describe(&restarted, "only_b", StatusCode::NOT_FOUND).await?["error"],
+        json!(
+            "Vector index \"only_b\" does not exist in this store; legacy relations are not adopted"
+        )
+    );
+    post(
+        &restarted,
+        "create-index",
+        json!({"indexName":"empty_a","dimension":2}),
+        StatusCode::OK,
+    )
+    .await?;
+    post_as(
+        &restarted,
+        "upsert",
+        PROJECT_B,
+        json!({"indexName":"empty_a","ids":["b"],"vectors":[[1,0]]}),
+        StatusCode::NOT_FOUND,
+    )
+    .await?;
+    assert_eq!(
+        json_body(
+            request_project(
+                &restarted,
+                Method::DELETE,
+                &format!("{base}/indexes/empty_a"),
+                PROJECT_B,
+                None,
+            )
+            .await?,
+            StatusCode::OK,
+        )
+        .await?,
+        json!({"success":true})
+    );
+    assert_eq!(
+        describe(&restarted, "empty_a", StatusCode::OK).await?["count"],
+        json!(0)
+    );
+    assert_eq!(
+        json_body(
+            request_project(
+                &restarted,
+                Method::GET,
+                &format!("{base}/indexes"),
+                PROJECT_B,
+                None,
+            )
+            .await?,
+            StatusCode::OK,
+        )
+        .await?,
+        json!(["ma17", "only_b"])
+    );
+    let empty_deleted = json_body(
+        request_project(
+            &restarted,
+            Method::DELETE,
+            &format!("{base}/indexes/ma17"),
+            PROJECT_B,
+            None,
+        )
+        .await?,
+        StatusCode::OK,
+    )
+    .await?;
+    assert_eq!(empty_deleted, json!({"success":true}));
+    assert_eq!(
+        describe(&restarted, "ma17", StatusCode::OK).await?["count"],
+        json!(2)
+    );
+    assert_eq!(
+        describe_as(&restarted, "ma17", PROJECT_B, StatusCode::NOT_FOUND).await?["error"],
+        json!(
+            "Vector index \"ma17\" does not exist in this store; legacy relations are not adopted"
+        )
+    );
+
+    let solo = mounted_http(&db, &pool, Some(vector_config())).await?;
+    let solo_request = Request::builder()
+        .method(Method::GET)
+        .uri(format!("/api/vector/{STORE_NAME}/indexes"))
+        .header("origin", "http://localhost")
+        .header(header::HOST, "localhost")
+        .body(Body::empty())?;
+    let selected = json_body(
+        timeout(REQUEST_LIMIT, solo.oneshot(solo_request)).await??,
+        StatusCode::BAD_REQUEST,
+    )
+    .await?;
+    assert_eq!(
+        selected["error"],
+        json!("Project is required: send the X-Scarlett-Project header.")
     );
     Ok(())
 }
