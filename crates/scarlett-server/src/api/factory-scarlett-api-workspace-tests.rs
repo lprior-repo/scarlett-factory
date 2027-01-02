@@ -152,7 +152,7 @@ impl Fixture {
             tokio::sync::watch::channel(false).1,
         );
         let router = crate::units::router(
-            storage,
+            storage.clone(),
             Default::default(),
             Default::default(),
             crate::units::Original::Disabled,
@@ -160,7 +160,8 @@ impl Fixture {
         )
         .layer(axum::middleware::from_fn(
             crate::units::parity::mastra::stored_scope::StoredScope::resolve,
-        ));
+        ))
+        .layer(axum::Extension(storage));
         Ok(Self {
             router,
             pool,
