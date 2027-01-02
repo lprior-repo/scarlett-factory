@@ -75,6 +75,9 @@ pub const VALIDATION_PROVIDER_REQUIRED: &str = "Provider is required";
 pub const VALIDATION_MODEL_REQUIRED: &str = "Model is required";
 pub const VALIDATION_INSTRUCTIONS_REQUIRED: &str = "Instructions are required";
 pub const VALIDATION_FORM_SUMMARY: &str = "Please fill in all required fields";
+pub const VALIDATION_SCORE_RANGE_INVALID: &str =
+    "Enter a finite minimum less than or equal to maximum";
+pub const VALIDATION_SAMPLING_RATE_INVALID: &str = "Sampling rate must be between 0 and 1";
 
 pub const TOAST_SCORER_CREATED: &str = "Scorer created successfully";
 pub const TOAST_DRAFT_SAVED: &str = "Draft saved";

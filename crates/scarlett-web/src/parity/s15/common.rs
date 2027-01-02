@@ -5,13 +5,13 @@ use dioxus::prelude::*;
 use wasm_bindgen::JsCast;
 
 use super::api::ClientError;
-use super::models::{ScoreRow, ScorerEntry, ScorerMap};
+use super::models::{ScoreRow, ScorerEntry, ScorerMap, SystemPackages};
 use super::{
     EMPTY_NO_MATCH, MAX_DESCRIPTION_LENGTH, MAX_NAME_LENGTH, TITLE_LOAD_FAILED,
     TITLE_LOAD_SCORERS_FAILED, TITLE_PERMISSION_DENIED, TITLE_SESSION_EXPIRED,
     VALIDATION_DESCRIPTION_TOO_LONG, VALIDATION_FORM_SUMMARY, VALIDATION_INSTRUCTIONS_REQUIRED,
     VALIDATION_MODEL_REQUIRED, VALIDATION_NAME_REQUIRED, VALIDATION_NAME_TOO_LONG,
-    VALIDATION_PROVIDER_REQUIRED,
+    VALIDATION_PROVIDER_REQUIRED, VALIDATION_SAMPLING_RATE_INVALID, VALIDATION_SCORE_RANGE_INVALID,
 };
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -297,19 +297,26 @@ impl ScorerForm {
         if self.instructions.trim().is_empty() {
             errors.push(("instructions", VALIDATION_INSTRUCTIONS_REQUIRED));
         }
+        match (self.number(&self.min), self.number(&self.max)) {
+            (Some(min), Some(max)) if min.is_finite() && max.is_finite() && min <= max => {}
+            _ => errors.push(("min", VALIDATION_SCORE_RANGE_INVALID)),
+        }
+        if self.ratio
+            && !self
+                .number(&self.rate)
+                .is_some_and(|rate| rate.is_finite() && (0.0..=1.0).contains(&rate))
+        {
+            errors.push(("rate", VALIDATION_SAMPLING_RATE_INVALID));
+        }
         errors
     }
 
-    pub fn number(value: &str) -> f64 {
-        value.parse::<f64>().unwrap_or(0.0)
+    pub fn number(value: &str) -> Option<f64> {
+        value.parse::<f64>().ok()
     }
 
     pub fn payload(&self) -> super::api::ScorerPayload {
-        let rate = self
-            .rate
-            .parse::<f64>()
-            .ok()
-            .filter(|rate| (0.0..=1.0).contains(rate));
+        let rate = self.number(&self.rate);
         super::api::ScorerPayload {
             name: self.name.clone(),
             description: (!self.description.is_empty()).then(|| self.description.clone()),
@@ -320,8 +327,8 @@ impl ScorerForm {
             },
             instructions: (!self.instructions.is_empty()).then(|| self.instructions.clone()),
             score_range: super::models::ScoreRange {
-                min: Self::number(&self.min),
-                max: Self::number(&self.max),
+                min: Self::number(&self.min).unwrap_or_default(),
+                max: Self::number(&self.max).unwrap_or_default(),
             },
             default_sampling: if self.ratio {
                 rate.map_or(super::models::Sampling::None, |rate| {
@@ -418,6 +425,20 @@ pub fn ResourceError(
 }
 
 #[component]
+pub fn ManagementGate(packages: SystemPackages, children: Element) -> Element {
+    if packages.cms_enabled {
+        children
+    } else {
+        rsx! {
+            section { class: "s15-state", role: "alert",
+                h2 { "Scorer management is unavailable" }
+                p { "The server has disabled stored scorer management." }
+            }
+        }
+    }
+}
+
+#[component]
 pub fn Notice(message: String, #[props(default)] error: bool) -> Element {
     rsx! {
         p {
@@ -461,10 +482,79 @@ pub fn form_summary(errors: &[(&'static str, &'static str)]) -> Option<&'static 
 
 #[cfg(test)]
 mod tests {
+    use dioxus::core::{DynamicNode, NoOpMutations, TemplateNode};
     use serde_json::json;
 
     use super::super::models::{Scorer, ScorerConfig};
     use super::*;
+
+    #[derive(Clone, PartialEq, Props)]
+    struct ManagementGateProps {
+        cms_enabled: bool,
+    }
+
+    #[component]
+    fn ManagementGateFixture(props: ManagementGateProps) -> Element {
+        let packages: SystemPackages =
+            serde_json::from_value(json!({"cmsEnabled": props.cms_enabled}))
+                .unwrap_or(SystemPackages { cms_enabled: false });
+        ManagementGate {
+            packages,
+            children: rsx! { button { "Create scorer" } },
+        }
+    }
+
+    fn management_gate_text(cms_enabled: bool) -> Vec<String> {
+        let mut dom =
+            VirtualDom::new_with_props(ManagementGateFixture, ManagementGateProps { cms_enabled });
+        dom.rebuild(&mut NoOpMutations);
+        let root = dom.base_scope().root_node();
+        let mut nodes: Vec<_> = root
+            .template
+            .roots
+            .iter()
+            .map(|node| (root, node))
+            .collect();
+        let mut text = Vec::new();
+        while let Some((vnode, node)) = nodes.pop() {
+            match node {
+                TemplateNode::Text { text: value } => text.push((*value).to_owned()),
+                TemplateNode::Element { children, .. } => {
+                    nodes.extend(children.iter().map(|child| (vnode, child)));
+                }
+                TemplateNode::Dynamic { id } => match &vnode.dynamic_nodes[*id] {
+                    DynamicNode::Text(value) => text.push(value.value.clone()),
+                    DynamicNode::Placeholder(_) => {}
+                    DynamicNode::Fragment(fragment) => {
+                        nodes.extend(fragment.iter().flat_map(|child| {
+                            child.template.roots.iter().map(move |node| (child, node))
+                        }))
+                    }
+                    DynamicNode::Component(component) => {
+                        if let Some(child) = component.mounted_scope(*id, vnode, &dom) {
+                            let child = child.root_node();
+                            nodes.extend(child.template.roots.iter().map(|node| (child, node)));
+                        }
+                    }
+                },
+            }
+        }
+        text
+    }
+
+    #[test]
+    fn management_gate_follows_server_cms_flag() {
+        let enabled = management_gate_text(true);
+        assert!(enabled.iter().any(|text| text == "Create scorer"));
+        assert!(!enabled.iter().any(|text| text.contains("unavailable")));
+        let disabled = management_gate_text(false);
+        assert!(!disabled.iter().any(|text| text == "Create scorer"));
+        assert!(
+            disabled
+                .iter()
+                .any(|text| text == "Scorer management is unavailable")
+        );
+    }
 
     fn entry(id: &str, name: Option<&str>, source: &str, agents: usize) -> ScorerEntry {
         ScorerEntry {
@@ -634,22 +724,39 @@ mod tests {
             instructions: "Rate tone".to_owned(),
             ratio: true,
             rate: "0.5".to_owned(),
-            min: "5".to_owned(),
+            min: "0".to_owned(),
             max: "1".to_owned(),
             ..ScorerForm::new()
         };
         assert!(form.errors().is_empty());
         let payload = form.payload();
-        assert_eq!(payload.score_range.min, 5.0);
+        assert_eq!(payload.score_range.min, 0.0);
         assert_eq!(payload.score_range.max, 1.0);
         assert_eq!(
             payload.default_sampling,
             super::super::models::Sampling::Ratio { rate: 0.5 }
         );
+        form.min = "5".to_owned();
+        assert!(
+            form.errors()
+                .contains(&("min", VALIDATION_SCORE_RANGE_INVALID))
+        );
+        form.min = "0".to_owned();
         form.rate = "not-a-number".to_owned();
-        assert_eq!(
-            form.payload().default_sampling,
-            super::super::models::Sampling::None
+        assert!(
+            form.errors()
+                .contains(&("rate", VALIDATION_SAMPLING_RATE_INVALID))
+        );
+        form.rate = "1.5".to_owned();
+        assert!(
+            form.errors()
+                .contains(&("rate", VALIDATION_SAMPLING_RATE_INVALID))
+        );
+        form.rate = "0.5".to_owned();
+        form.min = "NaN".to_owned();
+        assert!(
+            form.errors()
+                .contains(&("min", VALIDATION_SCORE_RANGE_INVALID))
         );
     }
 

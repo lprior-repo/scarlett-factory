@@ -111,6 +111,12 @@ fn ScorerDetailContent(
     let mut show_input = use_signal(|| true);
     let mut show_entity = use_signal(|| true);
     let mut new_experiment_open = use_signal(|| false);
+    let packages = use_resource(move || async move { api::system_packages().await });
+    let cms_enabled = packages
+        .read()
+        .as_ref()
+        .and_then(|result| result.as_ref().ok())
+        .is_some_and(|packages| packages.cms_enabled);
     use_future(use_reactive!(|(project_id, scorer_id, entity)| {
         let _ = reload();
         async move {
@@ -146,36 +152,41 @@ fn ScorerDetailContent(
             initial.set(Some(InitialResult { scorer, scores }));
         }
     }));
-    use_future(use_reactive!(|(project_id, scorer_id, entity)| async move {
-        loop {
-            sleep(POLL_INTERVAL_MS).await;
-            let snapshot = initial.peek().clone();
-            let Some(snapshot) = snapshot else { continue };
-            let Ok(Some(entry)) = &snapshot.scorer else { continue };
-            if !poll_should_run(*loading_more.peek(), true) {
-                continue;
-            }
-            let request_generation = generation.peek().wrapping_add(1);
-            generation.set(request_generation);
-            let kind = entity_kind_for(entry, &entity);
-            let requested = (entity != "all").then_some(entity.as_str());
-            let result = api::list_scores(&project_id, &scorer_id, 0, requested, kind.into()).await;
-            if *loading_more.peek()
-                || !response_is_current(request_generation, *generation.peek())
-            {
-                continue;
-            }
-            match result {
-                Ok(result) => {
-                    let mut current = rows.peek().clone();
-                    merge_score_page(&mut current, result.scores);
-                    rows.set(current);
-                    stale.set(false);
+    use_future(use_reactive!(
+        |(project_id, scorer_id, entity)| async move {
+            loop {
+                sleep(POLL_INTERVAL_MS).await;
+                let snapshot = initial.peek().clone();
+                let Some(snapshot) = snapshot else { continue };
+                let Ok(Some(entry)) = &snapshot.scorer else {
+                    continue;
+                };
+                if !poll_should_run(*loading_more.peek(), true) {
+                    continue;
                 }
-                Err(_) => stale.set(true),
+                let request_generation = generation.peek().wrapping_add(1);
+                generation.set(request_generation);
+                let kind = entity_kind_for(entry, &entity);
+                let requested = (entity != "all").then_some(entity.as_str());
+                let result =
+                    api::list_scores(&project_id, &scorer_id, 0, requested, kind.into()).await;
+                if *loading_more.peek()
+                    || !response_is_current(request_generation, *generation.peek())
+                {
+                    continue;
+                }
+                match result {
+                    Ok(result) => {
+                        let mut current = rows.peek().clone();
+                        merge_score_page(&mut current, result.scores);
+                        rows.set(current);
+                        stale.set(false);
+                    }
+                    Err(_) => stale.set(true),
+                }
             }
         }
-    }));
+    ));
     let initial_snapshot = initial();
     let entry = initial_snapshot
         .as_ref()
@@ -280,7 +291,7 @@ fn ScorerDetailContent(
             }
             div { class: "s15-header",
                 h1 { id: "s15-title", "{title}" }
-                if entry.as_ref().is_some_and(|entry| entry.source == "stored") {
+                if cms_enabled && entry.as_ref().is_some_and(|entry| entry.source == "stored") {
                     Link { class: "s15-primary", to: routes.edit(&scorer_id), "Edit scorer" }
                 }
                 button { r#type: "button", class: "s15-primary", onclick: move |_| new_experiment_open.set(true), "New experiment" }

@@ -2,8 +2,8 @@ use dioxus::prelude::*;
 
 use super::api::{self, ClientError};
 use super::common::{
-    FieldError, Notice, PageTitle, ResourceError, ScorerForm, focus, form_summary, invalid,
-    set_flash,
+    FieldError, ManagementGate, Notice, PageTitle, ResourceError, ScorerForm, focus, form_summary,
+    invalid, set_flash,
 };
 use super::models::{ProviderList, Sampling, ScorerVersion, StoredScorer};
 use super::{
@@ -41,18 +41,13 @@ pub fn ScorerCreatePage(project_id: String) -> Element {
             match &*packages.read() {
                 None => rsx! { p { role: "status", "Loading scorer configuration…" } },
                 Some(Err(error)) => rsx! { ResourceError { error: error.clone(), resource: "scorer configuration", onretry: move |_| package_reload += 1 } },
-                Some(Ok(packages)) if !packages.cms_enabled => rsx! {
-                    section { class: "s15-state", role: "alert",
-                        h2 { "Scorer creation is unavailable" }
-                        p { "The server has disabled stored scorer management." }
-                        button { r#type: "button", onclick: move |_| package_reload += 1, "Retry" }
-                    }
-                },
-                Some(Ok(_)) => rsx! {
-                    match &*providers.read() {
-                        None => rsx! { p { role: "status", "Loading models…" } },
-                        Some(Err(error)) => rsx! { ResourceError { error: error.clone(), resource: "models", onretry: move |_| provider_reload += 1 } },
-                        Some(Ok(providers)) => rsx! { CreateForm { routes: routes.clone(), project_id: project_id.clone(), providers: providers.clone() } }
+                Some(Ok(packages)) => rsx! {
+                    ManagementGate { packages: packages.clone(),
+                        match &*providers.read() {
+                            None => rsx! { p { role: "status", "Loading models…" } },
+                            Some(Err(error)) => rsx! { ResourceError { error: error.clone(), resource: "models", onretry: move |_| provider_reload += 1 } },
+                            Some(Ok(providers)) => rsx! { CreateForm { routes: routes.clone(), project_id: project_id.clone(), providers: providers.clone() } }
+                        }
                     }
                 }
             }
@@ -134,6 +129,11 @@ pub fn ScorerEditPage(
     let project_id = routes.project_id.clone();
     let mut reload = use_signal(|| 0_u64);
     let mut provider_reload = use_signal(|| 0_u64);
+    let mut package_reload = use_signal(|| 0_u64);
+    let packages = use_resource(move || async move {
+        let _ = package_reload();
+        api::system_packages().await
+    });
     let version_id = version_id.filter(|id| !id.is_empty());
     let form_key = edit_form_key(&scorer_id, version_id.as_deref());
     let data = use_resource({
@@ -191,6 +191,42 @@ pub fn ScorerEditPage(
                 span { "Edit scorer" }
             }
             PageTitle { id: "s15-title", title: scorer_id.clone() }
+            match &*packages.read() {
+                None => rsx! { p { role: "status", "Loading scorer configuration…" } },
+                Some(Err(error)) => rsx! { ResourceError { error: error.clone(), resource: "scorer configuration", onretry: move |_| package_reload += 1 } },
+                Some(Ok(packages)) => rsx! {
+                    ManagementGate { packages: packages.clone(),
+                        EditLoaded {
+                            routes: routes.clone(),
+                            project_id: project_id.clone(),
+                            scorer_id: scorer_id.clone(),
+                            version_id: version_id.clone(),
+                            snapshot: snapshot.clone(),
+                            providers: providers.read().clone(),
+                            form_key: form_key.clone(),
+                            reload,
+                            provider_reload,
+                        }
+                    }
+                },
+            }
+        }
+    }
+}
+
+#[component]
+fn EditLoaded(
+    routes: ScorersRoutes,
+    project_id: String,
+    scorer_id: String,
+    version_id: Option<String>,
+    snapshot: Option<Result<EditData, ClientError>>,
+    providers: Option<Result<ProviderList, ClientError>>,
+    form_key: String,
+    reload: Signal<u64>,
+    provider_reload: Signal<u64>,
+) -> Element {
+    rsx! {
             match &snapshot {
                 None => rsx! { p { role: "status", "Loading scorer…" } },
                 Some(Err(error)) if error.status() == Some(404) => rsx! {
@@ -198,7 +234,7 @@ pub fn ScorerEditPage(
                 },
                 Some(Err(error)) => rsx! { ResourceError { error: error.clone(), resource: "scorer", onretry: move |_| reload += 1 } },
                 Some(Ok(data)) => rsx! {
-                    match &*providers.read() {
+                    match &providers {
                         None => rsx! { p { role: "status", "Loading models…" } },
                         Some(Err(error)) => rsx! { ResourceError { error: error.clone(), resource: "models", onretry: move |_| provider_reload += 1 } },
                         Some(Ok(providers)) => rsx! {
@@ -216,7 +252,6 @@ pub fn ScorerEditPage(
                     }
                 }
             }
-        }
     }
 }
 
