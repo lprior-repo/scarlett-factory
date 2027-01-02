@@ -45,6 +45,7 @@ async fn request(router: &Router, method: Method, path: &str) -> Result<Response
         .uri(path)
         .header("origin", "http://localhost")
         .header(header::HOST, "localhost")
+        .header("x-scarlett-project", "00000000-0000-4000-8000-000000000001")
         .body(Body::empty())?;
     Ok(timeout(REQUEST_LIMIT, router.clone().oneshot(request)).await??)
 }
@@ -93,7 +94,7 @@ async fn fixture() -> Result<Fixture, Box<dyn Error>> {
         crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&url);
     let pool = storage.pool.clone();
     crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
-    crate::units::observability_store::install(&pool).await?;
+    crate::units::observability_store::install_for_test(&pool).await?;
     Ok(Fixture { _db: db, pool, url })
 }
 
@@ -277,8 +278,11 @@ async fn signal_delta_delivers_verification_metrics_from_the_native_writer()
     let router = router_for(&fx).await?;
     let baseline = bootstrap_cursor(&router, "metrics").await?;
     let started = chrono::Utc::now() - chrono::TimeDelta::seconds(1);
-    crate::units::observability_store::record_review(
+    crate::units::observability_store::record_review_for(
         &fx.pool,
+        uuid::Uuid::from_u128(1),
+        "local",
+        "local",
         started,
         &json!({"approved": false, "findings": ["fixture-private-finding"]}),
     )
@@ -307,7 +311,15 @@ async fn review_verdict_matches_the_scoped_span_score_and_rolls_back_on_failure(
     let fx = fixture().await?;
     let router = router_for(&fx).await?;
     let review = json!({"approved":true,"findings":["private-finding"]});
-    crate::units::observability_store::record_review(&fx.pool, chrono::Utc::now(), &review).await?;
+    crate::units::observability_store::record_review_for(
+        &fx.pool,
+        uuid::Uuid::from_u128(1),
+        "local",
+        "local",
+        chrono::Utc::now(),
+        &review,
+    )
+    .await?;
     let (status, signals) = get_json(&router, "/api/observability/scores").await?;
     assert_eq!(status, StatusCode::OK, "{signals}");
     let event = &signals["scores"][0];
@@ -332,9 +344,15 @@ async fn review_verdict_matches_the_scoped_span_score_and_rolls_back_on_failure(
     )
     .execute(&fx.pool)
     .await?;
-    let failure =
-        crate::units::observability_store::record_review(&fx.pool, chrono::Utc::now(), &review)
-            .await;
+    let failure = crate::units::observability_store::record_review_for(
+        &fx.pool,
+        uuid::Uuid::from_u128(1),
+        "local",
+        "local",
+        chrono::Utc::now(),
+        &review,
+    )
+    .await;
     assert_eq!(
         failure
             .unwrap_err()

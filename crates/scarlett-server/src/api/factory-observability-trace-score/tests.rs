@@ -161,6 +161,7 @@ async fn post(router: &Router, body: Value) -> TestResult<(StatusCode, Value)> {
         .uri("/api/observability/traces/score")
         .header("origin", "http://localhost")
         .header(header::HOST, "localhost")
+        .header("x-scarlett-project", "00000000-0000-4000-8000-000000000001")
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(serde_json::to_vec(&body)?))?;
     let response = timeout(REQUEST_LIMIT, router.clone().oneshot(request)).await??;

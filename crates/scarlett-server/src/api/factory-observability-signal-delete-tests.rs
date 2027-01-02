@@ -22,6 +22,7 @@ async fn mounted_delete(
         .uri(path)
         .header("origin", "http://localhost")
         .header(header::HOST, "localhost")
+        .header("x-scarlett-project", "00000000-0000-4000-8000-000000000001")
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(serde_json::to_vec(&body)?))?;
     let response = timeout(LIMIT, router.clone().oneshot(request)).await??;

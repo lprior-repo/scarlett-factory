@@ -47,6 +47,7 @@ async fn send(
         .uri(path)
         .header("origin", "http://localhost")
         .header(header::HOST, "localhost")
+        .header("x-scarlett-project", "00000000-0000-4000-8000-000000000001")
         .header(header::CONTENT_TYPE, content_type)
         .body(Body::from(body))?;
     Ok(timeout(REQUEST_LIMIT, router.clone().oneshot(request)).await??)
@@ -176,10 +177,24 @@ async fn metric_aggregate_counts_only_matching_production_review_verdicts() -> T
     // Given two distinct outcomes emitted through the actual verification telemetry writer.
     let fx = fixture().await?;
     let now = chrono::Utc::now();
-    crate::units::observability_store::record_review(&fx.pool, now, &json!({"approved":true}))
-        .await?;
-    crate::units::observability_store::record_review(&fx.pool, now, &json!({"approved":false}))
-        .await?;
+    crate::units::observability_store::record_review_for(
+        &fx.pool,
+        uuid::Uuid::from_u128(1),
+        "local",
+        "local",
+        now,
+        &json!({"approved":true}),
+    )
+    .await?;
+    crate::units::observability_store::record_review_for(
+        &fx.pool,
+        uuid::Uuid::from_u128(1),
+        "local",
+        "local",
+        now,
+        &json!({"approved":false}),
+    )
+    .await?;
     let router = router_for(&fx).await?;
 
     // When the metric aggregate selects only the approved label and the stored execution context.

@@ -108,8 +108,15 @@ async fn mounted_log_page_cursor_resumes_native_review_ingestion_without_scope_w
     let fx = fixture().await?;
     let router = router_for(&fx).await?;
     let started = chrono::Utc::now() - chrono::TimeDelta::seconds(1);
-    crate::units::observability_store::record_review(&fx.pool, started, &json!({"approved": true}))
-        .await?;
+    crate::units::observability_store::record_review_for(
+        &fx.pool,
+        uuid::Uuid::from_u128(1),
+        "local",
+        "local",
+        started,
+        &json!({"approved": true}),
+    )
+    .await?;
 
     let page = get_json(&router, &format!("{LOGS}?direction=ASC&perPage=1")).await?;
     assert_eq!(page.0, StatusCode::OK);
@@ -124,8 +131,11 @@ async fn mounted_log_page_cursor_resumes_native_review_ingestion_without_scope_w
         .ok_or("page cursor missing")?;
 
     let next_started = chrono::Utc::now() - chrono::TimeDelta::seconds(1);
-    crate::units::observability_store::record_review(
+    crate::units::observability_store::record_review_for(
         &fx.pool,
+        uuid::Uuid::from_u128(1),
+        "local",
+        "local",
         next_started,
         &json!({"approved": false}),
     )

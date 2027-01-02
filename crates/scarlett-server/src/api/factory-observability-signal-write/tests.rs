@@ -38,6 +38,7 @@ async fn request(
         .uri(path)
         .header("origin", "http://localhost")
         .header("host", "localhost")
+        .header("x-scarlett-project", "00000000-0000-4000-8000-000000000001")
         .header("content-type", "application/json")
         .body(Body::from(serde_json::to_vec(&body)?))?;
     let response = timeout(TEST_TIMEOUT, router.clone().oneshot(request)).await??;
@@ -137,8 +138,13 @@ async fn feedback_retry_uses_accepted_identity_and_replacement_preserves_it()
     .await?;
     assert_eq!(stored["comment"], json!("replaced"));
     assert_eq!(stored["timestamp"], json!("2026-01-01T00:00:00.000Z"));
-    let (status, delta) = super::super::observability_signal_delta::read_delta(
+    let scope = ObservabilityScope::new(
+        &super::super::parity::ProjectScope::new("local", uuid::Uuid::from_u128(1)),
+        "local",
+    );
+    let (status, delta) = super::super::observability_signal_delta::read_delta_scoped(
         &fx.pool,
+        &scope,
         "/api/observability/feedback",
         "mode=delta&after=0:0",
     )

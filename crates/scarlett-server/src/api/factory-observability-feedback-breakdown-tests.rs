@@ -29,7 +29,7 @@ impl Fixture {
         let db = ReplayDb::start(ToolPaths::from_path()?).await?;
         let pool = PgPool::connect(&db.url()).await?;
         crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
-        crate::units::observability_store::install(&pool).await?;
+        crate::units::observability_store::install_for_test(&pool).await?;
         Ok(Self { db, pool })
     }
 
@@ -69,6 +69,7 @@ async fn send(router: &Router, raw: Body) -> TestResult<(StatusCode, Value)> {
         .uri(PATH)
         .header("origin", "http://localhost")
         .header(header::HOST, "localhost")
+        .header("x-scarlett-project", "00000000-0000-4000-8000-000000000001")
         .header(header::CONTENT_TYPE, "application/json")
         .body(raw)?;
     let response = timeout(LIMIT, router.clone().oneshot(request)).await??;
@@ -95,7 +96,7 @@ impl ScopedFeedbackBreakdownFixture {
         let db = ReplayDb::start(ToolPaths::from_path()?).await?;
         let pool = PgPool::connect(&db.url()).await?;
         crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
-        crate::units::observability_store::install(&pool).await?;
+        crate::units::observability_store::install_for_test(&pool).await?;
         Ok(Self { db, pool })
     }
 

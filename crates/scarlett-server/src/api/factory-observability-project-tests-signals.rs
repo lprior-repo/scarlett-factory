@@ -367,9 +367,7 @@ async fn one_transaction_delivers_each_signal_once_across_pages_and_a_restart() 
             (&["second"][..], false),
             (&[][..], false),
         ] {
-            let router = router_for(&lab.fixture)
-                .await?
-                .layer(Extension(RequireProjectForTest));
+            let router = router_for(&lab.fixture).await?;
             let page = ok(send(
                 &router,
                 Method::GET,

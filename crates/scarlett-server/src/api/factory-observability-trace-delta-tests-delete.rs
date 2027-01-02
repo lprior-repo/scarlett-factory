@@ -22,6 +22,7 @@ async fn delete_with_type(
         .method(Method::POST)
         .uri(DELETE_TRACES)
         .header(header::HOST, "localhost")
+        .header("x-scarlett-project", "00000000-0000-4000-8000-000000000001")
         .header(header::CONTENT_TYPE, content_type);
     let request = request
         .header(header::ORIGIN, origin.unwrap_or("http://localhost"))

@@ -44,6 +44,27 @@ pub(crate) async fn ensure_schema(pool: &PgPool) -> Result<(), sqlx::Error> {
     install(pool).await
 }
 
+#[cfg(test)]
+pub(crate) async fn install_for_test(pool: &PgPool) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO factory_projects (id,org_id,created_by,name,created_at,updated_at)
+         VALUES ('00000000-0000-4000-8000-000000000001','local','local','Fixture',now(),now())
+         ON CONFLICT (id) DO NOTHING",
+    )
+    .execute(pool)
+    .await?;
+    install(pool).await?;
+    sqlx::raw_sql(
+        "ALTER TABLE scarlett_ai_spans ALTER COLUMN project_id
+           SET DEFAULT '00000000-0000-4000-8000-000000000001';
+         ALTER TABLE scarlett_observability_events ALTER COLUMN project_id
+           SET DEFAULT '00000000-0000-4000-8000-000000000001';",
+    )
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
 pub(super) async fn install(pool: &PgPool) -> Result<(), sqlx::Error> {
     sqlx::raw_sql(
         "CREATE TABLE IF NOT EXISTS scarlett_observability_events (

@@ -59,6 +59,7 @@ pub(super) async fn assert_queued_admission_busy(
 
     let request = Request::post(path)
         .header(header::HOST, "localhost")
+        .header("x-scarlett-project", "00000000-0000-4000-8000-000000000001")
         .header("origin", "http://localhost")
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(body))?;

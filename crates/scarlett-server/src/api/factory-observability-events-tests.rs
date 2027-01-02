@@ -30,6 +30,7 @@ const SCHEMA_SQL: &str = "CREATE TABLE IF NOT EXISTS scarlett_observability_even
     id text NOT NULL,
     payload jsonb NOT NULL CHECK (jsonb_typeof(payload)='object'),
     timestamp timestamptz NOT NULL DEFAULT now(),
+    project_id uuid NOT NULL DEFAULT '00000000-0000-4000-8000-000000000001',
     PRIMARY KEY(kind, id)
 )";
 
@@ -65,7 +66,11 @@ async fn read_timed(
     path: &str,
     query: &str,
 ) -> Result<(StatusCode, Value), Box<dyn std::error::Error>> {
-    let result = timeout(QUERY_TIMEOUT, super::read(pool, path, query))
+    let scope = ObservabilityScope::new(
+        &super::super::parity::ProjectScope::new("local", uuid::Uuid::from_u128(1)),
+        "local",
+    );
+    let result = timeout(QUERY_TIMEOUT, super::read_scoped(pool, &scope, path, query))
         .await
         .map_err(|error| -> Box<dyn std::error::Error> { error.into() })?;
     result.map_err(|error| -> Box<dyn std::error::Error> { error.into() })

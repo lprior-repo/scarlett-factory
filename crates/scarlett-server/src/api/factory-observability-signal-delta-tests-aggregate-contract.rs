@@ -113,8 +113,11 @@ async fn metric_labels_match_storage_normalization_without_trimming_filters() ->
 #[tokio::test]
 async fn metric_label_filter_uses_pg_json_string_conversion() -> TestResult<()> {
     let fx = fixture().await?;
-    crate::units::observability_store::record_review(
+    crate::units::observability_store::record_review_for(
         &fx.pool,
+        uuid::Uuid::from_u128(1),
+        "local",
+        "local",
         chrono::Utc::now(),
         &json!({"approved":true}),
     )

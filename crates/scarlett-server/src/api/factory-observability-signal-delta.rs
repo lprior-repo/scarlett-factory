@@ -48,15 +48,6 @@ struct DeltaCursor {
     cursor: i64,
 }
 
-#[cfg(test)]
-pub(super) async fn read_delta(
-    pool: &PgPool,
-    path: &str,
-    query: &str,
-) -> Result<(StatusCode, Value), String> {
-    read_delta_scoped(pool, &ObservabilityScope::unscoped_for_test(), path, query).await
-}
-
 pub(super) async fn read_delta_scoped(
     pool: &PgPool,
     scope: &ObservabilityScope,

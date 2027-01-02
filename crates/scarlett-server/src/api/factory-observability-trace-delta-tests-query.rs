@@ -20,6 +20,7 @@ async fn submit_with_type(
         .method(Method::POST)
         .uri(QUERY)
         .header(header::HOST, "localhost")
+        .header("x-scarlett-project", "00000000-0000-4000-8000-000000000001")
         .header(header::ORIGIN, "http://localhost")
         .header(header::CONTENT_TYPE, content_type)
         .body(Body::from(raw))?;
@@ -180,8 +181,15 @@ async fn completed_trace_query_cannot_resume_a_different_normalized_selection() 
 async fn completed_trace_query_projects_a_real_review() -> TestResult<()> {
     let fx = fixture().await?;
     let started = chrono::Utc::now() - chrono::TimeDelta::seconds(1);
-    crate::units::observability_store::record_review(&fx.pool, started, &json!({"approved":true}))
-        .await?;
+    crate::units::observability_store::record_review_for(
+        &fx.pool,
+        uuid::Uuid::from_u128(1),
+        "local",
+        "local",
+        started,
+        &json!({"approved":true}),
+    )
+    .await?;
     let router = router_for(&fx).await?;
     let request = json!({
         "rootSource":"legacy",

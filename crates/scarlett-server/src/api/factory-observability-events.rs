@@ -193,21 +193,6 @@ pub(super) async fn transport_logs(
     read_page(client, scope, "log", None, &parsed, (page - 1) * per_page).await
 }
 
-#[cfg(test)]
-pub(super) async fn read(
-    client: &PgPool,
-    path: &str,
-    query: &str,
-) -> Result<(StatusCode, Value), String> {
-    read_scoped(
-        client,
-        &ObservabilityScope::unscoped_for_test(),
-        path,
-        query,
-    )
-    .await
-}
-
 async fn read_page(
     client: &PgPool,
     scope: &ObservabilityScope,

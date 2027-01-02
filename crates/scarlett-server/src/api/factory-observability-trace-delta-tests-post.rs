@@ -288,6 +288,7 @@ async fn post_trace_delta_checks_readiness_and_rejects_body_scope() -> TestResul
         .method(Method::POST)
         .uri(QUERY)
         .header(header::HOST, "localhost")
+        .header("x-scarlett-project", "00000000-0000-4000-8000-000000000001")
         .header(header::ORIGIN, "https://peer.example")
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(body.to_string()))?;

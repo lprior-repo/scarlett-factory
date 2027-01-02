@@ -10,6 +10,7 @@ async fn patch_feedback(
         .method(Method::PATCH)
         .uri(format!("/api/observability/feedback/{id}/review-status"))
         .header(header::HOST, host)
+        .header("x-scarlett-project", "00000000-0000-4000-8000-000000000001")
         .header(header::ORIGIN, "http://localhost")
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(body))?;

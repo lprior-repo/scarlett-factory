@@ -185,8 +185,11 @@ async fn review_writer_root_appears_in_delta_poll() -> Result<(), Box<dyn Error>
     let fx = fixture().await?;
     let router = router_for(&fx).await?;
 
-    crate::units::observability_store::record_review(
+    crate::units::observability_store::record_review_for(
         &fx.pool,
+        uuid::Uuid::from_u128(1),
+        "local",
+        "local",
         chrono::Utc::now(),
         &json!({"approved": true}),
     )
@@ -197,8 +200,11 @@ async fn review_writer_root_appears_in_delta_poll() -> Result<(), Box<dyn Error>
         .ok_or("baseline missing")?
         .to_owned();
 
-    crate::units::observability_store::record_review(
+    crate::units::observability_store::record_review_for(
         &fx.pool,
+        uuid::Uuid::from_u128(1),
+        "local",
+        "local",
         chrono::Utc::now(),
         &json!({"approved": true}),
     )

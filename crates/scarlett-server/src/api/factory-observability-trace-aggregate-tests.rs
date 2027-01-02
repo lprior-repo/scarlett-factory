@@ -22,6 +22,7 @@ async fn submit(app: &axum::Router, body: Value, status: StatusCode) -> Result<V
     let req = Request::post(PATH)
         .header("origin", "http://localhost")
         .header(header::HOST, "localhost")
+        .header("x-scarlett-project", "00000000-0000-4000-8000-000000000001")
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(body.to_string()))?;
     let _saturation =
