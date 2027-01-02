@@ -34,6 +34,8 @@ struct ReceiptRow {
     has_receipt: bool,
     body: Vec<u8>,
     step_state: String,
+    step_ms: Option<i64>,
+    step_started_ms: Option<i64>,
     provider: Option<String>,
     model: Option<String>,
     input_tokens: Option<i64>,
@@ -81,6 +83,23 @@ impl Sum {
     }
 }
 
+#[derive(Clone, Copy, Default)]
+struct Known(i64);
+
+impl Known {
+    fn of(value: Option<i64>) -> Self {
+        Self(value.unwrap_or(0))
+    }
+
+    fn add_known(&mut self, other: Self) {
+        self.0 = self.0.saturating_add(other.0);
+    }
+
+    fn value(self) -> i64 {
+        self.0.max(0)
+    }
+}
+
 #[derive(Default)]
 struct Totals {
     input: Sum,
@@ -90,7 +109,6 @@ struct Totals {
     cache_write: Sum,
     long_cache_write: Sum,
     cost: Sum,
-    inference_ms: Sum,
 }
 
 impl Totals {
@@ -116,7 +134,6 @@ impl Totals {
         if row.cost_microusd.is_some() || !free {
             self.cost.add(row.cost_microusd);
         }
-        self.inference_ms.add(row.duration_ms);
     }
 
     fn add_totals(&mut self, source: &Self) {
@@ -127,7 +144,6 @@ impl Totals {
         self.cache_write.add_sum(source.cache_write);
         self.long_cache_write.add_sum(source.long_cache_write);
         self.cost.add_sum(source.cost);
-        self.inference_ms.add_sum(source.inference_ms);
     }
 
     fn usage(&self) -> Value {
@@ -153,7 +169,9 @@ struct Visit {
     model: Option<Value>,
     started_ms: Option<i64>,
     state: &'static str,
-    duration_ms: Sum,
+    wall_ms: Known,
+    tool_ms: Known,
+    inference_ms: Known,
     order: (i32, i64, i32, i64),
     totals: Totals,
 }
@@ -161,7 +179,9 @@ struct Visit {
 struct Node {
     name: String,
     visits: usize,
-    duration_ms: Sum,
+    wall_ms: Known,
+    tool_ms: Known,
+    inference_ms: Known,
     totals: Totals,
     latest: (i32, i64, i32, i64),
     model_order: Option<(i32, i64, i32, i64)>,
@@ -175,7 +195,9 @@ impl Node {
         Self {
             name: visit.node,
             visits: 1,
-            duration_ms: visit.duration_ms,
+            wall_ms: visit.wall_ms,
+            tool_ms: visit.tool_ms,
+            inference_ms: visit.inference_ms,
             totals: visit.totals,
             latest: visit.order,
             model_order: visit.model.as_ref().map(|_| visit.order),
@@ -187,7 +209,9 @@ impl Node {
 
     fn add(&mut self, visit: Visit) {
         self.visits = self.visits.saturating_add(1);
-        self.duration_ms.add_sum(visit.duration_ms);
+        self.wall_ms.add_known(visit.wall_ms);
+        self.tool_ms.add_known(visit.tool_ms);
+        self.inference_ms.add_known(visit.inference_ms);
         self.totals.add_totals(&visit.totals);
         if visit.order >= self.latest {
             self.latest = visit.order;
@@ -301,6 +325,15 @@ async fn receipts(
     let rows = sqlx::query_as::<_, ReceiptRow>(
         "SELECT s.run_id, s.execution, s.firing, s.attempt, (r.run_id IS NOT NULL) AS has_receipt,
                 s.body, s.state AS step_state,
+                CASE
+                    WHEN s.started_at IS NULL THEN NULL
+                    WHEN s.finished_at IS NOT NULL THEN
+                        (extract(epoch FROM s.finished_at - s.started_at) * 1000)::bigint
+                    WHEN s.state = 'running' AND f.status = 'running' THEN
+                        (extract(epoch FROM now() - s.started_at) * 1000)::bigint
+                    ELSE NULL
+                END AS step_ms,
+                (extract(epoch FROM s.started_at) * 1000)::bigint AS step_started_ms,
                 r.provider, r.model, r.input_tokens, r.output_tokens,
                 r.cached_input_tokens, r.cache_write_tokens, r.long_cache_write_tokens,
                 r.reasoning_tokens,
@@ -353,11 +386,28 @@ fn visit(row: ReceiptRow) -> Result<Visit, FabroError> {
     let body = scarlett_runtime::flow::store::codec::unpack(&row.body)?;
     let job: Job = serde_json::from_str(&body)
         .map_err(|_| FabroError::Internal("a stored workflow step is invalid".into()))?;
-    let started_ms = row.started_ms;
-    let duration_ms = Sum {
-        value: row.duration_ms,
-        observed: row.has_receipt,
+    let started_ms = row.started_ms.or(row.step_started_ms);
+    if row.step_ms.is_none() && matches!(row.step_state.as_str(), "done" | "dropped") {
+        tracing::warn!(
+            run = %row.run_id,
+            execution = row.execution,
+            firing = row.firing,
+            attempt = row.attempt,
+            "terminal step without a recorded time"
+        );
+    }
+    let step_ms = Known::of(row.step_ms);
+    let tool_ms = if matches!(job.kind.as_str(), "process" | "judge") {
+        step_ms
+    } else {
+        Known::default()
     };
+    let wall_ms = if row.step_ms.is_some() {
+        step_ms
+    } else {
+        Known::of(row.duration_ms)
+    };
+    let inference_ms = Known::of(row.duration_ms);
     let model = match (row.provider.as_deref(), row.model.as_deref()) {
         (Some(provider), Some(model)) => Some(json!({
             "provider": provider,
@@ -380,7 +430,9 @@ fn visit(row: ReceiptRow) -> Result<Visit, FabroError> {
         model,
         started_ms,
         state,
-        duration_ms,
+        wall_ms,
+        tool_ms,
+        inference_ms,
         order: (
             row.execution,
             row.firing,
@@ -396,8 +448,12 @@ fn run_usage(wall_ms: Option<i64>, rows: Vec<ReceiptRow>) -> Result<Value, Fabro
     let mut nodes: BTreeMap<String, Node> = BTreeMap::new();
     let mut models: BTreeMap<(String, String), (i64, Totals)> = BTreeMap::new();
     let mut totals = Totals::default();
+    let mut inference_ms = Known::default();
+    let mut tool_ms = Known::default();
     for visit in visits {
         totals.add_totals(&visit.totals);
+        inference_ms.add_known(visit.inference_ms);
+        tool_ms.add_known(visit.tool_ms);
         if let Some(model) = &visit.model {
             let key = (
                 model["provider"].as_str().unwrap_or_default().to_owned(),
@@ -426,7 +482,12 @@ fn run_usage(wall_ms: Option<i64>, rows: Vec<ReceiptRow>) -> Result<Value, Fabro
                 "stage": {"id": node.name, "name": node.name},
                 "model": node.model,
                 "usage": node.totals.usage(),
-                "timing": timing(node.duration_ms.value(), node.totals.inference_ms),
+                "timing": timing(
+                    node.wall_ms.value(),
+                    node.inference_ms.value(),
+                    node.tool_ms.value(),
+                    node.state == "running",
+                ),
                 "started_at": started_at,
                 "state": node.state
             }))
@@ -435,7 +496,12 @@ fn run_usage(wall_ms: Option<i64>, rows: Vec<ReceiptRow>) -> Result<Value, Fabro
     Ok(json!({
         "stages": stages,
         "totals": {
-            "timing": timing(wall_ms, totals.inference_ms),
+            "timing": timing(
+                Known::of(wall_ms).value(),
+                inference_ms.value(),
+                tool_ms.value(),
+                false,
+            ),
             "usage": totals.usage()
         },
         "by_model": by_model(models)
@@ -445,9 +511,13 @@ fn run_usage(wall_ms: Option<i64>, rows: Vec<ReceiptRow>) -> Result<Value, Fabro
 fn aggregate_usage(totals: AggregateRow, rows: Vec<ReceiptRow>) -> Result<Value, FabroError> {
     let visits = visits(rows)?;
     let mut usage = Totals::default();
+    let mut inference_ms = Known::default();
+    let mut tool_ms = Known::default();
     let mut models: BTreeMap<(String, String), (i64, Totals)> = BTreeMap::new();
     for visit in visits {
         usage.add_totals(&visit.totals);
+        inference_ms.add_known(visit.inference_ms);
+        tool_ms.add_known(visit.tool_ms);
         if let Some(model) = visit.model {
             let key = (
                 model["provider"].as_str().unwrap_or_default().to_owned(),
@@ -462,7 +532,12 @@ fn aggregate_usage(totals: AggregateRow, rows: Vec<ReceiptRow>) -> Result<Value,
         "totals": {
             "runs": totals.runs,
             "usage": usage.usage(),
-            "timing": timing(Some(totals.wall_ms), usage.inference_ms)
+            "timing": timing(
+                totals.wall_ms.max(0),
+                inference_ms.value(),
+                tool_ms.value(),
+                false,
+            )
         },
         "by_model": by_model(models)
     }))
@@ -481,14 +556,21 @@ fn by_model(models: BTreeMap<(String, String), (i64, Totals)>) -> Vec<Value> {
         .collect()
 }
 
-fn timing(wall_ms: Option<i64>, inference_ms: Sum) -> Value {
-    let wall_ms = wall_ms.map(|value| value.max(0));
-    let inference_ms = inference_ms.value().map(|value| value.max(0));
+fn timing(wall_ms: i64, inference_ms: i64, tool_ms: i64, clamp_to_wall: bool) -> Value {
+    let wall_ms = wall_ms.max(0);
+    let inference_ms = inference_ms.max(0);
+    let tool_ms = tool_ms.max(0);
+    let active_ms = inference_ms.saturating_add(tool_ms);
+    let active_ms = if clamp_to_wall {
+        active_ms.min(wall_ms)
+    } else {
+        active_ms
+    };
     json!({
         "wall_time_ms": wall_ms,
         "inference_time_ms": inference_ms,
-        "tool_time_ms": 0,
-        "active_time_ms": inference_ms
+        "tool_time_ms": tool_ms,
+        "active_time_ms": active_ms
     })
 }
 

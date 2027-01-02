@@ -8,10 +8,20 @@ use super::{FabroError, InsightsStore, RunRecords, Scope, UsageWindow};
 
 const RUN_RECORDS: &str = include_str!("../../../../../../migrations/0100-api-runs.sql");
 
+pub(super) async fn install_api_runs(pool: &PgPool) {
+    sqlx::raw_sql(RUN_RECORDS).execute(pool).await.unwrap();
+    sqlx::raw_sql(
+        "ALTER TABLE flow.step ADD COLUMN IF NOT EXISTS started_at timestamptz;
+         ALTER TABLE flow.step ADD COLUMN IF NOT EXISTS finished_at timestamptz;",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
 async fn with_run_records() -> PgPool {
     let pool = database().await;
     scarlett_runtime::flow::owner::install(&pool).await.unwrap();
-    sqlx::raw_sql(RUN_RECORDS).execute(&pool).await.unwrap();
     sqlx::raw_sql(
         "INSERT INTO flow.graph (digest, source, body) VALUES (decode(repeat('ab', 32), 'hex'), 'source', 'body');
          INSERT INTO flow.shard (shard, slot, engine_version) VALUES (900, 0, 990);",
@@ -19,10 +29,11 @@ async fn with_run_records() -> PgPool {
     .execute(&pool)
     .await
     .unwrap();
+    install_api_runs(&pool).await;
     pool
 }
 
-async fn add_run(
+pub(super) async fn add_run(
     pool: &PgPool,
     project: &Scope,
     workflow: &str,
@@ -60,7 +71,7 @@ async fn add_run(
     run
 }
 
-async fn add_step(
+pub(super) async fn add_step(
     pool: &PgPool,
     project: &Scope,
     run: Uuid,
@@ -80,9 +91,39 @@ async fn add_step(
     };
     let body =
         scarlett_runtime::flow::store::codec::pack(&serde_json::to_string(&job).unwrap()).unwrap();
+    add_step_kind(
+        pool, project, run, firing, attempt, node, "model", state, None, None,
+    )
+    .await;
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn add_step_kind(
+    pool: &PgPool,
+    project: &Scope,
+    run: Uuid,
+    firing: i64,
+    attempt: i32,
+    node: &str,
+    kind: &str,
+    state: &str,
+    started_at: Option<&str>,
+    finished_at: Option<&str>,
+) {
+    let job = scarlett_runtime::flow::steps::Job {
+        kind: kind.into(),
+        node: node.into(),
+        config: json!({}),
+        inputs: vec![],
+        generation: 0,
+        scope: 0,
+        workspace: None,
+    };
+    let body =
+        scarlett_runtime::flow::store::codec::pack(&serde_json::to_string(&job).unwrap()).unwrap();
     let inserted = sqlx::query(
-        "INSERT INTO flow.step (run_id, execution, firing, attempt, shard, queue, repeat, body, state)
-         SELECT $1, 0, $2, $3, 900, 'model', 'check_first', $4, $5
+        "INSERT INTO flow.step (run_id, execution, firing, attempt, shard, queue, repeat, body, state, started_at, finished_at)
+         SELECT $1, 0, $2, $3, 900, 'model', 'check_first', $4, $5, $7::timestamptz, $8::timestamptz
          WHERE EXISTS (SELECT 1 FROM flow.run WHERE run_id = $1 AND project_id = $6)",
     )
     .bind(run)
@@ -91,6 +132,8 @@ async fn add_step(
     .bind(body)
     .bind(state)
     .bind(project.project_id.to_string())
+    .bind(started_at)
+    .bind(finished_at)
     .execute(pool)
     .await
     .unwrap();
@@ -98,7 +141,7 @@ async fn add_step(
 }
 
 #[allow(clippy::too_many_arguments)]
-async fn add_receipt(
+pub(super) async fn add_receipt(
     pool: &PgPool,
     run: Uuid,
     firing: i64,
@@ -415,7 +458,7 @@ async fn cache_write_tokens_are_stored_and_reported_separately() {
 }
 
 #[tokio::test]
-async fn cancelled_call_without_an_end_has_a_stable_unknown_duration() {
+async fn cancelled_call_without_an_end_counts_no_inference_time() {
     let pool = with_run_records().await;
     let project = scope(1);
     let records = StoredRuns(pool.clone());
@@ -449,7 +492,8 @@ async fn cancelled_call_without_an_end_has_a_stable_unknown_duration() {
         .unwrap();
     let second = records.run_usage(project, run).await.unwrap().unwrap();
     assert_eq!(first, second);
-    assert_eq!(first["totals"]["timing"]["inference_time_ms"], Value::Null);
+    assert_eq!(first["totals"]["timing"]["inference_time_ms"], 0);
+    assert_eq!(first["totals"]["timing"]["active_time_ms"], 0);
 }
 
 #[tokio::test]
@@ -488,6 +532,261 @@ async fn run_wall_time_is_not_the_sum_of_parallel_stages() {
     let usage = records.run_usage(project, run).await.unwrap().unwrap();
     assert_eq!(usage["totals"]["timing"]["wall_time_ms"], 60_000);
     assert_eq!(usage["totals"]["timing"]["inference_time_ms"], 80_000);
+    assert_eq!(usage["totals"]["timing"]["tool_time_ms"], 0);
+    assert_eq!(usage["totals"]["timing"]["active_time_ms"], 80_000);
+}
+
+#[tokio::test]
+async fn tool_steps_report_their_own_elapsed_time() {
+    let pool = with_run_records().await;
+    let project = scope(1);
+    let records = StoredRuns(pool.clone());
+    let run = add_run(
+        &pool,
+        &project,
+        "build",
+        "success",
+        "2026-12-01T00:00:00Z",
+        Some(60),
+    )
+    .await;
+    add_step_kind(
+        &pool,
+        &project,
+        run,
+        1,
+        0,
+        "sandbox",
+        "process",
+        "done",
+        Some("2026-12-01T00:00:00Z"),
+        Some("2026-12-01T00:00:07Z"),
+    )
+    .await;
+    let usage = records.run_usage(project, run).await.unwrap().unwrap();
+    assert_eq!(usage["stages"][0]["timing"]["wall_time_ms"], 7000);
+    assert_eq!(usage["stages"][0]["timing"]["tool_time_ms"], 7000);
+    assert_eq!(usage["stages"][0]["timing"]["inference_time_ms"], 0);
+    assert_eq!(usage["stages"][0]["timing"]["active_time_ms"], 7000);
+    assert_eq!(usage["totals"]["timing"]["wall_time_ms"], 60_000);
+    assert_eq!(usage["totals"]["timing"]["tool_time_ms"], 7000);
+    assert_eq!(usage["totals"]["timing"]["inference_time_ms"], 0);
+    assert_eq!(usage["totals"]["timing"]["active_time_ms"], 7000);
+}
+
+#[tokio::test]
+async fn a_tool_step_without_recorded_times_counts_zero() {
+    let pool = with_run_records().await;
+    let project = scope(1);
+    let records = StoredRuns(pool.clone());
+    let run = add_run(
+        &pool,
+        &project,
+        "build",
+        "success",
+        "2026-12-01T00:00:00Z",
+        Some(60),
+    )
+    .await;
+    add_step_kind(
+        &pool, &project, run, 1, 0, "sandbox", "process", "done", None, None,
+    )
+    .await;
+    let usage = records.run_usage(project, run).await.unwrap().unwrap();
+    assert_eq!(usage["stages"][0]["timing"]["wall_time_ms"], 0);
+    assert_eq!(usage["stages"][0]["timing"]["tool_time_ms"], 0);
+    assert_eq!(usage["stages"][0]["timing"]["active_time_ms"], 0);
+    assert_eq!(usage["totals"]["timing"]["inference_time_ms"], 0);
+    assert_eq!(usage["totals"]["timing"]["active_time_ms"], 0);
+}
+
+#[tokio::test]
+async fn a_model_step_without_a_receipt_counts_no_inference_time() {
+    let pool = with_run_records().await;
+    let project = scope(1);
+    let records = StoredRuns(pool.clone());
+    let run = add_run(
+        &pool,
+        &project,
+        "build",
+        "success",
+        "2026-12-01T00:00:00Z",
+        Some(60),
+    )
+    .await;
+    add_step_kind(
+        &pool,
+        &project,
+        run,
+        1,
+        0,
+        "propose",
+        "model",
+        "done",
+        Some("2026-12-01T00:00:00Z"),
+        Some("2026-12-01T00:00:05Z"),
+    )
+    .await;
+    let usage = records.run_usage(project, run).await.unwrap().unwrap();
+    assert_eq!(usage["stages"][0]["timing"]["wall_time_ms"], 5000);
+    assert_eq!(usage["stages"][0]["timing"]["inference_time_ms"], 0);
+    assert_eq!(usage["stages"][0]["timing"]["tool_time_ms"], 0);
+    assert_eq!(usage["stages"][0]["timing"]["active_time_ms"], 0);
+    assert_eq!(usage["totals"]["timing"]["inference_time_ms"], 0);
+}
+
+#[tokio::test]
+async fn a_running_stage_clamps_active_time_to_its_wall_time() {
+    let pool = with_run_records().await;
+    let project = scope(1);
+    let records = StoredRuns(pool.clone());
+    let run = add_run(
+        &pool,
+        &project,
+        "build",
+        "running",
+        "2026-12-01T00:00:00Z",
+        None,
+    )
+    .await;
+    add_step_kind(
+        &pool, &project, run, 1, 0, "propose", "model", "running", None, None,
+    )
+    .await;
+    add_receipt(
+        &pool,
+        run,
+        1,
+        0,
+        Some("embedded"),
+        Some("model-a"),
+        Some((1, 1, 0, 0, 0, 0)),
+        None,
+        None,
+        None,
+    )
+    .await;
+    sqlx::query(
+        "UPDATE flow.step SET started_at = now() - make_interval(secs => 10)
+         WHERE run_id = $1 AND execution = 1",
+    )
+    .bind(run)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "UPDATE flow.model_receipt SET started_at = now() - make_interval(secs => 40)
+         WHERE run_id = $1 AND execution = 1",
+    )
+    .bind(run)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let usage = records.run_usage(project, run).await.unwrap().unwrap();
+    let timing = &usage["stages"][0]["timing"];
+    let wall = timing["wall_time_ms"].as_i64().unwrap();
+    let inference = timing["inference_time_ms"].as_i64().unwrap();
+    assert!((9_000..=11_000).contains(&wall), "{timing}");
+    assert!((39_000..=41_000).contains(&inference), "{timing}");
+    assert_eq!(timing["active_time_ms"], wall);
+    let totals = &usage["totals"]["timing"];
+    assert_eq!(totals["active_time_ms"], timing["inference_time_ms"]);
+    assert!(
+        totals["active_time_ms"].as_i64().unwrap() > wall,
+        "{totals}"
+    );
+}
+
+#[tokio::test]
+async fn a_terminal_stage_reports_its_recorded_times_without_clamping() {
+    let pool = with_run_records().await;
+    let project = scope(1);
+    let records = StoredRuns(pool.clone());
+    let run = add_run(
+        &pool,
+        &project,
+        "build",
+        "success",
+        "2026-12-01T00:00:00Z",
+        Some(60),
+    )
+    .await;
+    add_step_kind(
+        &pool,
+        &project,
+        run,
+        1,
+        0,
+        "propose",
+        "model",
+        "done",
+        Some("2026-12-01T00:00:00Z"),
+        Some("2026-12-01T00:00:10Z"),
+    )
+    .await;
+    add_receipt(
+        &pool,
+        run,
+        1,
+        0,
+        Some("embedded"),
+        Some("model-a"),
+        Some((1, 1, 0, 0, 0, 0)),
+        Some("2026-12-01T00:00:00Z"),
+        Some(40),
+        None,
+    )
+    .await;
+    let usage = records.run_usage(project, run).await.unwrap().unwrap();
+    assert_eq!(usage["stages"][0]["timing"]["wall_time_ms"], 10_000);
+    assert_eq!(usage["stages"][0]["timing"]["inference_time_ms"], 40_000);
+    assert_eq!(usage["stages"][0]["timing"]["active_time_ms"], 40_000);
+    assert_eq!(usage["totals"]["timing"]["active_time_ms"], 40_000);
+}
+
+#[tokio::test]
+async fn a_running_step_contributes_a_live_estimate() {
+    let pool = with_run_records().await;
+    let project = scope(1);
+    let records = StoredRuns(pool.clone());
+    let run = add_run(
+        &pool,
+        &project,
+        "build",
+        "running",
+        "2026-12-01T00:00:00Z",
+        None,
+    )
+    .await;
+    add_step_kind(
+        &pool,
+        &project,
+        run,
+        1,
+        0,
+        "sandbox",
+        "process",
+        "running",
+        Some("2020-01-01T00:00:00Z"),
+        None,
+    )
+    .await;
+    add_step_kind(
+        &pool, &project, run, 2, 0, "waiting", "model", "queued", None, None,
+    )
+    .await;
+    let usage = records.run_usage(project, run).await.unwrap().unwrap();
+    let running = &usage["stages"][0];
+    assert_eq!(running["stage"]["id"], "sandbox");
+    assert!(running["timing"]["wall_time_ms"].as_i64().unwrap() > 0);
+    assert_eq!(
+        running["timing"]["tool_time_ms"],
+        running["timing"]["wall_time_ms"]
+    );
+    let queued = &usage["stages"][1];
+    assert_eq!(queued["stage"]["id"], "waiting");
+    assert_eq!(queued["timing"]["wall_time_ms"], 0);
+    assert_eq!(queued["timing"]["active_time_ms"], 0);
 }
 
 async fn rows(pool: &PgPool, project: &Scope, sql: &str) -> Value {
