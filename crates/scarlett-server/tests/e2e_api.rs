@@ -9,6 +9,7 @@ mod isolation;
 mod journeys;
 mod safety;
 mod schedules;
+mod sockets;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
