@@ -9,6 +9,8 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 use uuid::Uuid;
 
+use super::RunStatus;
+
 #[cfg(test)]
 mod tests;
 
@@ -17,26 +19,6 @@ pub const DEFAULT_BUFFER: usize = 256;
 pub const DEFAULT_BATCH: usize = 256;
 pub const DEFAULT_POLL: Duration = Duration::from_secs(1);
 pub const DEFAULT_STALL: Duration = Duration::from_secs(10);
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum FailureReason {
-    WorkflowError,
-    Cancelled,
-    Terminated,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum RunStatus {
-    Running,
-    Succeeded,
-    Failed(FailureReason),
-}
-
-impl RunStatus {
-    pub fn is_terminal(self) -> bool {
-        !matches!(self, Self::Running)
-    }
-}
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum ItemBody {
@@ -66,7 +48,7 @@ impl StreamItem {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct Page {
+pub struct StreamPage {
     pub items: Vec<StreamItem>,
     pub head: u64,
     pub status: RunStatus,
@@ -74,7 +56,7 @@ pub struct Page {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct PageRequest {
+pub struct StreamPageRequest {
     pub run: Uuid,
     pub after: u64,
     pub limit: usize,
@@ -101,8 +83,8 @@ pub trait EventSource: Send + Sync + 'static {
 
     fn read_page(
         &self,
-        request: PageRequest,
-    ) -> Pin<Box<dyn Future<Output = Result<Page, SourceError>> + Send + '_>>;
+        request: StreamPageRequest,
+    ) -> Pin<Box<dyn Future<Output = Result<StreamPage, SourceError>> + Send + '_>>;
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -210,7 +192,7 @@ impl Drop for Following {
     }
 }
 
-pub async fn read_page<S>(source: &S, request: PageRequest) -> Result<Page, FollowEnd>
+pub async fn read_page<S>(source: &S, request: StreamPageRequest) -> Result<StreamPage, FollowEnd>
 where
     S: EventSource + ?Sized,
 {
@@ -239,7 +221,7 @@ where
     };
     let first = read_page(
         &source,
-        PageRequest {
+        StreamPageRequest {
             run,
             after,
             limit: config.batch,
@@ -270,7 +252,7 @@ where
     })
 }
 
-fn validate_page(run: Uuid, after: u64, limit: usize, page: &Page) -> Result<(), FollowEnd> {
+fn validate_page(run: Uuid, after: u64, limit: usize, page: &StreamPage) -> Result<(), FollowEnd> {
     if after > page.head || page.items.len() > limit || (page.has_more && page.items.is_empty()) {
         return Err(FollowEnd::Source(
             "event source returned an invalid page".to_owned(),
@@ -303,7 +285,7 @@ struct Task<S: EventSource> {
     sender: mpsc::Sender<StreamItem>,
     end: oneshot::Sender<Option<FollowEnd>>,
     subscription: S::Subscription,
-    pending: Option<Page>,
+    pending: Option<StreamPage>,
 }
 
 enum Step {
@@ -389,13 +371,13 @@ async fn read_task_page<S>(
     run: Uuid,
     cursor: u64,
     batch: usize,
-) -> Result<Page, FollowEnd>
+) -> Result<StreamPage, FollowEnd>
 where
     S: EventSource + ?Sized,
 {
     read_page(
         source,
-        PageRequest {
+        StreamPageRequest {
             run,
             after: cursor,
             limit: batch,

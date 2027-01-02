@@ -18,13 +18,13 @@ pub use alias::{resolve, resolve_optional};
 pub use follow::{
     DEFAULT_BATCH, DEFAULT_BUFFER, DEFAULT_POLL, DEFAULT_STALL, EventSource, EventSubscription,
     FollowConfig, FollowEnd, FollowFrom, Following, ItemBody, STREAM_PAGE_MAX, SourceError,
-    StreamItem, follow, read_page,
+    StreamItem, StreamPage, StreamPageRequest, follow, read_page,
 };
-pub use pg_source::PgEventSource;
 pub use legacy::{Action, apply};
 pub use manage::{
     Deletion, archive, delete, link_parent, set_title, settings, unarchive, unlink_parent,
 };
+pub use pg_source::PgEventSource;
 pub use status::{FailureReason, RunStatus};
 pub use store::{
     GET_SQL, LIST_AFTER_ACTIVE_SQL, LIST_AFTER_ALL_SQL, LIST_FIRST_ACTIVE_SQL, LIST_FIRST_ALL_SQL,

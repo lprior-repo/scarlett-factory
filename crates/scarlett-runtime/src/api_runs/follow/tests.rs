@@ -8,9 +8,10 @@ use chrono::{TimeZone, Utc};
 use tokio::sync::Notify;
 use uuid::Uuid;
 
+use super::super::{FailureReason, RunStatus};
 use super::{
-    EventSource, EventSubscription, FailureReason, FollowConfig, FollowEnd, FollowFrom, ItemBody,
-    Page, PageRequest, RunStatus, SourceError, StreamItem, follow, read_page,
+    EventSource, EventSubscription, FollowConfig, FollowEnd, FollowFrom, ItemBody, SourceError,
+    StreamItem, StreamPage, StreamPageRequest, follow, read_page,
 };
 
 #[derive(Clone)]
@@ -100,8 +101,8 @@ impl EventSource for Memory {
 
     fn read_page(
         &self,
-        request: PageRequest,
-    ) -> Pin<Box<dyn Future<Output = Result<Page, SourceError>> + Send + '_>> {
+        request: StreamPageRequest,
+    ) -> Pin<Box<dyn Future<Output = Result<StreamPage, SourceError>> + Send + '_>> {
         Box::pin(async move {
             if !*self.inner.exists.lock().unwrap() {
                 return Err(SourceError::Deleted);
@@ -122,7 +123,7 @@ impl EventSource for Memory {
                 .cloned()
                 .collect();
             let last = selected.last().map_or(request.after, |item| item.seq);
-            Ok(Page {
+            Ok(StreamPage {
                 has_more: last < head,
                 items: selected,
                 head,
@@ -348,7 +349,7 @@ async fn invalid_pages_and_cursors_are_rejected() {
     assert_eq!(
         read_page(
             &source,
-            PageRequest {
+            StreamPageRequest {
                 run: run(),
                 after: 0,
                 limit: 0,
