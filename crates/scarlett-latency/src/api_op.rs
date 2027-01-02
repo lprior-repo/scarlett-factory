@@ -12,6 +12,7 @@ use tokio::process::{Child, Command};
 use uuid::Uuid;
 
 use crate::clock::{Stopwatch, nanos};
+use crate::cluster;
 use crate::durable::connect;
 use crate::error::{BenchError, Result};
 use crate::sampler::Operation;
@@ -68,7 +69,8 @@ async fn seed_run(url: &str, label: &str) -> Result<(Uuid, Uuid)> {
 }
 
 fn spawn_server(bin: &Path, home: &Path, url: &str, port: u16, seed: u64) -> Result<Child> {
-    let path = std::env::var_os("PATH").ok_or_else(|| BenchError::Server(String::from("PATH missing")))?;
+    let path =
+        std::env::var_os("PATH").ok_or_else(|| BenchError::Server(String::from("PATH missing")))?;
     let log = std::fs::File::create(home.join("server.log"))?;
     Command::new(bin)
         .current_dir(home)
@@ -94,7 +96,9 @@ fn spawn_server(bin: &Path, home: &Path, url: &str, port: u16, seed: u64) -> Res
 async fn connect_when_ready(server: &mut Child, port: u16) -> Result<TcpStream> {
     for _ in 0..READY_ATTEMPTS {
         if server.try_wait()?.is_some() {
-            return Err(BenchError::Server(String::from("server exited before it was ready")));
+            return Err(BenchError::Server(String::from(
+                "server exited before it was ready",
+            )));
         }
         if let Ok(stream) = TcpStream::connect(("127.0.0.1", port)).await {
             stream.set_nodelay(true)?;
@@ -102,15 +106,22 @@ async fn connect_when_ready(server: &mut Child, port: u16) -> Result<TcpStream> 
         }
         tokio::time::sleep(READY_PAUSE).await;
     }
-    Err(BenchError::Server(String::from("server never accepted a connection")))
+    Err(BenchError::Server(String::from(
+        "server never accepted a connection",
+    )))
 }
 
-fn get_request(path: &str) -> String {
-    format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nsec-fetch-site: same-origin\r\nConnection: keep-alive\r\n\r\n")
+fn get_request(project: Uuid, run: Uuid) -> String {
+    format!(
+        "GET /api/flow/{project}/runs/{run} HTTP/1.1\r\nHost: 127.0.0.1\r\nx-scarlett-project: {project}\r\nsec-fetch-site: same-origin\r\nConnection: keep-alive\r\n\r\n"
+    )
 }
 
 fn header_end(buffer: &[u8]) -> Option<usize> {
-    buffer.windows(4).position(|window| window == b"\r\n\r\n").map(|index| index + 4)
+    buffer
+        .windows(4)
+        .position(|window| window == b"\r\n\r\n")
+        .map(|index| index + 4)
 }
 
 fn parse_head(text: &str) -> Result<Head> {
@@ -120,14 +131,19 @@ fn parse_head(text: &str) -> Result<Head> {
             continue;
         };
         if name.eq_ignore_ascii_case("content-length") {
-            let parsed = value.trim().parse().map_err(|_| http("content-length is not a number"))?;
+            let parsed = value
+                .trim()
+                .parse()
+                .map_err(|_| http("content-length is not a number"))?;
             length = Some(parsed);
         }
     }
     Ok(Head {
         ok: text.starts_with("HTTP/1.1 200"),
         length,
-        chunked: text.to_ascii_lowercase().contains("transfer-encoding: chunked"),
+        chunked: text
+            .to_ascii_lowercase()
+            .contains("transfer-encoding: chunked"),
     })
 }
 
@@ -137,10 +153,11 @@ impl ApiRead {
         let mut server = spawn_server(bin, home, url, port, seed)?;
         let stream = connect_when_ready(&mut server, port).await?;
         let (project, run) = seed_run(url, label).await?;
+        cluster::register_pid(server.id());
         let mut api = Self {
             _server: server,
             stream,
-            request: get_request(&format!("/api/flow/{project}/runs/{run}")),
+            request: get_request(project, run),
             run_text: format!("{run}"),
             buffer: Vec::with_capacity(READ_CHUNK_BYTES),
         };
@@ -157,7 +174,9 @@ impl ApiRead {
             self.stream = TcpStream::connect(self.stream.peer_addr()?).await?;
             self.stream.set_nodelay(true)?;
         }
-        Err(BenchError::Server(String::from("read endpoint never answered 200")))
+        Err(BenchError::Server(String::from(
+            "read endpoint never answered 200",
+        )))
     }
 
     async fn fetch(&mut self) -> Result<()> {
@@ -176,7 +195,10 @@ impl ApiRead {
     }
 
     fn text(&self, from: usize, to: usize) -> Result<&str> {
-        let bytes = self.buffer.get(from..to).ok_or_else(|| http("response range is out of bounds"))?;
+        let bytes = self
+            .buffer
+            .get(from..to)
+            .ok_or_else(|| http("response range is out of bounds"))?;
         std::str::from_utf8(bytes).map_err(|_| http("response is not UTF-8"))
     }
 
@@ -204,13 +226,24 @@ impl ApiRead {
 
     async fn read_body(&mut self, head: &Head, head_len: usize) -> Result<usize> {
         if let Some(length) = head.length {
-            let end = head_len + length;
-            return self.read_until(|buffer| (buffer.len() >= end).then_some(end)).await;
+            let end = head_len
+                .checked_add(length)
+                .ok_or_else(|| http("response length overflows the buffer range"))?;
+            return self
+                .read_until(|buffer| (buffer.len() >= end).then_some(end))
+                .await;
         }
         if !head.chunked {
             return Err(http("response has neither length nor chunking"));
         }
-        self.read_until(|buffer| buffer.ends_with(CHUNKED_END).then_some(buffer.len())).await
+        self.read_until(|buffer| buffer.ends_with(CHUNKED_END).then_some(buffer.len()))
+            .await
+    }
+}
+
+impl Drop for ApiRead {
+    fn drop(&mut self) {
+        cluster::unregister_pid(self._server.id());
     }
 }
 

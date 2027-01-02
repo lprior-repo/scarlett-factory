@@ -6,7 +6,7 @@ async fn run_count(pool: &PgPool) -> anyhow::Result<i64> {
         .await?)
 }
 
-async fn cleared(browser: &Browser<'_>, selector: &str) -> anyhow::Result<()> {
+async fn cleared(browser: &Support, selector: &str) -> anyhow::Result<()> {
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         let elements = browser
@@ -27,23 +27,11 @@ async fn cleared(browser: &Browser<'_>, selector: &str) -> anyhow::Result<()> {
     }
 }
 
-pub(super) async fn preview_graph(browser: &Browser<'_>) -> anyhow::Result<()> {
+pub(super) async fn preview_graph(browser: &Support) -> anyhow::Result<()> {
     let frame = browser.find("iframe#native-yaml-diagram").await?;
-    let sandbox = browser
-        .command(
-            Method::GET,
-            &format!("/element/{frame}/attribute/sandbox"),
-            Value::Null,
-        )
-        .await?;
+    let sandbox = browser.element_attribute(&frame, "sandbox").await?;
     assert_eq!(sandbox, "");
-    let document = browser
-        .command(
-            Method::GET,
-            &format!("/element/{frame}/property/srcdoc"),
-            Value::Null,
-        )
-        .await?;
+    let document = browser.element_property(&frame, "srcdoc").await?;
     let document = document
         .as_str()
         .ok_or_else(|| anyhow::anyhow!("preview srcdoc missing"))?;
@@ -76,7 +64,7 @@ pub(super) async fn preview_graph(browser: &Browser<'_>) -> anyhow::Result<()> {
 }
 
 pub(super) async fn inspect(
-    browser: &Browser<'_>,
+    browser: &Support,
     base: &str,
     pool: &PgPool,
     project: Uuid,
@@ -88,13 +76,7 @@ pub(super) async fn inspect(
         .await?;
     browser.click("#native-yaml-editor > summary").await?;
     let source = browser.find("#native-yaml-source").await?;
-    let value = browser
-        .command(
-            Method::GET,
-            &format!("/element/{source}/property/value"),
-            Value::Null,
-        )
-        .await?;
+    let value = browser.element_property(&source, "value").await?;
     assert_eq!(value, SOURCE);
     browser.click("#native-yaml-preview").await?;
     preview_graph(browser).await?;
@@ -116,9 +98,7 @@ pub(super) async fn inspect(
         browser.click("#native-yaml-preview").await?;
         browser.visible_text("#native-yaml-error", expected).await?;
         let error = browser.find("#native-yaml-error").await?;
-        let message = browser
-            .command(Method::GET, &format!("/element/{error}/text"), Value::Null)
-            .await?;
+        let message = browser.text(&error).await?;
         assert!(!message.to_string().contains("private_"));
         cleared(browser, "#native-yaml-diagram").await?;
         assert_eq!(run_count(pool).await?, before);
@@ -132,7 +112,7 @@ pub(super) async fn inspect(
 }
 
 pub(super) async fn inspect_error_recovery(
-    browser: &Browser<'_>,
+    browser: &Support,
     base: &str,
     pool: &PgPool,
     project: Uuid,
@@ -144,13 +124,7 @@ pub(super) async fn inspect_error_recovery(
         .await?;
     browser.click("#native-yaml-editor > summary").await?;
     let source = browser.find("#native-yaml-source").await?;
-    let value = browser
-        .command(
-            Method::GET,
-            &format!("/element/{source}/property/value"),
-            Value::Null,
-        )
-        .await?;
+    let value = browser.element_property(&source, "value").await?;
     assert_eq!(value, SOURCE);
     browser.click("#native-yaml-preview").await?;
     preview_graph(browser).await?;
@@ -164,12 +138,8 @@ pub(super) async fn inspect_error_recovery(
         .visible_text("#native-yaml-error", "line 2, column ")
         .await?;
     let error = browser.find("#native-yaml-error").await?;
-    let message = browser
-        .command(Method::GET, &format!("/element/{error}/text"), Value::Null)
-        .await?;
-    let text = message
-        .as_str()
-        .ok_or_else(|| anyhow::anyhow!("editor error text missing"))?;
+    let message = browser.text(&error).await?;
+    let text = message;
     assert!(
         text.contains("line 2, column "),
         "editor error must name line 2: {text}"
@@ -193,23 +163,14 @@ pub(super) async fn inspect_error_recovery(
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "requires generated SCARLETT_DIOXUS_UI_DIST, chromedriver, sandboxed Chrome and PostgreSQL tools"]
 async fn native_browser_preview_editor_error_recovery() -> anyhow::Result<()> {
-    let dist =
-        std::path::PathBuf::from(std::env::var("SCARLETT_DIOXUS_UI_DIST")?).canonicalize()?;
-    anyhow::ensure!(
-        dist.join("index.html").is_file(),
-        "UI dist has no index.html"
-    );
-    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
-    let home = tempfile::tempdir()?;
-    let (server, client, base) = server(&db, &home, Some(&dist)).await?;
-    let pool = PgPool::connect(&db.url()).await?;
+    let browser = ui_support::Support::start().await?;
+    let base = browser.base().to_owned();
+    let db_url = browser.database_url().to_owned();
+    let pool = PgPool::connect(&db_url).await?;
     let runs = seed(&pool).await?;
-    let browser = Browser::open(&client).await?;
     let result = inspect_error_recovery(&browser, &base, &pool, runs.project).await;
-    let closed = browser.command(Method::DELETE, "", Value::Null).await;
-    drop(browser);
+    let closed = browser.finish(result.is_err()).await;
     pool.close().await;
-    drop(server);
     result?;
     closed?;
     Ok(())
