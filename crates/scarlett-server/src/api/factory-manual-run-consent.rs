@@ -46,12 +46,7 @@ pub(super) async fn consume(
     tx.commit().await
 }
 
-async fn claim(
-    tx: &mut PgConnection,
-    attempt: &super::factory_run_outcome::AttemptIdentity,
-) -> Result<(), sqlx::Error> {
-    let claimed = sqlx::query(
-        "WITH locked_board AS MATERIALIZED ( \
+const CLAIM_SQL: &str = "WITH locked_board AS MATERIALIZED ( \
          SELECT b.id, c.decision_id, c.delivery_generation FROM factory_board_items b \
          JOIN factory_deferred_decisions d ON d.work_item_id = b.id::text \
            AND d.org_id = b.org_id AND d.factory_project_id = b.factory_project_id \
@@ -95,23 +90,28 @@ async fn claim(
                AND b.status = 'active' AND b.role = $12 AND b.session_id = $10 \
                AND b.thread_id = $11 AND b.resource_id = $13) \
            AND s.binding_id = $8 \
-         RETURNING c.decision_id",
-    )
-    .bind(&attempt.pending_start_id)
-    .bind(&attempt.org_id)
-    .bind(&attempt.factory_project_id)
-    .bind(&attempt.work_item_id)
-    .bind(attempt.attempt_ordinal)
-    .bind(&attempt.lease_owner)
-    .bind(&attempt.run_id)
-    .bind(&attempt.binding_id)
-    .bind(attempt.claim_generation)
-    .bind(&attempt.session_id)
-    .bind(&attempt.thread_id)
-    .bind(&attempt.role)
-    .bind(&attempt.resource_id)
-    .execute(tx)
-    .await?;
+         RETURNING c.decision_id";
+
+async fn claim(
+    tx: &mut PgConnection,
+    attempt: &super::factory_run_outcome::AttemptIdentity,
+) -> Result<(), sqlx::Error> {
+    let claimed = sqlx::query(CLAIM_SQL)
+        .bind(&attempt.pending_start_id)
+        .bind(&attempt.org_id)
+        .bind(&attempt.factory_project_id)
+        .bind(&attempt.work_item_id)
+        .bind(attempt.attempt_ordinal)
+        .bind(&attempt.lease_owner)
+        .bind(&attempt.run_id)
+        .bind(&attempt.binding_id)
+        .bind(attempt.claim_generation)
+        .bind(&attempt.session_id)
+        .bind(&attempt.thread_id)
+        .bind(&attempt.role)
+        .bind(&attempt.resource_id)
+        .execute(tx)
+        .await?;
     if claimed.rows_affected() != 1 {
         return Err(sqlx::Error::RowNotFound);
     }
