@@ -21,7 +21,9 @@ use super::factory_intake_registry::registry_snapshot;
 use super::factory_metrics_storage::{MetricsStorageError, require_seeded_work_among_boards};
 use super::factory_projects::is_uuid;
 use super::factory_work_item_create_source::Issue;
-use super::factory_work_item_create_store::{BoardEntry, Filing, Opened, file_work_card};
+use super::factory_work_item_create_store::{
+    BoardEntry, Error as CreateError, Filing, Opened, file_work_card,
+};
 use super::factory_work_item_patch_input::parse_create;
 use super::factory_work_item_reads::scoped_project_exists;
 use super::{ProjectReads, native_json};
@@ -170,47 +172,27 @@ pub(super) async fn handle(
         Ok(false) => return unavailable(headers),
         Err(failure) => return internal(failure, headers),
     }
-    let opened = match file_work_card(&storage.pool, LOCAL, LOCAL, &project, entry, input).await {
-        Ok(opened) => opened,
-        Err(failure) => return internal(failure, headers),
-    };
-    let (written, mut filing) = match opened {
-        Opened::Filing(written, filing) => (written, filing),
-        Opened::OutsideContract => return unavailable(headers),
-        Opened::InvalidParent(message) => {
-            return native_json(
-                StatusCode::BAD_REQUEST,
-                json!({"error":"invalid_work_item_relation", "message": message}),
-                headers,
-            );
-        }
-    };
-    if let (Some(route_id), Filing::New(item)) = (route_id.as_deref(), &written)
-        && let Err(failure) = filing
-            .stamp_intake_route(LOCAL, &project, item, route_id)
-            .await
+    match write_card(
+        &storage.pool,
+        &project,
+        entry,
+        route_id.as_deref(),
+        &input,
+    )
+    .await
     {
-        return internal(failure, headers);
-    }
-    if let Err(failure) = filing.bump_board_version(LOCAL, &project).await {
-        return internal(failure, headers);
-    }
-    let item = match written {
-        Filing::New(id) => match filing.enter_work_item(LOCAL, &project, &id, entry).await {
-            Ok(Some(item)) => item,
-            Ok(None) => {
-                return native_json(
-                    StatusCode::UNPROCESSABLE_ENTITY,
-                    json!({"status":"rejected", "code":"invalid_transition", "reason":"Work item not found."}),
-                    headers,
-                );
-            }
-            Err(failure) => return internal(failure, headers),
-        },
-        Filing::Reused { item, fields } => {
-            if let Err(failure) = filing.commit().await {
-                return internal(failure, headers);
-            }
+        Ok(WriteOutcome::OutsideContract) => unavailable(headers),
+        Ok(WriteOutcome::InvalidParent(message)) => native_json(
+            StatusCode::BAD_REQUEST,
+            json!({"error":"invalid_work_item_relation", "message": message}),
+            headers,
+        ),
+        Ok(WriteOutcome::Rejected) => native_json(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            json!({"status":"rejected", "code":"invalid_transition", "reason":"Work item not found."}),
+            headers,
+        ),
+        Ok(WriteOutcome::Reused { item, fields }) => {
             feed.touch(&project);
             audit(
                 &storage.pool,
@@ -221,23 +203,91 @@ pub(super) async fn handle(
                 headers,
             )
             .await;
-            return native_json(StatusCode::OK, json!({"workItem":item}), headers);
+            native_json(StatusCode::OK, json!({"workItem":item}), headers)
         }
-    };
-    if let Err(failure) = filing.commit().await {
-        return internal(failure, headers);
+        Ok(WriteOutcome::Created(item)) => {
+            feed.touch(&project);
+            audit(
+                &storage.pool,
+                &project,
+                &item,
+                "factory.work_item.created",
+                json!({"externalSource":item["externalSource"], "stages":item["stages"]}),
+                headers,
+            )
+            .await;
+            native_json(StatusCode::OK, json!({"workItem":item}), headers)
+        }
+        Err(failure) => internal(failure, headers),
     }
-    feed.touch(&project);
-    audit(
-        &storage.pool,
-        &project,
-        &item,
-        "factory.work_item.created",
-        json!({"externalSource":item["externalSource"], "stages":item["stages"]}),
-        headers,
-    )
-    .await;
-    native_json(StatusCode::OK, json!({"workItem":item}), headers)
+}
+
+enum WriteOutcome {
+    Created(Value),
+    Reused { item: Value, fields: Vec<String> },
+    OutsideContract,
+    InvalidParent(&'static str),
+    Rejected,
+}
+
+async fn write_card(
+    pool: &PgPool,
+    project: &str,
+    entry: BoardEntry<'_>,
+    route_id: Option<&str>,
+    input: &Map<String, Value>,
+) -> Result<WriteOutcome, CreateError> {
+    const ATTEMPTS: usize = 3;
+    let mut attempt = 1;
+    loop {
+        let result = write_card_once(pool, project, entry, route_id, input.clone()).await;
+        let retry = attempt < ATTEMPTS
+            && matches!(
+                &result,
+                Err(CreateError::Database(error))
+                    if error
+                        .as_database_error()
+                        .and_then(|database| database.code())
+                        .is_some_and(|code| code == "40001")
+            );
+        if !retry {
+            return result;
+        }
+        attempt += 1;
+    }
+}
+
+async fn write_card_once(
+    pool: &PgPool,
+    project: &str,
+    entry: BoardEntry<'_>,
+    route_id: Option<&str>,
+    input: Map<String, Value>,
+) -> Result<WriteOutcome, CreateError> {
+    let (written, mut filing) = match file_work_card(pool, LOCAL, LOCAL, project, entry, input).await? {
+        Opened::Filing(written, filing) => (written, filing),
+        Opened::OutsideContract => return Ok(WriteOutcome::OutsideContract),
+        Opened::InvalidParent(message) => return Ok(WriteOutcome::InvalidParent(message)),
+    };
+    if let (Some(route_id), Filing::New(item)) = (route_id, &written) {
+        filing
+            .stamp_intake_route(LOCAL, project, item, route_id)
+            .await?;
+    }
+    filing.bump_board_version(LOCAL, project).await?;
+    match written {
+        Filing::New(id) => match filing.enter_work_item(LOCAL, project, &id, entry).await? {
+            Some(item) => {
+                filing.commit().await?;
+                Ok(WriteOutcome::Created(item))
+            }
+            None => Ok(WriteOutcome::Rejected),
+        },
+        Filing::Reused { item, fields } => {
+            filing.commit().await?;
+            Ok(WriteOutcome::Reused { item, fields })
+        }
+    }
 }
 
 enum ImplicitBoard {

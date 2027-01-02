@@ -152,10 +152,6 @@ async fn file_once(
         return Ok(opened(placement, guard, tx));
     }
     let (id, number) = if issue.is_none() {
-        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 1465))")
-            .bind(format!("factory-work-item-number:{org}:{project}"))
-            .execute(&mut *tx)
-            .await?;
         let (id, highest): (String, f64) = sqlx::query_as(
         "SELECT gen_random_uuid()::text, COALESCE(max(CASE WHEN jsonb_typeof(n.value) = 'number' \
              THEN (n.value #>> '{}')::double precision END), 0) \
