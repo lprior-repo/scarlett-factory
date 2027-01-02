@@ -271,7 +271,7 @@ fn sandbox_row(id: &str, enabled: bool, path: Option<&str>, project_id: &str) ->
     };
     let secret_href = secret.map(|name| {
         format!(
-            "/factories/{}/settings/secrets/new?name={}",
+            "/dioxus/factories/{}/settings/secrets/new?name={}",
             super::super::api::encode_public(project_id),
             super::super::api::encode_public(name)
         )

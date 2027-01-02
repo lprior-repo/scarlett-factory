@@ -68,9 +68,9 @@ pub fn shell(
 ) -> Element {
     let project_id = project_id.unwrap_or("").to_owned();
     let index_href = if project_id.is_empty() {
-        "/settings".to_string()
+        "/dioxus/settings".to_string()
     } else {
-        format!("/factories/{project_id}/settings/platform")
+        format!("/dioxus/factories/{project_id}/settings/platform")
     };
     rsx! {
         div { class: "s9-platform-settings",

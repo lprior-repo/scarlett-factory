@@ -133,7 +133,7 @@ fn provider_row(provider: &Provider, priority: bool, project_id: &str) -> Elemen
     let configured = provider.configured;
     let secret_href = secret.as_deref().map(|name| {
         format!(
-            "/factories/{}/settings/secrets/new?name={}",
+            "/dioxus/factories/{}/settings/secrets/new?name={}",
             super::super::api::encode_public(project_id),
             super::super::api::encode_public(name)
         )
