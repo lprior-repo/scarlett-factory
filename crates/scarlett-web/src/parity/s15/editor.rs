@@ -1,7 +1,6 @@
 use dioxus::prelude::*;
-use dioxus::router::Navigator;
 
-use super::api::{self, ClientError, PublishFailure};
+use super::api::{self, ClientError};
 use super::common::{
     FieldError, Notice, PageTitle, ResourceError, ScorerForm, focus, form_summary, invalid,
     set_flash,
@@ -9,8 +8,7 @@ use super::common::{
 use super::models::{ProviderList, Sampling, ScorerVersion, StoredScorer};
 use super::{
     ScorersRoutes, TITLE_CREATE, TITLE_NOT_FOUND, TITLE_PREVIOUS_VERSION,
-    TITLE_UNPUBLISHED_CHANGES, TOAST_DRAFT_SAVED, TOAST_SCORER_CREATED, TOAST_SCORER_PUBLISHED,
-    TOAST_VERSION_PUBLISHED,
+    TITLE_UNPUBLISHED_CHANGES, TOAST_DRAFT_SAVED, TOAST_SCORER_CREATED, TOAST_VERSION_PUBLISHED,
 };
 
 #[component]
@@ -137,11 +135,7 @@ pub fn ScorerEditPage(
     let mut reload = use_signal(|| 0_u64);
     let mut provider_reload = use_signal(|| 0_u64);
     let version_id = version_id.filter(|id| !id.is_empty());
-    let request_key = format!(
-        "{scorer_id}:{}:{}",
-        version_id.as_deref().unwrap_or(""),
-        reload()
-    );
+    let form_key = edit_form_key(&scorer_id, version_id.as_deref());
     let data = use_resource({
         let scorer_id = scorer_id.clone();
         let version_id = version_id.clone();
@@ -209,13 +203,14 @@ pub fn ScorerEditPage(
                         Some(Err(error)) => rsx! { ResourceError { error: error.clone(), resource: "models", onretry: move |_| provider_reload += 1 } },
                         Some(Ok(providers)) => rsx! {
                             EditForm {
-                                key: "{request_key}",
+                                key: "{form_key}",
                                 scorer_id: scorer_id.clone(),
                                 selected_version: version_id.clone(),
                                 routes: routes.clone(),
                                 data: data.clone(),
                                 providers: providers.clone(),
                                 project_id: project_id.clone(),
+                                onreload: move |_| reload += 1,
                             }
                         }
                     }
@@ -223,6 +218,10 @@ pub fn ScorerEditPage(
             }
         }
     }
+}
+
+fn edit_form_key(scorer_id: &str, version_id: Option<&str>) -> String {
+    format!("{scorer_id}:{}", version_id.unwrap_or(""))
 }
 
 #[component]
@@ -233,6 +232,7 @@ fn EditForm(
     data: EditData,
     providers: ProviderList,
     project_id: String,
+    onreload: EventHandler<()>,
 ) -> Element {
     let navigator = use_navigator();
     let form = use_signal(|| form_from_edit(&data));
@@ -246,16 +246,13 @@ fn EditForm(
     let select_scorer_id = scorer_id.clone();
     let view_latest_routes = routes.clone();
     let view_latest_scorer_id = scorer_id.clone();
-    let publish_routes = routes.clone();
-    let publish_scorer_id = scorer_id.clone();
     let publish_version = selected_version.clone();
     let publish_project_id = project_id.clone();
-    let save_routes = routes.clone();
     let save_scorer_id = scorer_id.clone();
     let save_project_id = project_id.clone();
-    let publish_scorer_id_actions = scorer_id.clone();
-    let publish_project_id_actions = project_id.clone();
-    let publish_routes_actions = routes.clone();
+    let publish_reload = onreload;
+    let publish_selected = data.selected.clone();
+    let save_reload = onreload;
     rsx! {
         div { class: "s15-header",
             if unpublished { span { class: "s15-badge", "{TITLE_UNPUBLISHED_CHANGES}" } }
@@ -303,16 +300,21 @@ fn EditForm(
                         pending.set(true);
                         message.set(None);
                         let navigator = navigator.clone();
-                        let routes = publish_routes.clone();
-                        let scorer_id = publish_scorer_id.clone();
                         let project_id = publish_project_id.clone();
                         spawn(async move {
                             let result = api::activate_version(&project_id, &scorer_id, &version_id).await;
                             pending.set(false);
                             match result {
                                 Ok(_) => {
-                                    set_flash(TOAST_VERSION_PUBLISHED);
-                                    navigator.push(routes.detail(&scorer_id));
+                                    let exact = publish_selected
+                                        .as_ref()
+                                        .is_some_and(|selected| selected.id == version_id);
+                                    if exact {
+                                        set_flash(TOAST_VERSION_PUBLISHED);
+                                        publish_reload.call(());
+                                    } else {
+                                        message.set(Some(("The selected version changed before publish; reload and retry.".to_owned(), true)));
+                                    }
                                 }
                                 Err(error) => message.set(Some((format!("Failed to publish version: {error}. Retry Publish this version."), true))),
                             }
@@ -328,14 +330,14 @@ fn EditForm(
             providers,
             pending: pending(),
             submit_label: (if pending() { "Saving…" } else { "Save" }).to_owned(),
-            onsubmit: move |_| submit_edit(false, save_scorer_id.clone(), save_project_id.clone(), form, errors, pending, message, navigator.clone(), save_routes.clone()),
+            onsubmit: move |_| submit_edit(save_scorer_id.clone(), save_project_id.clone(), form, errors, pending, message, save_reload),
             extra_actions: Some(rsx! {
                 button {
                     r#type: "button",
                     class: "s15-primary",
-                    disabled: pending(),
-                    onclick: move |_| submit_edit(true, publish_scorer_id_actions.clone(), publish_project_id_actions.clone(), form, errors, pending, message, navigator.clone(), publish_routes_actions.clone()),
-                    if pending() { "Working…" } else { "Publish" }
+                    disabled: true,
+                    title: "Publish unavailable on this server",
+                    "Publish"
                 }
             })
         }
@@ -466,15 +468,13 @@ fn ScorerEditorForm(
 }
 
 fn submit_edit(
-    publish: bool,
     scorer_id: String,
     project_id: String,
     form: Signal<ScorerForm>,
     mut errors: Signal<Vec<(&'static str, &'static str)>>,
     mut pending: Signal<bool>,
     mut message: Signal<Option<(String, bool)>>,
-    navigator: Navigator,
-    routes: ScorersRoutes,
+    onreload: EventHandler<()>,
 ) {
     let validation = form.peek().errors();
     errors.set(validation.clone());
@@ -490,39 +490,36 @@ fn submit_edit(
     message.set(None);
     let payload = form.peek().payload();
     spawn(async move {
-        let result = if publish {
-            api::publish_latest(&project_id, &scorer_id, &payload)
-                .await
-                .map_err(publish_error)
-        } else {
-            api::update_scorer(&project_id, &scorer_id, &payload)
-                .await
-                .map(|_| ())
-                .map_err(|error| {
-                    if error.is_transport() {
-                        format!("Save outcome unknown: {error}. Retry to verify the draft.")
-                    } else {
-                        format!("Failed to save draft: {error}")
-                    }
-                })
-        };
+        let result = api::update_scorer(&project_id, &scorer_id, &payload)
+            .await
+            .map(|_| ())
+            .map_err(|error| {
+                if error.is_transport() {
+                    format!("Save outcome unknown: {error}. Retry to verify the draft.")
+                } else {
+                    format!("Failed to save draft: {error}")
+                }
+            });
         pending.set(false);
         match result {
-            Ok(()) if publish => {
-                set_flash(TOAST_SCORER_PUBLISHED);
-                navigator.push(routes.detail(&scorer_id));
+            Ok(()) => {
+                set_flash(TOAST_DRAFT_SAVED);
+                onreload.call(());
             }
-            Ok(()) => message.set(Some((TOAST_DRAFT_SAVED.to_owned(), false))),
             Err(text) => message.set(Some((text, true))),
         }
     });
 }
 
-fn publish_error(error: PublishFailure) -> String {
-    if error.outcome_unknown {
-        format!("Publish outcome unknown: {error}")
-    } else {
-        format!("Failed to publish scorer: {error}")
+#[cfg(test)]
+mod retry_identity_tests {
+    use super::edit_form_key;
+
+    #[test]
+    fn retry_revision_does_not_change_the_form_key() {
+        assert_eq!(edit_form_key("scorer", None), "scorer:");
+        assert_eq!(edit_form_key("scorer", Some("v2")), "scorer:v2");
+        assert_ne!(edit_form_key("scorer", None), edit_form_key("other", None));
     }
 }
 

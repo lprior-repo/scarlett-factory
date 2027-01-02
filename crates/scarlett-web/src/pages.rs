@@ -5,7 +5,7 @@ use crate::{
     board::BoardScreen,
     board_settings, card_page, create_board, datasets,
     features::{self, Availability, Feature},
-    fleet, intake, knowledge, overview,
+    fleet, intake, knowledge, overview, parity,
     routes::{Route, config_route, return_to_route, skills_route},
     rule_decisions, schedules, sessions, settings,
     shell::{ErrorNotice, FactoryShell, Redirect},
@@ -282,6 +282,62 @@ pub(crate) fn Schedules(project_id: String) -> Element {
     let child =
         rsx! { schedules::SchedulesScreen { key: "{project_id}", project_id: project_id.clone() } };
     rsx! { FactoryShell { project_id, active: "schedules".to_string(), child } }
+}
+
+#[component]
+pub(crate) fn ScorersList(
+    project_id: String,
+    q: Option<String>,
+    source: Option<String>,
+    sort: Option<String>,
+    dir: Option<String>,
+) -> Element {
+    let child = rsx! { parity::s15::list::ScorersListPage { project_id: project_id.clone(), q, source, sort, dir } };
+    rsx! { FactoryShell { project_id, active: "work".to_string(), child } }
+}
+
+#[component]
+pub(crate) fn ScorerCreate(project_id: String) -> Element {
+    let child = rsx! { parity::s15::editor::ScorerCreatePage { project_id: project_id.clone() } };
+    rsx! { FactoryShell { project_id, active: "work".to_string(), child } }
+}
+
+#[component]
+pub(crate) fn ScorerEdit(
+    project_id: String,
+    scorer_id: String,
+    #[allow(non_snake_case)] versionId: Option<String>,
+) -> Element {
+    let child = rsx! {
+        parity::s15::editor::ScorerEditPage {
+            project_id: project_id.clone(),
+            scorer_id,
+            version_id: versionId,
+        }
+    };
+    rsx! { FactoryShell { project_id, active: "work".to_string(), child } }
+}
+
+#[component]
+pub(crate) fn ScorerDetail(
+    project_id: String,
+    scorer_id: String,
+    #[allow(non_snake_case)] scoreId: Option<String>,
+    entity: Option<String>,
+    sort: Option<String>,
+    dir: Option<String>,
+) -> Element {
+    let child = rsx! {
+        parity::s15::detail::ScorerDetailPage {
+            project_id: project_id.clone(),
+            scorer_id,
+            score_id: scoreId,
+            entity,
+            sort,
+            dir,
+        }
+    };
+    rsx! { FactoryShell { project_id, active: "work".to_string(), child } }
 }
 
 #[component]

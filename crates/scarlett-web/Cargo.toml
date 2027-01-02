@@ -7,6 +7,7 @@ publish.workspace = true
 
 [dependencies]
 dioxus = { version = "0.7.10", default-features = false, features = ["asset", "document", "hooks", "html", "launch", "macro", "mounted", "router", "signals", "web"] }
+indexmap = { version = "2", features = ["serde"] }
 futures = { version = "0.3", default-features = false, features = ["async-await"] }
 gloo-net = { version = "0.6", default-features = false, features = ["http", "json"] }
 js-sys = "0.3"

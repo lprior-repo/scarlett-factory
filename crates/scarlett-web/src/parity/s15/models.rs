@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 
+use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -37,7 +38,7 @@ pub struct ScorerEntry {
     pub source: String,
 }
 
-pub type ScorerMap = BTreeMap<String, ScorerEntry>;
+pub type ScorerMap = IndexMap<String, ScorerEntry>;
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -274,6 +275,25 @@ mod tests {
         assert_eq!(scorer.scorer.config.name.as_deref(), Some("Quality"));
         assert_eq!(scorer.agent_ids, ["support-bot"]);
         assert!(scorer.is_registered);
+    }
+
+    #[test]
+    fn scorer_map_decoding_preserves_json_insertion_order() {
+        let decoded: ScorerMap = serde_json::from_value(json!({
+            "z-id": {
+                "scorer": {"config": {"id": "z-id", "name": "Alpha", "description": "", "type": "trajectory"}},
+                "agentIds": [], "agentNames": [], "workflowIds": [], "isRegistered": true, "source": "code"
+            },
+            "a-id": {
+                "scorer": {"config": {"id": "a-id", "name": "Zulu", "description": "", "type": "trajectory"}},
+                "agentIds": [], "agentNames": [], "workflowIds": [], "isRegistered": true, "source": "code"
+            }
+        }))
+        .unwrap();
+        assert_eq!(
+            decoded.keys().map(String::as_str).collect::<Vec<_>>(),
+            ["z-id", "a-id"]
+        );
     }
 
     #[test]

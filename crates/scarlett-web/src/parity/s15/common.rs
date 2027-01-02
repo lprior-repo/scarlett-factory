@@ -8,9 +8,10 @@ use super::api::ClientError;
 use super::models::{ScoreRow, ScorerEntry, ScorerMap};
 use super::{
     EMPTY_NO_MATCH, MAX_DESCRIPTION_LENGTH, MAX_NAME_LENGTH, TITLE_LOAD_FAILED,
-    TITLE_PERMISSION_DENIED, TITLE_SESSION_EXPIRED, VALIDATION_DESCRIPTION_TOO_LONG,
-    VALIDATION_FORM_SUMMARY, VALIDATION_INSTRUCTIONS_REQUIRED, VALIDATION_MODEL_REQUIRED,
-    VALIDATION_NAME_REQUIRED, VALIDATION_NAME_TOO_LONG, VALIDATION_PROVIDER_REQUIRED,
+    TITLE_LOAD_SCORERS_FAILED, TITLE_PERMISSION_DENIED, TITLE_SESSION_EXPIRED,
+    VALIDATION_DESCRIPTION_TOO_LONG, VALIDATION_FORM_SUMMARY, VALIDATION_INSTRUCTIONS_REQUIRED,
+    VALIDATION_MODEL_REQUIRED, VALIDATION_NAME_REQUIRED, VALIDATION_NAME_TOO_LONG,
+    VALIDATION_PROVIDER_REQUIRED,
 };
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -46,7 +47,11 @@ pub enum ScorerSort {
 }
 
 impl ScorerSort {
-    pub fn parse(value: Option<&str>) -> Option<Self> {
+    pub fn parse(value: Option<&str>) -> Self {
+        Self::parse_option(value).unwrap_or(Self::Name)
+    }
+
+    pub fn parse_option(value: Option<&str>) -> Option<Self> {
         match value {
             Some("name") => Some(Self::Name),
             Some("source") => Some(Self::Source),
@@ -124,7 +129,7 @@ pub fn visible_scorers(
     scorers: &ScorerMap,
     search: &str,
     source: &str,
-    sort: ScorerSort,
+    sort: Option<ScorerSort>,
     direction: Direction,
 ) -> Vec<(String, ScorerEntry)> {
     let term = search.to_lowercase();
@@ -139,27 +144,43 @@ pub fn visible_scorers(
                     .as_deref()
                     .unwrap_or_default()
                     .to_lowercase()
-                    .contains(&term);
+                    .contains(&term)
+                || config.description.to_lowercase().contains(&term);
             (source == "all" || source.is_empty() || scorer.source == source)
                 && matches_search
                 && !id.is_empty()
         })
         .map(|(id, scorer)| (id.clone(), scorer.clone()))
         .collect::<Vec<_>>();
-    rows.sort_by(|(left_id, left), (right_id, right)| {
-        let ordering = match sort {
-            ScorerSort::Name => scorer_name(left_id, left).cmp(&scorer_name(right_id, right)),
-            ScorerSort::Source => left.source.cmp(&right.source),
-            ScorerSort::Agents => left.agent_ids.len().cmp(&right.agent_ids.len()),
-            ScorerSort::Workflows => left.workflow_ids.len().cmp(&right.workflow_ids.len()),
-        };
-        let ordering = ordering.then_with(|| left_id.cmp(right_id));
-        match direction {
-            Direction::Asc => ordering,
-            Direction::Desc => ordering.reverse(),
-        }
-    });
+    if let Some(sort) = sort {
+        rows.sort_by(|(left_id, left), (right_id, right)| {
+            let ordering = match sort {
+                ScorerSort::Name => scorer_name(left_id, left).cmp(&scorer_name(right_id, right)),
+                ScorerSort::Source => left.source.cmp(&right.source),
+                ScorerSort::Agents => left.agent_ids.len().cmp(&right.agent_ids.len()),
+                ScorerSort::Workflows => left.workflow_ids.len().cmp(&right.workflow_ids.len()),
+            };
+            let ordering = ordering.then_with(|| left_id.cmp(right_id));
+            match direction {
+                Direction::Asc => ordering,
+                Direction::Desc => ordering.reverse(),
+            }
+        });
+    }
     rows
+}
+
+pub fn next_scorer_sort(
+    column: ScorerSort,
+    active: Option<ScorerSort>,
+    direction: Direction,
+) -> (ScorerSort, Direction) {
+    let direction = if active == Some(column) {
+        direction.toggle()
+    } else {
+        Direction::Asc
+    };
+    (column, direction)
 }
 
 pub fn scorer_name<'a>(id: &'a str, scorer: &'a ScorerEntry) -> &'a str {
@@ -199,15 +220,24 @@ pub fn sorted_scores(rows: &mut [ScoreRow], sort: ScoreSort, direction: Directio
     rows.sort_by(|left, right| {
         let ordering = match sort {
             ScoreSort::Date => left.created_at.cmp(&right.created_at),
-            ScoreSort::Score => numeric_score(&left.score)
-                .partial_cmp(&numeric_score(&right.score))
-                .unwrap_or(Ordering::Equal),
+            ScoreSort::Score => {
+                let left_score = numeric_score(&left.score);
+                let right_score = numeric_score(&right.score);
+                match (left_score.is_nan(), right_score.is_nan()) {
+                    (true, true) => return left.id.cmp(&right.id),
+                    (true, false) => return Ordering::Greater,
+                    (false, true) => return Ordering::Less,
+                    (false, false) => left_score
+                        .partial_cmp(&right_score)
+                        .unwrap_or(Ordering::Equal),
+                }
+            }
         };
-        let ordering = ordering.then_with(|| left.id.cmp(&right.id));
-        match direction {
+        let ordering = match direction {
             Direction::Asc => ordering,
             Direction::Desc => ordering.reverse(),
-        }
+        };
+        ordering.then_with(|| left.id.cmp(&right.id))
     });
 }
 
@@ -372,6 +402,7 @@ pub fn ResourceError(
                 "You don't have permission to access {resource}. Contact your administrator for access."
             ),
         ),
+        _ if resource == "scorers" => (TITLE_LOAD_SCORERS_FAILED, error.to_string()),
         _ => (TITLE_LOAD_FAILED, error.to_string()),
     };
     rsx! {
@@ -466,21 +497,88 @@ mod tests {
                 entry("tone", Some("Tone judge"), "stored", 1),
             ),
         ]);
-        let rows = visible_scorers(&scorers, "TONE", "all", ScorerSort::Name, Direction::Asc);
+        let rows = visible_scorers(
+            &scorers,
+            "TONE",
+            "all",
+            Some(ScorerSort::Name),
+            Direction::Asc,
+        );
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].0, "tone");
-        let rows = visible_scorers(&scorers, "", "stored", ScorerSort::Agents, Direction::Desc);
+        let rows = visible_scorers(
+            &scorers,
+            "",
+            "stored",
+            Some(ScorerSort::Agents),
+            Direction::Desc,
+        );
         assert_eq!(rows[0].0, "tone");
-        let rows = visible_scorers(&scorers, "", "all", ScorerSort::Agents, Direction::Desc);
+        let rows = visible_scorers(
+            &scorers,
+            "",
+            "all",
+            Some(ScorerSort::Agents),
+            Direction::Desc,
+        );
         assert_eq!(rows[0].0, "quality");
     }
 
     #[test]
-    fn sort_accessibility_label_cycles() {
+    fn missing_sort_preserves_insertion_order_and_ignores_direction() {
+        let scorers = ScorerMap::from([
+            ("z-id".to_owned(), entry("z-id", Some("Alpha"), "code", 0)),
+            ("a-id".to_owned(), entry("a-id", Some("Zulu"), "stored", 0)),
+        ]);
+        assert_eq!(ScorerSort::parse(None), ScorerSort::Name);
+        assert_eq!(ScorerSort::parse(Some("unknown")), ScorerSort::Name);
+        assert_eq!(ScorerSort::parse_option(None), None);
+        assert_eq!(ScorerSort::parse_option(Some("unknown")), None);
+        for direction in [Direction::Asc, Direction::Desc] {
+            let rows = visible_scorers(&scorers, "", "all", None, direction);
+            assert_eq!(
+                rows.iter().map(|row| row.0.as_str()).collect::<Vec<_>>(),
+                ["z-id", "a-id"]
+            );
+        }
+        let rows = visible_scorers(&scorers, "", "all", Some(ScorerSort::Name), Direction::Asc);
         assert_eq!(
-            sort_label("Name", ScorerSort::Name, None, Direction::Asc),
-            "Name, not sorted, sort ascending"
+            rows.iter().map(|row| row.0.as_str()).collect::<Vec<_>>(),
+            ["z-id", "a-id"]
         );
+        let rows = visible_scorers(&scorers, "", "all", Some(ScorerSort::Name), Direction::Desc);
+        assert_eq!(
+            rows.iter().map(|row| row.0.as_str()).collect::<Vec<_>>(),
+            ["a-id", "z-id"]
+        );
+    }
+
+    #[test]
+    fn first_name_click_sorts_ascending_and_second_descending() {
+        let scorers = ScorerMap::from([
+            ("z-id".to_owned(), entry("z-id", Some("Alpha"), "code", 0)),
+            ("a-id".to_owned(), entry("a-id", Some("Zulu"), "stored", 0)),
+        ]);
+        let (column, direction) =
+            next_scorer_sort(ScorerSort::Name, Some(ScorerSort::Name), Direction::Desc);
+        assert_eq!((column, direction), (ScorerSort::Name, Direction::Asc));
+        let rows = visible_scorers(&scorers, "", "all", Some(column), direction);
+        assert_eq!(
+            rows.iter().map(|row| row.0.as_str()).collect::<Vec<_>>(),
+            ["z-id", "a-id"]
+        );
+        let (column, direction) =
+            next_scorer_sort(ScorerSort::Name, Some(ScorerSort::Name), direction);
+        assert_eq!((column, direction), (ScorerSort::Name, Direction::Desc));
+        let rows = visible_scorers(&scorers, "", "all", Some(column), direction);
+        assert_eq!(
+            rows.iter().map(|row| row.0.as_str()).collect::<Vec<_>>(),
+            ["a-id", "z-id"]
+        );
+    }
+
+    #[test]
+    fn sort_accessibility_label_cycles() {
         assert_eq!(
             sort_label(
                 "Name",
@@ -498,6 +596,10 @@ mod tests {
                 Direction::Desc
             ),
             "Name, sorted descending, sort ascending"
+        );
+        assert_eq!(
+            sort_label("Name", ScorerSort::Name, None, Direction::Asc),
+            "Name, not sorted, sort ascending"
         );
     }
 
@@ -556,6 +658,42 @@ mod tests {
         assert_eq!(scorer_slug(" Tone  Judge! "), "tone-judge");
         assert_eq!(scorer_slug("a__b--c"), "a-b-c");
         assert_eq!(scorer_slug("!!!"), "");
+    }
+
+    #[test]
+    fn search_includes_description() {
+        let mut scorer = entry("quality", Some("Quality"), "code", 0);
+        scorer.scorer.config.description = "Detects subtle tone problems".to_owned();
+        let scorers = ScorerMap::from([("quality".to_owned(), scorer)]);
+        let rows = visible_scorers(
+            &scorers,
+            "SUBTLE",
+            "all",
+            Some(ScorerSort::Name),
+            Direction::Asc,
+        );
+        assert_eq!(rows.len(), 1);
+    }
+
+    #[test]
+    fn non_numeric_scores_sort_last_with_id_tiebreak_in_both_directions() {
+        let row = |id: &str, score: serde_json::Value| ScoreRow {
+            id: id.to_owned(),
+            score,
+            ..ScoreRow::default()
+        };
+        for direction in [Direction::Asc, Direction::Desc] {
+            let mut rows = vec![
+                row("nan-z", json!(null)),
+                row("number", json!(2)),
+                row("nan-a", json!("not numeric")),
+            ];
+            sorted_scores(&mut rows, ScoreSort::Score, direction);
+            assert_eq!(
+                rows.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
+                ["number", "nan-a", "nan-z"]
+            );
+        }
     }
 
     #[test]

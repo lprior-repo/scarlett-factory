@@ -271,78 +271,6 @@ pub async fn activate_version(
     .await
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PublishStage {
-    DraftSave,
-    VersionLookup,
-    Activation,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PublishFailure {
-    pub stage: PublishStage,
-    pub message: String,
-    pub outcome_unknown: bool,
-}
-
-impl Display for PublishFailure {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self.stage {
-            PublishStage::DraftSave => write!(
-                formatter,
-                "The draft could not be saved: {}. No publication was attempted.",
-                self.message
-            ),
-            PublishStage::VersionLookup => write!(
-                formatter,
-                "Draft was saved, but its latest version could not be loaded: {}. Retry Publish to activate the latest draft.",
-                self.message
-            ),
-            PublishStage::Activation => write!(
-                formatter,
-                "Draft was saved, but publication failed: {}. Retry Publish to activate the latest draft.",
-                self.message
-            ),
-        }
-    }
-}
-
-pub async fn publish_latest(
-    project_id: &str,
-    id: &str,
-    payload: &ScorerPayload,
-) -> Result<(), PublishFailure> {
-    update_scorer(project_id, id, payload)
-        .await
-        .map_err(|error| PublishFailure {
-            stage: PublishStage::DraftSave,
-            message: error.to_string(),
-            outcome_unknown: error.is_transport(),
-        })?;
-    let versions = scorer_versions(project_id, id)
-        .await
-        .map_err(|error| PublishFailure {
-            stage: PublishStage::VersionLookup,
-            message: error.to_string(),
-            outcome_unknown: error.is_transport(),
-        })?;
-    let Some(latest) = versions.versions.first() else {
-        return Err(PublishFailure {
-            stage: PublishStage::VersionLookup,
-            message: "Draft was saved, but no version is available to publish.".to_owned(),
-            outcome_unknown: false,
-        });
-    };
-    activate_version(project_id, id, &latest.id)
-        .await
-        .map_err(|error| PublishFailure {
-            stage: PublishStage::Activation,
-            message: error.to_string(),
-            outcome_unknown: error.is_transport(),
-        })?;
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -388,36 +316,6 @@ mod tests {
             format!("{}?status=draft", stored_path("tone judge")),
             "/api/stored/scorers/tone%20judge?status=draft"
         );
-    }
-
-    #[test]
-    fn publish_failure_does_not_claim_an_unsaved_draft_was_saved() {
-        let failure = PublishFailure {
-            stage: PublishStage::DraftSave,
-            message: "storage unavailable".to_owned(),
-            outcome_unknown: false,
-        };
-        let message = failure.to_string();
-        assert!(message.contains("could not be saved"));
-        assert!(!message.contains("Draft was saved"));
-    }
-
-    #[test]
-    fn publish_failure_distinguishes_version_lookup_from_activation() {
-        let lookup = PublishFailure {
-            stage: PublishStage::VersionLookup,
-            message: "versions unavailable".to_owned(),
-            outcome_unknown: false,
-        }
-        .to_string();
-        let activation = PublishFailure {
-            stage: PublishStage::Activation,
-            message: "activation unavailable".to_owned(),
-            outcome_unknown: false,
-        }
-        .to_string();
-        assert!(lookup.contains("latest version could not be loaded"));
-        assert!(activation.contains("publication failed"));
     }
 
     #[test]

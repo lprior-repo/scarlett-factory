@@ -3,8 +3,8 @@ use wasm_bindgen::JsCast;
 
 use super::api;
 use super::common::{
-    Direction, EmptyFilters, Notice, PageTitle, ResourceError, ScorerSort, focus, scorer_name,
-    sort_label, take_flash, visible_scorers,
+    Direction, EmptyFilters, Notice, PageTitle, ResourceError, ScorerSort, focus, next_scorer_sort,
+    scorer_name, sort_label, take_flash, visible_scorers,
 };
 use super::{
     EMPTY_NO_SCORERS, EMPTY_NO_SCORERS_HINT, SCORERS_DOCUMENTATION_URL, SHORTCUT_CREATE_KEY,
@@ -15,7 +15,7 @@ fn list_url(
     routes: &ScorersRoutes,
     query: &str,
     source: &str,
-    sort: ScorerSort,
+    sort: Option<ScorerSort>,
     direction: Direction,
 ) -> String {
     format!(
@@ -29,8 +29,16 @@ fn list_url(
                     .then(|| source.to_owned())
                     .unwrap_or_default()
             ),
-            ("sort", sort.as_str().to_owned()),
-            ("dir", direction.as_str().to_owned()),
+            (
+                "sort",
+                sort.map(|sort| sort.as_str().to_owned())
+                    .unwrap_or_default(),
+            ),
+            (
+                "dir",
+                sort.map(|_| direction.as_str().to_owned())
+                    .unwrap_or_default(),
+            ),
         ])
     )
 }
@@ -65,7 +73,7 @@ pub fn ScorersListPage(
         .filter(|source| matches!(source.as_str(), "code" | "stored" | "fs"))
         .unwrap_or_else(|| "all".to_owned());
     let filter_source = source.clone();
-    let sort = ScorerSort::parse(sort.as_deref()).unwrap_or_default();
+    let sort = ScorerSort::parse_option(sort.as_deref());
     let direction = if dir.as_deref() == Some("desc") {
         Direction::Desc
     } else {
@@ -110,10 +118,8 @@ pub fn ScorersListPage(
     let mut clear_button = clear.clone();
     let clear_empty = clear.clone();
     rsx! {
-        main { class: "s15-page",
-            if let Some(message) = take_flash() {
-                Notice { message }
-            }
+        main {
+            class: "s15-page",
             onkeydown: move |event: Event<KeyboardData>| {
                 if packages_enabled
                     && event.key().to_string().eq_ignore_ascii_case(SHORTCUT_CREATE_KEY)
@@ -145,9 +151,12 @@ pub fn ScorersListPage(
                     focus(&format!("s15-scorer-row-{next}"));
                 }
             },
+            if let Some(message) = take_flash() {
+                Notice { message }
+            }
             div { class: "s15-header",
                 PageTitle { id: "s15-title", title: TITLE_SCORERS.to_owned() }
-                if packages.read().as_ref().and_then(|result| result.as_ref().ok()).is_some_and(|packages| packages.cms_enabled) {
+                if packages_enabled {
                     Link {
                         class: "s15-button s15-primary",
                         to: routes.create(),
@@ -158,6 +167,7 @@ pub fn ScorersListPage(
                 }
             }
             nav { class: "s15-breadcrumbs", aria_label: "Breadcrumb", Link { to: routes.list(), "Scorers" } }
+            p { class: "s15-muted", "Filters and ordering are applied client-side to the loaded scorer list; the server does not paginate this view." }
             if let Some(Err(error)) = packages.read().as_ref() {
                 div {
                     Notice { message: format!("Failed to check scorer creation availability: {error}"), error: true }
@@ -169,7 +179,7 @@ pub fn ScorersListPage(
                 input {
                     id: "s15-search",
                     r#type: "search",
-                    placeholder: "Search by scorer name",
+                    placeholder: "Search by scorer name, ID or description",
                     value: query.clone(),
                     oninput: move |event| {
                         active_row.set(0);
@@ -229,7 +239,7 @@ fn ScorersSkeleton() -> Element {
 #[component]
 fn ScorerTable(
     rows: Vec<(String, super::models::ScorerEntry)>,
-    sort: ScorerSort,
+    sort: Option<ScorerSort>,
     direction: Direction,
     routes: ScorersRoutes,
     active_row: Signal<usize>,
@@ -288,25 +298,27 @@ fn ScorerTable(
 fn SortButton(
     label: &'static str,
     column: ScorerSort,
-    sort: ScorerSort,
+    sort: Option<ScorerSort>,
     direction: Direction,
     routes: ScorersRoutes,
     query: String,
     source: String,
 ) -> Element {
     let navigator = use_navigator();
-    let next_direction = if sort == column {
-        direction.toggle()
-    } else {
-        Direction::Asc
-    };
+    let (next_column, next_direction) = next_scorer_sort(column, sort, direction);
     rsx! {
         button {
             r#type: "button",
             role: "columnheader",
-            aria_label: sort_label(label, column, Some(sort), direction),
+            aria_label: sort_label(label, column, sort, direction),
             onclick: move |_| {
-                navigator.replace(list_url(&routes, &query, &source, column, next_direction));
+                navigator.replace(list_url(
+                    &routes,
+                    &query,
+                    &source,
+                    next_column,
+                    next_direction,
+                ));
             },
             "{label}"
         }
@@ -321,46 +333,32 @@ fn scorer_count_label(count: usize) -> String {
     }
 }
 
-fn parse_list_query(query: &str) -> (String, String) {
-    let mut search = String::new();
-    let mut source = "all".to_owned();
-    for (key, value) in urlencoded(query) {
-        match key.as_str() {
-            "q" => search = value,
-            "source" => source = value,
-            _ => {}
-        }
-    }
-    (search, source)
-}
-
-fn urlencoded(query: &str) -> Vec<(String, String)> {
-    query
-        .trim_start_matches('?')
-        .split('&')
-        .filter(|pair| !pair.is_empty())
-        .map(|pair| {
-            let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
-            (decode(key), decode(value))
-        })
-        .collect()
-}
-
-fn decode(value: &str) -> String {
-    percent_encoding::percent_decode_str(&value.replace('+', " "))
-        .decode_utf8_lossy()
-        .into_owned()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn list_query_round_trip_preserves_filters() {
-        assert_eq!(
-            parse_list_query("?q=tone+judge&source=stored"),
-            ("tone judge".to_owned(), "stored".to_owned())
-        );
+    fn no_sort_omits_sort_and_direction_from_the_url() {
+        let routes = ScorersRoutes::new("project".to_owned());
+        let url = list_url(&routes, "", "all", None, Direction::Desc);
+        assert!(!url.contains("sort="));
+        assert!(!url.contains("dir="));
+        let url = list_url(&routes, "", "all", Some(ScorerSort::Name), Direction::Desc);
+        assert!(url.contains("dir=desc"));
+        assert!(url.contains("sort=name"));
+    }
+
+    #[test]
+    fn name_clicks_create_ascending_then_descending_urls() {
+        let routes = ScorersRoutes::new("project".to_owned());
+        let (column, direction) =
+            next_scorer_sort(ScorerSort::Name, Some(ScorerSort::Source), Direction::Desc);
+        let first = list_url(&routes, "", "all", Some(column), direction);
+        assert!(first.contains("sort=name"));
+        assert!(first.contains("dir=asc"));
+        let (column, direction) = next_scorer_sort(column, Some(ScorerSort::Name), direction);
+        let second = list_url(&routes, "", "all", Some(column), direction);
+        assert!(second.contains("sort=name"));
+        assert!(second.contains("dir=desc"));
     }
 }

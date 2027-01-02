@@ -78,7 +78,6 @@ pub const VALIDATION_FORM_SUMMARY: &str = "Please fill in all required fields";
 
 pub const TOAST_SCORER_CREATED: &str = "Scorer created successfully";
 pub const TOAST_DRAFT_SAVED: &str = "Draft saved";
-pub const TOAST_SCORER_PUBLISHED: &str = "Scorer published";
 pub const TOAST_VERSION_PUBLISHED: &str = "Version published";
 pub const TOAST_EXPERIMENT_STARTED: &str = "Experiment started";
 
@@ -88,6 +87,7 @@ pub const TITLE_NOT_FOUND: &str = "Scorer not found";
 pub const TITLE_SESSION_EXPIRED: &str = "Session Expired";
 pub const TITLE_PERMISSION_DENIED: &str = "Permission Denied";
 pub const TITLE_LOAD_FAILED: &str = "Failed to load scorer";
+pub const TITLE_LOAD_SCORERS_FAILED: &str = "Failed to load scorers";
 pub const TITLE_UNPUBLISHED_CHANGES: &str = "Unpublished changes";
 pub const TITLE_PREVIOUS_VERSION: &str = "This is a previous version";
 
