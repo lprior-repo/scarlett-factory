@@ -978,6 +978,7 @@ pub(super) fn router_with_provider_registry(
     runtime: super::DispatchRuntime,
     provider_registry: factory_scarlett_api_providers::ProviderRegistryConfig,
 ) -> Router {
+    let vault = super::fabro::vault::production(&projects);
     let skills_enabled = matches!(
         crate::launch_environment::var("SCARLETT_SKILLS_SH_ENABLED").as_deref(),
         Some("true" | "1")
@@ -1032,6 +1033,11 @@ pub(super) fn router_with_provider_registry(
         .merge(factory_web_source_control_routes::router())
         .merge(super::fabro::fb14_mount::router(projects.clone()))
         .merge(super::fabro::fb07::router(projects.pool.clone()))
+        .merge(super::fabro::fb08::production_router(projects.pool.clone()))
+        .merge(vault)
+        .merge(super::fabro::runs::router(
+            super::fabro::runs::production_state(projects.pool.clone()),
+        ))
         .layer(Extension(Arc::new(
             factory_scarlett_api_stored_agents::models::Selections::new(projects.pool.clone()),
         )))

@@ -18,7 +18,7 @@ use rustix::fs::{FlockOperation, Mode, OFlags, flock, open};
 use scarlett_runtime::dispatcher::pause::DispatchPause;
 use tokio::sync::watch;
 
-const INTERVAL: Duration = Duration::from_secs(90);
+const INTERVAL: Duration = Duration::from_secs(300);
 const PASS_LIMIT: Duration = Duration::from_secs(7200);
 /// One merge request's reads, model calls and note write.
 const MR_LIMIT: Duration = Duration::from_secs(600);
@@ -51,6 +51,14 @@ enum Outcome {
 /// Exclusive advisory lock over the state directory, held for one pass.
 struct PassLock {
     _file: std::fs::File,
+}
+
+async fn wait(stop: &mut watch::Receiver<bool>, delay: Duration) -> bool {
+    tokio::select! {
+        biased;
+        _ = stop.wait_for(|done| *done) => true,
+        _ = tokio::time::sleep(delay) => false,
+    }
 }
 
 pub(crate) fn covers(group: Option<&str>, host: &str, slug: &str) -> bool {
@@ -117,6 +125,10 @@ impl Worker {
             match self.review(&client, project, iid, &head).await {
                 Ok(Outcome::Current) => report.current += 1,
                 Ok(Outcome::Published) => report.published += 1,
+                Err(error) if error.is::<api::Throttled>() => {
+                    tracing::info!(project, iid, %error, "stopping review pass after rate limit");
+                    return Err(error);
+                }
                 Err(error) => {
                     report.failed += 1;
                     self.defer(project, iid, &head);
@@ -142,6 +154,7 @@ impl Worker {
                 tokio::time::timeout(MR_LIMIT, self.attempt(client, project, iid, head)).await;
             match result {
                 Ok(Ok(outcome)) => return Ok(outcome),
+                Ok(Err(error)) if error.is::<api::Throttled>() => return Err(error),
                 Ok(Err(error)) if attempt + 1 >= RETRY_ATTEMPTS => return Err(error),
                 Err(_) if attempt + 1 >= RETRY_ATTEMPTS => {
                     anyhow::bail!("merge request review timed out")
@@ -201,6 +214,7 @@ impl Worker {
         loop {
             match operation().await {
                 Ok(value) => return Ok(value),
+                Err(error) if error.is::<api::Throttled>() => return Err(error),
                 Err(error) if attempt + 1 >= RETRY_ATTEMPTS => return Err(error),
                 Err(error) => {
                     tracing::debug!(%error, "retrying GitLab request");
@@ -276,14 +290,10 @@ impl Worker {
 
     pub(crate) async fn run(self, pause: DispatchPause, mut stop: watch::Receiver<bool>) -> u64 {
         let mut completed = 0_u64;
-        let mut ticks = tokio::time::interval(INTERVAL);
-        ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         tracing::info!(group = %self.group, "GitLab group reviews enabled");
         loop {
-            tokio::select! {
-                biased;
-                _ = stop.wait_for(|done| *done) => return completed,
-                _ = ticks.tick() => {}
+            if wait(&mut stop, INTERVAL).await {
+                return completed;
             }
             if pause.refresh().await || *stop.borrow() {
                 continue;
