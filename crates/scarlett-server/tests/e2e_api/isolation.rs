@@ -737,6 +737,23 @@ async fn proxied_requests_with_spoofed_local_headers_are_not_treated_as_the_loca
             )],
         ),
     ];
+    let base = stack.base();
+    let plain = stack
+        .send(
+            &Caller::bare(),
+            "GET",
+            "/api/v1/user",
+            None,
+            "application/json",
+            &[("origin", base.as_str())],
+        )
+        .await?;
+    if plain.status != 200 {
+        failures.push(format!(
+            "a direct loopback request with a matching Origin is the local operator and must be served, got {}",
+            plain.status
+        ));
+    }
     for path in [
         "/api/v1/user",
         "/api/v1/auth/me",

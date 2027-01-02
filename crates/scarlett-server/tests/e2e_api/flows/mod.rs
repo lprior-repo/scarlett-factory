@@ -1,0 +1,157 @@
+mod boards;
+mod fabro_config;
+
+use std::collections::HashMap;
+
+use serde_json::Value;
+
+use crate::e2e_support::{Caller, Stack};
+
+pub struct Step {
+    pub op: &'static str,
+    pub path: String,
+    pub body: Option<Value>,
+    pub status: Vec<u16>,
+    pub save: Vec<(&'static str, &'static str)>,
+    pub has: Vec<(&'static str, Value)>,
+    pub read: Vec<(String, &'static str, Value)>,
+    pub local: bool,
+}
+
+impl Step {
+    pub fn new(op: &'static str, path: &str, body: Option<Value>) -> Self {
+        Self {
+            op,
+            path: path.to_owned(),
+            body,
+            status: vec![200],
+            save: Vec::new(),
+            has: Vec::new(),
+            read: Vec::new(),
+            local: false,
+        }
+    }
+
+    pub fn status(mut self, codes: &[u16]) -> Self {
+        self.status = codes.to_vec();
+        self
+    }
+
+    pub fn save(mut self, name: &'static str, pointer: &'static str) -> Self {
+        self.save.push((name, pointer));
+        self
+    }
+
+    pub fn has(mut self, pointer: &'static str, value: Value) -> Self {
+        self.has.push((pointer, value));
+        self
+    }
+
+    pub fn read(mut self, path: &str, pointer: &'static str, value: Value) -> Self {
+        self.read.push((path.to_owned(), pointer, value));
+        self
+    }
+
+    pub fn local(mut self) -> Self {
+        self.local = true;
+        self
+    }
+
+    pub fn method(&self) -> &str {
+        self.op.split(' ').next().unwrap_or_default()
+    }
+}
+
+pub fn post(op: &'static str, path: &str, body: Value) -> Step {
+    Step::new(op, path, Some(body))
+}
+
+pub fn get(path: &str) -> Step {
+    Step::new("GET", path, None)
+}
+
+pub const NO_BODY: &[(&str, &str)] = &[];
+
+fn fill(text: &str, vars: &HashMap<String, String>) -> String {
+    vars.iter().fold(text.to_owned(), |text, (name, value)| {
+        text.replace(&format!("{{{name}}}"), value)
+    })
+}
+
+pub async fn run(
+    stack: &Stack,
+    member: &Caller,
+    vars: &mut HashMap<String, String>,
+    steps: Vec<Step>,
+) -> Vec<String> {
+    let local = Caller::local();
+    let mut failures = Vec::new();
+    for step in steps {
+        let who = if step.local { &local } else { member };
+        let path = fill(&step.path, vars);
+        let body = step
+            .body
+            .as_ref()
+            .and_then(|body| serde_json::from_str::<Value>(&fill(&body.to_string(), vars)).ok());
+        let label = format!("{} {path}", step.method());
+        let call = match stack.call(who, step.method(), &path, body.as_ref()).await {
+            Ok(call) => call,
+            Err(error) => {
+                failures.push(format!("{label}: {error}"));
+                continue;
+            }
+        };
+        if !step.status.contains(&call.status) {
+            failures.push(format!(
+                "{label}: expected {:?}, got {} {}",
+                step.status, call.status, call.text
+            ));
+            continue;
+        }
+        for (name, pointer) in &step.save {
+            match call.json.pointer(pointer) {
+                Some(Value::String(text)) => {
+                    vars.insert((*name).to_owned(), text.clone());
+                }
+                Some(other) => {
+                    vars.insert((*name).to_owned(), other.to_string());
+                }
+                None => failures.push(format!("{label}: no {pointer} in {}", call.text)),
+            }
+        }
+        for (pointer, want) in &step.has {
+            if call.json.pointer(pointer) != Some(want) {
+                failures.push(format!(
+                    "{label}: {pointer} is {} not {want}",
+                    call.json.pointer(pointer).unwrap_or(&Value::Null)
+                ));
+            }
+        }
+        for (read_path, pointer, want) in &step.read {
+            let read_path = fill(read_path, vars);
+            match stack.get(who, &read_path).await {
+                Ok(read) if read.json.pointer(pointer) == Some(want) => {}
+                Ok(read) => failures.push(format!(
+                    "{label}: read-back {read_path} {pointer} is {} not {want} ({})",
+                    read.json.pointer(pointer).unwrap_or(&Value::Null),
+                    read.text
+                )),
+                Err(error) => failures.push(format!("{label}: read-back {read_path}: {error}")),
+            }
+        }
+    }
+    failures
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires SCARLETT_TEST_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
+async fn write_flows_return_real_bodies_and_read_back() -> anyhow::Result<()> {
+    let stack = Stack::start().await?;
+    let mine = stack.project("flows-owner").await?;
+    let member = Caller::project(mine);
+    let mut vars = HashMap::new();
+    let mut failures = run(&stack, &member, &mut vars, boards::steps()).await;
+    failures.extend(run(&stack, &member, &mut vars, fabro_config::steps()).await);
+    anyhow::ensure!(failures.is_empty(), "{}", failures.join("\n"));
+    Ok(())
+}

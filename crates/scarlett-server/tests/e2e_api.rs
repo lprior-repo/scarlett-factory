@@ -4,6 +4,7 @@ mod contracts;
 #[allow(dead_code)]
 mod e2e_support;
 mod fabro;
+mod flows;
 mod isolation;
 mod journeys;
 mod safety;
