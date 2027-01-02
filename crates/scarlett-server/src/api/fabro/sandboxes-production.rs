@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::fs::File;
 use std::io::{Read as _, Write as _};
 use std::path::{Component, Path, PathBuf};
@@ -17,6 +18,7 @@ use super::fabro_sandboxes::{
     SandboxKind, SandboxListMeta, SandboxListResponse, SandboxRuntime, SandboxState, SandboxStatus,
     SandboxWorkspaceOwnership,
 };
+use super::fabro_sandboxes_driver::DriverProviders;
 use crate::units::parity::ProjectScope;
 
 const MAX_DEPTH: usize = 32;
@@ -34,11 +36,37 @@ const CONTAINED: ResolveFlags = ResolveFlags::BENEATH
 #[derive(Clone)]
 pub struct DatabasePorts {
     pool: PgPool,
+    drivers: DriverProviders,
 }
 
 impl DatabasePorts {
     pub fn new(pool: PgPool) -> Self {
-        Self { pool }
+        Self {
+            drivers: DriverProviders::new(pool.clone()),
+            pool,
+        }
+    }
+
+    async fn scoped_run_ids(
+        &self,
+        scope: &ProjectScope,
+    ) -> Result<BTreeSet<uuid::Uuid>, PortError> {
+        let rows = sqlx::query_scalar::<_, uuid::Uuid>(
+            "SELECT m.run_id FROM public.scarlett_api_runs m
+             WHERE m.org=$1 AND m.project_id=$2 AND m.archived_at IS NULL
+             LIMIT 1025",
+        )
+        .bind(scope.org_id())
+        .bind(scope.project_id().to_string())
+        .fetch_all(&self.pool)
+        .await
+        .map_err(|_| PortError::Provider("run inventory query failed".to_string()))?;
+        if rows.len() > MAX_INVENTORY {
+            return Err(PortError::Provider(
+                "sandbox inventory limit exceeded".to_string(),
+            ));
+        }
+        Ok(rows.into_iter().collect())
     }
 
     fn scope(scope: &ProjectScope) -> Result<scarlett_runtime::api_runs::Scope, PortError> {
@@ -149,6 +177,8 @@ impl InventoryPort for DatabasePorts {
             Err(error) => return Ok(inventory_failure(error.to_string())),
         };
         let truncated = rows.len() > MAX_INVENTORY;
+        let run_ids = self.scoped_run_ids(scope).await?;
+        let (remote, remote_errors) = self.drivers.list_managed(scope, &run_ids).await;
         let mut seen = std::collections::BTreeSet::new();
         let mut data = Vec::new();
         let mut provider_errors = Vec::new();
@@ -183,6 +213,8 @@ impl InventoryPort for DatabasePorts {
                 "sandbox inventory limit exceeded".to_string(),
             ));
         }
+        data.extend(remote);
+        provider_errors.extend(remote_errors);
         Ok(SandboxListResponse {
             data,
             meta: SandboxListMeta { provider_errors },
@@ -220,20 +252,53 @@ impl InventoryPort for DatabasePorts {
             })
         })?;
         let mut references = references.into_iter();
-        let Some(path) = references.next() else {
-            return Err(InventoryError::Lookup(InventoryLookupError::NotFound {
-                id: native_id.to_string(),
-            }));
+        let local = match references.next() {
+            Some(path) => {
+                if references.next().is_some() {
+                    return Err(InventoryError::Lookup(InventoryLookupError::Conflict {
+                        id: native_id.to_string(),
+                        providers: vec!["local".to_string(), "local".to_string()],
+                    }));
+                }
+                Some(SandboxInfo {
+                    provider: "local".to_string(),
+                    status: local_status(native_id, &path).map_err(InventoryError::Port)?,
+                })
+            }
+            None => None,
         };
-        if references.next().is_some() {
+        let run_ids = self
+            .scoped_run_ids(scope)
+            .await
+            .map_err(InventoryError::Port)?;
+        let (remote, errors) = self
+            .drivers
+            .lookup_managed(scope, &run_ids, native_id)
+            .await;
+        let match_count = remote.len() + usize::from(local.is_some());
+        if match_count > 1 {
+            let providers = local
+                .into_iter()
+                .chain(remote)
+                .map(|info| info.provider)
+                .collect();
             return Err(InventoryError::Lookup(InventoryLookupError::Conflict {
                 id: native_id.to_string(),
-                providers: vec!["local".to_string(), "local".to_string()],
+                providers,
             }));
         }
-        Ok(SandboxInfo {
-            provider: "local".to_string(),
-            status: local_status(native_id, &path).map_err(InventoryError::Port)?,
+        if !errors.is_empty() {
+            return Err(InventoryError::Lookup(
+                InventoryLookupError::ProviderUnavailable {
+                    id: native_id.to_string(),
+                    errors,
+                },
+            ));
+        }
+        local.into_iter().chain(remote).next().ok_or_else(|| {
+            InventoryError::Lookup(InventoryLookupError::NotFound {
+                id: native_id.to_string(),
+            })
         })
     }
 }

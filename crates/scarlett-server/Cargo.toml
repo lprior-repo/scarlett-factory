@@ -50,6 +50,9 @@ rustix = { version = "1", features = ["fs", "process"] }
 ryu-js = "=1.0.4"
 saphyr = "=0.0.6"
 saphyr-parser = "=0.0.6"
+sandbox-driver = { git = "https://github.com/lithoscomputer/sandbox-driver", rev = "2eb27bb8fd9bfbfb5f49bce8be419fe0eb1aa2c7", default-features = false }
+sandbox-driver-docker = { git = "https://github.com/lithoscomputer/sandbox-driver", rev = "2eb27bb8fd9bfbfb5f49bce8be419fe0eb1aa2c7", default-features = false }
+sandbox-driver-daytona = { git = "https://github.com/lithoscomputer/sandbox-driver", rev = "2eb27bb8fd9bfbfb5f49bce8be419fe0eb1aa2c7", default-features = false }
 scarlett-core = { path = "../scarlett-core" }
 scarlett-flow = { path = "../scarlett-flow" }
 scarlett-ma18-schedules = { path = "../scarlett-ma18-schedules" }
