@@ -13,7 +13,7 @@ use super::{
 use crate::units::{hono_decode_component, hono_query_pairs};
 
 const REMOVED_SCOPE: &str = "sessionScope was removed; address the session by sessionId";
-const GOAL_STATE_TYPE: &str = "goal";
+pub(super) const GOAL_STATE_TYPE: &str = "goal";
 
 const OWN_THREAD_SQL: &str = "SELECT id FROM scarlett_threads WHERE id = $1";
 const GOAL_SQL: &str =
