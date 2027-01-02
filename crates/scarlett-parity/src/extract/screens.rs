@@ -15,7 +15,9 @@ fn indent_of(line: &str) -> usize {
 }
 
 fn component_name(line: &str) -> &str {
-    let Some((_, rest)) = line.split_once("\", ") else { return "" };
+    let Some((_, rest)) = line.split_once("\", ") else {
+        return "";
+    };
     let end = rest.find([',', ')']).map_or(rest.len(), |at| at);
     rest.get(..end).map_or("", |name| name)
 }
@@ -40,7 +42,11 @@ pub fn collect_fabro_router(text: &str, collector: &mut Collector) {
             continue;
         }
         let segment = or_empty(between(trimmed, "route(\"", "\""));
-        let full = if parent.is_empty() { segment.to_string() } else { format!("{parent}/{segment}") };
+        let full = if parent.is_empty() {
+            segment.to_string()
+        } else {
+            format!("{parent}/{segment}")
+        };
         let component = component_name(trimmed);
         collector.push(&full, first_segment(&full), &location, component);
         if trimmed.ends_with('{') {
@@ -56,7 +62,12 @@ pub fn collect_install_router(text: &str, collector: &mut Collector) {
         if trimmed == "index: true," {
             collector.push("install#index", "install", &location, "InstallApp");
         } else if let Some(path) = between(trimmed, "path: \"", "\"").filter(|path| *path != "/") {
-            collector.push(&format!("install:{path}"), "install", &location, "InstallApp");
+            collector.push(
+                &format!("install:{path}"),
+                "install",
+                &location,
+                "InstallApp",
+            );
         }
     }
 }
@@ -72,7 +83,9 @@ pub fn extract_fabro(root: &Path) -> Result<Vec<SourceSet>> {
 }
 
 pub fn collect_v2_pages(text: &str, collector: &mut Collector) {
-    let Some((head, rest)) = text.split_once("routes = [") else { return };
+    let Some((head, rest)) = text.split_once("routes = [") else {
+        return;
+    };
     let base = head.matches('\n').count();
     for (offset, line) in before(rest, "]").lines().enumerate() {
         if let Some(name) = between(line, "\"", "\"") {
@@ -84,7 +97,9 @@ pub fn collect_v2_pages(text: &str, collector: &mut Collector) {
 
 fn hash_regex(line: &str) -> Option<String> {
     let (_, rest) = line.split_once("/^#")?;
-    let (body, _) = rest.split_once("/)").or_else(|| rest.split_once("/.test("))?;
+    let (body, _) = rest
+        .split_once("/)")
+        .or_else(|| rest.split_once("/.test("))?;
     Some(format!("/^#{body}/"))
 }
 
@@ -127,7 +142,12 @@ mod tests {
     use super::*;
 
     fn keys(collector: Collector) -> Vec<String> {
-        collector.finish().rows.into_iter().map(|row| row.key).collect()
+        collector
+            .finish()
+            .rows
+            .into_iter()
+            .map(|row| row.key)
+            .collect()
     }
 
     #[test]
@@ -135,7 +155,10 @@ mod tests {
         let text = "      route(\"runs/:id\", RunDetail, {\n        children: [\n          indexRoute(RunOverview),\n          route(\"stages\", RunStages),\n        ],\n      }),\n      route(\"runs\", Runs),\n";
         let mut collector = Collector::new(Source::FabroWeb);
         collect_fabro_router(text, &mut collector);
-        assert_eq!(keys(collector), vec!["runs/:id", "runs/:id#index", "runs/:id/stages", "runs"]);
+        assert_eq!(
+            keys(collector),
+            vec!["runs/:id", "runs/:id#index", "runs/:id/stages", "runs"]
+        );
     }
 
     #[test]
@@ -148,19 +171,37 @@ mod tests {
 
     #[test]
     fn playground_keeps_duplicate_relative_paths_distinct() {
-        let text = "{ path: '/a', x }\n{ path: 'b' }\n{ path: '/c' }\n{ path: 'b' }\n{ index: true }\n";
+        let text =
+            "{ path: '/a', x }\n{ path: 'b' }\n{ path: '/c' }\n{ path: 'b' }\n{ index: true }\n";
         let mut collector = Collector::new(Source::MastraPlayground);
         collect_playground(text, &mut collector);
         let rows = collector.finish().rows;
-        let shown: Vec<String> = rows.iter().map(|r| format!("{}@{}", r.key, r.area)).collect();
+        let shown: Vec<String> = rows
+            .iter()
+            .map(|r| format!("{}@{}", r.key, r.area))
+            .collect();
         assert_eq!(shown, vec!["/a@a", "b@a", "/c@c", "b#2@c", "index@c"]);
     }
 
     #[test]
     fn v2_reads_pages_and_hash_patterns() {
         let mut collector = Collector::new(Source::FabroWebV2);
-        collect_v2_pages("export const routes = [\n\t\"home\",\n\t\"runs\",\n] as const;\n", &mut collector);
-        collect_v2_hash_routes("x = hash.match(/^#\\/runs\\/([^/?]+)/)?.[1];\ny = /^#\\/runs\\/[^/]+\\/pair$/.test(hash);\n", &mut collector);
-        assert_eq!(keys(collector), vec!["page:home", "page:runs", "hash:/^#\\/runs\\/([^/?]+)/", "hash:/^#\\/runs\\/[^/]+\\/pair$/"]);
+        collect_v2_pages(
+            "export const routes = [\n\t\"home\",\n\t\"runs\",\n] as const;\n",
+            &mut collector,
+        );
+        collect_v2_hash_routes(
+            "x = hash.match(/^#\\/runs\\/([^/?]+)/)?.[1];\ny = /^#\\/runs\\/[^/]+\\/pair$/.test(hash);\n",
+            &mut collector,
+        );
+        assert_eq!(
+            keys(collector),
+            vec![
+                "page:home",
+                "page:runs",
+                "hash:/^#\\/runs\\/([^/?]+)/",
+                "hash:/^#\\/runs\\/[^/]+\\/pair$/"
+            ]
+        );
     }
 }

@@ -1,5 +1,5 @@
-mastra-routes:GET /agents/:agentId/tools/:toolId | pending | tools | packages/server/src/server/handlers/tools.ts:313 | - | - | -
-mastra-routes:GET /tools | pending | tools | packages/server/src/server/handlers/tools.ts:144 | - | - | -
-mastra-routes:GET /tools/:toolId | pending | tools | packages/server/src/server/handlers/tools.ts:215 | - | - | -
-mastra-routes:POST /agents/:agentId/tools/:toolId/execute | pending | tools | packages/server/src/server/handlers/tools.ts:345 | - | - | -
-mastra-routes:POST /tools/:toolId/execute | pending | tools | packages/server/src/server/handlers/tools.ts:245 | - | - | -
+mastra-routes:GET /agents/:agentId/tools/:toolId | pending | tools | packages/server/src/server/handlers/tools.ts:313 | MA01 GET_AGENT_TOOL_ROUTE | - | -
+mastra-routes:GET /tools | pending | tools | packages/server/src/server/handlers/tools.ts:144 | MA16 LIST_TOOLS_ROUTE | - | -
+mastra-routes:GET /tools/:toolId | pending | tools | packages/server/src/server/handlers/tools.ts:215 | MA16 GET_TOOL_BY_ID_ROUTE | - | -
+mastra-routes:POST /agents/:agentId/tools/:toolId/execute | pending | tools | packages/server/src/server/handlers/tools.ts:345 | MA01 EXECUTE_AGENT_TOOL_ROUTE | - | -
+mastra-routes:POST /tools/:toolId/execute | pending | tools | packages/server/src/server/handlers/tools.ts:245 | MA16 EXECUTE_TOOL_ROUTE | - | -
