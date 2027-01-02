@@ -15,6 +15,9 @@ use tower::ServiceExt as _;
 
 use super::factory_scarlett_api_conversations::ConversationScope;
 
+const PROJECT: &str = "00000000-0000-4000-8000-000000000001";
+const PROJECT_B: &str = "00000000-0000-4000-8000-000000000002";
+
 #[path = "factory-scarlett-api-responses-lineage-tests.rs"]
 mod lineage;
 use lineage::{assert_wire_history, assert_wire_message, response_count};
@@ -35,6 +38,13 @@ const JSON_OBJECT_INJECTION: &str = "JSON schema:\n{\"type\":\"object\",\"additi
 const UPSTREAM_ID: &str = "resp_fixture_upstream";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 
+fn loopback() -> crate::connection_metadata::ConnectionMetadata {
+    crate::connection_metadata::ConnectionMetadata::new(
+        std::net::SocketAddr::from(([127, 0, 0, 1], 12345)),
+        std::net::SocketAddr::from(([127, 0, 0, 1], 4111)),
+    )
+}
+
 type TestResult<T = ()> = Result<T, Box<dyn Error>>;
 type Captured = Arc<Mutex<Vec<(HeaderMap, Value)>>>;
 
@@ -48,6 +58,14 @@ impl Fixture {
         let storage = super::factory_scarlett_api_agent_controller::test_support::storage_at(url);
         let pool = storage.pool.clone();
         crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
+        for project in [PROJECT, PROJECT_B] {
+            sqlx::query(
+                "INSERT INTO public.factory_projects (id,org_id,created_by,name,created_at,updated_at) VALUES ($1::uuid,'local','local','Fixture',now(),now()) ON CONFLICT (id) DO NOTHING",
+            )
+            .bind(project)
+            .execute(&pool)
+            .await?;
+        }
         let router = crate::units::factory_scarlett_api_stored_resources::test_support::mount(
             &pool,
             crate::units::test_app(storage),
@@ -63,11 +81,26 @@ impl Fixture {
         scope: Option<&str>,
         body: Option<Value>,
     ) -> TestResult<(StatusCode, Value)> {
+        self.send_as(method, path, Some(PROJECT), scope, body).await
+    }
+
+    async fn send_as(
+        &self,
+        method: Method,
+        path: &str,
+        project: Option<&str>,
+        scope: Option<&str>,
+        body: Option<Value>,
+    ) -> TestResult<(StatusCode, Value)> {
         let mut builder = Request::builder()
             .method(method)
             .uri(path)
             .header("origin", "http://localhost")
-            .header(header::HOST, "localhost");
+            .header(header::HOST, "localhost")
+            .extension(loopback());
+        if let Some(project) = project {
+            builder = builder.header("x-scarlett-project", project);
+        }
         if let Some(scope) = scope {
             builder = builder.extension(ConversationScope(scope.to_owned()));
         }
@@ -83,6 +116,34 @@ impl Fixture {
         let bytes = tokio::time::timeout(REQUEST_TIMEOUT, to_bytes(result.into_body(), 64 * 1024))
             .await??;
         Ok((status, serde_json::from_slice(&bytes)?))
+    }
+
+    async fn send_raw(
+        &self,
+        path: &str,
+        scope: Option<&str>,
+        body: Value,
+    ) -> TestResult<(StatusCode, HeaderMap, String)> {
+        let mut builder = Request::builder()
+            .method(Method::POST)
+            .uri(path)
+            .header("origin", "http://localhost")
+            .header(header::HOST, "localhost")
+            .header("x-scarlett-project", PROJECT)
+            .header(header::CONTENT_TYPE, "application/json")
+            .extension(loopback());
+        if let Some(scope) = scope {
+            builder = builder.extension(ConversationScope(scope.to_owned()));
+        }
+        let request = builder.body(Body::from(body.to_string()))?;
+        let result =
+            tokio::time::timeout(REQUEST_TIMEOUT, self.router.clone().oneshot(request)).await??;
+        let status = result.status();
+        let headers = result.headers().clone();
+        let bytes =
+            tokio::time::timeout(REQUEST_TIMEOUT, to_bytes(result.into_body(), 1024 * 1024))
+                .await??;
+        Ok((status, headers, String::from_utf8(bytes.to_vec())?))
     }
 
     async fn seed(&self, config: Value) -> TestResult {
@@ -178,16 +239,12 @@ async fn check_rejections(fixture: &Fixture) -> TestResult {
             json!({"input":"hi","agent_id":"workflow-builder"}),
         ),
         (
-            StatusCode::NOT_IMPLEMENTED,
+            StatusCode::BAD_REQUEST,
             json!({"input":"hi","agent_id":"memoryless-agent","store":true}),
         ),
         (
-            StatusCode::NOT_IMPLEMENTED,
-            json!({"input":"hi","agent_id":AGENT,"tools":[{"type":"function","name":"unsafe-to-ignore"}]}),
-        ),
-        (
-            StatusCode::NOT_IMPLEMENTED,
-            json!({"input":"hi","agent_id":AGENT,"providerOptions":{"openai":{"previousResponseId":"resp_remote"}}}),
+            StatusCode::BAD_REQUEST,
+            json!({"input":"hi","agent_id":"memoryless-agent","conversation_id":"alien-thread"}),
         ),
         (
             StatusCode::BAD_REQUEST,
@@ -202,15 +259,11 @@ async fn check_rejections(fixture: &Fixture) -> TestResult {
             json!({"input":"hi","agent_id":AGENT,"text":{"format":{"type":"text"}}}),
         ),
         (
-            StatusCode::NOT_IMPLEMENTED,
-            json!({"input":"hi","agent_id":AGENT,"temperature":0}),
-        ),
-        (
             StatusCode::SERVICE_UNAVAILABLE,
             json!({"input":"hi","agent_id":AGENT,"model":"unsupported/model"}),
         ),
         (
-            StatusCode::BAD_REQUEST,
+            StatusCode::NOT_FOUND,
             json!({"input":"hi","agent_id":AGENT,"conversation_id":"alien-thread"}),
         ),
         (
@@ -224,6 +277,109 @@ async fn check_rejections(fixture: &Fixture) -> TestResult {
         assert_eq!(actual, status, "request {body}: {result}");
     }
     assert_eq!(fixture.counts().await?, (0, 0));
+    Ok(())
+}
+
+async fn check_upstream_passthrough_and_memory(fixture: &Fixture) -> TestResult {
+    for body in [
+        json!({"agent_id":AGENT,"input":"Hi","stream":false,"store":false,
+            "providerOptions":{"openai":{"x":1}}}),
+        json!({"agent_id":AGENT,"input":"Hi","temperature":0}),
+        json!({"agent_id":AGENT,"input":"Hi","tools":[{"type":"function","name":"ignored"}]}),
+        json!({"agent_id":AGENT,"input":"Hi","instructions":""}),
+        json!({"agent_id":AGENT,"input":""}),
+        json!({"agent_id":AGENT,"input":[],"unknown":true}),
+    ] {
+        let (status, response) = fixture
+            .send(Method::POST, RESPONSES, Some(OWNER), Some(body.clone()))
+            .await?;
+        assert_eq!(status, StatusCode::OK, "request {body}: {response}");
+        assert_eq!(response["object"], "response", "{response}");
+        assert_eq!(response["store"], false, "{response}");
+        assert!(
+            response["id"]
+                .as_str()
+                .and_then(|id| id.strip_prefix("msg_"))
+                .is_some_and(|id| uuid::Uuid::parse_str(id).is_ok()),
+            "{response}"
+        );
+    }
+    let (status, created) = fixture
+        .send(
+            Method::POST,
+            "/api/v1/conversations",
+            Some(OWNER),
+            Some(json!({"agent_id":AGENT,"conversation_id":"passthrough-conversation"})),
+        )
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    let persisted_before = response_count(fixture).await?;
+    let (status, response) = fixture
+        .send(
+            Method::POST,
+            RESPONSES,
+            Some(OWNER),
+            Some(
+                json!({"agent_id":AGENT,"input":"Hi","conversation_id":"passthrough-conversation"}),
+            ),
+        )
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{response}");
+    assert_eq!(response["conversation_id"], "passthrough-conversation");
+    assert_eq!(response["store"], false);
+    assert_eq!(response_count(fixture).await?, persisted_before);
+    sqlx::query("DELETE FROM public.scarlett_threads WHERE id = $1")
+        .bind("passthrough-conversation")
+        .execute(&fixture.pool)
+        .await?;
+    let (status, error) = fixture
+        .send(
+            Method::POST,
+            RESPONSES,
+            Some(OWNER),
+            Some(json!({"input":"Hi","previous_response_id":"resp_missing_agent"})),
+        )
+        .await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{error}");
+    assert_eq!(error["error"]["code"], "BRANCH_NOT_FOUND");
+    let (status, error) = fixture
+        .send(
+            Method::POST,
+            RESPONSES,
+            Some(OWNER),
+            Some(json!({"input":"Hi","agent_id":"memoryless-agent","store":true})),
+        )
+        .await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+    assert_eq!(
+        error,
+        json!({"error":"Stored responses require the target agent to have memory storage configured"})
+    );
+    let (status, headers, body) = fixture
+        .send_raw(
+            RESPONSES,
+            Some(OWNER),
+            json!({"agent_id":AGENT,"input":"Stream please.","stream":true}),
+        )
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        headers[header::CONTENT_TYPE],
+        "text/event-stream; charset=utf-8"
+    );
+    assert_eq!(headers[header::CACHE_CONTROL], "no-cache");
+    assert_eq!(headers[header::CONNECTION], "keep-alive");
+    assert_eq!(headers["x-accel-buffering"], "no");
+    let events: Vec<Value> = body
+        .lines()
+        .filter_map(|line| line.strip_prefix("data: "))
+        .map(serde_json::from_str)
+        .collect::<Result<_, _>>()?;
+    assert_eq!(events[0]["type"], "response.created", "{body}");
+    assert_eq!(events[0]["sequence_number"], 1, "{body}");
+    let last = events.last().ok_or("no events")?;
+    assert_eq!(last["type"], "response.completed", "{body}");
+    assert!(!body.contains("response.incomplete"), "{body}");
     Ok(())
 }
 
@@ -439,6 +595,30 @@ async fn check_lifecycle(fixture: &Fixture) -> TestResult {
     let (status, stored) = fixture.send(Method::GET, &path, Some(OWNER), None).await?;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(stored, response);
+    for method in [Method::GET, Method::DELETE] {
+        let (status, body) = fixture
+            .send_as(method, &path, Some(PROJECT_B), Some(OWNER), None)
+            .await?;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+        assert_eq!(body["error"]["code"], "BRANCH_NOT_FOUND");
+    }
+    let (status, missing) = fixture
+        .send_as(Method::GET, &path, None, Some(OWNER), None)
+        .await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{missing}");
+    let (status, unknown) = fixture
+        .send_as(
+            Method::GET,
+            &path,
+            Some("00000000-0000-4000-8000-000000000099"),
+            Some(OWNER),
+            None,
+        )
+        .await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{unknown}");
+    let (status, still) = fixture.send(Method::GET, &path, Some(OWNER), None).await?;
+    assert_eq!(status, StatusCode::OK, "{still}");
+    assert_eq!(still, response);
     let original: String =
         sqlx::query_scalar("SELECT content FROM public.scarlett_messages WHERE id=$1")
             .bind(id)
@@ -468,15 +648,39 @@ async fn check_lifecycle(fixture: &Fixture) -> TestResult {
     let (status, frozen) = frozen_result?;
     assert_eq!(status, StatusCode::OK, "{frozen}");
     assert_eq!(frozen, response);
+    // D4 (contract section 2/3, ruling D4): a foreign resource GET/DELETE is 404
+    // BRANCH_NOT_FOUND. This is decided by storage::lookup returning Ok(None) for
+    // caller != row.resource_id (storage.rs), before storage_error is ever involved.
     for method in [Method::GET, Method::DELETE] {
+        let (status, body) = fixture
+            .send(method, &path, Some("other-resource"), None)
+            .await?;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert_eq!(body["error"]["code"], "BRANCH_NOT_FOUND");
         assert_eq!(
-            fixture
-                .send(method, &path, Some("other-resource"), None)
-                .await?
-                .0,
-            StatusCode::FORBIDDEN
+            body["error"]["message"],
+            "Thread branch was not found or is not accessible."
         );
     }
+    // D4 does not extend to create: POST with a conversation_id owned by another
+    // resource stays 403 (contract section 0 ownership check; section 4 and
+    // "Resolved open items: Create on foreign resource"). storage::conversation
+    // returns Error::Denied here, which storage_error maps to FORBIDDEN.
+    let (status, denied) = fixture
+        .send(
+            Method::POST,
+            RESPONSES,
+            Some("other-resource"),
+            Some(json!({
+                "agent_id":AGENT,"input":"Foreign create.","conversation_id":thread,"store":true
+            })),
+        )
+        .await?;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{denied}");
+    assert_eq!(
+        denied,
+        json!({"error":"Access denied: thread belongs to a different resource"})
+    );
     assert_eq!(fixture.counts().await?, (1, 2));
     assert_eq!(
         fixture
@@ -1489,16 +1693,38 @@ async fn child(url: &str) -> TestResult {
     let fixture = Fixture::start(url).await?;
     fixture.seed(config(AGENT)).await?;
     check_rejections(&fixture).await?;
+    check_upstream_passthrough_and_memory(&fixture).await?;
     check_lifecycle(&fixture).await?;
     check_no_store_and_failure(&fixture).await?;
     lineage::check_response_lineage(&fixture).await?;
     lineage::check_inflight_deletion(&fixture).await?;
     check_prompt_composition(&fixture).await?;
     check_access_race(&fixture).await?;
+    check_remote_authentication(&fixture).await?;
     check_json_object(&fixture).await?;
     check_json_schema(&fixture).await?;
     check_disabled_tools(&fixture).await?;
     check_persisted_completion(&fixture).await
+}
+
+async fn check_remote_authentication(fixture: &Fixture) -> TestResult {
+    let mut request = Request::builder()
+        .method(Method::GET)
+        .uri(format!("{RESPONSES}/msg_remote"))
+        .header("origin", "http://localhost")
+        .header(header::HOST, "localhost")
+        .header("x-scarlett-project", PROJECT)
+        .body(Body::empty())?;
+    request
+        .extensions_mut()
+        .insert(crate::connection_metadata::ConnectionMetadata::new(
+            std::net::SocketAddr::from(([192, 0, 2, 1], 12345)),
+            std::net::SocketAddr::from(([127, 0, 0, 1], 4111)),
+        ));
+    let response =
+        tokio::time::timeout(REQUEST_TIMEOUT, fixture.router.clone().oneshot(request)).await??;
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    Ok(())
 }
 
 async fn check_persisted_completion(fixture: &Fixture) -> TestResult {
@@ -1838,10 +2064,18 @@ fn assert_provider_calls(captured: &Captured) {
     let requests = captured.lock().expect("capture lock");
     assert_eq!(
         requests.len(),
-        32,
+        40,
         "all requests that reach a provider use the real loopback fixture"
     );
     for ((headers, body), (model, instructions, prompt, json_object, wire_format)) in requests.iter().zip([
+        (MODEL, CONFIGURED_INSTRUCTIONS, "Hi", false, None),
+        (MODEL, CONFIGURED_INSTRUCTIONS, "Hi", false, None),
+        (MODEL, CONFIGURED_INSTRUCTIONS, "Hi", false, None),
+        (MODEL, CONFIGURED_INSTRUCTIONS, "Hi", false, None),
+        (MODEL, CONFIGURED_INSTRUCTIONS, "", false, None),
+        (MODEL, CONFIGURED_INSTRUCTIONS, "", false, None),
+        (MODEL, CONFIGURED_INSTRUCTIONS, "Hi", false, None),
+        (MODEL, CONFIGURED_INSTRUCTIONS, "Stream please.", false, None),
         (MODEL, CONFIGURED_INSTRUCTIONS, "First prompt.", false, None),
         ("gpt-4.1-mini", "Override tone.", "Second prompt.", false, None),
         (MODEL, CONFIGURED_INSTRUCTIONS, "Explicit no-store prompt.", false, None),
@@ -1877,6 +2111,9 @@ fn assert_provider_calls(captured: &Captured) {
     ]) {
         assert_eq!(headers[header::AUTHORIZATION], "Bearer responses-test-key");
         assert_eq!(body["model"], model);
+        if matches!(prompt, "Hi" | "" | "Stream please.") {
+            continue;
+        }
         assert!(body.get("tools").is_none());
         if matches!(prompt, "Tools disabled." | "Unexpected disabled tool.") {
             assert_eq!(body["tool_choice"], "none");

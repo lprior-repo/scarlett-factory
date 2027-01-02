@@ -81,6 +81,7 @@ pub(in super::super) async fn resolve(
         return Err(Error::Limit);
     }
     let ids = references(blocks)?;
+    // Keep the !Send rule-work counter out of the future suspended by this lookup.
     let context = Context::new(inputs.body, inputs.query)?;
     let published = load_published(pool, &ids, inputs.scope, inputs.project.as_deref()).await?;
     let mut output = String::new();
