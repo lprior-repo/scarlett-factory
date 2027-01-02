@@ -62,7 +62,7 @@ pub(super) fn recommendation_json(
             "from": evidence.from.map(iso),
             "to": evidence.to.map(iso),
             "samples": evidence.samples,
-            "escalationRate": evidence.escalation_rate,
+            "escalationRate": (evidence.samples > 0).then_some(evidence.escalation_rate),
             "spend": evidence.spend_micro_usd.map(|value| json!({"microUsd": decimal(value)})),
             "costPerOutcomePoint": Value::Null,
         },
@@ -542,4 +542,159 @@ fn approval_decision_json(response: CostApprovalDecision) -> RouteResult<Value> 
         "approval": approval_json(&response.approval)?,
         "budget": response.budget.as_ref().map(super::budget_json),
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use serde::Deserialize;
+
+    use super::*;
+    use scarlett_runtime::pg::cost_routing::RoutingEvidence;
+
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct RecommendationsDto {
+        recommendations: Vec<RecommendationDto>,
+        next_cursor: Option<String>,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct RecommendationDto {
+        recommendation_id: String,
+        revision: i64,
+        status: String,
+        task_type: String,
+        repo_area: Option<String>,
+        current: RouteTargetDto,
+        proposed: RouteTargetDto,
+        reason_codes: Vec<String>,
+        evidence: EvidenceDto,
+        created_at: String,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct RouteTargetDto {
+        tier: Option<String>,
+        model: Option<String>,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct EvidenceDto {
+        from: Option<String>,
+        to: Option<String>,
+        samples: i64,
+        escalation_rate: Option<f64>,
+        spend: Option<SpendDto>,
+        cost_per_outcome_point: Option<CostPerOutcomeDto>,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct SpendDto {
+        micro_usd: String,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct CostPerOutcomeDto {
+        micro_usd: String,
+        outcome_points: String,
+    }
+
+    fn fixture() -> Value {
+        serde_json::from_str(include_str!(
+            "../../../scarlett-native/fixtures/cost-recommendations.json"
+        ))
+        .expect("shared recommendation fixture")
+    }
+
+    fn recommendation() -> RoutingRecommendation {
+        let expected = fixture();
+        let dto: RecommendationsDto =
+            serde_json::from_value(expected).expect("native recommendation fixture");
+        let row = &dto.recommendations[0];
+        RoutingRecommendation {
+            recommendation_id: Uuid::parse_str(&row.recommendation_id).expect("recommendation id"),
+            revision: row.revision,
+            status: row.status.clone(),
+            task_type: row.task_type.clone(),
+            repo_area: row.repo_area.clone(),
+            current: cost_routing::RoutingTarget {
+                provider: "current-provider".into(),
+                model: row.current.model.clone().unwrap_or_default(),
+                tier: row.current.tier.clone(),
+            },
+            proposed: cost_routing::RoutingTarget {
+                provider: "proposed-provider".into(),
+                model: row.proposed.model.clone().unwrap_or_default(),
+                tier: row.proposed.tier.clone(),
+            },
+            reason_codes: row.reason_codes.clone(),
+            evidence: RoutingEvidence {
+                from: row.evidence.from.as_deref().map(|value| value.parse().expect("from")),
+                to: row.evidence.to.as_deref().map(|value| value.parse().expect("to")),
+                samples: row.evidence.samples,
+                escalation_rate: row.evidence.escalation_rate.unwrap_or_default(),
+                spend_micro_usd: row
+                    .evidence
+                    .spend
+                    .as_ref()
+                    .map(|spend| spend.micro_usd.parse().expect("spend")),
+                cost_per_outcome_point: None,
+            },
+            requested_by: "requester".into(),
+            created_at: row.created_at.parse().expect("created at"),
+            decided_at: None,
+            decided_by: None,
+        }
+    }
+
+    #[test]
+    fn shared_recommendation_response_matches_fixture_and_decodes() {
+        let response = json!({
+            "recommendations": [recommendation_json(&recommendation()).expect("recommendation")],
+            "nextCursor": null,
+        });
+        assert_eq!(response, fixture());
+        let decoded: RecommendationsDto =
+            serde_json::from_value(response).expect("native recommendation response fields");
+        let row = &decoded.recommendations[0];
+        assert_eq!(row.recommendation_id, "ab100000-0000-4000-8000-000000000501");
+        assert_eq!(row.current.tier.as_deref(), Some("standard"));
+        assert_eq!(row.proposed.model.as_deref(), Some("proposed-model"));
+        assert_eq!(row.evidence.samples, 12);
+        assert_eq!(row.evidence.escalation_rate, Some(0.25));
+        assert_eq!(
+            row.evidence.spend.as_ref().expect("spend").micro_usd,
+            "2400"
+        );
+        assert!(row.evidence.cost_per_outcome_point.is_none());
+        assert_eq!(decoded.next_cursor, None);
+    }
+
+    #[test]
+    fn missing_evidence_stays_null_and_never_becomes_zero() {
+        let mut recommendation = recommendation();
+        recommendation.evidence.from = None;
+        recommendation.evidence.to = None;
+        recommendation.evidence.samples = 0;
+        recommendation.evidence.spend_micro_usd = None;
+        recommendation.evidence.cost_per_outcome_point = Some("2.5".into());
+        let response = recommendation_json(&recommendation).expect("recommendation");
+        let evidence = &response["evidence"];
+        assert_eq!(evidence["from"], Value::Null);
+        assert_eq!(evidence["to"], Value::Null);
+        assert_eq!(evidence["escalationRate"], Value::Null);
+        assert_eq!(evidence["spend"], Value::Null);
+        assert_eq!(evidence["costPerOutcomePoint"], Value::Null);
+        let decoded: RecommendationDto =
+            serde_json::from_value(response).expect("native nullable evidence fields");
+        assert_eq!(decoded.evidence.samples, 0);
+        assert_eq!(decoded.evidence.escalation_rate, None);
+        assert!(decoded.evidence.spend.is_none());
+        assert!(decoded.evidence.cost_per_outcome_point.is_none());
+    }
 }

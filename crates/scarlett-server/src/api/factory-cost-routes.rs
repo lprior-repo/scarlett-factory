@@ -248,6 +248,20 @@ pub(super) fn method_not_allowed(headers: &HeaderMap, allow: &'static str) -> Re
     response
 }
 
+fn budget_envelope_json(
+    project: Uuid,
+    revision: i64,
+    budgets: &[CostBudget],
+    at: Timestamp,
+) -> Value {
+    json!({
+        "projectId": project,
+        "revision": revision,
+        "budgets": budgets.iter().map(budget_json).collect::<Vec<_>>(),
+        "asOf": iso(at),
+    })
+}
+
 pub(super) async fn envelope(
     tx: &mut Transaction<'_, Postgres>,
     scope: &Scope,
@@ -255,12 +269,7 @@ pub(super) async fn envelope(
 ) -> Result<Value, CostError> {
     let revision = cost_control::project_revision(tx, &scope.org, scope.project).await?;
     let budgets = cost_control::list_budgets(tx, &scope.org, scope.project, at).await?;
-    Ok(json!({
-        "projectId": scope.project,
-        "revision": revision,
-        "budgets": budgets.iter().map(budget_json).collect::<Vec<_>>(),
-        "asOf": iso(at),
-    }))
+    Ok(budget_envelope_json(scope.project, revision, &budgets, at))
 }
 
 pub(super) async fn budgets(
@@ -787,4 +796,106 @@ pub(super) fn page(
         return Err(invalid_query());
     }
     Ok((status, before, limit))
+}
+
+#[cfg(test)]
+mod tests {
+    use serde::Deserialize;
+
+    use super::*;
+
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct BudgetEnvelopeDto {
+        project_id: Uuid,
+        revision: i64,
+        budgets: Vec<BudgetDto>,
+        as_of: String,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct BudgetDto {
+        budget_id: Uuid,
+        goal_id: Option<String>,
+        tier: String,
+        unit: String,
+        period: String,
+        limit: String,
+        spent: Option<String>,
+        reserved: Option<String>,
+        remaining: Option<String>,
+        state: String,
+        updated_at: String,
+    }
+
+    fn fixture() -> Value {
+        serde_json::from_str(include_str!(
+            "../../../scarlett-native/fixtures/cost-budgets.json"
+        ))
+        .expect("shared budget fixture")
+    }
+
+    fn timestamp() -> Timestamp {
+        "2026-01-01T00:00:00Z".parse().expect("budget timestamp")
+    }
+
+    fn budgets() -> Vec<CostBudget> {
+        vec![
+            CostBudget {
+                id: Uuid::parse_str("ab100000-0000-4000-8000-000000000301").expect("budget id"),
+                goal_id: Some("ab100000-0000-4000-8000-000000000401".into()),
+                tier: "standard".into(),
+                unit: "microUsd".into(),
+                period: "daily".into(),
+                period_from: timestamp(),
+                period_to: timestamp(),
+                limit_amount: 10_000,
+                spent: Some(2_500),
+                reserved: 500,
+                remaining: Some(7_000),
+                state: "ok".into(),
+                revision: 1,
+                updated_at: timestamp(),
+            },
+            CostBudget {
+                id: Uuid::parse_str("ab100000-0000-4000-8000-000000000302").expect("budget id"),
+                goal_id: None,
+                tier: "standard".into(),
+                unit: "calls".into(),
+                period: "monthly".into(),
+                period_from: timestamp(),
+                period_to: timestamp(),
+                limit_amount: 100,
+                spent: None,
+                reserved: 0,
+                remaining: None,
+                state: "unknown".into(),
+                revision: 1,
+                updated_at: timestamp(),
+            },
+        ]
+    }
+
+    #[test]
+    fn shared_budget_response_matches_native_fixture_and_decodes() {
+        let project = Uuid::parse_str("ab100000-0000-4000-8000-000000000001").expect("project id");
+        let at = "2026-01-02T00:00:00Z".parse().expect("as of");
+        let response = budget_envelope_json(project, 3, &budgets(), at);
+        assert_eq!(response, fixture());
+        let decoded: BudgetEnvelopeDto =
+            serde_json::from_value(response).expect("native budget response fields");
+        assert_eq!(decoded.project_id, project);
+        assert_eq!(decoded.revision, 3);
+        assert_eq!(decoded.as_of, "2026-01-02T00:00:00Z");
+        assert_eq!(decoded.budgets.len(), 2);
+        assert_eq!(decoded.budgets[0].limit, "10000");
+        assert_eq!(decoded.budgets[0].spent.as_deref(), Some("2500"));
+        assert_eq!(decoded.budgets[0].remaining.as_deref(), Some("7000"));
+        assert_eq!(decoded.budgets[1].goal_id, None);
+        assert_eq!(decoded.budgets[1].spent, None);
+        assert_eq!(decoded.budgets[1].reserved.as_deref(), Some("0"));
+        assert_eq!(decoded.budgets[1].remaining, None);
+        assert_eq!(decoded.budgets[1].state, "unknown");
+    }
 }
