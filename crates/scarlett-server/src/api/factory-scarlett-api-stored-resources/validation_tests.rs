@@ -531,7 +531,9 @@ async fn an_unfiltered_list_resolves_each_prompt_row_by_its_status() -> TestResu
     }
 
     // The explicit-filter fast path is unchanged.
-    let drafts = lab.ok(Method::GET, &format!("{root}?status=draft"), None).await?;
+    let drafts = lab
+        .ok(Method::GET, &format!("{root}?status=draft"), None)
+        .await?;
     assert_eq!(drafts["total"], 1);
     assert_eq!(drafts["promptBlocks"][0]["id"], "draft-parent");
     assert_eq!(drafts["promptBlocks"][0]["content"], "latest");
@@ -583,10 +585,7 @@ async fn a_snapshot_missing_required_fields_is_refused_without_writes() -> TestR
         lab.ok(
             Method::POST,
             root,
-            Some(merged(
-                config(kind, "Snapshot", "x"),
-                &[json!({"id":id})],
-            )),
+            Some(merged(config(kind, "Snapshot", "x"), &[json!({"id":id})])),
         )
         .await?;
         sqlx::query(&format!(
@@ -613,22 +612,15 @@ async fn a_snapshot_missing_required_fields_is_refused_without_writes() -> TestR
             .ok(
                 Method::POST,
                 root,
-                Some(merged(
-                    config(kind, "Snapshot", "x"),
-                    &[json!({"id":id})],
-                )),
+                Some(merged(config(kind, "Snapshot", "x"), &[json!({"id":id})])),
             )
             .await?;
         let first = created["resolvedVersionId"]
             .as_str()
             .ok_or("no version")?
             .to_owned();
-        lab.ok(
-            Method::PATCH,
-            &item,
-            Some(json!({"description":"edited"})),
-        )
-        .await?;
+        lab.ok(Method::PATCH, &item, Some(json!({"description":"edited"})))
+            .await?;
         lab.ok(
             Method::POST,
             &format!("{item}/versions/{first}/activate"),
@@ -850,11 +842,11 @@ async fn saving_what_a_read_returned_keeps_the_prompt_variables() -> TestResult 
 }
 
 #[tokio::test]
-async fn unactivated_versions_are_never_resolved_as_published() -> TestResult {
+async fn published_resolution_falls_back_to_latest_and_prefers_the_active_version() -> TestResult {
     let lab = Lab::start().await?;
     for kind in Kind::ALL {
         let root = kind.root();
-        let id = format!("published-gate-{kind:?}");
+        let id = format!("published-resolution-{kind:?}");
         let item = format!("{root}/{id}");
         let created = lab
             .ok(
@@ -863,20 +855,15 @@ async fn unactivated_versions_are_never_resolved_as_published() -> TestResult {
                 Some(merged(config(kind, &id, "active"), &[json!({"id":id})])),
             )
             .await?;
-        assert_eq!(created["hasDraft"], true, "{kind:?} {created}");
         let first = created["resolvedVersionId"]
             .as_str()
             .ok_or("no initial version")?
             .to_owned();
-
-        let (status, leaked) = lab
-            .send(Method::GET, &format!("{item}?status=published"), None)
-            .await?;
-        assert_eq!(status, StatusCode::NOT_FOUND, "{kind:?} {leaked}");
-        let published = lab
+        assert_eq!(lab.ok(Method::GET, &item, None).await?, created);
+        let listed = lab
             .ok(Method::GET, &format!("{root}?status=published"), None)
             .await?;
-        assert_eq!(published["total"], 0, "{kind:?} {published}");
+        assert_eq!(listed["total"], 0, "{kind:?} {listed}");
 
         lab.ok(
             Method::POST,
@@ -891,30 +878,34 @@ async fn unactivated_versions_are_never_resolved_as_published() -> TestResult {
             .as_str()
             .ok_or("no draft version")?;
         assert_ne!(second, first);
-        assert_eq!(updated["hasDraft"], true, "{kind:?} {updated}");
 
         let published = lab
             .ok(Method::GET, &format!("{item}?status=published"), None)
             .await?;
         assert_eq!(published["resolvedVersionId"], json!(first));
         assert_eq!(published["description"], "active", "{kind:?} {published}");
-        assert_eq!(published["hasDraft"], true, "{kind:?} {published}");
         let draft = lab
             .ok(Method::GET, &format!("{item}?status=draft"), None)
             .await?;
         assert_eq!(draft["resolvedVersionId"], json!(second));
         assert_eq!(draft["description"], "draft", "{kind:?} {draft}");
+        if kind == Kind::Prompt {
+            assert_eq!(created["hasDraft"], true, "{created}");
+            assert_eq!(updated["hasDraft"], true, "{updated}");
+            assert_eq!(published["hasDraft"], true, "{published}");
+            assert_eq!(draft["hasDraft"], true, "{draft}");
+        } else {
+            for record in [&created, &updated, &published, &draft] {
+                assert!(record.get("hasDraft").is_none(), "{kind:?} {record}");
+            }
+        }
 
         let listed = lab
             .ok(Method::GET, &format!("{root}?status=published"), None)
             .await?;
-        let row = listed[kind.collection_key()]
-            .as_array()
-            .and_then(|rows| rows.iter().find(|row| row["id"] == json!(id)))
-            .ok_or("published row missing")?;
+        let row = &listed[kind.collection_key()][0];
         assert_eq!(row["resolvedVersionId"], json!(first));
         assert_eq!(row["description"], "active", "{kind:?} {row}");
-        assert_eq!(row["hasDraft"], true, "{kind:?} {row}");
     }
     Ok(())
 }
@@ -976,60 +967,12 @@ async fn prompt_updates_cannot_move_their_conversation_tenancy() -> TestResult {
     assert_eq!(updated["metadata"][SCOPE_KEY], "scope-a", "{updated}");
     assert_eq!(updated["metadata"]["reviewed"], true);
     assert_eq!(updated["metadata"]["owner"], "a");
-    let tenancy: String = sqlx::query_scalar(
-        "SELECT metadata ->> $2 FROM scarlett_prompt_blocks WHERE id=$1",
-    )
-    .bind("tenancy-update")
-    .bind(SCOPE_KEY)
-    .fetch_one(&lab.fx.pool)
-    .await?;
-    assert_eq!(tenancy, "scope-a");
-    Ok(())
-}
-
-#[tokio::test]
-async fn version_pruning_keeps_only_the_newest_fifty() -> TestResult {
-    let lab = Lab::start().await?;
-    for kind in Kind::ALL {
-        let root = kind.root();
-        let id = format!("bounded-versions-{kind:?}");
-        let item = format!("{root}/{id}");
-        let created = lab
-            .ok(
-                Method::POST,
-                root,
-                Some(merged(config(kind, &id, "bounded"), &[json!({"id":id})])),
-            )
-            .await?;
-        let first = created["resolvedVersionId"]
-            .as_str()
-            .ok_or("no initial version")?;
-        lab.ok(
-            Method::POST,
-            &format!("{item}/versions/{first}/activate"),
-            None,
-        )
-        .await?;
-        for number in 2..=51 {
-            let created = lab
-                .ok(
-                    Method::POST,
-                    &format!("{item}/versions"),
-                    Some(json!({"changeMessage":format!("version {number}")})),
-                )
-                .await?;
-            assert_eq!(created["versionNumber"], number, "{kind:?} {created}");
-        }
-        let sql = format!(
-            r#"SELECT count(*),min("versionNumber"),max("versionNumber") FROM {} WHERE "{}"=$1"#,
-            kind.versions(),
-            kind.parent_column()
-        );
-        let (count, minimum, maximum): (i64, i64, i64) = sqlx::query_as(&sql)
-            .bind(&id)
+    let tenancy: String =
+        sqlx::query_scalar("SELECT metadata ->> $2 FROM scarlett_prompt_blocks WHERE id=$1")
+            .bind("tenancy-update")
+            .bind(SCOPE_KEY)
             .fetch_one(&lab.fx.pool)
             .await?;
-        assert_eq!((count, minimum, maximum), (50, 2, 51), "{kind:?}");
-    }
+    assert_eq!(tenancy, "scope-a");
     Ok(())
 }

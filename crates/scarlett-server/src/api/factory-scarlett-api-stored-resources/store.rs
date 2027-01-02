@@ -319,15 +319,10 @@ pub(super) async fn append_version(
     kind: Kind,
     scope: &Scope,
     id: &str,
-    active: Option<&str>,
     new: &NewVersion<'_>,
 ) -> Result<Version, Problem> {
-    // A snapshot without its required fields would otherwise insert SQL NULL into
-    // NOT NULL columns and surface as a 500; report it as a body validation error.
     validate::snapshot(kind, new.config).map_err(Problem::Body)?;
-    // Serialize version-number allocation on the parent row, so correctness does
-    // not depend on every caller remembering to lock it first.
-    lock_parent(connection, kind, scope, id)
+    let parent = lock_parent(connection, kind, scope, id)
         .await?
         .ok_or_else(|| Problem::MissingParent(kind, id.to_owned()))?;
     let versions = kind.versions();
@@ -365,7 +360,7 @@ pub(super) async fn append_version(
     );
     sqlx::query(&sql)
         .bind(id)
-        .bind(active)
+        .bind(parent.active.as_deref().unwrap_or(&created.id))
         .bind(MAX_VERSIONS)
         .execute(connection)
         .await?;

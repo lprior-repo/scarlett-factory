@@ -638,38 +638,47 @@ async fn partial_edits_follow_the_version_rule() -> TestResult {
 }
 
 #[tokio::test]
-async fn history_keeps_fifty_versions_and_never_drops_the_active_one() -> TestResult {
+async fn history_prunes_oldest_versions_and_preserves_the_active_one() -> TestResult {
     let lab = Lab::start().await?;
     for kind in Kind::ALL {
-        let item = format!("{}/{ITEM}", kind.root());
-        let created = lab
-            .ok(
-                Method::POST,
-                kind.root(),
-                Some(merged(config(kind, "Kept", "First"), &[json!({"id":ITEM})])),
-            )
-            .await?;
-        let first = created["resolvedVersionId"].as_str().ok_or("no version")?;
-        lab.ok(
-            Method::POST,
-            &format!("{item}/versions/{first}/activate"),
-            None,
-        )
-        .await?;
-        for _ in 0..52 {
-            lab.ok(Method::POST, &format!("{item}/versions"), None)
+        for active in [false, true] {
+            let id = format!("{ITEM}-{active}");
+            let item = format!("{}/{id}", kind.root());
+            let created = lab
+                .ok(
+                    Method::POST,
+                    kind.root(),
+                    Some(merged(config(kind, "Kept", "First"), &[json!({"id":id})])),
+                )
                 .await?;
+            let first = created["resolvedVersionId"].as_str().ok_or("no version")?;
+            if active {
+                lab.ok(
+                    Method::POST,
+                    &format!("{item}/versions/{first}/activate"),
+                    None,
+                )
+                .await?;
+            }
+            for _ in 0..52 {
+                lab.ok(Method::POST, &format!("{item}/versions"), None)
+                    .await?;
+            }
+            let numbers: Vec<i32> = sqlx::query_scalar(&format!(
+                r#"SELECT "versionNumber" FROM {} WHERE "{}"=$1 ORDER BY 1"#,
+                kind.versions(),
+                kind.parent_column()
+            ))
+            .bind(&id)
+            .fetch_all(&lab.fx.pool)
+            .await?;
+            let expected = if active {
+                std::iter::once(1).chain(5..=53).collect::<Vec<_>>()
+            } else {
+                (4..=53).collect::<Vec<_>>()
+            };
+            assert_eq!(numbers, expected, "{kind:?} active={active}");
         }
-        let numbers: Vec<i32> = sqlx::query_scalar(&format!(
-            r#"SELECT "versionNumber" FROM {} WHERE "{}"=$1 ORDER BY 1"#,
-            kind.versions(),
-            kind.parent_column()
-        ))
-        .bind(ITEM)
-        .fetch_all(&lab.fx.pool)
-        .await?;
-        let expected = std::iter::once(1).chain(5..=53).collect::<Vec<_>>();
-        assert_eq!(numbers, expected);
     }
     Ok(())
 }

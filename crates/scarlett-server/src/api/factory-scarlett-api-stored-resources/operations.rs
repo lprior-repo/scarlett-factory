@@ -165,7 +165,6 @@ impl Call<'_> {
             self.kind,
             &self.scope,
             &id,
-            None,
             &NewVersion {
                 config: &config,
                 changed: &changed,
@@ -243,7 +242,6 @@ impl Call<'_> {
                     self.kind,
                     &self.scope,
                     id,
-                    parent.active.as_deref(),
                     &NewVersion {
                         config: &config,
                         changed: &changed,
@@ -290,7 +288,6 @@ impl Call<'_> {
             .append_snapshot(
                 &mut transaction,
                 id,
-                parent.active.as_deref(),
                 latest.as_ref(),
                 &config,
                 message.as_deref(),
@@ -304,7 +301,6 @@ impl Call<'_> {
         &self,
         transaction: &mut sqlx::PgConnection,
         id: &str,
-        active: Option<&str>,
         latest: Option<&store::Version>,
         config: &Map<String, Value>,
         message: Option<&str>,
@@ -317,7 +313,6 @@ impl Call<'_> {
             self.kind,
             &self.scope,
             id,
-            active,
             &NewVersion {
                 config,
                 changed: &changed,
@@ -377,7 +372,7 @@ impl Call<'_> {
 
     async fn restore(&self, id: &str, version: &str) -> Result<Reply, Problem> {
         let mut transaction = self.pool.begin().await?;
-        let parent = self.lock(&mut transaction, id).await?;
+        self.lock(&mut transaction, id).await?;
         let source =
             store::get_version(&mut transaction, self.kind, &self.scope, id, version).await?;
         let latest = store::latest_version(&mut transaction, self.kind, &self.scope, id).await?;
@@ -386,7 +381,6 @@ impl Call<'_> {
             .append_snapshot(
                 &mut transaction,
                 id,
-                parent.active.as_deref(),
                 latest.as_ref(),
                 &source.config(self.kind.snapshot_fields()),
                 Some(&format!("Restored from version {}", source.number)),
