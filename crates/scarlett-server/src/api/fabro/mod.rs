@@ -157,6 +157,7 @@ pub fn router(storage: &ProjectReads) -> Result<Router, access::AccessInitError>
     Ok(access::router(Arc::new(state)))
 }
 
+pub(crate) mod artifacts;
 pub(crate) mod fb02;
 pub(crate) mod fb03;
 pub(crate) mod fb04;
@@ -173,3 +174,4 @@ pub(crate) mod fb14;
 pub(crate) mod fb15;
 pub(crate) mod fb16;
 pub(crate) mod fb17;
+pub(crate) mod terminal;

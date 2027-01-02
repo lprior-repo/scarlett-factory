@@ -119,6 +119,27 @@ impl CliSessionStore for FakeCliSessions {
     }
 }
 
+struct MissingSessions;
+
+impl CliSessionStore for MissingSessions {
+    fn active_sessions<'a>(
+        &'a self,
+        _identity: &'a AccessIdentity,
+        _now: Timestamp,
+    ) -> AccessFuture<'a, Result<Vec<CliSession>, SessionStoreError>> {
+        Box::pin(async move { Err(SessionStoreError::NotImplemented { slice: "F2" }) })
+    }
+
+    fn revoke<'a>(
+        &'a self,
+        _identity: &'a AccessIdentity,
+        _id: Uuid,
+        _now: Timestamp,
+    ) -> AccessFuture<'a, Result<bool, SessionStoreError>> {
+        Box::pin(async move { Err(SessionStoreError::NotImplemented { slice: "F2" }) })
+    }
+}
+
 struct FakeDiagnostics {
     pending: bool,
 }
@@ -423,6 +444,56 @@ async fn dev_login_rejects_bad_tokens_and_mints_a_real_private_cookie() {
     assert_eq!(body["user"]["login"], "dev");
     assert_eq!(body["provider"], "dev-token");
     assert_eq!(body["user"]["idpIssuer"], "fabro:dev");
+}
+
+#[tokio::test]
+async fn production_session_store_reports_typed_f2_dependency() {
+    let app = app_with(
+        Arc::new(FakeCredentials(Ok(principal()))),
+        Arc::new(MissingSessions),
+        Arc::new(FakeDiagnostics { pending: false }),
+        Some(SECRET.to_owned()),
+    );
+    let (status, _, body) = send(
+        app.clone(),
+        request(Method::GET, "/api/v1/auth/sessions")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_IMPLEMENTED);
+    assert_eq!(body["errors"][0]["meta"]["slice"], "F2");
+    assert_eq!(body["errors"][0]["meta"]["operation"], "listAuthSessions");
+
+    let id = Uuid::new_v4();
+    let (status, _, body) = send(
+        app,
+        request(Method::DELETE, &format!("/api/v1/auth/sessions/cli:{id}"))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_IMPLEMENTED);
+    assert_eq!(body["errors"][0]["meta"]["slice"], "F2");
+    assert_eq!(body["errors"][0]["meta"]["operation"], "deleteAuthSession");
+}
+
+#[tokio::test]
+async fn dev_login_rejects_remote_origins() {
+    let (status, _, body) = send(
+        app(),
+        Request::builder()
+            .method(Method::POST)
+            .uri("/auth/login/dev-token")
+            .header(header::HOST, "example.com")
+            .header(header::ORIGIN, "https://example.com")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(json!({"token": TOKEN}).to_string()))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(body["error"], "unauthorized");
 }
 
 #[tokio::test]
