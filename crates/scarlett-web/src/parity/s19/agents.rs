@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use super::api::StreamEvent;
 use super::api::{BuilderClient, ClientError, encode};
 use super::common::{
-    can_use_favorites, can_write, reconnect_subscribe, sleep_ms, thread_id_for,
+    can_use_favorites, can_write_agents, reconnect_subscribe, sleep_ms, thread_id_for,
     update_thread_history, visible_error,
 };
 use super::model::*;
@@ -373,12 +373,16 @@ fn BuilderRoot(client: BuilderClient, context: ScreenContext) -> Element {
         }
     });
     match &*agents.read() {
+        None => rsx! { main { class: "builder-root", Loading {} } },
         Some(Err(error)) => rsx! {
             main { class: "builder-root",
-                ErrorRetry { message: format!("Failed to load agents: {}", visible_error(error)), on_retry: move |_| agents.restart() }
+                ErrorRetry {
+                    message: super::common::visible_error(error),
+                    on_retry: move |_| agents.restart(),
+                }
             }
         },
-        _ => rsx! { main { class: "builder-root", Loading {} } },
+        Some(Ok(_)) => rsx! { main { class: "builder-root", Loading {} } },
     }
 }
 
@@ -422,7 +426,7 @@ fn AgentsList(client: BuilderClient, context: ScreenContext) -> Element {
             section { class: "builder-empty",
                 h2 { "No agents yet" }
                 p { "Start building your first agent with the Agent Builder." }
-                if can_write(&access) {
+                if can_write_agents(&access) {
                     Link { to: CREATE_PATH, "Create an agent" }
                 }
             }
@@ -496,7 +500,7 @@ fn AgentsList(client: BuilderClient, context: ScreenContext) -> Element {
             header {
                 h1 { "My agents" }
                 p { "Agents you've created." }
-                if has_agents && can_write(&access) {
+                if has_agents && can_write_agents(&access) {
                     Link { to: CREATE_PATH, "New agent" }
                 }
             }
@@ -540,7 +544,7 @@ fn CreateAgent(client: BuilderClient, context: ScreenContext) -> Element {
     });
     let write_access = access.clone();
     use_effect(move || {
-        if !can_write(&write_access) {
+        if !can_write_agents(&write_access) {
             replace(&navigator, AGENTS_PATH);
         }
     });
@@ -873,7 +877,7 @@ fn EditAgent(client: BuilderClient, context: ScreenContext) -> Element {
                 .author_id
                 .as_deref()
                 .is_none_or(|author| access.user_id.as_deref() == Some(author));
-            if !can_write(&access) || !owner {
+            if !can_write_agents(&access) || !owner {
                 return rsx! { RedirectTo { path: agent_path(&id, "view") } };
             }
         }
@@ -1179,7 +1183,7 @@ fn ViewAgent(client: BuilderClient, context: ScreenContext) -> Element {
             nav { aria_label: "Agent navigation",
                 Link { to: AGENTS_PATH, "Agent list" }
                 span { "{agent.display_name()}" }
-                if can_write(&access) && owner {
+                if can_write_agents(&access) && owner {
                     button {
                         r#type: "button",
                         aria_label: "Switch to Edit mode",

@@ -52,13 +52,13 @@ pub struct AccessContext {
 impl Default for AccessContext {
     fn default() -> Self {
         Self {
-            authenticated: true,
-            auth_enabled: false,
+            authenticated: false,
+            auth_enabled: true,
             user_id: None,
-            can_write_agents: true,
-            can_write_skills: true,
-            can_use_favorites: true,
-            can_read_infrastructure: true,
+            can_write_agents: false,
+            can_write_skills: false,
+            can_use_favorites: false,
+            can_read_infrastructure: false,
         }
     }
 }

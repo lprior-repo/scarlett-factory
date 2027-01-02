@@ -238,8 +238,12 @@ pub fn visible_error(error: &ClientError) -> String {
     }
 }
 
-pub fn can_write(access: &super::AccessContext) -> bool {
+pub fn can_write_agents(access: &super::AccessContext) -> bool {
     access.can_write_agents
+}
+
+pub fn can_write_skills(access: &super::AccessContext) -> bool {
+    access.can_write_skills
 }
 
 pub fn can_use_favorites(access: &super::AccessContext) -> bool {

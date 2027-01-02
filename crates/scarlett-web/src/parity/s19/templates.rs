@@ -260,13 +260,16 @@ async fn load_models(client: &BuilderClient) -> Result<ModelList, ClientError> {
 }
 
 async fn load_template(client: &BuilderClient, slug: &str) -> Result<Template, ClientError> {
-    if let Some(template) = client.templates().await?.into_iter().find(|template| {
-        template.slug == slug
-            || (slug.starts_with("template-") && format!("template-{}", template.slug) == slug)
-    }) {
-        return Ok(template);
-    }
-    client.repository_template("mastra-ai", slug).await
+    client
+        .templates()
+        .await?
+        .into_iter()
+        .find(|template| {
+            template.slug == slug
+                || (slug.starts_with("template-")
+                    && format!("template-{}", template.slug) == slug)
+        })
+        .ok_or_else(|| ClientError::new(Some(404), format!("Unknown template: {slug}")))
 }
 
 async fn observe_with_retry(
@@ -537,9 +540,7 @@ fn TemplateDetail(client: BuilderClient, context: ScreenContext) -> Element {
         async move {
             let template =
                 template.ok_or_else(|| ClientError::new(None, "Template is not loaded."))?;
-            client
-                .template_environment("mastra-ai", &template_repo(&template), "main")
-                .await
+            client.template_environment(&template.slug).await
         }
     });
 

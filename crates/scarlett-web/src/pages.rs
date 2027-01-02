@@ -3,7 +3,7 @@ use dioxus::prelude::*;
 use crate::{
     api, attention, audit,
     board::BoardScreen,
-    board_settings, card_page, create_board, datasets, fleet, intake, knowledge, overview,
+    board_settings, card_page, create_board, datasets, fleet, intake, knowledge, overview, parity,
     routes::{Route, config_route, return_to_route, skills_route},
     rule_decisions, schedules, sessions, settings,
     shell::{ErrorNotice, FactoryShell, Redirect},
@@ -76,7 +76,7 @@ pub(crate) fn Signin(#[allow(non_snake_case)] returnTo: Option<String>) -> Eleme
         Some(Ok(settings::AccountState::SignedIn(_))) => rsx! {
             Redirect { to: return_to_route(returnTo.as_deref()).unwrap_or(Route::Home {}) }
         },
-        Some(Ok(settings::AccountState::AuthDisabled)) => rsx! {
+        Some(Ok(settings::AccountState::AuthDisabled(_))) => rsx! {
             Redirect { to: Route::Home {} }
         },
         Some(Ok(settings::AccountState::SignedOut)) => rsx! {
@@ -506,6 +506,156 @@ pub(crate) fn UserSession(project_id: String, thread_id: String) -> Element {
 pub(crate) fn Card(project_id: String, work_item_id: String) -> Element {
     let child = rsx! { card_page::CardPage { key: "{project_id}/{work_item_id}", project_id: project_id.clone(), work_item_id: work_item_id.clone() } };
     rsx! { FactoryShell { project_id, active: "work".to_string(), child } }
+}
+
+async fn s19_access() -> Result<parity::s19::AccessContext, String> {
+    match settings::load_account().await.map_err(|error| error.to_string())? {
+        settings::AccountState::AuthDisabled(session) => {
+            let access = session.builder_access;
+            Ok(parity::s19::AccessContext {
+                authenticated: true,
+                auth_enabled: false,
+                user_id: session.user.and_then(|user| user.user_id),
+                can_write_agents: access.can_write_agents,
+                can_write_skills: access.can_write_skills,
+                can_use_favorites: access.can_use_favorites,
+                can_read_infrastructure: access.can_read_infrastructure,
+            })
+        }
+        settings::AccountState::SignedOut => Ok(parity::s19::AccessContext::default()),
+        settings::AccountState::SignedIn(session) => {
+            let user_id = session
+                .user
+                .and_then(|user| user.user_id)
+                .filter(|id| !id.is_empty())
+                .ok_or_else(|| "The signed-in account is missing its user ID.".to_owned())?;
+            let access = session.builder_access;
+            Ok(parity::s19::AccessContext {
+                authenticated: true,
+                auth_enabled: true,
+                user_id: Some(user_id),
+                can_write_agents: access.can_write_agents,
+                can_write_skills: access.can_write_skills,
+                can_use_favorites: access.can_use_favorites,
+                can_read_infrastructure: access.can_read_infrastructure,
+            })
+        }
+    }
+}
+
+fn s19_screen(
+    kind: parity::s19::ScreenKind,
+    id: Option<String>,
+    template_slug: Option<String>,
+) -> Element {
+    let projects = use_resource(api::projects);
+    let access = use_resource(s19_access);
+    let route = try_consume_context::<dioxus::router::RouterContext>()
+        .map(|router| router.full_route_string())
+        .unwrap_or_default();
+    let query = route
+        .split_once('?')
+        .map(|(_, rest)| rest.split('#').next().unwrap_or(rest))
+        .map(parity::s19::parse_query)
+        .unwrap_or_default();
+    match (&*projects.read(), &*access.read()) {
+        (Some(Ok(projects)), Some(Ok(access))) => {
+            let Some(project) = projects.first() else {
+                return rsx! { Redirect { to: Route::Onboarding {} } };
+            };
+            let registration = parity::s19::registration(parity::s19::BuilderClient::new(
+                std::sync::Arc::new(parity::s19::HttpTransport),
+                project.id.clone(),
+            ));
+            parity::s19::render(
+                &registration,
+                kind,
+                parity::s19::ScreenContext {
+                    id,
+                    template_slug,
+                    query,
+                    access: access.clone(),
+                },
+            )
+        }
+        (Some(Err(error)), _) => rsx! { ErrorNotice { message: error.to_string() } },
+        (_, Some(Err(error))) => rsx! { ErrorNotice { message: error.clone() } },
+        _ => rsx! { p { role: "status", "Loading…" } },
+    }
+}
+
+#[component]
+pub(crate) fn S19BuilderRoot() -> Element {
+    s19_screen(parity::s19::ScreenKind::BuilderRoot, None, None)
+}
+
+#[component]
+pub(crate) fn S19Agents() -> Element {
+    s19_screen(parity::s19::ScreenKind::Agents, None, None)
+}
+
+#[component]
+pub(crate) fn S19CreateAgent() -> Element {
+    s19_screen(parity::s19::ScreenKind::CreateAgent, None, None)
+}
+
+#[component]
+pub(crate) fn S19EditAgent(id: String) -> Element {
+    s19_screen(parity::s19::ScreenKind::EditAgent, Some(id), None)
+}
+
+#[component]
+pub(crate) fn S19ViewAgent(id: String) -> Element {
+    s19_screen(parity::s19::ScreenKind::ViewAgent, Some(id), None)
+}
+
+#[component]
+pub(crate) fn S19Skills() -> Element {
+    s19_screen(parity::s19::ScreenKind::Skills, None, None)
+}
+
+#[component]
+pub(crate) fn S19CreateSkill() -> Element {
+    s19_screen(parity::s19::ScreenKind::CreateSkill, None, None)
+}
+
+#[component]
+pub(crate) fn S19EditSkill(id: String) -> Element {
+    s19_screen(parity::s19::ScreenKind::EditSkill, Some(id), None)
+}
+
+#[component]
+pub(crate) fn S19ViewSkill(id: String) -> Element {
+    s19_screen(parity::s19::ScreenKind::ViewSkill, Some(id), None)
+}
+
+#[component]
+pub(crate) fn S19Favorites() -> Element {
+    s19_screen(parity::s19::ScreenKind::Favorites, None, None)
+}
+
+#[component]
+pub(crate) fn S19Library() -> Element {
+    s19_screen(parity::s19::ScreenKind::Library, None, None)
+}
+
+#[component]
+pub(crate) fn S19Infrastructure() -> Element {
+    s19_screen(parity::s19::ScreenKind::Infrastructure, None, None)
+}
+
+#[component]
+pub(crate) fn S19Templates() -> Element {
+    s19_screen(parity::s19::ScreenKind::Templates, None, None)
+}
+
+#[component]
+pub(crate) fn S19Template(#[allow(non_snake_case)] templateSlug: String) -> Element {
+    s19_screen(
+        parity::s19::ScreenKind::Template,
+        None,
+        Some(templateSlug),
+    )
 }
 
 #[component]

@@ -14,6 +14,10 @@ pub(super) fn router() -> Router<Original> {
             any(factory_scarlett_api_auth::deployer_current_user),
         )
         .route(
+            "/auth/local-capabilities",
+            any(factory_scarlett_api_auth::local_capabilities),
+        )
+        .route(
             "/auth/github/connect",
             axum::routing::get(factory_scarlett_api_auth::github_connect),
         )

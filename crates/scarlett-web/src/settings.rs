@@ -215,7 +215,18 @@ pub(super) struct Session {
     #[serde(default)]
     authenticated: bool,
     provider: Option<String>,
-    user: Option<User>,
+    pub(super) user: Option<User>,
+    #[serde(default)]
+    pub(super) builder_access: BuilderAccess,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub(super) struct BuilderAccess {
+    pub(super) can_write_agents: bool,
+    pub(super) can_write_skills: bool,
+    pub(super) can_use_favorites: bool,
+    pub(super) can_read_infrastructure: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -223,13 +234,13 @@ pub(super) struct Session {
 pub(super) struct User {
     name: Option<String>,
     email: Option<String>,
-    user_id: Option<String>,
+    pub(super) user_id: Option<String>,
     organization_id: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum AccountState {
-    AuthDisabled,
+    AuthDisabled(Session),
     SignedOut,
     SignedIn(Session),
 }
@@ -241,7 +252,12 @@ pub(super) async fn draft_resource_id() -> Result<Option<String>, String> {
 
 fn draft_resource_for_account(account: AccountState) -> Result<Option<String>, String> {
     match account {
-        AccountState::AuthDisabled => Ok(Some("local".to_owned())),
+        AccountState::AuthDisabled(session) => session
+            .user
+            .and_then(|user| user.user_id)
+            .filter(|id| !id.is_empty())
+            .map(Some)
+            .ok_or_else(|| "The local account is missing its user ID.".to_owned()),
         AccountState::SignedOut => Err("Sign in before starting a session.".to_owned()),
         AccountState::SignedIn(session) => session
             .user
@@ -259,7 +275,12 @@ mod draft_resource_tests {
     #[test]
     fn draft_resource_follows_account_state() -> serde_json::Result<()> {
         assert_eq!(
-            draft_resource_for_account(AccountState::AuthDisabled),
+            draft_resource_for_account(AccountState::AuthDisabled(
+                serde_json::from_value(serde_json::json!({
+                    "authenticated": true,
+                    "user": {"userId":"local"}
+                }))?
+            )),
             Ok(Some("local".to_owned()))
         );
         assert_eq!(
@@ -286,7 +307,18 @@ pub(super) async fn load_account() -> Result<AccountState, ApiError> {
     match api::get::<Session>(AUTH_ME).await {
         Ok(session) if session.authenticated => Ok(AccountState::SignedIn(session)),
         Ok(_) => Ok(AccountState::SignedOut),
-        Err(ApiError::Http { status: 404, .. }) => Ok(AccountState::AuthDisabled),
+        Err(ApiError::Http { status: 404, .. }) => {
+            let session: Session = api::get("/auth/local-capabilities")
+                .await
+                .map_err(|error| error)?;
+            if !session.authenticated || session.provider.as_deref() != Some("local") {
+                return Err(ApiError::Http {
+                    status: 403,
+                    message: Some("Local builder capabilities were not granted.".into()),
+                });
+            }
+            Ok(AccountState::AuthDisabled(session))
+        }
         Err(ApiError::Http {
             status: 401 | 403, ..
         }) => Ok(AccountState::SignedOut),
@@ -467,7 +499,7 @@ fn AccountSettings() -> Element {
         Some(Ok(AccountState::SignedOut)) => rsx! {
             p { role: "status", "Sign in to view your account details." }
         },
-        Some(Ok(AccountState::AuthDisabled)) => rsx! {
+        Some(Ok(AccountState::AuthDisabled(_))) => rsx! {
             p { role: "status", "Authentication is not enabled for this deployment." }
         },
         Some(Err(error)) => rsx! { ErrorNotice { message: error.to_string() } },

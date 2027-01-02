@@ -324,6 +324,13 @@ pub(super) async fn capabilities(request: Request) -> Response {
 pub(super) async fn current_user(request: Request) -> Response {
     native_json(StatusCode::OK, serde_json::Value::Null, request.headers())
 }
+pub(super) async fn local_capabilities(request: Request) -> Response {
+    if super::factory_request_auth::resolve_request_auth(&request).is_err() {
+        return native_json(StatusCode::NOT_FOUND, json!({"error":"not found"}), request.headers());
+    }
+    deployer_current_user(request).await
+}
+
 pub(super) async fn deployer_current_user(request: Request) -> Response {
     if !super::factory_request_gate::local_request(&request) {
         return native_json(
@@ -346,7 +353,13 @@ pub(super) async fn deployer_current_user(request: Request) -> Response {
                 "name": "Local user",
                 "organizationId": "local"
             },
-            "provider": "local"
+            "provider": "local",
+            "builderAccess": {
+                "canWriteAgents": true,
+                "canWriteSkills": true,
+                "canUseFavorites": true,
+                "canReadInfrastructure": true
+            }
         }),
         request.headers(),
     )

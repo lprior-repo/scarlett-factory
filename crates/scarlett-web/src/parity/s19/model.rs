@@ -8,7 +8,9 @@ pub const SKILLS: &str = "/api/stored/skills";
 pub const BUILDER_SETTINGS: &str = "/api/editor/builder/settings";
 pub const BUILDER_INFRASTRUCTURE: &str = "/api/editor/builder/infrastructure";
 pub const BUILDER_REGISTRIES: &str = "/api/editor/builder/registries";
-pub const TEMPLATE_CATALOGUE: &str = "https://mastra.ai/api/templates.json";
+pub const TEMPLATE_CATALOGUE: &str = include_str!("../../../assets/s19/templates.json");
+pub const TEMPLATE_ENVIRONMENTS: &str =
+    include_str!("../../../assets/s19/template-environments.json");
 pub const CREATE_INSTALL_RUN: &str = "/api/agent-builder/merge-template/create-run";
 pub const STREAM_INSTALL: &str = "/api/agent-builder/merge-template/stream";
 pub const OBSERVE_INSTALL: &str = "/api/agent-builder/merge-template/observe";
@@ -41,7 +43,7 @@ pub struct Author {
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase", default)]
+#[serde(rename_all = "camelCase")]
 pub struct StoredAgent {
     pub id: String,
     pub name: Option<String>,
@@ -84,7 +86,7 @@ impl StoredAgent {
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase", default)]
+#[serde(rename_all = "camelCase")]
 pub struct StoredSkill {
     pub id: String,
     pub name: String,

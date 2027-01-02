@@ -1,37 +1,13 @@
 use dioxus::prelude::*;
-use serde::Deserialize;
 use serde_json::Value;
 
 use super::ScreenContext;
 use super::api::{BuilderClient, ClientError};
 use super::common::{permission_denied, visible_error};
 use super::model::{
-    BUILDER_INFRASTRUCTURE, BrowserInfrastructure, ConfigEntry, WorkspaceInfrastructure,
+    BUILDER_INFRASTRUCTURE, BrowserInfrastructure, ChannelProvider, ConfigEntry, Infrastructure,
+    WorkspaceInfrastructure,
 };
-
-#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase", default)]
-struct InfrastructureStatus {
-    channels: StatusChannels,
-    browser: BrowserInfrastructure,
-    registries: Value,
-    workspace: WorkspaceInfrastructure,
-}
-
-#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
-#[serde(default)]
-struct StatusChannels {
-    providers: Vec<StatusChannel>,
-}
-
-#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase", default)]
-struct StatusChannel {
-    id: String,
-    name: String,
-    is_configured: bool,
-    route_count: u64,
-}
 
 pub fn infrastructure(client: BuilderClient, context: ScreenContext) -> Element {
     let mut reload = use_signal(|| 0_u64);
@@ -77,7 +53,7 @@ pub fn infrastructure(client: BuilderClient, context: ScreenContext) -> Element 
                     }
                 },
                 Some(Ok(data)) => {
-                    let InfrastructureStatus { channels, browser, registries, workspace } = data;
+                    let Infrastructure { channels, browser, registries, workspace } = data;
                     rsx! {
                         div { class: "infrastructure-sections",
                             {channels_section(&channels.providers)}
@@ -92,7 +68,7 @@ pub fn infrastructure(client: BuilderClient, context: ScreenContext) -> Element 
     }
 }
 
-fn channels_section(providers: &[StatusChannel]) -> Element {
+fn channels_section(providers: &[ChannelProvider]) -> Element {
     rsx! {
         section { class: "infrastructure-section", aria_labelledby: "infrastructure-channels",
             h2 { id: "infrastructure-channels", "Channels" }
@@ -101,11 +77,12 @@ fn channels_section(providers: &[StatusChannel]) -> Element {
             } else {
                 ul { class: "infrastructure-list",
                     for provider in providers {
-                        li { key: "{provider.id}",
+                        li { key: "{provider.label()}",
                             article {
-                                h3 { "{title_case(&provider.name)}" }
-                                p { "Provider ID: {provider.id}, {provider.route_count} provider routes" }
-                                {status_badge(provider.is_configured, if provider.is_configured { "Configured" } else { "Not configured" })}
+                                h3 { "{title_case(provider.label())}" }
+                                p { "Provider ID: {provider.label()}" }
+                                {status_badge(provider.configured, if provider.configured { "Configured" } else { "Not configured" })}
+                                {config_entries(&provider.config)}
                             }
                         }
                     }
@@ -254,16 +231,15 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn infrastructure_response_reads_upstream_channel_fields() {
-        let status: InfrastructureStatus = serde_json::from_value(json!({
-            "channels": {"providers": [{"id": "slack", "name": "slack", "isConfigured": true, "routeCount": 4}]},
-            "browser": {"provider": null},
+    fn infrastructure_response_reads_backend_asset_fields() {
+        let status: Infrastructure = serde_json::from_value(json!({
+            "channels": {"providers": [{"id": "slack", "name": "Slack", "provider": "slack", "configured": true, "config": []}]},
+            "browser": {"type": null, "provider": null, "env": null, "registered": false, "availableProviders": [], "config": []},
             "registries": {"skillsSh": {"enabled": true}},
-            "workspace": {"type": "id", "workspaceId": "builder-workspace"}
+            "workspace": {"type": "id", "workspaceId": "builder-workspace", "name": null, "source": null, "registered": true, "hasFilesystem": true, "hasSandbox": false, "filesystemProvider": "local", "sandboxProvider": null, "config": []}
         })).unwrap();
-        assert_eq!(status.channels.providers[0].id, "slack");
-        assert!(status.channels.providers[0].is_configured);
-        assert_eq!(status.channels.providers[0].route_count, 4);
+        assert_eq!(status.channels.providers[0].id.as_deref(), Some("slack"));
+        assert!(status.channels.providers[0].configured);
         assert!(skills_sh_enabled(&status.registries));
     }
 

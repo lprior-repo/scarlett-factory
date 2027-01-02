@@ -378,52 +378,19 @@ impl BuilderClient {
     }
 
     pub async fn templates(&self) -> Result<Vec<Template>, ClientError> {
-        let response: Vec<Template> = self.get(TEMPLATE_CATALOGUE.into()).await?;
-        let mut templates = vec![Template {
-            title: "Weather Agent".into(),
-            slug: "weather-agent".into(),
-            github_url: "https://github.com/mastra-ai/weather-agent".into(),
-            description: "Get weather information of any city.".into(),
-            long_description:
-                "One Agent, one Workflow and one Tool to bring you the weather in your city.".into(),
-            tags: vec!["Agent".into(), "Workflow".into(), "Tool".into()],
-            supported_providers: vec![
-                "openai".into(),
-                "anthropic".into(),
-                "google".into(),
-                "groq".into(),
-            ],
-            agents: vec!["weatherAgent".into()],
-            tools: vec!["weatherTool".into()],
-            workflows: vec!["weatherWorkflow".into()],
-            ..Default::default()
-        }];
-        templates.extend(response);
-        Ok(templates)
+        decode(serde_json::from_str(TEMPLATE_CATALOGUE).map_err(json_error)?)
     }
 
     pub async fn template_environment(
         &self,
-        owner: &str,
-        repo: &str,
-        branch: &str,
+        slug: &str,
     ) -> Result<BTreeMap<String, String>, ClientError> {
-        let url = format!(
-            "https://raw.githubusercontent.com/{}/{}/{}/.env.example",
-            encode(owner),
-            encode(repo),
-            encode(branch)
-        );
-        match self.execute(RequestSpec::get(url)).await {
-            Ok(value) => {
-                let content = value.as_str().ok_or_else(|| {
-                    ClientError::new(None, "The environment response was not text.")
-                })?;
-                Ok(parse_env_example(content))
-            }
-            Err(error) if error.status == Some(404) => Ok(BTreeMap::new()),
-            Err(error) => Err(error),
-        }
+        let environments: BTreeMap<String, String> =
+            serde_json::from_str(TEMPLATE_ENVIRONMENTS).map_err(json_error)?;
+        let content = environments.get(slug).ok_or_else(|| {
+            ClientError::new(None, format!("No pinned environment exists for template {slug}."))
+        })?;
+        Ok(parse_env_example(content))
     }
 
     pub async fn create_install_run(&self) -> Result<InstallRun, ClientError> {
@@ -463,42 +430,6 @@ impl BuilderClient {
         .await
     }
 
-    pub async fn repository_template(
-        &self,
-        owner: &str,
-        repo: &str,
-    ) -> Result<Template, ClientError> {
-        let value = self
-            .execute(RequestSpec::get(format!(
-                "https://api.github.com/repos/{}/{}",
-                encode(owner),
-                encode(repo)
-            )))
-            .await?;
-        if value.get("is_template").and_then(Value::as_bool) != Some(true) {
-            return Err(ClientError::new(
-                None,
-                "Repo is not a template, please update the repo settings to make it a template",
-            ));
-        }
-        let name = value.get("name").and_then(Value::as_str).unwrap_or(repo);
-        let description = value
-            .get("description")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        Ok(Template {
-            title: name.into(),
-            slug: name.into(),
-            description: description.into(),
-            long_description: description.into(),
-            github_url: value
-                .get("html_url")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .into(),
-            ..Default::default()
-        })
-    }
 }
 
 fn decode<T: DeserializeOwned>(value: Value) -> Result<T, ClientError> {
@@ -861,14 +792,23 @@ mod tests {
         let client = BuilderClient::new(Arc::new(HttpTransport), "project-1");
         let scoped = client.scoped(RequestSpec::get(AGENTS)).unwrap();
         assert_eq!(scoped.project_id.as_deref(), Some("project-1"));
-        let public = client
-            .scoped(RequestSpec::get("https://mastra.ai/api/templates.json"))
-            .unwrap();
-        assert_eq!(public.project_id, None);
         let missing = BuilderClient::new(Arc::new(HttpTransport), " ")
             .scoped(RequestSpec::get(AGENTS))
             .unwrap_err();
         assert_eq!(missing.status, Some(400));
+    }
+
+    #[test]
+    fn pinned_templates_and_environments_are_complete() {
+        let client = BuilderClient::new(Arc::new(HttpTransport), "project-1");
+        let templates = futures::executor::block_on(client.templates()).unwrap();
+        assert!(!templates.is_empty());
+        for template in templates {
+            let environment =
+                futures::executor::block_on(client.template_environment(&template.slug)).unwrap();
+            assert!(!environment.is_empty(), "{}", template.slug);
+        }
+        assert!(futures::executor::block_on(client.template_environment("missing")).is_err());
     }
 
     #[test]
