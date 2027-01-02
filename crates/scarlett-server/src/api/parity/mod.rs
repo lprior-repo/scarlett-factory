@@ -27,7 +27,10 @@ pub mod scope_audit;
 
 pub use error::{ApiError, ErrorIssue, HttpError, ValidationContext};
 pub use page::{Page, PageCursor, PageRequest};
-pub use principal::{ApiPrincipal, CredentialStore, NewCredential, PrincipalKind};
+pub use principal::{
+    ApiPrincipal, CredentialKind, CredentialStore, IssueCredential, IssuedCredential,
+    NewCredential, PrincipalKind,
+};
 pub use project::ProjectScope;
 pub use request_id::RequestId;
 
@@ -37,6 +40,16 @@ pub async fn authorize_request(
 ) -> Result<(ApiPrincipal, ProjectScope), ApiError> {
     let principal = ApiPrincipal::resolve(pool, request, jiff::Timestamp::now()).await?;
     let scope = ProjectScope::from_headers(pool, &principal, request.headers()).await?;
+    principal.confine_worker_dispatch(request.method(), request.uri().path())?;
+    Ok((principal, scope))
+}
+
+pub async fn authorize_websocket_request(
+    pool: &sqlx::PgPool,
+    request: &Request,
+) -> Result<(ApiPrincipal, ProjectScope), ApiError> {
+    let principal = ApiPrincipal::resolve(pool, request, jiff::Timestamp::now()).await?;
+    let scope = ProjectScope::from_websocket_headers(pool, &principal, request.headers()).await?;
     principal.confine_worker_dispatch(request.method(), request.uri().path())?;
     Ok((principal, scope))
 }

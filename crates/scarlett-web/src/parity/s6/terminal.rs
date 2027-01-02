@@ -37,8 +37,9 @@ pub struct TerminalSocketBox(pub Rc<RefCell<dyn TerminalSocket>>);
 pub enum TerminalEvent {
     Binary(Vec<u8>),
     Text(String),
-    Closed,
+    Closed { interrupted: bool },
     Error(ClientError),
+    ProtocolRejected,
 }
 
 #[derive(Clone, Default)]
@@ -61,6 +62,7 @@ pub enum TerminalFrame {
 pub enum ServerMessage {
     Ready,
     Error { message: Option<String> },
+    Unauthorized,
     Closed,
     Resize { cols: u16, rows: u16 },
     Close,
@@ -109,6 +111,13 @@ pub fn apply_server_message(
 ) -> (TerminalStatus, Option<TerminalFailure>) {
     match message {
         ServerMessage::Ready => (TerminalStatus::Connected, None),
+        ServerMessage::Unauthorized => (
+            TerminalStatus::Error,
+            Some(TerminalFailure {
+                message: "Terminal authentication expired (401). Sign in again.".to_owned(),
+                recoverable: false,
+            }),
+        ),
         ServerMessage::Closed => (TerminalStatus::Closed, None),
         ServerMessage::Error { message } => (
             TerminalStatus::Error,
@@ -124,28 +133,60 @@ pub fn apply_server_message(
     }
 }
 
-pub fn socket_closed(status: TerminalStatus) -> TerminalStatus {
-    if status == TerminalStatus::Error {
-        TerminalStatus::Error
-    } else {
-        TerminalStatus::Closed
+pub fn socket_closed(
+    status: TerminalStatus,
+    interrupted: bool,
+) -> (TerminalStatus, Option<TerminalFailure>) {
+    match status {
+        TerminalStatus::Error => (TerminalStatus::Error, None),
+        TerminalStatus::Connecting => (TerminalStatus::Error, Some(socket_error())),
+        TerminalStatus::Connected if interrupted => (TerminalStatus::Error, Some(socket_error())),
+        TerminalStatus::Connected | TerminalStatus::Closed => (TerminalStatus::Closed, None),
     }
 }
 
 pub fn socket_error() -> TerminalFailure {
     TerminalFailure {
-        message: "Terminal WebSocket connection failed.".to_owned(),
+        message: "Terminal network connection was interrupted.".to_owned(),
         recoverable: true,
     }
 }
 
-pub fn initialization_error(message: Option<&str>) -> TerminalFailure {
+pub fn protocol_error() -> TerminalFailure {
     TerminalFailure {
-        message: message
-            .filter(|message| !message.is_empty())
-            .map(|message| format!("Terminal initialization failed: {message}"))
-            .unwrap_or_else(|| "Terminal initialization failed.".to_owned()),
+        message: "Terminal protocol negotiation failed.".to_owned(),
         recoverable: false,
+    }
+}
+
+pub fn connection_failure(error: &ClientError) -> TerminalFailure {
+    match error.status {
+        Some(401) => TerminalFailure {
+            message: "Terminal authentication failed (401). Sign in again.".to_owned(),
+            recoverable: false,
+        },
+        Some(403) => TerminalFailure {
+            message: "Terminal access was denied (403).".to_owned(),
+            recoverable: false,
+        },
+        Some(404) => TerminalFailure {
+            message: "Terminal run or project was not found (404).".to_owned(),
+            recoverable: false,
+        },
+        Some(409) => TerminalFailure {
+            message: error.description("No terminal sandbox is available for this run (409)."),
+            recoverable: false,
+        },
+        Some(501) => TerminalFailure {
+            message: error
+                .description("This sandbox provider does not support terminals (501)."),
+            recoverable: false,
+        },
+        Some(status) => TerminalFailure {
+            message: format!("Terminal request failed (HTTP {status})."),
+            recoverable: status == 408 || status == 429 || status >= 500 && status != 501,
+        },
+        None => socket_error(),
     }
 }
 
@@ -373,12 +414,27 @@ impl TerminalApi for BrowserTerminal {
         let run_id = run_id.to_owned();
         let project_id = project_id.map(str::to_owned);
         Box::pin(async move {
-            let protocols =
-                super::api::project_subprotocols(project_id.as_deref().unwrap_or_default())
-                    .map_err(|error| TerminalConnectError {
-                        message: error.description("Choose a project before opening the terminal."),
-                        recoverable: false,
-                    })?;
+            let project_id = super::api::required_project(project_id.as_deref()).map_err(|error| {
+                TerminalConnectError {
+                    message: error.description("Choose a project before opening the terminal."),
+                    recoverable: false,
+                }
+            })?;
+            super::api::preflight_terminal(&run_id, project_id)
+                .await
+                .map_err(|error| {
+                    let failure = connection_failure(&error);
+                    TerminalConnectError {
+                        message: failure.message,
+                        recoverable: failure.recoverable,
+                    }
+                })?;
+            let protocols = super::api::project_subprotocols(project_id).map_err(|error| {
+                TerminalConnectError {
+                    message: error.description("Choose a project before opening the terminal."),
+                    recoverable: false,
+                }
+            })?;
             let window = web_sys::window().ok_or_else(|| TerminalConnectError {
                 message: "Browser window is unavailable.".to_owned(),
                 recoverable: false,
@@ -463,9 +519,7 @@ impl TerminalApi for BrowserTerminal {
                         let _ = close.call0(&socket_for_open);
                     }
                     if let Some(callback) = open_callback.borrow_mut().as_mut() {
-                        callback(TerminalEvent::Error(ClientError::transport(
-                            socket_error().message,
-                        )));
+                        callback(TerminalEvent::ProtocolRejected);
                     }
                     return;
                 }
@@ -506,9 +560,13 @@ impl TerminalApi for BrowserTerminal {
             })?;
 
             let close_callback = event_callback.clone();
-            let onclose: SocketCallback = Rc::new(Closure::<dyn FnMut(JsValue)>::new(move |_| {
+            let onclose: SocketCallback = Rc::new(Closure::<dyn FnMut(JsValue)>::new(move |event| {
+                let interrupted = reflect(&event, "wasClean")
+                    .ok()
+                    .and_then(|value| value.as_bool())
+                    .is_none_or(|clean| !clean);
                 if let Some(callback) = close_callback.borrow_mut().as_mut() {
-                    callback(TerminalEvent::Closed);
+                    callback(TerminalEvent::Closed { interrupted });
                 }
             }));
             set_handler(&socket, "onclose", &onclose, &callbacks).map_err(|message| {
@@ -653,13 +711,20 @@ pub fn TerminalScreen(
                         failure.set(error);
                     }
                 }
-                TerminalEvent::Closed => {
-                    let next = socket_closed(*status.peek());
+                TerminalEvent::Closed { interrupted } => {
+                    let (next, error) = socket_closed(*status.peek(), interrupted);
                     status.set(next);
+                    if error.is_some() {
+                        failure.set(error);
+                    }
                 }
-                TerminalEvent::Error(_) => {
+                TerminalEvent::Error(error) => {
                     status.set(TerminalStatus::Error);
-                    failure.set(Some(socket_error()));
+                    failure.set(Some(connection_failure(&error)));
+                }
+                TerminalEvent::ProtocolRejected => {
+                    status.set(TerminalStatus::Error);
+                    failure.set(Some(protocol_error()));
                 }
             }
         })))));
@@ -677,13 +742,9 @@ pub fn TerminalScreen(
                         return;
                     }
                     status.set(TerminalStatus::Error);
-                    failure.set(Some(if error.recoverable {
-                        TerminalFailure {
-                            message: socket_error().message,
-                            recoverable: true,
-                        }
-                    } else {
-                        initialization_error(Some(&error.message))
+                    failure.set(Some(TerminalFailure {
+                        message: error.message,
+                        recoverable: error.recoverable,
                     }));
                 }
             }

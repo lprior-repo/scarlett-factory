@@ -55,6 +55,57 @@ fn terminal_requires_a_project() {
 }
 
 #[test]
+fn terminal_preflight_uses_the_http_project_header_without_credentials_in_the_url() {
+    assert_eq!(
+        api::terminal_preflight_url("run/one"),
+        "/api/v1/runs/run%2Fone/terminal?preflight"
+    );
+}
+
+#[test]
+fn terminal_failures_distinguish_authorization_protocol_and_network() {
+    for (status, recoverable) in [
+        (401, false),
+        (403, false),
+        (404, false),
+        (400, false),
+        (408, true),
+        (429, true),
+        (500, true),
+        (503, true),
+    ] {
+        let failure = connection_failure(&ClientError::http(status, None));
+        assert_eq!(failure.recoverable, recoverable, "{status}");
+        assert!(
+            failure.message.contains(&status.to_string()),
+            "{status}: {}",
+            failure.message
+        );
+    }
+    let unauthorized = connection_failure(&ClientError::http(401, None));
+    assert!(unauthorized.message.contains("Sign in again"));
+    let denied = connection_failure(&ClientError::http(403, None));
+    assert!(denied.message.contains("denied"));
+    let missing = connection_failure(&ClientError::http(404, None));
+    assert!(missing.message.contains("not found"));
+    let unavailable = connection_failure(&ClientError::http(
+        409,
+        Some("No terminal sandbox is available for this run.".to_owned()),
+    ));
+    assert!(!unavailable.recoverable);
+    assert!(unavailable.message.contains("No terminal sandbox"));
+    let unsupported = connection_failure(&ClientError::http(501, None));
+    assert!(!unsupported.recoverable);
+    assert!(unsupported.message.contains("does not support"));
+    let network = connection_failure(&ClientError::transport("socket closed".to_owned()));
+    assert!(network.recoverable);
+    assert_eq!(network.message, "Terminal network connection was interrupted.");
+    let protocol = protocol_error();
+    assert!(!protocol.recoverable);
+    assert!(protocol.message.contains("protocol"));
+}
+
+#[test]
 fn terminal_url_has_no_project_or_token_query() {
     let url = sandbox::terminal_ws_url("localhost:8080", true, "run/one");
     assert_eq!(url, "wss://localhost:8080/api/v1/runs/run%2Fone/terminal");
@@ -76,10 +127,31 @@ fn terminal_url_has_no_project_or_token_query() {
         (TerminalStatus::Connected, None)
     );
     assert_eq!(
-        socket_closed(TerminalStatus::Connected),
-        TerminalStatus::Closed
+        socket_closed(TerminalStatus::Connected, false),
+        (TerminalStatus::Closed, None)
     );
-    assert_eq!(socket_closed(TerminalStatus::Error), TerminalStatus::Error);
+    assert_eq!(
+        socket_closed(TerminalStatus::Error, true),
+        (TerminalStatus::Error, None)
+    );
+    assert_eq!(
+        socket_closed(TerminalStatus::Connecting, false),
+        (TerminalStatus::Error, Some(socket_error()))
+    );
+    assert_eq!(
+        socket_closed(TerminalStatus::Connected, true),
+        (TerminalStatus::Error, Some(socket_error()))
+    );
+    assert_eq!(
+        apply_server_message(TerminalStatus::Connected, &ServerMessage::Unauthorized),
+        (
+            TerminalStatus::Error,
+            Some(TerminalFailure {
+                message: "Terminal authentication expired (401). Sign in again.".to_owned(),
+                recoverable: false,
+            })
+        )
+    );
     assert_eq!(key_bytes("Enter"), Some(vec![b'\r']));
     assert_eq!(key_bytes("ArrowUp"), Some(b"\x1b[A".to_vec()));
     assert_eq!(key_bytes("F1"), None);

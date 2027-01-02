@@ -18,7 +18,10 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
 use url::Url;
 use uuid::Uuid;
 
-use crate::units::parity::{Family, Operation, State, typed_not_implemented};
+use crate::units::parity::{
+    ApiError, ApiPrincipal, CredentialStore, Family, Operation, PrincipalKind, ProjectScope, State,
+    typed_not_implemented,
+};
 
 pub(crate) const PATH: &str = "/api/v1/runs/{id}/terminal";
 
@@ -42,6 +45,7 @@ const DRAIN_BUDGET: Duration = Duration::from_secs(12);
 pub(crate) struct TerminalProject {
     pub org_id: String,
     pub project_id: Uuid,
+    pub principal: ApiPrincipal,
 }
 
 #[derive(Debug)]
@@ -60,6 +64,139 @@ pub(crate) trait TerminalAccess: Send + Sync + 'static {
         project: &'a TerminalProject,
         run: Uuid,
     ) -> BoxFuture<'a, Result<RunSandbox, Response>>;
+
+    fn still_authorized<'a>(
+        &'a self,
+        project: &'a TerminalProject,
+        run: Uuid,
+    ) -> BoxFuture<'a, Result<(), Response>>;
+}
+
+#[derive(Clone)]
+pub(crate) struct DatabaseAccess {
+    pool: sqlx::PgPool,
+}
+
+impl DatabaseAccess {
+    pub(crate) fn new(pool: sqlx::PgPool) -> Self {
+        Self { pool }
+    }
+
+    async fn sandbox_ref(&self, project: &TerminalProject, run: Uuid) -> Result<Option<String>, Response> {
+        sqlx::query_scalar(
+            "SELECT s.sandbox_ref FROM public.scarlett_api_runs m
+             JOIN flow.run r ON r.run_id=m.run_id AND r.project_id=m.project_id
+             JOIN flow.scope s ON s.run_id=r.run_id AND s.execution=r.execution
+             WHERE m.org=$1 AND m.project_id=$2 AND m.run_id=$3
+               AND s.state='held' AND s.sandbox_ref IS NOT NULL
+             ORDER BY s.scope, s.instance DESC LIMIT 1",
+        )
+        .bind(&project.org_id)
+        .bind(project.project_id.to_string())
+        .bind(run)
+        .fetch_optional(&self.pool)
+        .await
+        .map(|value| value.flatten())
+        .map_err(|_| error_response(StatusCode::INTERNAL_SERVER_ERROR, "Run lookup failed."))
+    }
+
+    async fn run_exists(&self, project: &TerminalProject, run: Uuid) -> Result<bool, Response> {
+        sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM public.scarlett_api_runs \
+             WHERE org=$1 AND project_id=$2 AND run_id=$3)",
+        )
+        .bind(&project.org_id)
+        .bind(project.project_id.to_string())
+        .bind(run)
+        .fetch_one(&self.pool)
+        .await
+        .map_err(|_| error_response(StatusCode::INTERNAL_SERVER_ERROR, "Run lookup failed."))
+    }
+}
+
+impl TerminalAccess for DatabaseAccess {
+    fn project<'a>(&'a self, parts: &'a Parts) -> BoxFuture<'a, Result<TerminalProject, Response>> {
+        let project = match (
+            parts.extensions.get::<ProjectScope>(),
+            parts.extensions.get::<ApiPrincipal>(),
+        ) {
+            (Some(scope), Some(principal)) => Ok(TerminalProject {
+                org_id: scope.org_id().to_owned(),
+                project_id: scope.project_id(),
+                principal: principal.clone(),
+            }),
+            _ => Err(error_response(
+                StatusCode::UNAUTHORIZED,
+                "Authentication required.",
+            )),
+        };
+        async move { project }.boxed()
+    }
+
+    fn run_sandbox<'a>(
+        &'a self,
+        project: &'a TerminalProject,
+        run: Uuid,
+    ) -> BoxFuture<'a, Result<RunSandbox, Response>> {
+        async move {
+            if !self.run_exists(project, run).await? {
+                return Ok(RunSandbox::UnknownRun);
+            }
+            match self.sandbox_ref(project, run).await? {
+                Some(directory) => Ok(RunSandbox::Local(LocalSandboxSpec {
+                    id: run.to_string(),
+                    working_directory: directory,
+                    timeout_ms: scarlett_runtime::workspace::local_sandbox::LOCAL_SANDBOX_TIMEOUT_MS,
+                    env: Default::default(),
+                })),
+                None => Ok(RunSandbox::Missing),
+            }
+        }
+        .boxed()
+    }
+
+    fn still_authorized<'a>(
+        &'a self,
+        project: &'a TerminalProject,
+        run: Uuid,
+    ) -> BoxFuture<'a, Result<(), Response>> {
+        async move {
+            let principal = match project.principal.kind() {
+                PrincipalKind::Local => ApiPrincipal::local_for_request(&self.pool)
+                    .await
+                    .map_err(reauthorization_error)?,
+                PrincipalKind::Session { credential_id }
+                | PrincipalKind::Token { credential_id }
+                | PrincipalKind::Worker { credential_id, .. } => {
+                    CredentialStore::new(self.pool.clone())
+                        .reauthorize(*credential_id, jiff::Timestamp::now())
+                        .await
+                        .map_err(reauthorization_error)?
+                }
+            };
+            if principal.org_id() != project.org_id
+                || !principal.allows_project(project.project_id)
+            {
+                return Err(error_response(
+                    StatusCode::UNAUTHORIZED,
+                    "Authentication required.",
+                ));
+            }
+            ProjectScope::resolve(
+                &self.pool,
+                &principal,
+                Some(&project.project_id.to_string()),
+            )
+            .await
+            .map_err(reauthorization_error)?;
+            if self.run_exists(project, run).await? {
+                Ok(())
+            } else {
+                Err(error_response(StatusCode::UNAUTHORIZED, "Authentication required."))
+            }
+        }
+        .boxed()
+    }
 }
 
 #[derive(Clone)]
@@ -116,6 +253,18 @@ pub(crate) fn registered(method: &Method, path: &str) -> bool {
     method == Method::GET && crate::units::parity::path_matches(PATH, path)
 }
 
+pub(crate) fn preflight(request: &Request) -> bool {
+    terminal_preflight(request.uri().query())
+}
+
+fn terminal_preflight(query: Option<&str>) -> bool {
+    query.is_some_and(|query| {
+        query
+            .split('&')
+            .any(|part| part.split_once('=').map_or(part, |(key, _)| key) == "preflight")
+    })
+}
+
 pub(crate) fn foreign_origin(request: &Request) -> Option<Response> {
     (registered(request.method(), request.uri().path()) && !origin_allowed(request.headers()))
         .then(origin_refused)
@@ -141,6 +290,27 @@ async fn admit(run: &str, parts: &mut Parts) -> Result<Response, Response> {
     let project = access.project(parts).await?;
     let run = Uuid::parse_str(run)
         .map_err(|_| error_response(StatusCode::BAD_REQUEST, "Invalid run ID."))?;
+    if terminal_preflight(parts.uri.query()) {
+        let sandbox = access.run_sandbox(&project, run).await?;
+        return match sandbox {
+            RunSandbox::UnknownRun => {
+                Err(error_response(StatusCode::NOT_FOUND, "Run not found."))
+            }
+            RunSandbox::Local(spec)
+                if std::path::Path::new(&spec.working_directory).is_dir() =>
+            {
+                Ok(StatusCode::NO_CONTENT.into_response())
+            }
+            RunSandbox::Local(_) | RunSandbox::Missing => Err(error_response(
+                StatusCode::CONFLICT,
+                "No terminal sandbox is available for this run.",
+            )),
+            RunSandbox::Unsupported => Err(error_response(
+                StatusCode::NOT_IMPLEMENTED,
+                "This sandbox provider does not support terminals.",
+            )),
+        };
+    }
     let sandbox = match access.run_sandbox(&project, run).await? {
         RunSandbox::UnknownRun => {
             return Err(error_response(StatusCode::NOT_FOUND, "Run not found."));
@@ -151,6 +321,7 @@ async fn admit(run: &str, parts: &mut Parts) -> Result<Response, Response> {
         .await
         .map_err(IntoResponse::into_response)?;
     let slot = terminals.reserve()?;
+    let access = Arc::clone(&access);
     Ok(upgrade
         .protocols([PROTOCOL])
         .max_message_size(MAX_MESSAGE_BYTES)
@@ -161,6 +332,9 @@ async fn admit(run: &str, parts: &mut Parts) -> Result<Response, Response> {
             session::serve(
                 socket,
                 sandbox,
+                access,
+                project,
+                run,
                 terminals.host_path.as_deref(),
                 terminals.stop,
             )
@@ -193,6 +367,10 @@ fn origin_allowed(headers: &HeaderMap) -> bool {
 
 fn origin_refused() -> Response {
     error_response(StatusCode::FORBIDDEN, "WebSocket origin is not allowed.")
+}
+
+fn reauthorization_error(error: ApiError) -> Response {
+    error_response(error.status(), &error.to_string())
 }
 
 fn error_response(status: StatusCode, detail: &str) -> Response {

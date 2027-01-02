@@ -89,7 +89,7 @@ fn worker_token_is_refused_for_another_run() {
 }
 
 #[test]
-fn worker_dispatch_requires_one_matching_run_and_decodes_route_segments() {
+fn worker_dispatch_is_an_allowlist_of_own_run_operations() {
     let run_a = Uuid::new_v4();
     let run_b = Uuid::new_v4();
     let principal = ApiPrincipal::new(
@@ -102,55 +102,126 @@ fn worker_dispatch_requires_one_matching_run_and_decodes_route_segments() {
             run_id: run_a,
         },
     );
-    assert!(
-        principal
-            .confine_worker_dispatch(&Method::GET, &format!("/api/v1/runs/{run_a}"))
-            .is_ok()
+    for (method, path) in [
+        (Method::GET, format!("/api/v1/runs/{run_a}")),
+        (Method::GET, format!("/api/logs/{run_a}")),
+        (Method::POST, format!("/api/v1/runs/{run_a}/petri/open")),
+        (Method::POST, format!("/api/v1/runs/{run_a}/petri/release")),
+        (Method::GET, format!("/api/v1/runs/{run_a}/petri/logs/log/records")),
+        (Method::POST, format!("/api/v1/runs/{run_a}/petri/logs/log/records")),
+        (Method::POST, format!("/api/v1/runs/{run_a}/petri/blobs")),
+        (Method::GET, format!("/api/v1/runs/{run_a}/petri/blobs/hash")),
+        (Method::GET, format!("/api/v1/runs/{run_a}/petri/platform-records")),
+        (Method::POST, format!("/api/v1/runs/{run_a}/petri/platform-records")),
+        (Method::POST, format!("/api/v1/runs/{run_a}/blobs")),
+        (Method::GET, format!("/api/v1/runs/{run_a}/blobs/hash")),
+        (Method::PUT, format!("/api/v1/runs/{run_a}/artifacts/content/digest")),
+        (Method::GET, format!("/api/v1/runs/{run_a}/artifacts")),
+        (Method::GET, format!("/api/v1/runs/{run_a}/artifacts/download")),
+        (Method::GET, format!("/api/v1/runs/{run_a}/stages/stage/artifacts")),
+        (
+            Method::GET,
+            format!("/api/v1/runs/{run_a}/stages/stage/artifacts/download"),
+        ),
+    ] {
+        assert!(
+            principal.confine_worker_dispatch(&method, &path).is_ok(),
+            "{method} {path}"
+        );
+    }
+    for (method, path) in [
+        (Method::GET, format!("/api/v1/runs/{run_b}")),
+        (Method::GET, format!("/api/logs/{run_b}")),
+        (Method::POST, format!("/api/v1/runs/{run_b}/petri/open")),
+        (Method::PATCH, format!("/api/v1/runs/{run_a}")),
+        (Method::DELETE, format!("/api/v1/runs/{run_a}")),
+        (Method::POST, format!("/api/v1/runs/{run_a}/approve")),
+        (Method::POST, format!("/api/v1/runs/{run_a}/start")),
+        (Method::GET, format!("/api/v1/runs/{run_a}/logs")),
+        (Method::GET, format!("/api/v1/runs/{run_a}/state")),
+        (Method::GET, format!("/api/v1/runs/{run_a}/sessions")),
+        (Method::GET, format!("/api/v1/runs/{run_a}/terminal")),
+        (Method::GET, format!("/api/v1/runs/{run_a}/preview")),
+        (Method::GET, format!("/api/v1/runs/{run_a}/ssh")),
+        (Method::GET, format!("/api/v1/runs/{run_a}/sandbox")),
+        (Method::GET, "/api/v1/runs".to_owned()),
+        (Method::GET, "/api/v1/settings".to_owned()),
+        (Method::GET, "/api/v1/secrets".to_owned()),
+    ] {
+        assert_eq!(
+            principal
+                .confine_worker_dispatch(&method, &path)
+                .unwrap_err()
+                .status(),
+            axum::http::StatusCode::FORBIDDEN,
+            "{method} {path}"
+        );
+    }
+}
+
+#[test]
+fn worker_dispatch_refuses_non_canonical_paths() {
+    let run_a = Uuid::new_v4();
+    let principal = ApiPrincipal::new(
+        "org",
+        "worker",
+        vec![Uuid::new_v4()],
+        None,
+        PrincipalKind::Worker {
+            credential_id: Uuid::nil(),
+            run_id: run_a,
+        },
     );
-    assert!(
-        principal
-            .confine_worker_dispatch(&Method::GET, &format!("/api/logs/{run_a}"))
-            .is_ok()
-    );
-    assert_eq!(
-        principal
-            .confine_worker_dispatch(&Method::GET, &format!("/api/v1/runs/{run_b}"))
-            .unwrap_err()
-            .status(),
-        axum::http::StatusCode::FORBIDDEN
-    );
+    let canonical = format!("/api/v1/runs/{run_a}");
+    assert!(principal
+        .confine_worker_dispatch(&Method::GET, &canonical)
+        .is_ok());
     for path in [
-        "/api/v1/runs".to_owned(),
+        format!("/api/v1/runs/{run_a}/"),
+        format!("/api//v1/runs/{run_a}"),
+        format!("//api/v1/runs/{run_a}"),
+        format!("/API/v1/runs/{run_a}"),
+        format!("/api/V1/runs/{run_a}"),
+        format!("/api/v1/Runs/{run_a}"),
+        format!("/api/v1/runs/{run_a}%2F"),
+        format!("/api/v1/runs/{run_a}%2fpetri%2Fopen"),
+        format!("/api/v1/runs/{run_a}/petri%2Fopen"),
+        format!("/api/v1/runs/{run_a}/petri//open"),
+        format!("/api/v1/runs/{run_a}/petri/%6Fpen"),
+        format!("/api/v1/runs/{run_a}/petri/%ZZ"),
+        format!("/api/v1/runs/{run_a}/petri/open/"),
         format!("/api/v1/runs/not-a-run"),
-        format!("/api/v1/runs/{run_a}/runs/{run_b}"),
+        format!("/api/v1/runs/{run_a}/runs/{run_a}"),
+        format!("/api/v1/runs"),
+        format!("/api/logs/{run_a}/"),
+        format!("/api/logs/{run_a}/extra"),
+        "api/v1/runs".to_owned(),
+        "/".to_owned(),
+        String::new(),
     ] {
         assert_eq!(
             principal
                 .confine_worker_dispatch(&Method::GET, &path)
                 .unwrap_err()
                 .status(),
-            axum::http::StatusCode::FORBIDDEN
+            axum::http::StatusCode::FORBIDDEN,
+            "{path}"
         );
     }
-    for operation in ["approve", "deny", "pause", "unpause", "timeline"] {
-        let encoded = format!("%{:02X}{}", operation.as_bytes()[0], &operation[1..]);
-        for suffix in [operation.to_owned(), encoded] {
-            assert_eq!(
-                principal
-                    .confine_worker_dispatch(
-                        &Method::GET,
-                        &format!("/api/v1/runs/{run_a}/{suffix}")
-                    )
-                    .unwrap_err()
-                    .status(),
-                axum::http::StatusCode::FORBIDDEN
-            );
-        }
+    for method in [Method::POST, Method::PUT, Method::DELETE, Method::HEAD] {
+        assert_eq!(
+            principal
+                .confine_worker_dispatch(&method, &canonical)
+                .unwrap_err()
+                .status(),
+            axum::http::StatusCode::FORBIDDEN,
+            "{method} {canonical}"
+        );
     }
 }
 
 #[test]
-fn run_tools_worker_is_limited_to_management_operations() {
+fn run_tools_worker_may_only_create_and_start_runs() {
     let run_id = Uuid::new_v4();
     let other = Uuid::new_v4();
     let mut principal = ApiPrincipal::new(
@@ -165,28 +236,34 @@ fn run_tools_worker_is_limited_to_management_operations() {
     );
     assert_eq!(
         principal
-            .confine_worker_dispatch(&Method::GET, "/api/v1/runs")
+            .confine_worker_dispatch(&Method::POST, "/api/v1/runs")
             .unwrap_err()
             .status(),
         axum::http::StatusCode::FORBIDDEN
     );
     principal.run_tools = true;
+    for path in [
+        "/api/v1/runs".to_owned(),
+        format!("/api/v1/runs/{other}/start"),
+        format!("/api/v1/runs/{run_id}/start"),
+    ] {
+        assert!(
+            principal
+                .confine_worker_dispatch(&Method::POST, &path)
+                .is_ok(),
+            "POST {path}"
+        );
+    }
     for (method, path) in [
         (Method::GET, "/api/v1/runs".to_owned()),
-        (Method::GET, "/api/v1/runs/resolve?selector=flow".to_owned()),
+        (Method::GET, "/api/v1/runs/resolve".to_owned()),
         (Method::GET, format!("/api/v1/runs/{other}")),
         (Method::PUT, format!("/api/v1/runs/{other}/parent")),
         (Method::DELETE, format!("/api/v1/runs/{other}/parent")),
         (Method::POST, format!("/api/v1/runs/{other}/archive")),
         (Method::POST, format!("/api/v1/runs/{other}/unarchive")),
-    ] {
-        let path = path.split('?').next().unwrap_or(&path);
-        assert!(
-            principal.confine_worker_dispatch(&method, path).is_ok(),
-            "{method} {path}"
-        );
-    }
-    for (method, path) in [
+        (Method::POST, format!("/api/v1/runs/{other}/approve")),
+        (Method::POST, format!("/api/v1/runs/{other}/cancel")),
         (Method::PATCH, format!("/api/v1/runs/{other}")),
         (Method::DELETE, format!("/api/v1/runs/{other}")),
         (Method::GET, format!("/api/v1/runs/{other}/settings")),
@@ -194,6 +271,10 @@ fn run_tools_worker_is_limited_to_management_operations() {
         (Method::POST, "/api/v1/runs/unarchive".to_owned()),
         (Method::POST, "/api/v1/runs/delete".to_owned()),
         (Method::GET, format!("/api/v1/runs/{other}/sandbox")),
+        (Method::POST, format!("/api/v1/runs/{other}/start/")),
+        (Method::POST, format!("/api/v1/runs/{other}/%73tart")),
+        (Method::POST, format!("/api/v1/runs/not-a-run/start")),
+        (Method::GET, format!("/api/v1/runs/{other}/start")),
     ] {
         assert_eq!(
             principal
@@ -204,6 +285,11 @@ fn run_tools_worker_is_limited_to_management_operations() {
             "{method} {path}"
         );
     }
+    assert!(
+        principal
+            .confine_worker_dispatch(&Method::GET, &format!("/api/v1/runs/{run_id}"))
+            .is_ok()
+    );
 }
 
 #[test]
@@ -329,18 +415,26 @@ fn workers_are_refused_every_run_scoped_sandbox_operation() {
         axum::http::StatusCode::FORBIDDEN
     );
     for path in [
-        format!("/api/v1/runs/{run_id}"),
         format!("/api/v1/runs/{run_id}/logs"),
         format!("/api/v1/runs/{run_id}/sandboxish"),
         format!("/api/v1/runs/{run_id}/sandbox/files/extra"),
+        format!("/api/v1/runs/{run_id}/terminal"),
+        format!("/api/v1/runs/{run_id}/sessions"),
     ] {
-        assert!(
+        assert_eq!(
             principal
                 .confine_worker_dispatch(&Method::GET, &path)
-                .is_ok(),
+                .unwrap_err()
+                .status(),
+            axum::http::StatusCode::FORBIDDEN,
             "{path}"
         );
     }
+    assert!(
+        principal
+            .confine_worker_dispatch(&Method::GET, &format!("/api/v1/runs/{run_id}"))
+            .is_ok()
+    );
 }
 
 #[test]
