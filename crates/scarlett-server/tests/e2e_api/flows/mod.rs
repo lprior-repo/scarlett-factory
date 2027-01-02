@@ -88,7 +88,8 @@ pub fn covered() -> std::collections::BTreeSet<(String, String)> {
 
 fn fill(text: &str, vars: &HashMap<String, String>) -> String {
     vars.iter().fold(text.to_owned(), |text, (name, value)| {
-        text.replace(&format!("{{{name}}}"), value)
+        text.replace(&format!("\"<{name}>\""), value)
+            .replace(&format!("{{{name}}}"), value)
     })
 }
 

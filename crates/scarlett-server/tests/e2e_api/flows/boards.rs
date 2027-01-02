@@ -27,14 +27,17 @@ pub fn steps() -> Vec<Step> {
             json!({"key":"flow-board","name":"Flow board","phases":phases}),
         )
         .local()
-        .status(&[201]),
+        .status(&[201])
+        .save("board_rev", "/board/revision"),
         post(
             "PATCH /web/factory/projects/:id/boards/:boardKey",
             "/web/factory/projects/{p}/boards/flow-board",
-            json!({"name":"Flow board renamed","expectedRevision":1}),
+            json!({"name":"Flow board renamed","expectedRevision":"<board_rev>"}),
         )
         .local()
-        .status(&[200, 201]),
+        .has("/board/name", json!("Flow board renamed"))
+        .save("board_rev", "/board/revision")
+        .read("/web/factory/projects/{p}/boards/flow-board", "/board/name", json!("Flow board renamed")),
         post(
             "POST /web/factory/projects/:id/work-items",
             "/web/factory/projects/{p}/work-items",
@@ -53,7 +56,7 @@ pub fn steps() -> Vec<Step> {
         post(
             "POST /web/factory/projects/:id/work-items/:workItemId/transition",
             "/web/factory/projects/{p}/work-items/{card}/transition",
-            json!({"board":"flow-board","stage":"busy","expectedRevision":1,"requestId":"00000000-0000-4000-8000-000000000001","cause":"flow test"}),
+            json!({"board":"flow-board","stage":"busy","expectedRevision":"<board_rev>","requestId":"00000000-0000-4000-8000-000000000001","cause":"flow test"}),
         )
         .local(),
         post(
@@ -62,7 +65,8 @@ pub fn steps() -> Vec<Step> {
             json!({}),
         )
         .local()
-        .status(&[200, 201]),
+        .status(&[409])
+        .has("/error", json!("not_code_board")),
         post(
             "PUT /web/factory/projects/:id/sandbox-envs/:name",
             "/web/factory/projects/{p}/sandbox-envs/FLOW_VALUE",
