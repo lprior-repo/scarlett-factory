@@ -453,7 +453,7 @@ fn process_immediate(s: &mut State, n: NodeId, token: Token, o: &mut Out) {
     assert!(valid_token(s, n, &token));
     assert!(s.live.graph().nodes.get(n.as_usize()).is_some());
     let generation = token.generation;
-    let forced = token.from.get() == 0;
+    let forced = token.from.get() == 0 && !token.is_empty_fan();
     let bypass_permit = synthetic_cancel_ready(s, n, std::slice::from_ref(&token));
     if !bypass_permit && !fan::permit(s, n) {
         let inputs = s.single_input(token);
@@ -484,8 +484,9 @@ fn process_immediate(s: &mut State, n: NodeId, token: Token, o: &mut Out) {
 
 fn process_pending(s: &mut State, n: NodeId, token: Token, o: &mut Out) {
     let generation = token.generation;
-    let forced = token.from.get() == 0;
+    let forced = token.from.get() == 0 && !token.is_empty_fan();
     let need = needed(s, n);
+    let join = join_of(s, n);
     let can_fire = {
         let Some(slot) = s.slots.get_mut(n.as_usize()) else {
             s.error(ErrorKind::UnknownFiring, o);
@@ -493,16 +494,41 @@ fn process_pending(s: &mut State, n: NodeId, token: Token, o: &mut Out) {
         };
         let pending = slot.pending.entry(generation).or_default();
         pending.push(token);
-        guards::may_fire(
-            false,
-            forced,
-            u32::try_from(pending.len()).unwrap_or(u32::MAX),
-            need,
-        )
+        let present = counted(join, pending);
+        guards::may_fire(false, forced, present, need)
     };
     if !can_fire {
         return;
     }
+    fire_pending(s, n, generation, forced, o);
+}
+
+fn join_of(s: &State, n: NodeId) -> Option<Join> {
+    s.live.graph().nodes.get(n.as_usize()).map(|node| node.join)
+}
+
+fn counted(join: Option<Join>, tokens: &[Token]) -> u32 {
+    let real = tokens.iter().filter(|token| !token.is_empty_fan()).count();
+    let poked = usize::from(tokens.iter().any(Token::is_empty_fan));
+    let shared = match join {
+        Some(Join::Any) => poked,
+        Some(Join::Quorum(limit)) if limit <= 1 => poked,
+        Some(Join::Quorum(_)) => 0,
+        Some(Join::All) | None => 0,
+    };
+    u32::try_from(real.saturating_add(shared)).unwrap_or(u32::MAX)
+}
+
+fn poke_satisfies(s: &State, n: NodeId, need: u32) -> bool {
+    match s.live.graph().nodes.get(n.as_usize()).map(|node| node.join) {
+        Some(Join::Any) => true,
+        Some(Join::All) => need == 0,
+        Some(Join::Quorum(limit)) => limit <= 1,
+        None => false,
+    }
+}
+
+fn fire_pending(s: &mut State, n: NodeId, generation: u32, forced: bool, o: &mut Out) {
     let bypass_permit = s
         .slots
         .get(n.as_usize())
@@ -533,7 +559,40 @@ fn process_pending(s: &mut State, n: NodeId, token: Token, o: &mut Out) {
         o,
     );
     assert!(s.live.graph().nodes.get(n.as_usize()).is_some());
-    assert!(s.live.graph().nodes.get(n.as_usize()).is_some());
+}
+
+pub(super) fn recheck_pending(s: &mut State, o: &mut Out) {
+    let mut ready: Vec<(NodeId, u32, bool)> = Vec::new();
+    for (index, slot) in s.slots.iter().enumerate() {
+        let Ok(raw) = u32::try_from(index) else {
+            break;
+        };
+        let n = NodeId::new(raw);
+        if slot.killed || slot.pending.is_empty() || !s.live.active(n) {
+            continue;
+        }
+        let need = needed(s, n);
+        let join = join_of(s, n);
+        for (generation, tokens) in &slot.pending {
+            let parked = s
+                .parked
+                .iter()
+                .any(|(node, parked)| *node == n && parked == generation);
+            if tokens.is_empty() || slot.fired.contains(generation) || parked {
+                continue;
+            }
+            let forced = tokens
+                .iter()
+                .any(|token| token.from.get() == 0 && !token.is_empty_fan());
+            let satisfied = guards::may_fire(false, forced, counted(join, tokens), need);
+            if satisfied {
+                ready.push((n, *generation, forced));
+            }
+        }
+    }
+    for (n, generation, forced) in ready {
+        fire_pending(s, n, generation, forced, o);
+    }
 }
 
 fn process(s: &mut State, n: NodeId, token: Token, o: &mut Out) {
@@ -543,7 +602,8 @@ fn process(s: &mut State, n: NodeId, token: Token, o: &mut Out) {
         return;
     }
     let generation = token.generation;
-    let forced = token.from.get() == 0;
+    let poke = token.is_empty_fan();
+    let forced = token.from.get() == 0 && !poke;
     let need = needed(s, n);
     let immediate = {
         let Some(slot) = s.slots.get(n.as_usize()) else {
@@ -557,7 +617,12 @@ fn process(s: &mut State, n: NodeId, token: Token, o: &mut Out) {
         if pending.is_some_and(|items| items.iter().any(|old| old.edge == token.edge)) {
             return;
         }
-        pending.is_none_or(Vec::is_empty) && (forced || need <= 1)
+        let alone = pending.is_none_or(Vec::is_empty);
+        if poke {
+            alone && poke_satisfies(s, n, need)
+        } else {
+            alone && (forced || need <= 1)
+        }
     };
     if immediate {
         process_immediate(s, n, token, o);

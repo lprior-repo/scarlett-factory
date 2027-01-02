@@ -1,2 +1,2 @@
-mastra-routes:GET /.well-known/:agentId/agent-card.json | pending | a2a | packages/server/src/server/handlers/a2a.ts:2670 | - | - | -
-mastra-routes:POST /a2a/:agentId | pending | a2a | packages/server/src/server/handlers/a2a.ts:2738 | - | - | -
+mastra-routes:GET /.well-known/:agentId/agent-card.json | pending | a2a | packages/server/src/server/handlers/a2a.ts:2670 | MA21 GET_AGENT_CARD_ROUTE | - | -
+mastra-routes:POST /a2a/:agentId | pending | a2a | packages/server/src/server/handlers/a2a.ts:2738 | MA21 AGENT_EXECUTION_ROUTE | - | -

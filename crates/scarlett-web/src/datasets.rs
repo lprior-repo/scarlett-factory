@@ -63,7 +63,7 @@ pub(super) fn DatasetsPage(project_id: String, dataset_id: Option<String>) -> El
                             ul {
                                 for dataset in list {
                                     li { key: "{dataset.id}",
-                                        Link { to: crate::Route::Datasets { project_id: project_id.clone(), dataset_id: Some(dataset.id.clone()) }, "{dataset.name}" }
+                                        Link { to: crate::routes::Route::Datasets { project_id: project_id.clone(), dataset_id: Some(dataset.id.clone()) }, "{dataset.name}" }
                                     }
                                 }
                             }

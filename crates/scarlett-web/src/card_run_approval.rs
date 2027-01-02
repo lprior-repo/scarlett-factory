@@ -2,7 +2,7 @@ use dioxus::prelude::*;
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::{Route, api, feed};
+use crate::{api, feed, routes::Route};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct PendingApproval {
