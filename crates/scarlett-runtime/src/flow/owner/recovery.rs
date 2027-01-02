@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use futures_util::TryStreamExt;
@@ -54,12 +54,20 @@ fn start_context(bytes: &[u8]) -> Result<Value, Error> {
         origin: "host".into(),
         body: codec::unpack(bytes)?,
     };
-    let Record::Host(Event::Started {
-        context,
-        execution,
-        entry,
-        ..
-    }) = wire::decode(&input).map_err(|_| invalid())?
+    let Record::Host(
+        Event::Started {
+            context,
+            execution,
+            entry,
+            ..
+        }
+        | Event::StartedUnder {
+            context,
+            execution,
+            entry,
+            ..
+        },
+    ) = wire::decode(&input).map_err(|_| invalid())?
     else {
         return Err(invalid());
     };
@@ -108,6 +116,13 @@ fn validate_start_record(
     Ok(())
 }
 
+fn start_of(record: &Record) -> Option<(u32, &Rc<Value>)> {
+    match record {
+        Record::Host(event) => event.start_view(),
+        _ => None,
+    }
+}
+
 fn play(
     lease: &Lease,
     graph: &[u8],
@@ -123,34 +138,20 @@ fn play(
     let records_len = records.len();
     let mut bytes = 0usize;
     let mut log = Vec::with_capacity(records_len);
-    let mut index = 0usize;
-    while index < records_len {
-        let stored = records.get(index).ok_or_else(invalid)?;
+    for stored in &records {
         bytes = bytes.checked_add(stored.body.len()).ok_or_else(invalid)?;
         if bytes > limits::MAX_LOG_BYTES {
             return Err(invalid());
         }
         let record = wire::decode(stored).map_err(|_| invalid())?;
-        match &record {
-            Record::Host(
-                Event::Started {
-                    execution,
-                    context: input,
-                    ..
-                }
-                | Event::StartedWithCounts {
-                    execution,
-                    context: input,
-                    ..
-                },
-            ) => {
-                validate_start_record(offset, log.len(), lease, *execution, input, context)?;
+        match start_of(&record) {
+            Some((execution, input)) => {
+                validate_start_record(offset, log.len(), lease, execution, input, context)?;
             }
-            _ if offset == 0 && log.is_empty() => return Err(invalid()),
-            _ => {}
+            None if offset == 0 && log.is_empty() => return Err(invalid()),
+            None => {}
         }
         log.push(record);
-        index = index.checked_add(1).ok_or_else(invalid)?;
     }
     let state = match base {
         Some(state) => catch_up(state, &log),
@@ -275,6 +276,34 @@ async fn held(
     Ok(spaces)
 }
 
+async fn acquiring(
+    pool: &PgPool,
+    lease: &Lease,
+    state: &State,
+) -> Result<BTreeSet<u32>, Error> {
+    let rows: Vec<i32> = sqlx::query_scalar(
+        "SELECT scope FROM (
+             SELECT DISTINCT ON (scope) scope, state
+             FROM flow.scope WHERE run_id = $1 AND execution = $2
+             ORDER BY scope, instance DESC
+         ) latest WHERE state = 'acquiring'",
+    )
+    .bind(lease.run_id)
+    .bind(lease.execution)
+    .fetch_all(pool)
+    .await?;
+    let scopes_len = state.live().graph().scopes.len();
+    let mut scopes = BTreeSet::new();
+    for row in rows {
+        let scope = u32::try_from(row).map_err(|_| invalid())?;
+        if usize::try_from(scope).map_or(true, |index| index >= scopes_len) {
+            return Err(invalid());
+        }
+        scopes.insert(scope);
+    }
+    Ok(scopes)
+}
+
 fn step_key_from_start(lease: &Lease, firing: u32, attempt: u32) -> Result<StepKey, Error> {
     let key = StepKey {
         run_id: lease.run_id,
@@ -364,6 +393,8 @@ fn insert_prefetch_active(
             context,
             state: scarlett_flow::start(graph),
             spaces: BTreeMap::new(),
+            acquiring: BTreeSet::new(),
+            readmit: false,
             records_since_snapshot: 0,
             bytes_since_snapshot: 0,
         },
@@ -462,6 +493,7 @@ struct LoadedRecovery {
     context: Value,
     played: Playback,
     spaces: BTreeMap<u32, (String, String)>,
+    acquiring: BTreeSet<u32>,
     keys: Vec<StepKey>,
 }
 
@@ -497,6 +529,7 @@ async fn load_recovered(
     let graph: &[u8] = row.try_get("graph")?;
     let played = playback(pool, lease, graph, &context, audit).await?;
     let spaces = held(pool, lease, &played.state).await?;
+    let acquiring = acquiring(pool, lease, &played.state).await?;
     let keys = started(lease, &played.state)?;
     if played.records > played.state.record_count() {
         return Err(invalid());
@@ -506,6 +539,7 @@ async fn load_recovered(
         context,
         played,
         spaces,
+        acquiring,
         keys,
     })
 }
@@ -526,12 +560,13 @@ pub(super) async fn load(
         return Err(invalid());
     }
     let recovered = load_recovered(pool, &lease, audit).await;
-    let (project, context, played, spaces, keys) = match recovered {
+    let (project, context, played, spaces, acquiring, keys) = match recovered {
         Ok(recovered) => (
             recovered.project,
             recovered.context,
             recovered.played,
             recovered.spaces,
+            recovered.acquiring,
             recovered.keys,
         ),
         Err(Error::Protocol(reason)) if corrupt(&reason) => {
@@ -556,6 +591,8 @@ pub(super) async fn load(
         project,
         context,
         spaces,
+        acquiring,
+        readmit: true,
         state: played.state,
         records_since_snapshot: played.records,
         bytes_since_snapshot: played.bytes,

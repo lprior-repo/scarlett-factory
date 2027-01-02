@@ -4,6 +4,7 @@ use serde_json::Value;
 use super::client::{RequestError, get};
 use super::common::{Empty, ReadFailure, go};
 use super::mastra_model::{Pagination, Trace, TracePage};
+use crate::{routes::Route, workflow_runs::workflow_project};
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ObservabilityFilters {
@@ -42,8 +43,11 @@ impl ObservabilityFilters {
     }
 }
 
-pub async fn list_traces(filters: &ObservabilityFilters) -> Result<TracePage, RequestError> {
-    get(&filters.path(50)).await
+pub async fn list_traces(
+    filters: &ObservabilityFilters,
+    project: &str,
+) -> Result<TracePage, RequestError> {
+    get(&filters.path(50), project).await
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -88,14 +92,9 @@ impl FilterState {
 }
 
 #[component]
-pub fn ObservabilityTraces(initial_page: u64) -> Element {
-    let initial = FilterState {
-        page: initial_page,
-        ..FilterState::default()
-    };
-    let applied_initial = initial.clone();
-    let mut filters = use_signal(move || initial.clone());
-    let mut applied = use_signal(move || applied_initial.clone());
+pub fn ObservabilityTraces() -> Element {
+    let mut filters = use_signal(FilterState::default);
+    let mut applied = use_signal(FilterState::default);
     rsx! {
         main { class: "s7-observability",
             h1 { "Observability" }
@@ -117,9 +116,8 @@ pub fn ObservabilityTraces(initial_page: u64) -> Element {
                 input { id: "s7-environment", value: "{filters.read().environment}", oninput: move |event| filters.write().environment = event.value() }
                 button { r#type: "submit", "Filter" }
             }
-            TraceResults { filters: applied, on_page: EventHandler::new(move |page| {
-                let next = applied.peek().at_page(page);
-                applied.set(next);
+            TraceResults { filters: applied.read().clone(), on_page: EventHandler::new(move |page| {
+                applied.set(applied.peek().at_page(page));
                 go(&format!("/observability/traces?page={page}"));
             }) }
         }
@@ -127,10 +125,12 @@ pub fn ObservabilityTraces(initial_page: u64) -> Element {
 }
 
 #[component]
-fn TraceResults(filters: ReadSignal<FilterState>, on_page: EventHandler<u64>) -> Element {
+fn TraceResults(filters: FilterState, on_page: EventHandler<u64>) -> Element {
+    let project = workflow_project().0;
     let mut traces = use_resource(move || {
-        let query = filters.read().query();
-        async move { list_traces(&query).await }
+        let query = filters.query();
+        let project = project.clone();
+        async move { list_traces(&query, &project).await }
     });
     rsx! {
         section { class: "s7-trace-results",
@@ -151,11 +151,7 @@ fn TraceResults(filters: ReadSignal<FilterState>, on_page: EventHandler<u64>) ->
                                 }
                             }
                         }
-                        TracePagination {
-                            page: page.pagination.clone().unwrap_or_default(),
-                            current: filters.peek().page,
-                            on_page,
-                        }
+                        TracePagination { page: page.pagination.clone().unwrap_or_default(), on_page }
                     }
                 },
             }
@@ -170,7 +166,7 @@ fn TraceRow(trace: Trace) -> Element {
     rsx! {
         tr {
             td { "{trace.name.clone().unwrap_or_default()}" }
-            td { a { href: format!("/observability/traces/{}", super::client::encode(&trace.trace_id)), "{trace.trace_id}" } }
+            td { Link { to: Route::ObservabilityTrace { trace_id: trace.trace_id.clone() }, "{trace.trace_id}" } }
             td {
                 if !entity_id.is_empty() {
                     a { href: entity_href(&entity_type, &entity_id), "{entity_id}" }
@@ -184,11 +180,12 @@ fn TraceRow(trace: Trace) -> Element {
 
 fn entity_href(entity_type: &str, entity_id: &str) -> String {
     match entity_type {
-        "workflow_run" => format!(
-            "/workflows/{}/graph/{}",
-            super::client::encode(entity_id),
-            super::client::encode(entity_id)
-        ),
+        "workflow_run" => Route::MastraWorkflowDefinition {
+            id: entity_id.to_owned(),
+            tab: Some("graph".into()),
+            run_id: Some(entity_id.to_owned()),
+        }
+        .to_string(),
         "agent" => format!("/agents/{}", super::client::encode(entity_id)),
         "tool" => format!("/tools/{}", super::client::encode(entity_id)),
         _ => format!(
@@ -199,49 +196,46 @@ fn entity_href(entity_type: &str, entity_id: &str) -> String {
 }
 
 #[component]
-fn TracePagination(page: Pagination, current: u64, on_page: EventHandler<u64>) -> Element {
-    // Page turns are derived from the requested FilterState page, not the page the
-    // server happened to return, so a stale or clamped response cannot skip pages.
-    let total_pages = page.total.div_ceil(page.per_page.max(1));
-    let page_label = format!("Page {} of {}", current + 1, total_pages);
-    let (previous, next) = pagination_targets(current, page.has_more);
+fn TracePagination(page: Pagination, on_page: EventHandler<u64>) -> Element {
+    let page_label = format!(
+        "Page {} of {}",
+        page.page + 1,
+        page.total.div_ceil(page.per_page.max(1))
+    );
+    let previous = page.page.saturating_sub(1);
+    let next = page.page + 1;
     rsx! {
         nav { class: "s7-pagination", aria_label: "Trace pages",
-            if let Some(previous) = previous {
+            if page.page > 0 {
                 button { r#type: "button", onclick: move |_| on_page.call(previous), "Previous" }
             }
             span { "{page_label}" }
-            if let Some(next) = next {
+            if page.has_more {
                 button { r#type: "button", onclick: move |_| on_page.call(next), "Next" }
             }
         }
     }
 }
 
-fn pagination_targets(current: u64, has_more: bool) -> (Option<u64>, Option<u64>) {
-    (
-        (current > 0).then(|| current.saturating_sub(1)),
-        has_more.then_some(current + 1),
-    )
-}
-
 #[component]
 pub fn ObservabilityTrace(trace_id: String) -> Element {
+    let project = workflow_project().0;
     let resource_id = trace_id.clone();
     let mut trace = use_resource(move || {
         let id = resource_id.clone();
+        let project = project.clone();
         async move {
-            get::<Value>(&format!(
-                "/api/observability/traces/{}",
-                super::client::encode(&id)
-            ))
+            get::<Value>(
+                &format!("/api/observability/traces/{}", super::client::encode(&id)),
+                &project,
+            )
             .await
         }
     });
     let heading = format!("Trace {trace_id}");
     rsx! {
         main { class: "s7-trace-detail",
-            nav { aria_label: "Breadcrumb", a { href: "/observability/traces", "Traces" } }
+            nav { aria_label: "Breadcrumb", Link { to: Route::ObservabilityTraces {}, "Traces" } }
             h1 { "{heading}" }
             match &*trace.read() {
                 None => rsx! { p { role: "status", "Loading trace" } },
@@ -318,14 +312,6 @@ mod tests {
                 .path(50)
                 .starts_with("/api/observability/traces?page=0&")
         );
-    }
-
-    #[test]
-    fn page_turns_come_from_the_requested_page() {
-        assert_eq!(pagination_targets(0, true), (None, Some(1)));
-        assert_eq!(pagination_targets(3, true), (Some(2), Some(4)));
-        assert_eq!(pagination_targets(3, false), (Some(2), None));
-        assert_eq!(pagination_targets(0, false), (None, None));
     }
 
     #[test]

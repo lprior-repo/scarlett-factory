@@ -113,14 +113,24 @@ fn component(key: &str) -> Result<(u32, &str), Error> {
 
 fn started(active: &Active, execution: u32, body: &str) -> Result<Event, Error> {
     let event = canonical(body)?;
-    let Event::Started {
-        execution: actual,
-        entry,
-        max_executions,
-        ..
-    } = &event
-    else {
-        return Err(invalid());
+    let (actual, entry, max_executions) = match &event {
+        Event::Started {
+            execution,
+            entry,
+            max_executions,
+            ..
+        } => (execution, entry, max_executions),
+        Event::StartedUnder {
+            rules,
+            execution,
+            entry,
+            max_executions,
+            ..
+        } => {
+            scarlett_flow::Rules::from_version(*rules).map_err(|_| invalid())?;
+            (execution, entry, max_executions)
+        }
+        _ => return Err(invalid()),
     };
     let limit = usize::try_from(*max_executions).map_err(|_| invalid())?;
     if active.lease.next_seq != 0

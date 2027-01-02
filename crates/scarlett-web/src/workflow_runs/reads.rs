@@ -3,14 +3,17 @@ use std::{collections::BTreeMap, fmt, str::FromStr};
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 
-use crate::api::{ApiError, encode, get};
+use crate::{
+    api::{ApiError, encode, get_for_project},
+    ui::{Failure, Problem},
+};
 
 pub(super) const PAGE_SIZE: u32 = 50;
 pub(super) const WORKFLOWS: &str = "/api/workflows";
 
 #[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd)]
 #[serde(try_from = "String")]
-pub(crate) struct WorkflowSegment(String);
+pub(crate) struct WorkflowSegment(pub(crate) String);
 
 impl WorkflowSegment {
     pub(super) fn as_str(&self) -> &str {
@@ -48,8 +51,10 @@ pub(super) struct Workflow {
     pub(super) name: String,
 }
 
-pub(super) async fn workflows() -> Result<BTreeMap<WorkflowSegment, Workflow>, ApiError> {
-    get("/api/workflows?partial=true").await
+pub(super) async fn workflows(
+    project: &str,
+) -> Result<BTreeMap<WorkflowSegment, Workflow>, ApiError> {
+    get_for_project("/api/workflows?partial=true", Some(project)).await
 }
 
 #[derive(Debug)]
@@ -61,6 +66,15 @@ pub(super) enum RunReadError {
 impl From<ApiError> for RunReadError {
     fn from(error: ApiError) -> Self {
         Self::Request(error)
+    }
+}
+
+impl Failure for RunReadError {
+    fn problem(&self) -> Problem {
+        match self {
+            Self::Request(error) => error.problem(),
+            Self::ScopeMismatch => Problem::Failed,
+        }
     }
 }
 
@@ -103,12 +117,13 @@ fn runs_path(workflow_id: &WorkflowSegment) -> String {
 pub(super) async fn run_page(
     workflow_id: &WorkflowSegment,
     page: u32,
+    project: &str,
 ) -> Result<RunPage, RunReadError> {
     let path = format!(
         "{}?summary=true&page={page}&perPage={PAGE_SIZE}",
         runs_path(workflow_id)
     );
-    let response: RunPage = get(&path).await?;
+    let response: RunPage = get_for_project(&path, Some(project)).await?;
     if response
         .runs
         .iter()
@@ -162,9 +177,10 @@ fn scoped_detail(
 pub(super) async fn run_detail(
     workflow_id: &WorkflowSegment,
     run_id: &WorkflowSegment,
+    project: &str,
 ) -> Result<Option<RunDetail>, RunReadError> {
     scoped_detail(
-        get(&detail_path(workflow_id, run_id)).await,
+        get_for_project(&detail_path(workflow_id, run_id), Some(project)).await,
         workflow_id,
         run_id,
     )

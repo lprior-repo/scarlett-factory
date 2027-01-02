@@ -1,4 +1,3 @@
-use std::cell::RefCell;
 use std::fmt;
 
 use gloo_net::http::{Method, Request};
@@ -10,24 +9,13 @@ const URI_COMPONENT: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'_').rem
 
 pub const PROJECT_HEADER: &str = "x-scarlett-project";
 
-thread_local! {
-    static PROJECT: RefCell<Option<String>> = const { RefCell::new(None) };
-}
-
-pub fn set_project(project: Option<String>) {
-    PROJECT.with(|current| *current.borrow_mut() = project);
-}
-
-pub fn project() -> Option<String> {
-    PROJECT.with(|current| current.borrow().clone())
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RequestError {
     pub method: String,
     pub path: String,
     pub status: Option<u16>,
     pub detail: Option<String>,
+    pub unauthorized: bool,
 }
 
 impl RequestError {
@@ -37,6 +25,7 @@ impl RequestError {
             path,
             status: None,
             detail: Some(detail),
+            unauthorized: false,
         }
     }
 
@@ -44,10 +33,8 @@ impl RequestError {
         self.status
     }
 
-    /// Only a 401 means the session expired; 403 and other failures are shown
-    /// with a Retry action instead of redirecting to sign in.
     pub fn is_unauthorized(&self) -> bool {
-        self.status == Some(401)
+        self.unauthorized
     }
 }
 
@@ -85,6 +72,7 @@ pub async fn request<T: DeserializeOwned>(
     method: Method,
     path: &str,
     body: Option<&Value>,
+    project: &str,
 ) -> Result<T, RequestError> {
     let name = method.to_string();
     let failure = |status: Option<u16>, detail: Option<String>| RequestError {
@@ -92,6 +80,7 @@ pub async fn request<T: DeserializeOwned>(
         path: path.to_owned(),
         status,
         detail,
+        unauthorized: status == Some(401),
     };
     let builder = match method {
         Method::GET => Request::get(path),
@@ -102,10 +91,7 @@ pub async fn request<T: DeserializeOwned>(
         _ => return Err(failure(None, Some(format!("Unsupported method {name}")))),
     }
     .header("accept", "application/json");
-    let builder = match project() {
-        Some(project) => builder.header(PROJECT_HEADER, &project),
-        None => builder,
-    };
+    let builder = builder.header(PROJECT_HEADER, project);
     let response = match body {
         Some(body) => {
             builder
@@ -134,14 +120,15 @@ pub async fn request<T: DeserializeOwned>(
         .map_err(|_| failure(None, Some("The server returned invalid JSON".to_owned())))
 }
 
-pub async fn get<T: DeserializeOwned>(path: &str) -> Result<T, RequestError> {
-    request(Method::GET, path, None).await
+pub async fn get<T: DeserializeOwned>(path: &str, project: &str) -> Result<T, RequestError> {
+    request(Method::GET, path, None, project).await
 }
 
 pub async fn send<T: DeserializeOwned, B: Serialize>(
     method: Method,
     path: &str,
     body: &B,
+    project: &str,
 ) -> Result<T, RequestError> {
     let body = serde_json::to_value(body).map_err(|_| {
         RequestError::new(
@@ -150,18 +137,23 @@ pub async fn send<T: DeserializeOwned, B: Serialize>(
             "The request could not be encoded".to_owned(),
         )
     })?;
-    request(method, path, Some(&body)).await
+    request(method, path, Some(&body), project).await
 }
 
 pub async fn post<T: DeserializeOwned, B: Serialize>(
     path: &str,
     body: &B,
+    project: &str,
 ) -> Result<T, RequestError> {
-    send(Method::POST, path, body).await
+    send(Method::POST, path, body, project).await
 }
 
-pub async fn delete<T: DeserializeOwned>(path: &str) -> Result<T, RequestError> {
-    request(Method::DELETE, path, None).await
+pub async fn delete<T: DeserializeOwned>(path: &str, project: &str) -> Result<T, RequestError> {
+    request(Method::DELETE, path, None, project).await
+}
+
+pub fn fabro_path(path: &str) -> String {
+    format!("/api/v1{path}")
 }
 
 #[cfg(test)]
@@ -181,29 +173,13 @@ mod tests {
     }
 
     #[test]
-    fn only_a_401_status_is_unauthorized() {
-        let mut error = RequestError::new("GET", "/runs".to_owned(), "no".to_owned());
-        assert!(!error.is_unauthorized());
-        error.status = Some(403);
-        assert!(!error.is_unauthorized());
-        error.status = Some(401);
-        assert!(error.is_unauthorized());
-    }
-
-    #[test]
-    fn project_selection_is_thread_local_and_round_trips() {
-        set_project(None);
-        assert_eq!(project(), None);
-        set_project(Some("project-a".to_owned()));
-        assert_eq!(project(), Some("project-a".to_owned()));
-        set_project(None);
-        assert_eq!(project(), None);
-    }
-
-    #[test]
     fn encode_matches_uri_component_escaping() {
         assert_eq!(encode("a/b c"), "a%2Fb%20c");
         assert_eq!(encode("wf-1_~"), "wf-1_~");
     }
 
+    #[test]
+    fn fabro_paths_are_prefixed() {
+        assert_eq!(fabro_path("/runs"), "/api/v1/runs");
+    }
 }

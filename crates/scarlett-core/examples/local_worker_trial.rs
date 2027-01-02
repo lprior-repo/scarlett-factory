@@ -1,18 +1,3 @@
-//! Single-host rehearsal. Ten child processes, one outstanding grant per process.
-//! The parent keeps the ledger in memory; this does not measure durable dispatch.
-//!
-//! The 100 logical agents queue behind the ten run slots, so ten waves of ten
-//! grants drain a saturated local matrix. Each run reports, all measured on this
-//! host: accepted results and last accepted reply per process slot with the spread
-//! between slots (completion skew); first-to-last accepted reply per wave; the
-//! backlog left behind the saturated run slots at every wave and the run capacity
-//! refused while saturated and restored once the wave settles; recovery latency of
-//! each killed worker with the backlog it was recovered under; bounded deadlines
-//! (every reply within `GRANT_DEADLINE` of its send, the run within
-//! `RUN_DEADLINE`); and a zero-dropped-inputs guard (every input written to a
-//! worker returns exactly one frame that is accepted, stale or a barrier echo).
-//! Arrival times are the parent reader thread's timestamps of complete frames, not
-//! child-internal completion times, and nothing here spans more than one host.
 use scarlett_core::contracts::factory_dispatch_cycle::{Cycle, Pool, Slot, Stage};
 use scarlett_core::contracts::factory_dispatch_policy::SlotsInUse;
 use scarlett_core::{guards, lease::LeasePool};
@@ -23,24 +8,15 @@ use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{self, Receiver};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
-
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const WORKERS: usize = 10;
 const AGENTS: usize = 100;
 const HOLD: u8 = 1;
 const ACK: u8 = 2;
-/// Longest one input may wait for its reply, measured from the send.
 const GRANT_DEADLINE: Duration = Duration::from_secs(2);
-/// Longest the whole run may take.
 const RUN_DEADLINE: Duration = Duration::from_secs(10);
-// Kind, logical agent, generation, SHA-256 of the work input.
 type Frame = [u8; 42];
-// A frame with the reader thread's timestamp of its arrival.
 type Reply = (Frame, Instant);
-
-/// What one process slot returned. A slot starts with one process and gains one
-/// per replacement; the reply of a killed process (a barrier echo or a stale
-/// result) counts as rejected and is never accepted.
 #[derive(Clone, Copy, Default)]
 struct ProcessEvidence {
     processes: u32,
@@ -49,11 +25,9 @@ struct ProcessEvidence {
     last_accepted_us: u64,
     slowest_reply_us: u64,
 }
-
 fn micros(from: Instant, to: Instant) -> u64 {
     u64::try_from(to.saturating_duration_since(from).as_micros()).unwrap_or(u64::MAX)
 }
-
 fn dispatch(agent: u8, epoch: u64, hold: bool) -> Frame {
     let mut frame = [0; 42];
     frame[0] = if hold { HOLD } else { 0 };
@@ -61,7 +35,6 @@ fn dispatch(agent: u8, epoch: u64, hold: bool) -> Frame {
     frame[2..10].copy_from_slice(&epoch.to_le_bytes());
     frame
 }
-
 fn worker() -> io::Result<()> {
     let mut input = io::stdin().lock();
     let mut output = io::stdout().lock();
@@ -76,13 +49,10 @@ fn worker() -> io::Result<()> {
             let result = Sha256::digest([frame[1]]);
             frame[10..].copy_from_slice(&result);
         }
-        // HOLD is a barrier, not a result. The parent kills this worker while
-        // it is waiting for a second message, before it can complete the grant.
         output.write_all(&frame)?;
         output.flush()?;
     }
 }
-
 struct Worker {
     child: Child,
     replies: Receiver<Reply>,
@@ -122,8 +92,6 @@ impl Worker {
             .write_all(&frame)?;
         Ok(sent_at)
     }
-    /// Wait for the reply to the input sent at `sent_at`: at most `GRANT_DEADLINE`
-    /// after the send and never past the run deadline.
     fn receive(&self, sent_at: Instant, run_deadline: Instant) -> Result<Reply> {
         let deadline = (sent_at + GRANT_DEADLINE).min(run_deadline);
         Ok(self
@@ -140,7 +108,6 @@ impl Drop for Worker {
         }
     }
 }
-
 fn accept(frame: Frame, agent: u8, epoch: u64, done: &mut [bool; AGENTS]) -> bool {
     let mut generation = [0; 8];
     generation.copy_from_slice(&frame[2..10]);
@@ -155,7 +122,6 @@ fn accept(frame: Frame, agent: u8, epoch: u64, done: &mut [bool; AGENTS]) -> boo
     done[usize::from(agent)] = true;
     true
 }
-
 fn main() -> Result<()> {
     let mut args = std::env::args_os().skip(1);
     if let Some(mode) = args.next() {
@@ -183,7 +149,6 @@ fn main() -> Result<()> {
     let mut barriers = 0usize;
     let mut refusals = 0usize;
     let mut restorations = 0usize;
-    // Logical agents still waiting for a run slot.
     let mut queued = AGENTS;
     let mut peak_backlog = 0usize;
     let mut waves: Vec<Value> = Vec::with_capacity(AGENTS / WORKERS);
@@ -194,7 +159,6 @@ fn main() -> Result<()> {
             .ok_or("run capacity not restored")?;
         let slots = cycle.record_batch(request, WORKERS);
         assert_eq!(slots.len(), WORKERS);
-        // The held grants exhaust run capacity: every other agent queues behind them.
         queued -= slots.len();
         let backlog = queued;
         peak_backlog = peak_backlog.max(backlog);
@@ -228,7 +192,6 @@ fn main() -> Result<()> {
             replies += 1;
             procs[i].slowest_reply_us = procs[i].slowest_reply_us.max(micros(sent_at[i], arrived));
             if matches!(agent, 3 | 7) {
-                // For #7 retain a real reply until its producing epoch is gone.
                 if agent == 3 {
                     assert_eq!(reply, dispatch(agent, lease.fence(), true));
                     barriers += 1;
@@ -272,7 +235,6 @@ fn main() -> Result<()> {
             lease.release(0).map_err(|_| "lost ownership")?;
             assert!(cycle.settle(Pool::Run));
         }
-        // The settled wave hands its run slots back before the next wave starts.
         let restored = cycle
             .request(Stage::PendingStarts)
             .ok_or("run capacity not restored")?;
@@ -297,9 +259,6 @@ fn main() -> Result<()> {
             .all(|l| l.owner().is_none() && l.check_invariant())
     );
     assert_eq!((recoveries, stale), (2, 1));
-
-    // Zero dropped inputs: every input written to a worker returned exactly one
-    // frame, and every frame is an accepted result, a stale result or a barrier echo.
     let accepted = done.iter().filter(|&&v| v).count();
     assert_eq!(accepted, AGENTS);
     assert_eq!(sent, replies, "an input was dropped without a reply");

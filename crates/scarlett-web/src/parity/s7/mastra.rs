@@ -3,26 +3,30 @@ use std::collections::BTreeSet;
 use dioxus::prelude::*;
 use serde_json::Value;
 
-use super::client::{RequestError, encode};
 use super::common::{ReadFailure, TabItem, Tabs, go, use_polling, use_shortcut};
 use super::mastra_model::{
-    RunDetail, SchedulePage, Sort, SortDirection, SortKey, SuspendedStep, SystemPackages, TreeRow,
-    WorkflowCatalog, WorkflowInfo,
+    RunDetail, Sort, SortDirection, SortKey, SuspendedStep, TreeRow, WorkflowCatalog, WorkflowInfo,
     cancel_run, create_run, delete_run, entries, filter_entries, flatten_tree, get_run,
     get_workflow, list_runs, list_workflows, resume_run, run_counts, schedules, sort_entries,
     start_run, system_packages, workflow_traces,
 };
+use crate::{routes::Route, workflow_runs::workflow_project};
 
 #[component]
 pub fn MastraWorkflows() -> Element {
-    let mut catalog = use_resource(move || async move { list_workflows().await });
-    let mut counts = use_resource(move || async move { run_counts().await });
-    // Poll the driving resources together: the catalog is live on the server too,
-    // so refreshing only the counts leaves new workflows invisible.
-    use_polling(move || {
-        catalog.restart();
-        counts.restart();
+    let project = workflow_project().0;
+    let mut catalog = use_resource(move || {
+        let project = project.clone();
+        async move { list_workflows(&project).await }
     });
+    let mut counts = use_resource({
+        let project = project.clone();
+        move || {
+            let project = project.clone();
+            async move { run_counts(&project).await }
+        }
+    });
+    use_polling(counts);
     let mut search = use_signal(String::new);
     let mut sort = use_signal(|| None::<Sort>);
     let mut expanded = use_signal(BTreeSet::new);
@@ -38,7 +42,7 @@ pub fn MastraWorkflows() -> Element {
                     value: "{search}",
                     oninput: move |event| search.set(event.value())
                 }
-                a { href: "/mastra/schedules", "Schedules" }
+                Link { to: Route::Workflows { source: Some("mastra".into()), workflow_id: None }, "Workflow sources" }
             }
             match &*catalog.read() {
                 None => rsx! { div { role: "status", aria_label: "Loading workflows", "Loading workflows" } },
@@ -197,7 +201,7 @@ fn WorkflowRow(
                         }
                     }
                     th { scope: "row",
-                        a { href: format!("/workflows/{}/graph", encode(&entry.id)), "{entry.name()}" }
+                        Link { to: Route::MastraWorkflowDefinition { id: entry.id.clone(), tab: None, run_id: None }, "{entry.name()}" }
                         if entry.info.origin.as_deref() == Some("dynamic") {
                             span { title: "Registered via the dynamic-workflows API", "Dynamic" }
                         }
@@ -240,55 +244,72 @@ pub fn MastraWorkflow(
         Some("schedules") => WorkflowTab::Schedules,
         _ => WorkflowTab::Graph,
     };
+    let project = workflow_project().0;
     let resource_id = workflow_id.clone();
-    let mut workflow = use_resource(move || {
-        let id = resource_id.clone();
-        async move { get_workflow(&id).await }
+    let mut workflow = use_resource({
+        let project = project.clone();
+        move || {
+            let id = resource_id.clone();
+            let project = project.clone();
+            async move { get_workflow(&id, &project).await }
+        }
     });
     let id = workflow_id.clone();
     use_shortcut(
         "g$+t",
-        EventHandler::new(move |_| go(&format!("/workflows/{}/traces", encode(&id)))),
+        EventHandler::new(move |_| {
+            go(&Route::MastraWorkflowDefinition {
+                id,
+                tab: Some("traces".into()),
+                run_id: None,
+            }
+            .to_string())
+        }),
     );
-    let mut packages = use_resource(move || async move { system_packages().await });
+    let packages = use_resource({
+        let project = project.clone();
+        move || {
+            let project = project.clone();
+            async move { system_packages(&project).await }
+        }
+    });
     let schedule_resource_id = workflow_id.clone();
-    let mut schedule_page = use_resource(move || {
-        let id = schedule_resource_id.clone();
-        async move { schedules(&id).await }
+    let schedule_page = use_resource({
+        let project = project.clone();
+        move || {
+            let id = schedule_resource_id.clone();
+            let project = project.clone();
+            async move { schedules(&id, &project).await }
+        }
     });
-    // A run that starts, resumes, or is cancelled changes the workflow detail, the
-    // installed packages, and the schedules; refresh all three instead of leaving
-    // the tabs stale until a full reload.
-    let on_changed = EventHandler::new(move |_| {
-        workflow.restart();
-        packages.restart();
-        schedule_page.restart();
-    });
+    let observability = packages
+        .read()
+        .as_ref()
+        .and_then(|result| result.as_ref().ok())
+        .is_some_and(|packages| packages.observability());
+    let schedule_count = schedule_page
+        .read()
+        .as_ref()
+        .and_then(|result| result.as_ref().ok())
+        .map_or(0, |page| page.schedules.len());
     rsx! {
         main { class: "s7-mastra-workflow",
             h1 { class: "s7-sr-only", "{workflow_id}" }
-            nav { aria_label: "Breadcrumb", a { href: "/mastra/workflows", "Workflows" } }
+            nav { aria_label: "Breadcrumb", Link { to: Route::Workflows { source: Some("mastra".into()), workflow_id: None }, "Workflows" } }
             a { href: "/swagger-ui", "API endpoints" }
             match &*workflow.read() {
                 None => rsx! { p { role: "status", "Loading workflow" } },
                 Some(Err(error)) => rsx! { ReadFailure { error: error.clone(), on_retry: move |_| workflow.restart() } },
                 Some(Ok(info)) => rsx! {
-                    WorkflowTabs {
-                        workflow_id: workflow_id.clone(),
-                        active: tab,
-                        packages: packages.read().clone(),
-                        schedule_page: schedule_page.read().clone(),
-                        on_packages_retry: move |_| packages.restart(),
-                        on_schedules_retry: move |_| schedule_page.restart(),
-                    }
+                    WorkflowTabs { workflow_id: workflow_id.clone(), active: tab, observability, schedule_count }
                     if tab == WorkflowTab::Traces {
                         MastraWorkflowTraces { workflow_id: workflow_id.clone() }
                     } else if tab == WorkflowTab::Schedules {
                         p { "Configure a schedule on this workflow to enable Schedules." }
                     } else if let Some(run_id) = run_id.clone() {
-                        MastraRun { workflow_id: workflow_id.clone(), run_id, workflow: info.clone(), on_changed }
+                        MastraRun { workflow_id: workflow_id.clone(), run_id, workflow: info.clone() }
                     } else {
-                        MastraGraph { workflow_id: workflow_id.clone(), workflow: info.clone(), on_changed }
+                        MastraGraph { workflow_id: workflow_id.clone(), workflow: info.clone() }
                     }
                 },
             }
@@ -300,88 +321,76 @@ pub fn MastraWorkflow(
 fn WorkflowTabs(
     workflow_id: String,
     active: WorkflowTab,
-    packages: Option<Result<SystemPackages, RequestError>>,
-    schedule_page: Option<Result<SchedulePage, RequestError>>,
-    on_packages_retry: EventHandler<()>,
-    on_schedules_retry: EventHandler<()>,
+    observability: bool,
+    schedule_count: usize,
 ) -> Element {
-    let id = encode(&workflow_id);
     let mut items = vec![TabItem::link(
         "graph",
         "Graph".to_owned(),
-        format!("/workflows/{id}/graph"),
+        Route::MastraWorkflowDefinition {
+            id: workflow_id.clone(),
+            tab: Some("graph".into()),
+            run_id: None,
+        }
+        .to_string(),
         active == WorkflowTab::Graph,
     )];
-    let packages_failure = match packages {
-        None => {
-            items.push(TabItem::loading("traces", "Traces".to_owned()));
-            None
-        }
-        Some(Ok(packages)) => {
-            if packages.observability() {
-                items.push(TabItem::link(
-                    "traces",
-                    "Traces".to_owned(),
-                    format!("/workflows/{id}/traces"),
-                    active == WorkflowTab::Traces,
-                ));
-            } else {
-                items.push(TabItem::disabled(
-                    "traces",
-                    "Traces".to_owned(),
-                    "Add @mastra/observability to enable Traces.",
-                ));
+    if observability {
+        items.push(TabItem::link(
+            "traces",
+            "Traces".to_owned(),
+            Route::MastraWorkflowDefinition {
+                id: workflow_id.clone(),
+                tab: Some("traces".into()),
+                run_id: None,
             }
-            None
-        }
-        Some(Err(error)) => Some(error),
-    };
-    let schedules_failure = match schedule_page {
-        None => {
-            items.push(TabItem::loading("schedules", "Schedules".to_owned()));
-            None
-        }
-        Some(Ok(page)) if !page.schedules.is_empty() => {
-            items.push(TabItem::link(
-                "schedules",
-                format!("Schedules ({})", page.schedules.len()),
-                format!("/workflows/{id}/schedules"),
-                active == WorkflowTab::Schedules,
-            ));
-            None
-        }
-        Some(Ok(_)) => {
-            items.push(TabItem::disabled(
-                "schedules",
-                "Schedules".to_owned(),
-                "Configure a schedule on this workflow to enable Schedules.",
-            ));
-            None
-        }
-        Some(Err(error)) => Some(error),
-    };
+            .to_string(),
+            active == WorkflowTab::Traces,
+        ));
+    } else {
+        items.push(TabItem::disabled(
+            "traces",
+            "Traces".to_owned(),
+            "Add @mastra/observability to enable Traces.",
+        ));
+    }
+    if schedule_count > 0 {
+        items.push(TabItem::link(
+            "schedules",
+            format!("Schedules ({schedule_count})"),
+            Route::MastraWorkflowDefinition {
+                id: workflow_id.clone(),
+                tab: Some("schedules".into()),
+                run_id: None,
+            }
+            .to_string(),
+            active == WorkflowTab::Schedules,
+        ));
+    } else {
+        items.push(TabItem::disabled(
+            "schedules",
+            "Schedules".to_owned(),
+            "Configure a schedule on this workflow to enable Schedules.",
+        ));
+    }
     rsx! {
         Tabs { items }
-        if let Some(error) = packages_failure {
-            section { class: "s7-request-failure", aria_label: "Traces error",
-                ReadFailure { error, on_retry: on_packages_retry }
-            }
-        }
-        if let Some(error) = schedules_failure {
-            section { class: "s7-request-failure", aria_label: "Schedules error",
-                ReadFailure { error, on_retry: on_schedules_retry }
-            }
-        }
     }
 }
 
 #[component]
-fn MastraGraph(workflow_id: String, workflow: WorkflowInfo, on_changed: EventHandler<()>) -> Element {
+fn MastraGraph(workflow_id: String, workflow: WorkflowInfo) -> Element {
+    let project = workflow_project().0;
     let resource_id = workflow_id.clone();
-    let mut runs = use_resource(move || {
-        let id = resource_id.clone();
-        async move { list_runs(&id).await }
+    let mut runs = use_resource({
+        let project = project.clone();
+        move || {
+            let id = resource_id.clone();
+            let project = project.clone();
+            async move { list_runs(&id, &project).await }
+        }
     });
+    use_polling(runs);
     let mut input = use_signal(String::new);
     let mut error = use_signal(|| None::<String>);
     let mut busy = use_signal(|| false);
@@ -407,10 +416,11 @@ fn MastraGraph(workflow_id: String, workflow: WorkflowInfo, on_changed: EventHan
                         error.set(None);
                         let id = id.clone();
                         let input = input.peek().clone();
+                        let project = project.clone();
                         spawn(async move {
                             let result = match serde_json::from_str::<Value>(&input) {
-                                Ok(input) => match create_run(&id, None).await {
-                                    Ok(run_id) => start_run(&id, &run_id, input).await.map(|_| run_id),
+                                Ok(input) => match create_run(&id, None, &project).await {
+                                    Ok(run_id) => start_run(&id, &run_id, input, &project).await.map(|_| run_id),
                                     Err(error) => Err(error),
                                 },
                                 Err(cause) => {
@@ -420,10 +430,7 @@ fn MastraGraph(workflow_id: String, workflow: WorkflowInfo, on_changed: EventHan
                                 }
                             };
                             match result {
-                                Ok(run_id) => {
-                                    on_changed.call(());
-                                    go(&format!("/workflows/{}/graph/{}", encode(&id), encode(&run_id)));
-                                }
+                                Ok(run_id) => go(&Route::MastraWorkflowDefinition { id: id.clone(), tab: Some("graph".into()), run_id: Some(run_id) }.to_string()),
                                 Err(cause) => error.set(Some(cause.to_string())),
                             }
                             busy.set(false);
@@ -443,7 +450,6 @@ fn MastraGraph(workflow_id: String, workflow: WorkflowInfo, on_changed: EventHan
             }
             section {
                 h2 { "Recent runs" }
-                button { r#type: "button", onclick: move |_| runs.restart(), "Refresh runs" }
                 match &*runs.read() {
                     None => rsx! { p { role: "status", "Loading workflow runs" } },
                     Some(Err(error)) => rsx! { ReadFailure { error: error.clone(), on_retry: move |_| runs.restart() } },
@@ -451,7 +457,7 @@ fn MastraGraph(workflow_id: String, workflow: WorkflowInfo, on_changed: EventHan
                     Some(Ok(page)) => {
                         let rows = page.runs.iter().map(|run| {
                             let run_id = run.run_id.clone();
-                            let href = format!("/workflows/{}/graph/{}", encode(&workflow_id), encode(&run_id));
+                            let href = Route::MastraWorkflowDefinition { id: workflow_id.clone(), tab: Some("graph".into()), run_id: Some(run_id.clone()) }.to_string();
                             let status = run.status().unwrap_or("unknown").to_owned();
                             (run_id, href, status)
                         }).collect::<Vec<_>>();
@@ -468,13 +474,18 @@ fn MastraGraph(workflow_id: String, workflow: WorkflowInfo, on_changed: EventHan
 }
 
 #[component]
-pub fn MastraRun(workflow_id: String, run_id: String, workflow: WorkflowInfo, on_changed: EventHandler<()>) -> Element {
+pub fn MastraRun(workflow_id: String, run_id: String, workflow: WorkflowInfo) -> Element {
+    let project = workflow_project().0;
     let resource_workflow_id = workflow_id.clone();
     let resource_run_id = run_id.clone();
-    let mut run = use_resource(move || {
-        let workflow_id = resource_workflow_id.clone();
-        let run_id = resource_run_id.clone();
-        async move { get_run(&workflow_id, &run_id).await }
+    let mut run = use_resource({
+        let project = project.clone();
+        move || {
+            let workflow_id = resource_workflow_id.clone();
+            let run_id = resource_run_id.clone();
+            let project = project.clone();
+            async move { get_run(&workflow_id, &run_id, &project).await }
+        }
     });
     let mut confirm_delete = use_signal(|| false);
     let mut action_error = use_signal(|| None::<String>);
@@ -484,12 +495,12 @@ pub fn MastraRun(workflow_id: String, run_id: String, workflow: WorkflowInfo, on
     let run_id_action = run_id.clone();
     let workflow_id_delete = workflow_id.clone();
     let run_id_delete = run_id.clone();
-    let graph_href = format!("/workflows/{}/graph", encode(&workflow_id));
-    let mut run_resource = run;
-    let on_run_changed = EventHandler::new(move |_| {
-        run_resource.restart();
-        on_changed.call(());
-    });
+    let graph_href = Route::MastraWorkflowDefinition {
+        id: workflow_id.clone(),
+        tab: Some("graph".into()),
+        run_id: None,
+    }
+    .to_string();
     rsx! {
         section { class: "s7-run-detail",
             h2 { "{heading}" }
@@ -505,7 +516,7 @@ pub fn MastraRun(workflow_id: String, run_id: String, workflow: WorkflowInfo, on
                             pre { "{detail:#?}" }
                         }
                     }
-                    RunActions { workflow_id: workflow_id_action.clone(), run_id: run_id_action.clone(), detail: detail.clone(), on_error: move |message| action_error.set(Some(message)), on_deleted: move |_| go(&graph_href), on_changed: on_run_changed }
+                    RunActions { project: project.clone(), workflow_id: workflow_id_action.clone(), run_id: run_id_action.clone(), detail: detail.clone(), on_error: move |message| action_error.set(Some(message)), on_deleted: move |_| go(&graph_href) }
                     button { r#type: "button", onclick: move |_| confirm_delete.set(true), "Delete run" }
                 },
             }
@@ -517,11 +528,12 @@ pub fn MastraRun(workflow_id: String, run_id: String, workflow: WorkflowInfo, on
                     confirm_delete.set(false);
                     let workflow_id = workflow_id_delete.clone();
                     let run_id = run_id_delete.clone();
+                    let project = project.clone();
                     spawn(async move {
-                        if let Err(error) = delete_run(&workflow_id, &run_id).await {
+                        if let Err(error) = delete_run(&workflow_id, &run_id, &project).await {
                             action_error.set(Some(error.to_string()));
                         } else {
-                            go(&format!("/workflows/{}/graph", encode(&workflow_id)));
+                            go(&Route::MastraWorkflowDefinition { id: workflow_id, tab: Some("graph".into()), run_id: None }.to_string());
                         }
                     });
                 } }
@@ -532,12 +544,12 @@ pub fn MastraRun(workflow_id: String, run_id: String, workflow: WorkflowInfo, on
 
 #[component]
 fn RunActions(
+    project: String,
     workflow_id: String,
     run_id: String,
     detail: RunDetail,
     on_error: EventHandler<String>,
     on_deleted: EventHandler<()>,
-    on_changed: EventHandler<()>,
 ) -> Element {
     let active = detail
         .status
@@ -552,16 +564,14 @@ fn RunActions(
                 button { r#type: "button", onclick: move |_| {
                     let workflow_id = cancel_workflow_id.clone();
                     let run_id = cancel_run_id.clone();
+                    let project = project.clone();
                     spawn(async move {
-                        match cancel_run(&workflow_id, &run_id).await {
-                            Ok(()) => on_changed.call(()),
-                            Err(error) => on_error.call(error.to_string()),
-                        }
+                        if let Err(error) = cancel_run(&workflow_id, &run_id, &project).await { on_error.call(error.to_string()); }
                     });
                 }, "Cancel run" }
             }
             if let Some(step) = detail.suspended_steps().into_iter().next() {
-                ResumeForm { workflow_id: resume_workflow_id.clone(), step, on_error, on_changed }
+                ResumeForm { project: project.clone(), workflow_id: resume_workflow_id.clone(), step, on_error }
             }
             button { r#type: "button", onclick: move |_| on_deleted.call(()), "Delete" }
         }
@@ -569,12 +579,21 @@ fn RunActions(
 }
 
 #[component]
-fn ResumeForm(workflow_id: String, step: SuspendedStep, on_error: EventHandler<String>, on_changed: EventHandler<()>) -> Element {
+fn ResumeForm(
+    project: String,
+    workflow_id: String,
+    step: SuspendedStep,
+    on_error: EventHandler<String>,
+) -> Element {
     let initial = serde_json::to_string_pretty(&step.payload).unwrap_or_else(|_| "{}".to_owned());
     let mut input = use_signal(move || initial.clone());
     let mut busy = use_signal(|| false);
-    let step_id = step.step_id.clone();
-    let step_id_label = step_id.clone();
+    let step_id = step
+        .step_id
+        .split('.')
+        .next()
+        .unwrap_or(&step.step_id)
+        .to_owned();
     let run_id = step.run_id.clone();
     rsx! {
         form { class: "s7-resume", onsubmit: move |event| {
@@ -592,17 +611,14 @@ fn ResumeForm(workflow_id: String, step: SuspendedStep, on_error: EventHandler<S
             let run_id = run_id.clone();
             let step_id = step_id.clone();
             spawn(async move {
-                match resume_run(&workflow_id, &run_id, &step_id, data).await {
-                    Ok(next) => {
-                        on_changed.call(());
-                        go(&format!("/workflows/{}/graph/{}", encode(&workflow_id), encode(&next)));
-                    }
+                match resume_run(&workflow_id, &run_id, &step_id, data, &project).await {
+                    Ok(next) => go(&Route::MastraWorkflowDefinition { id: workflow_id.clone(), tab: Some("graph".into()), run_id: Some(next) }.to_string()),
                     Err(error) => on_error.call(error.to_string()),
                 }
                 busy.set(false);
             });
         },
-            label { r#for: "s7-resume-data", "Resume data for {step_id_label}" }
+            label { r#for: "s7-resume-data", "Resume data for {step_id}" }
             textarea { id: "s7-resume-data", value: "{input}", oninput: move |event| input.set(event.value()) }
             button { r#type: "submit", disabled: *busy.read(), "Resume" }
         }
@@ -625,9 +641,11 @@ fn DeleteDialog(on_cancel: EventHandler<()>, on_confirm: EventHandler<()>) -> El
 
 #[component]
 pub fn MastraWorkflowTraces(workflow_id: String) -> Element {
+    let project = workflow_project().0;
     let mut traces = use_resource(move || {
         let id = workflow_id.clone();
-        async move { workflow_traces(&id, 0).await }
+        let project = project.clone();
+        async move { workflow_traces(&id, 0, &project).await }
     });
     rsx! {
         section { class: "s7-traces", aria_label: "Workflow traces",
@@ -639,7 +657,7 @@ pub fn MastraWorkflowTraces(workflow_id: String) -> Element {
                     let rows = page.spans.iter().map(|trace| {
                         let name = trace.name.clone().unwrap_or_default();
                         let trace_id = trace.trace_id.clone();
-                        let href = format!("/observability/traces/{}", encode(&trace_id));
+                        let href = Route::ObservabilityTrace { trace_id: trace_id.clone() }.to_string();
                         let started = trace.started_at.clone().unwrap_or_default();
                         let status = if trace.error.is_some() { "Error" } else if trace.ended_at.is_some() { "Success" } else { "Running" };
                         (name, trace_id, href, started, status)

@@ -5,8 +5,8 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::reads::{RunDetail, RunReadError, WORKFLOWS, WorkflowSegment, detail_path};
-use crate::ErrorNotice;
-use crate::api::{ApiError, post, post_bare};
+use crate::api::{ApiError, post_bare_for_project, post_for_project};
+use crate::shell::ErrorNotice;
 
 #[derive(Default)]
 pub(super) struct Action {
@@ -38,7 +38,7 @@ impl Action {
         if self.pending() || !self.available() {
             return None;
         }
-        match crate::parse_workflow_input(input) {
+        match crate::ui::parse_workflow_input(input) {
             Ok(input) => self.begin().map(|ticket| (ticket, input)),
             Err(error) => {
                 self.error = Some(error);
@@ -87,9 +87,16 @@ struct Acknowledgment {
     message: String,
 }
 
-pub(super) async fn prepare(workflow_id: &WorkflowSegment) -> Result<WorkflowSegment, ApiError> {
-    let response: CreatedRun =
-        post(&format!("{WORKFLOWS}/{workflow_id}/create-run"), &json!({})).await?;
+pub(super) async fn prepare(
+    workflow_id: &WorkflowSegment,
+    project: &str,
+) -> Result<WorkflowSegment, ApiError> {
+    let response: CreatedRun = post_for_project(
+        &format!("{WORKFLOWS}/{workflow_id}/create-run"),
+        &json!({}),
+        Some(project),
+    )
+    .await?;
     Ok(response.run_id)
 }
 
@@ -97,10 +104,12 @@ pub(super) async fn start(
     workflow_id: &WorkflowSegment,
     run_id: &WorkflowSegment,
     input: Value,
+    project: &str,
 ) -> Result<(), ApiError> {
-    let _: Acknowledgment = post(
+    let _: Acknowledgment = post_for_project(
         &format!("{WORKFLOWS}/{workflow_id}/start?runId={run_id}"),
         &json!({"inputData": input}),
+        Some(project),
     )
     .await?;
     Ok(())
@@ -143,6 +152,7 @@ pub(super) async fn poll_active_runs(mut run: Resource<Result<Option<RunDetail>,
 
 #[component]
 pub(super) fn CancelRun(
+    project: String,
     workflow_id: WorkflowSegment,
     run_id: WorkflowSegment,
     allowed: bool,
@@ -166,7 +176,7 @@ pub(super) fn CancelRun(
                     let Some(ticket) = action.write().begin() else { return; };
                     let path = format!("{}/cancel", detail_path(&workflow_id, &run_id));
                     spawn(async move {
-                        let result = post_bare::<Acknowledgment>(&path).await;
+                        let result = post_bare_for_project::<Acknowledgment>(&path, Some(&project)).await;
                         if let Some(reply) = action.write().finish(&ticket, result) {
                             acknowledgment.set(Some(reply.message));
                             on_reload.call(());

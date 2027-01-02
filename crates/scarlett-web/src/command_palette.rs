@@ -4,8 +4,12 @@ use std::rc::Rc;
 use wasm_bindgen::{JsCast, closure::Closure};
 use web_sys::{HtmlDialogElement, KeyboardEvent};
 
-use crate::{Route, api};
-use api::Project;
+use crate::{
+    api, features,
+    routes::Route,
+    shell::{SelectedProject, ShellCatalog, catalog_for_project},
+};
+use api::{BoardCatalog, Project};
 
 #[derive(Clone, PartialEq)]
 struct Command {
@@ -35,7 +39,22 @@ fn switch_commands(current: Option<&str>, factories: &[Project]) -> Vec<Command>
         .collect()
 }
 
-fn commands(project_id: Option<&str>, factories: &[Project]) -> Vec<Command> {
+fn work_board_from_snapshot(
+    snapshot: &Option<Result<(Project, BoardCatalog), api::ApiError>>,
+    project_id: Option<&str>,
+) -> bool {
+    let Some(project_id) = project_id else {
+        return false;
+    };
+    catalog_for_project(snapshot, project_id)
+        .is_some_and(|(_, catalog)| catalog.boards.iter().any(|board| board.id == "work"))
+}
+fn commands(
+    project_id: Option<&str>,
+    factories: &[Project],
+    work_board: bool,
+    flags: &Option<Result<api::Features, api::ApiError>>,
+) -> Vec<Command> {
     let mut commands = switch_commands(project_id, factories);
     let Some(project_id) = project_id else {
         return commands;
@@ -46,58 +65,27 @@ fn commands(project_id: Option<&str>, factories: &[Project]) -> Vec<Command> {
         category,
         route,
     };
-    commands.extend([
-        factory(
-            "New session",
-            "Sessions",
-            Route::NewSession {
-                project_id: project_id.clone(),
-            },
-        ),
-        factory(
-            "Go to Work",
+    commands.push(factory(
+        "New session",
+        "Sessions",
+        Route::NewSession {
+            project_id: project_id.clone(),
+        },
+    ));
+    for entry in crate::nav::palette_entries(work_board, flags) {
+        commands.push(factory(
+            entry.label,
             "Navigation",
-            Route::Work {
-                project_id: project_id.clone(),
-                item: None,
-            },
-        ),
-        factory(
-            "Go to Overview",
-            "Navigation",
-            Route::Overview {
-                project_id: project_id.clone(),
-            },
-        ),
-        factory(
-            "Go to Attention",
-            "Navigation",
-            Route::Attention {
-                project_id: project_id.clone(),
-            },
-        ),
-        factory(
-            "Go to Knowledge",
-            "Navigation",
-            Route::Knowledge {
-                project_id: project_id.clone(),
-            },
-        ),
-        factory(
-            "Go to Settings",
-            "Navigation",
-            Route::SettingsIndex {
-                project_id: project_id.clone(),
-            },
-        ),
-        factory(
-            "New board",
-            "Boards",
-            Route::CreateBoard {
-                project_id: project_id.clone(),
-            },
-        ),
-    ]);
+            (entry.to)(project_id.clone()),
+        ));
+    }
+    commands.push(factory(
+        "New board",
+        "Boards",
+        Route::CreateBoard {
+            project_id: project_id.clone(),
+        },
+    ));
     commands
 }
 
@@ -115,6 +103,9 @@ pub(super) fn CommandPalette(is_open: Signal<bool>) -> Element {
             None
         }
     });
+    let flags = features::use_flags();
+    let shell_data = use_context::<ShellCatalog>();
+    let selected_project = use_context::<SelectedProject>();
 
     if !is_open() {
         return rsx! {};
@@ -129,7 +120,12 @@ pub(super) fn CommandPalette(is_open: Signal<bool>) -> Element {
             Some(Some(Ok(list))) => list,
             _ => &[],
         };
-        commands(project_id, list)
+        let flags_snapshot = flags.read();
+        let work_board = match &*shell_data.read() {
+            Some(shell) => work_board_from_snapshot(&shell.read(), project_id),
+            _ => false,
+        };
+        commands(project_id, list, work_board, &flags_snapshot)
     }
     .into_iter()
     .filter(|cmd| needle.is_empty() || cmd.label.to_lowercase().contains(&needle))
@@ -149,7 +145,16 @@ pub(super) fn CommandPalette(is_open: Signal<bool>) -> Element {
         query.set(String::new());
         active.set(0);
     };
+    let mut selected_project = selected_project;
     let mut run = move |route: Route| {
+        let target = match &route {
+            Route::FactoryHome { project_id } => Some(project_id.clone()),
+            _ => current_project_id(&route.to_string()).map(str::to_owned),
+        };
+        match target {
+            Some(project_id) => selected_project.set(Some(project_id)),
+            None => selected_project.set(None),
+        }
         close();
         navigator.push(route);
     };
@@ -318,7 +323,7 @@ mod tests {
             item: None,
         };
         let path = route.to_string();
-        let commands = commands(current_project_id(&path), &[]);
+        let commands = commands(current_project_id(&path), &[], true, &None);
         assert!(commands.iter().any(|command| command.route
             == Route::Attention {
                 project_id: "alpha".into()
@@ -331,9 +336,20 @@ mod tests {
     }
 
     #[test]
+    fn no_data_means_no_work_board() -> Result<(), serde_json::Error> {
+        assert!(!work_board_from_snapshot(&None, Some("a")));
+        let project: Project = serde_json::from_str(r#"{"id":"a","name":"Alpha"}"#)?;
+        let catalog: BoardCatalog =
+            serde_json::from_str(r#"{"boards":[{"id":"work","title":"Work"}]}"#)?;
+        let snapshot = Some(Ok((project, catalog)));
+        assert!(work_board_from_snapshot(&snapshot, Some("a")));
+        assert!(!work_board_from_snapshot(&snapshot, Some("b")));
+        Ok(())
+    }
+    #[test]
     fn no_command_points_at_the_home_redirect() {
         let factories = [factory("a", "Alpha"), factory("b", "Beta")];
-        let all = commands(Some("b"), &factories);
+        let all = commands(Some("b"), &factories, true, &None);
         assert!(all.iter().all(|cmd| cmd.route != Route::Home {}));
     }
 }

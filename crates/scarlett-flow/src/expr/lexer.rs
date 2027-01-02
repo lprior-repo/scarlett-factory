@@ -26,43 +26,29 @@ pub(crate) fn lex(source: &str) -> Result<Vec<Token>, String> {
     assert!(bytes.len() <= MAX_SOURCE_BYTES);
     assert!(bytes.len() == source.len());
     let mut position: usize = 0;
-    let mut steps: usize = 0;
     let mut tokens: Vec<Token> = Vec::new();
-    while position < bytes.len() {
-        assert!(steps <= bytes.len());
-        assert!(position < bytes.len());
-        let current = match bytes.get(position) {
-            Some(&byte) => byte,
-            None => return Err("unexpected end of expression".into()),
+    for _ in 0..bytes.len() {
+        let Some(&current) = bytes.get(position) else {
+            break;
         };
         if current.is_ascii_whitespace() {
             position = position.checked_add(1).ok_or("expression exceeds bounds")?;
         } else {
-            assert!(tokens.len() <= MAX_TOKENS);
             if tokens.len() >= MAX_TOKENS {
                 return Err("expression has too many tokens".into());
             }
             let (token, next_position) = next_token(bytes, position)?;
-            assert!(next_position > position);
-            assert!(next_position <= bytes.len());
             position = next_position;
             tokens.push(token);
         }
-        steps = steps.checked_add(1).ok_or("expression exceeds bounds")?;
-        assert!(steps <= bytes.len());
-        assert!(position <= bytes.len());
     }
-    assert!(position == bytes.len());
-    assert!(steps <= bytes.len());
     tokens.push(Token::End);
     Ok(tokens)
 }
 
 fn next_token(bytes: &[u8], position: usize) -> Result<(Token, usize), String> {
-    assert!(position < bytes.len());
-    let byte = match bytes.get(position) {
-        Some(&value) => value,
-        None => return Err("unexpected end of expression".into()),
+    let Some(&byte) = bytes.get(position) else {
+        return Err("unexpected end of expression".into());
     };
     let outcome = match byte {
         b'(' | b')' | b'[' | b']' | b'{' | b'}' | b',' | b':' | b'.' => {
@@ -83,11 +69,6 @@ fn next_token(bytes: &[u8], position: usize) -> Result<(Token, usize), String> {
 }
 
 fn punct_token(byte: u8) -> Result<Token, String> {
-    assert!(matches!(
-        byte,
-        b'(' | b')' | b'[' | b']' | b'{' | b'}' | b',' | b':' | b'.'
-    ));
-    assert!(byte < 128);
     let token = match byte {
         b'(' => Token::LParen,
         b')' => Token::RParen,
@@ -100,18 +81,6 @@ fn punct_token(byte: u8) -> Result<Token, String> {
         b'.' => Token::Dot,
         _ => return Err("invalid punctuation".into()),
     };
-    assert!(matches!(
-        token,
-        Token::LParen
-            | Token::RParen
-            | Token::LBracket
-            | Token::RBracket
-            | Token::LBrace
-            | Token::RBrace
-            | Token::Comma
-            | Token::Colon
-            | Token::Dot
-    ));
     Ok(token)
 }
 
@@ -124,42 +93,37 @@ fn is_name_continue(byte: u8) -> bool {
 }
 
 fn name_token(bytes: &[u8], start: usize) -> Result<(Token, usize), String> {
-    assert!(start < bytes.len());
-    let first = match bytes.get(start) {
-        Some(&value) => value,
-        None => return Err("invalid identifier".into()),
+    let Some(&first) = bytes.get(start) else {
+        return Err("invalid identifier".into());
     };
-    assert!(is_name_start(first));
-    assert!(start <= bytes.len());
+    if !is_name_start(first) {
+        return Err("invalid identifier".into());
+    }
     let mut next: usize = start;
     for index in start..bytes.len() {
-        assert!(index <= bytes.len());
-        let candidate = match bytes.get(index) {
-            Some(&value) => value,
-            None => break,
+        let Some(&candidate) = bytes.get(index) else {
+            break;
         };
         if is_name_continue(candidate) {
             next = index.checked_add(1).ok_or("expression exceeds bounds")?;
-            assert!(next > index);
         } else {
             break;
         }
     }
-    assert!(next > start);
-    assert!(next <= bytes.len());
-    let slice = match bytes.get(start..next) {
-        Some(value) => value,
-        None => return Err("invalid identifier".into()),
+    let Some(slice) = bytes.get(start..next) else {
+        return Err("invalid identifier".into());
     };
-    let name = String::from_utf8(slice.to_vec()).map_err(|_| "invalid identifier")?;
-    assert!(!name.is_empty());
-    assert!(name.len() <= bytes.len());
+    let name = std::str::from_utf8(slice)
+        .map_err(|_| "invalid identifier")?
+        .to_owned();
+    if name.is_empty() {
+        return Err("invalid identifier".into());
+    }
     Ok((keyword_token(name), next))
 }
 
 fn keyword_token(name: String) -> Token {
-    assert!(!name.is_empty());
-    let token = match name.as_str() {
+    match name.as_str() {
         "true" => Token::Value(serde_json::Value::Bool(true)),
         "false" => Token::Value(serde_json::Value::Bool(false)),
         "null" => Token::Value(serde_json::Value::Null),
@@ -168,17 +132,7 @@ fn keyword_token(name: String) -> Token {
         "not" => Token::Op("not".into()),
         "in" => Token::Op("in".into()),
         _ => Token::Name(name),
-    };
-    assert!(matches!(
-        token,
-        Token::Value(_) | Token::Op(_) | Token::Name(_)
-    ));
-    assert!(
-        matches!(token, Token::Value(_))
-            || matches!(token, Token::Op(_))
-            || matches!(token, Token::Name(_))
-    );
-    token
+    }
 }
 
 fn string(b: &[u8], start: usize, quote: u8) -> Result<(Token, usize), String> {

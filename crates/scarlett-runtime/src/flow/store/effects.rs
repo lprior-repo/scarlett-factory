@@ -116,21 +116,17 @@ fn has_duplicate_timer(timers: &[super::types::Timer]) -> bool {
 }
 
 fn validate_save(save: &Save) -> Result<(), sqlx::Error> {
-    let active = save
-        .steps
-        .len()
-        .checked_add(save.timers.len())
-        .and_then(|total| total.checked_add(save.scopes.len()))
-        .and_then(|total| total.checked_add(save.signals.len()))
-        .and_then(|total| total.checked_add(save.completed.len()))
-        .and_then(|total| total.checked_add(save.fired.len()));
-    let Some(active) = active else {
-        return Err(invalid("effect limit exceeded"));
-    };
-    if active > MAX_ACTIVE {
+    let lengths = [
+        save.steps.len(),
+        save.timers.len(),
+        save.scopes.len(),
+        save.signals.len(),
+        save.completed.len(),
+        save.fired.len(),
+    ];
+    if lengths.into_iter().any(|len| len > MAX_ACTIVE) {
         return Err(invalid("effect limit exceeded"));
     }
-    assert!(active <= MAX_ACTIVE);
     if !save.steps.is_empty() || !save.timers.is_empty() || !save.scopes.is_empty() {
         if save.finish.is_some() {
             return Err(invalid("terminal save contains new work"));

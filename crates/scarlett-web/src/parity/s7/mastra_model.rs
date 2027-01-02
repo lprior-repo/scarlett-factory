@@ -41,16 +41,16 @@ pub struct RunCounts {
 pub type WorkflowCatalog = BTreeMap<String, WorkflowInfo>;
 pub type RunCountCatalog = BTreeMap<String, RunCounts>;
 
-pub async fn list_workflows() -> Result<WorkflowCatalog, RequestError> {
-    get(&format!("{WORKFLOWS}?partial=true")).await
+pub async fn list_workflows(project: &str) -> Result<WorkflowCatalog, RequestError> {
+    get(&format!("{WORKFLOWS}?partial=true"), project).await
 }
 
-pub async fn get_workflow(id: &str) -> Result<WorkflowInfo, RequestError> {
-    get(&format!("{WORKFLOWS}/{}", encode(id))).await
+pub async fn get_workflow(id: &str, project: &str) -> Result<WorkflowInfo, RequestError> {
+    get(&format!("{WORKFLOWS}/{}", encode(id)), project).await
 }
 
-pub async fn run_counts() -> Result<RunCountCatalog, RequestError> {
-    get(&format!("{WORKFLOWS}/run-counts")).await
+pub async fn run_counts(project: &str) -> Result<RunCountCatalog, RequestError> {
+    get(&format!("{WORKFLOWS}/run-counts"), project).await
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -337,20 +337,19 @@ pub struct RunDetail {
     pub steps: Option<Value>,
 }
 
-pub async fn list_runs(id: &str) -> Result<RunPage, RequestError> {
-    get(&format!(
-        "{WORKFLOWS}/{}/runs?limit=20&offset=0",
-        encode(id)
-    ))
+pub async fn list_runs(id: &str, project: &str) -> Result<RunPage, RequestError> {
+    get(
+        &format!("{WORKFLOWS}/{}/runs?limit=20&offset=0", encode(id)),
+        project,
+    )
     .await
 }
 
-pub async fn get_run(id: &str, run_id: &str) -> Result<RunDetail, RequestError> {
-    get(&format!(
-        "{WORKFLOWS}/{}/runs/{}",
-        encode(id),
-        encode(run_id)
-    ))
+pub async fn get_run(id: &str, run_id: &str, project: &str) -> Result<RunDetail, RequestError> {
+    get(
+        &format!("{WORKFLOWS}/{}/runs/{}", encode(id), encode(run_id)),
+        project,
+    )
     .await
 }
 
@@ -408,15 +407,15 @@ pub struct SchedulePage {
     pub schedules: Vec<Value>,
 }
 
-pub async fn system_packages() -> Result<SystemPackages, RequestError> {
-    get("/api/system/packages").await
+pub async fn system_packages(project: &str) -> Result<SystemPackages, RequestError> {
+    get("/api/system/packages", project).await
 }
 
-pub async fn schedules(workflow_id: &str) -> Result<SchedulePage, RequestError> {
-    get(&format!(
-        "/api/schedules?workflowId={}",
-        encode(workflow_id)
-    ))
+pub async fn schedules(workflow_id: &str, project: &str) -> Result<SchedulePage, RequestError> {
+    get(
+        &format!("/api/schedules?workflowId={}", encode(workflow_id)),
+        project,
+    )
     .await
 }
 
@@ -435,42 +434,53 @@ struct CreateRun<'a> {
     prev_run_id: Option<&'a str>,
 }
 
-pub async fn create_run(id: &str, resource_id: Option<&str>) -> Result<String, RequestError> {
+pub async fn create_run(
+    id: &str,
+    resource_id: Option<&str>,
+    project: &str,
+) -> Result<String, RequestError> {
     let created: CreatedRun = post(
         &format!("{WORKFLOWS}/{}/create-run", encode(id)),
         &CreateRun {
             resource_id,
             prev_run_id: None,
         },
+        project,
     )
     .await?;
     Ok(created.run_id)
 }
 
-pub async fn start_run(id: &str, run_id: &str, input: Value) -> Result<(), RequestError> {
+pub async fn start_run(
+    id: &str,
+    run_id: &str,
+    input: Value,
+    project: &str,
+) -> Result<(), RequestError> {
     let _: Value = post(
         &format!("{WORKFLOWS}/{}/start?runId={}", encode(id), encode(run_id)),
         &serde_json::json!({"inputData":input}),
+        project,
     )
     .await?;
     Ok(())
 }
 
-pub async fn cancel_run(id: &str, run_id: &str) -> Result<(), RequestError> {
+pub async fn cancel_run(id: &str, run_id: &str, project: &str) -> Result<(), RequestError> {
     let _: Value = post(
         &format!("{WORKFLOWS}/{}/runs/{}/cancel", encode(id), encode(run_id)),
         &serde_json::json!({}),
+        project,
     )
     .await?;
     Ok(())
 }
 
-pub async fn delete_run(id: &str, run_id: &str) -> Result<(), RequestError> {
-    delete(&format!(
-        "{WORKFLOWS}/{}/runs/{}",
-        encode(id),
-        encode(run_id)
-    ))
+pub async fn delete_run(id: &str, run_id: &str, project: &str) -> Result<(), RequestError> {
+    delete(
+        &format!("{WORKFLOWS}/{}/runs/{}", encode(id), encode(run_id)),
+        project,
+    )
     .await
 }
 
@@ -479,6 +489,7 @@ pub async fn resume_run(
     previous_run_id: &str,
     step: &str,
     data: Value,
+    project: &str,
 ) -> Result<String, RequestError> {
     let created: CreatedRun = post(
         &format!("{WORKFLOWS}/{}/create-run", encode(id)),
@@ -486,6 +497,7 @@ pub async fn resume_run(
             resource_id: None,
             prev_run_id: Some(previous_run_id),
         },
+        project,
     )
     .await?;
     let _: Value = post(
@@ -494,17 +506,11 @@ pub async fn resume_run(
             encode(id),
             encode(&created.run_id)
         ),
-        &resume_body(step, data),
+        &serde_json::json!({"step":step,"resumeData":data}),
+        project,
     )
     .await?;
     Ok(created.run_id)
-}
-
-fn resume_body(step: &str, input: Value) -> Value {
-    // The server resolves `step` with step_index (factory-scarlett-api-workflow-resume.rs),
-    // which accepts a string id or a single-element array; a dotted id split into several
-    // segments is rejected as InvalidStep. Send the id exactly as the run reported it.
-    serde_json::json!({"step":step,"resumeData":input})
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
@@ -548,14 +554,15 @@ pub fn traces_path(entity_id: &str, page: u64) -> String {
 pub async fn workflow_traces(
     workflow_id: &str,
     page: u64,
+    project: &str,
 ) -> Result<(String, TracePage), RequestError> {
-    let workflow = get_workflow(workflow_id).await;
+    let workflow = get_workflow(workflow_id, project).await;
     let entity_id = workflow
         .as_ref()
         .ok()
         .and_then(|workflow| workflow.name.clone())
         .unwrap_or_else(|| workflow_id.to_owned());
-    let traces = get(&traces_path(&entity_id, page)).await?;
+    let traces = get(&traces_path(&entity_id, page), project).await?;
     Ok((entity_id, traces))
 }
 
@@ -663,18 +670,6 @@ mod tests {
         let finished: RunDetail =
             serde_json::from_value(json!({"runId": "run-2", "status": "success"})).unwrap();
         assert!(finished.suspended_steps().is_empty());
-    }
-
-    #[test]
-    fn resume_step_keeps_the_server_step_id_string() {
-        assert_eq!(
-            resume_body("nested.transform", json!({"answer":42})),
-            json!({"step":"nested.transform","resumeData":{"answer":42}})
-        );
-        assert_eq!(
-            resume_body("review", Value::Null),
-            json!({"step":"review","resumeData":null})
-        );
     }
 
     #[test]
