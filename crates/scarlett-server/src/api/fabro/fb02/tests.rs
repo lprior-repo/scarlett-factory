@@ -472,7 +472,68 @@ async fn github_app_callback_is_single_use_and_persists_only_redacted_state() ->
     assert_eq!(decrypted["github"]["pem"], "private-key");
     Ok(())
 }
+#[tokio::test]
+async fn restart_rotates_token_for_every_route_and_finish() -> TestResult {
+    let fixture = fixture().await?;
+    complete_steps(&fixture.app).await?;
+    let old_token = TOKEN;
+    let new_token = concat!("rotated-", "install-token");
+    let restarted = router_with_state(
+        InstallState::for_test(
+            fixture.pool.clone(),
+            fixture.key.clone(),
+            Default::default(),
+            new_token,
+        )
+        .with_local_root("/install-test/objects"),
+    );
+    let old = Request::builder()
+        .method(Method::GET)
+        .uri("/install/session")
+        .header(header::HOST, "localhost")
+        .header("x-install-token", old_token)
+        .body(Body::empty())?;
+    assert_eq!(
+        restarted.clone().oneshot(old).await?.status(),
+        StatusCode::UNAUTHORIZED
+    );
+    let old_finish = Request::builder()
+        .method(Method::POST)
+        .uri("/install/finish")
+        .header(header::HOST, "localhost")
+        .header("x-install-token", old_token)
+        .body(Body::empty())?;
+    assert_eq!(
+        restarted.clone().oneshot(old_finish).await?.status(),
+        StatusCode::UNAUTHORIZED
+    );
+    let (status, _, body) = request(
+        &restarted,
+        Method::GET,
+        &format!("/install/session?token={new_token}"),
+        None,
+        false,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["completed_steps"].as_array().map(Vec::len), Some(5));
+    let finish = Request::builder()
+        .method(Method::POST)
+        .uri("/install/finish")
+        .header(header::HOST, "localhost")
+        .header("x-install-token", new_token)
+        .body(Body::empty())?;
+    assert_eq!(
+        restarted.oneshot(finish).await?.status(),
+        StatusCode::ACCEPTED
+    );
+    Ok(())
+}
+
 async fn complete_steps(app: &Router) -> TestResult {
+    complete_steps_with_token(app, TOKEN).await
+}
+async fn complete_steps_with_token(app: &Router, token: &str) -> TestResult {
     for (path, body) in [
         (
             "/install/server",
@@ -486,7 +547,14 @@ async fn complete_steps(app: &Router) -> TestResult {
             json!({"token": GITHUB_KEY, "username": "octocat"}),
         ),
     ] {
-        let (status, _) = put(app, path, body).await?;
+        let (status, _, _) = request(
+            app,
+            Method::PUT,
+            &format!("{path}?token={token}"),
+            Some(body),
+            false,
+        )
+        .await?;
         assert_eq!(status, StatusCode::NO_CONTENT, "{path}");
     }
     Ok(())

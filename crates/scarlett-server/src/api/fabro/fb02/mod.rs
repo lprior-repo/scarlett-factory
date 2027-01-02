@@ -710,6 +710,9 @@ async fn finish(
         Some(candidate) => candidate.to_owned(),
         None => return m::unauthorized(),
     };
+    if let Err(error) = store::ensure(&state.pool, &state).await {
+        return store_error(error);
+    }
     let outcome = match store::finish(&state, &candidate).await {
         Ok(outcome) => outcome,
         Err(error) => return store_error(error),

@@ -304,7 +304,9 @@ pub(super) async fn load(
 pub(super) async fn ensure(pool: &PgPool, state: &InstallState) -> Result<(), StoreError> {
     sqlx::query(
         "INSERT INTO public.scarlett_install_session (org_id, project_id, id, token_hash)
-         VALUES ($1, $2, $3, $4) ON CONFLICT (org_id, project_id, id) DO NOTHING",
+         VALUES ($1, $2, $3, $4)
+         ON CONFLICT (org_id, project_id, id) DO UPDATE SET token_hash = EXCLUDED.token_hash
+         WHERE public.scarlett_install_session.finished_at IS NULL",
     )
     .bind(ORG)
     .bind(PROJECT)
