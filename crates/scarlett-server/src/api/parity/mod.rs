@@ -184,12 +184,29 @@ fn segments_match<'a>(template: &str, actual: impl Iterator<Item = &'a str>) -> 
 }
 
 pub(crate) fn typed_not_implemented(operation: &Operation, headers: &HeaderMap) -> Response {
+    let dependency = match operation.operation {
+        "AGENT_EXECUTION_ROUTE" => Some("F3 api_runs; F4 follow"),
+        "LIST_CHANNEL_PLATFORMS_ROUTE"
+        | "LIST_CHANNEL_INSTALLATIONS_ROUTE"
+        | "CONNECT_CHANNEL_ROUTE"
+        | "RECONCILE_CHANNEL_ROUTE"
+        | "DISCONNECT_CHANNEL_ROUTE" => Some("channel provider registry"),
+        _ => None,
+    };
     let body = match operation.family {
-        Family::Mastra => json!({
-            "error": "Not implemented",
-            "operation": operation.operation,
-            "slice": operation.slice
-        }),
+        Family::Mastra => {
+            let mut body = json!({
+                "error": "Not implemented",
+                "operation": operation.operation,
+                "slice": operation.slice
+            });
+            if let Some(dependency) = dependency
+                && let Some(record) = body.as_object_mut()
+            {
+                record.insert("dependency".to_owned(), json!(dependency));
+            }
+            body
+        }
         Family::Fabro => json!({
             "errors": [{
                 "status": StatusCode::NOT_IMPLEMENTED.as_u16(),
@@ -304,7 +321,7 @@ mod tests {
                 .iter()
                 .filter(|operation| operation.state == State::Legacy)
                 .count(),
-            378
+            379
         );
         assert_eq!(
             OPERATIONS
@@ -321,7 +338,7 @@ mod tests {
                     State::Legacy | State::ExplicitDispatch
                 ))
                 .count(),
-            385
+            386
         );
         assert_eq!(
             OPERATIONS
@@ -329,7 +346,7 @@ mod tests {
                 .filter(|operation| operation.state == State::Typed501
                     && operation.family == Family::Mastra)
                 .count(),
-            80
+            79
         );
         assert_eq!(
             OPERATIONS
@@ -793,3 +810,18 @@ mod tests {
         );
     }
 }
+
+pub mod error;
+pub mod page;
+pub mod principal;
+pub mod project;
+pub mod request_id;
+pub mod scope_audit;
+#[cfg(test)]
+mod tests;
+
+pub use error::{ApiError, ErrorIssue, HttpError};
+pub use page::{Page, PageCursor, PageRequest};
+pub use principal::{ApiPrincipal, CredentialStore, NewCredential, PrincipalKind};
+pub use project::ProjectScope;
+pub use request_id::RequestId;
