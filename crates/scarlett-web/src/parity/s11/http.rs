@@ -66,17 +66,14 @@ impl InsightsApi for HttpApi {
         request: SaveQueryRequest,
     ) -> PortFuture<'a, Result<SavedQuery, ApiError>> {
         Box::pin(async move {
-            let id = request.id.clone();
             let body = serde_json::to_value(request)
                 .map_err(|error| ApiError::permanent(error.to_string()))?;
-            let path = match id.as_deref() {
-                Some(id) => format!("/queries/{}", urlencode(id)),
-                None => "/queries".to_owned(),
-            };
-            let url = insights_url(&self.root, &path, project_id, None);
-            let builder = match id.as_deref() {
-                Some(_) => Request::put(&url),
-                None => Request::post(&url),
+            let builder = match id {
+                Some(id) => {
+                    let path = format!("/queries/{}", urlencode(id));
+                    Request::put(&insights_url(&self.root, &path, project_id, None))
+                }
+                None => Request::post(&insights_url(&self.root, "/queries", project_id, None)),
             };
             send(scoped(builder, project_id), Some(body)).await
         })

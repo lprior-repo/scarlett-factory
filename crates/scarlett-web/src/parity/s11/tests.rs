@@ -10,7 +10,8 @@ use super::editor::{EditorDraft, EditorModel, EditorRetry, ResultView, numeric_c
 use super::keyboard::{insert_tab, utf16_offset};
 use super::metrics::DashboardResponses;
 use super::metrics_state::{
-    MetricsUrlState, Period, latency_p95, parse_datetime, rehydrate, storage_value,
+    MetricsUrlState, Period, latency_p95, parse_datetime, rehydrate, storage_value, token_cost,
+    token_total,
 };
 use super::ports::*;
 use super::templates::{InsightsPlaceholder, NewInsight};
@@ -425,10 +426,11 @@ fn new_query_vdom_links_every_template_to_real_editor() {
         assert!(text.contains(expected), "missing {expected}");
     }
     assert!(
-        elements
-            .iter()
-            .any(|element| element.get("href").is_some_and(|href| href
-                .starts_with("/dioxus/factories/project%2Fa/insights?name=Daily%20failure%20rate&sql=")))
+        elements.iter().any(
+            |element| element.get("href").is_some_and(|href| href.starts_with(
+                "/dioxus/factories/project%2Fa/insights?name=Daily%20failure%20rate&sql="
+            ))
+        )
     );
 }
 
@@ -473,6 +475,91 @@ fn dashboard_empty_state_includes_latency_scores_and_errors() {
         }],
     });
     assert!(!snapshot.is_empty());
+}
+
+#[test]
+fn score_rows_decode_observability_field_names() {
+    let page: ScorePage = serde_json::from_value(json!({
+        "scores": [{"scoreId":"score-a","scorerId":"quality","score":0.75,"dataType":"numeric"}],
+        "pagination": {"page":0,"perPage":50,"total":1,"hasMore":false}
+    }))
+    .unwrap();
+    assert_eq!(page.scores[0].id, "score-a");
+    assert_eq!(page.scores[0].name, "quality");
+    assert_eq!(page.average(), Some(0.75));
+}
+
+#[test]
+fn metrics_filters_and_requests_use_server_field_names() {
+    let mut state = MetricsUrlState::default();
+    state
+        .filters
+        .insert("RootEntityType".to_owned(), vec!["workflow_run".to_owned()]);
+    state.filters.insert(
+        "Tags".to_owned(),
+        vec!["release".to_owned(), "review".to_owned()],
+    );
+    let filters = state.api_filters(1_000);
+    let request = AggregateRequest {
+        name: vec!["mastra_agent_duration_ms".to_owned()],
+        aggregation: Aggregation::Count,
+        distinct_column: None,
+        filters: Some(filters),
+    };
+    let body = serde_json::to_value(request).unwrap();
+    assert_eq!(body["name"], json!(["mastra_agent_duration_ms"]));
+    assert_eq!(body["aggregation"], json!("count"));
+    assert_eq!(body["filters"]["rootEntityType"], json!("workflow_run"));
+    assert_eq!(body["filters"]["tags"], json!(["release", "review"]));
+    assert_eq!(
+        body["filters"]["timestamp"]["start"],
+        json!(1_000 - 86_400_000)
+    );
+    assert_eq!(body["filters"]["timestamp"]["endExclusive"], json!(true));
+    let time_series = TimeSeriesRequest {
+        name: vec!["mastra_model_total_input_tokens".to_owned()],
+        interval: Interval::OneHour,
+        aggregation: Aggregation::Sum,
+        filters: None,
+        group_by: Vec::new(),
+    };
+    assert!(
+        serde_json::to_value(time_series)
+            .unwrap()
+            .get("groupBy")
+            .is_none()
+    );
+}
+
+#[test]
+fn metric_responses_decode_server_payloads() {
+    let aggregate: AggregateResponse = serde_json::from_value(json!({
+        "value":3,"estimatedCost":1.5,"costUnit":"USD"
+    }))
+    .unwrap();
+    assert_eq!(aggregate.value, Some(3.0));
+    assert_eq!(aggregate.estimated_cost, Some(1.5));
+    let tokens: TimeSeriesResponse = serde_json::from_value(json!({
+        "series":[{"name":"tokens","costUnit":"USD","points":[{
+            "timestamp":"2027-01-01T00:00:00.000Z","value":4,"estimatedCost":0.5
+        }]}]
+    }))
+    .unwrap();
+    assert_eq!(token_total(&tokens.series), 4.0);
+    assert_eq!(token_cost(&tokens.series), Some(0.5));
+    let percentiles: PercentilesResponse = serde_json::from_value(json!({
+        "series":[{"percentile":0.95,"points":[{
+            "timestamp":"2027-01-01T00:00:00.000Z","value":42
+        }]}]
+    }))
+    .unwrap();
+    assert_eq!(latency_p95(&percentiles), Some(42.0));
+    let breakdown: BreakdownResponse = serde_json::from_value(json!({
+        "groups":[{"dimensions":{"environment":"production"},"value":2,
+            "estimatedCost":null,"costUnit":null}]
+    }))
+    .unwrap();
+    assert_eq!(breakdown.groups[0].value, 2.0);
 }
 
 #[test]
@@ -585,10 +672,7 @@ fn dashboard_reduction_keeps_successful_cards_when_one_request_fails() {
     let snapshot = super::metrics::reduce_dashboard(responses);
     assert_eq!(snapshot.runs, Some(3.0));
     assert_eq!(snapshot.errors.len(), 2);
-    assert_eq!(
-        snapshot.errors["Token usage"].message,
-        "tokens unavailable"
-    );
+    assert_eq!(snapshot.errors["Token usage"].message, "tokens unavailable");
     assert!(snapshot.has_data());
     assert!(!snapshot.is_empty());
 }

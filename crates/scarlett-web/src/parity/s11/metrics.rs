@@ -262,7 +262,7 @@ pub async fn load_dashboard(
         interval,
         aggregation: Aggregation::Sum,
         filters: Some(filters.clone()),
-        group_by: None,
+        group_by: Vec::new(),
     };
     let agent = PercentilesRequest {
         name: AGENT_DURATION_METRIC.to_owned(),

@@ -230,9 +230,8 @@ impl InsightsPort {
         project_id: &str,
         request: SaveQueryRequest,
     ) -> Result<SavedQuery, ApiError> {
-        self.0
-            .save_query(project_id, request.id.as_deref(), request)
-            .await
+        let id = request.id.clone();
+        self.0.save_query(project_id, id.as_deref(), request).await
     }
 
     pub async fn execute(&self, project_id: &str, sql: &str) -> Result<QueryResult, ApiError> {
@@ -352,8 +351,8 @@ pub struct TimeSeriesRequest {
     pub aggregation: Aggregation,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub filters: Option<MetricFilters>,
-    #[serde(rename = "groupBy", skip_serializing_if = "Option::is_none")]
-    pub group_by: Option<Vec<String>>,
+    #[serde(rename = "groupBy", default, skip_serializing_if = "Vec::is_empty")]
+    pub group_by: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -484,9 +483,9 @@ impl StorageCapabilities {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Score {
-    #[serde(default)]
+    #[serde(default, alias = "scoreId")]
     pub id: String,
-    #[serde(default)]
+    #[serde(default, alias = "scorerId")]
     pub name: String,
     #[serde(default)]
     pub score: Option<f64>,

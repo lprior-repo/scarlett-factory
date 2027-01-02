@@ -904,9 +904,14 @@ fn retry_operation(
     let request = { model.write().begin_retry() };
     match request {
         Ok(EditorRetry::Run(sql)) => execute_request(api, project_id, sql, model, sidebar_revision),
-        Ok(EditorRetry::Save(request)) => {
-            save_request(api, project_id, request, model, sidebar_revision, save_notice)
-        }
+        Ok(EditorRetry::Save(request)) => save_request(
+            api,
+            project_id,
+            request,
+            model,
+            sidebar_revision,
+            save_notice,
+        ),
         Ok(EditorRetry::Delete(_)) => delete_open.set(true),
         Err(message) => {
             let mut state = model.write();
