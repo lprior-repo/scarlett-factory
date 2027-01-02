@@ -196,7 +196,7 @@ fn trusted_pull_request_source(item: &Value, source: &Value) -> bool {
         None => "",
     };
     let key = format!("{provider}:{external_id}");
-    !untrusted.iter().any(|u| u == &Value::String(key))
+    !untrusted.iter().any(|u| u.as_str() == Some(key.as_str()))
 }
 
 pub fn newest_owned_open_pull_request_number(item: &Value, except: Option<i64>) -> Option<i64> {

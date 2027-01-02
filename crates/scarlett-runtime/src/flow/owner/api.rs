@@ -2,7 +2,6 @@ mod answer;
 mod calculation;
 mod control;
 mod diagnostic;
-mod hold;
 mod fence;
 mod hold;
 mod restart;

@@ -452,7 +452,7 @@ pub(super) async fn prefetch_starts(
     .bind(part.lease.shard)
     .bind(ENGINE_VERSION)
     .bind(part.lease.lease_no)
-    .bind(&part.lease.owner)
+    .bind(part.lease.owner.clone())
     .bind(max_workflow_bytes)
     .fetch(pool);
     for _ in 0..limits::MAX_LOG_RECORDS {

@@ -203,7 +203,7 @@ fn body_for(model: &str, messages: Vec<Message<'_>>) -> Result<Vec<u8>, &'static
     Ok(body)
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Usage {
     model: Option<String>,
     input_tokens: Option<i64>,

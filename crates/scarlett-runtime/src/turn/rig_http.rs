@@ -145,7 +145,7 @@ fn pooled_client(
     build: impl FnOnce() -> Result<reqwest::Client, FactoryError>,
 ) -> Result<Arc<reqwest::Client>, FactoryError> {
     match client_pool().lock() {
-        Ok(pool) => pool.get(
+        Ok(mut pool) => pool.get(
             base_url,
             tenant,
             credential,

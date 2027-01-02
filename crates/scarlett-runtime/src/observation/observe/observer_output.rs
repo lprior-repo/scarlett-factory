@@ -115,12 +115,12 @@ fn parse_extracted_values_object(raw: &str) -> Result<Option<Map<String, Value>>
     }
 }
 
-fn collect_json_values(
+fn collect_json_values<'a>(
     output: &str,
-    inline: &[&PromptExtractor<'_>],
+    inline: &[&PromptExtractor<'a>],
     values: &mut ExtractedValues,
     failures: &mut Vec<ExtractionFailure>,
-    unchanged: &mut Vec<&str>,
+    unchanged: &mut Vec<&'a str>,
 ) {
     for body in tag_bodies(output, EXTRACTED_VALUES_TAG) {
         let object = match parse_extracted_values_object(body) {

@@ -256,7 +256,7 @@ async fn failed_remote_mirror_publishes_no_grant_and_keeps_existing_grants() -> 
         .put_scoped(&mine, unpublished)
         .err()
         .ok_or_else(|| io::Error::other("failed mirror was reported as published"))?;
-    assert_eq!(error.kind(), io::ErrorKind::Unavailable);
+    assert_eq!(error.kind(), io::ErrorKind::NotConnected);
     assert_eq!(store.list_scoped(&mine)?, []);
     assert_eq!(store.scoped_bytes(&digest, &mine)?, None);
     assert_eq!(

@@ -792,7 +792,12 @@ fn advance_remote(fixture: &Fixture, descendant: bool) -> TestResult {
     let bare = fixture.root.path().join("remote.git");
     let work = fixture.root.path().join("moved");
     let git = Git::new(fixture.root.path(), &work)?;
-    git.local(&["clone", "-q", bare.to_str().ok_or("remote path")?, work.to_str().ok_or("work")])?;
+    git.local(&[
+        "clone",
+        "-q",
+        bare.to_str().ok_or("remote path")?,
+        work.to_str().ok_or("work path")?,
+    ])?;
     let git = Git::new(fixture.root.path(), &work)?;
     git.local(&["config", "user.name", "Fixture"])?;
     git.local(&["config", "user.email", "fixture@example.invalid"])?;
@@ -800,7 +805,8 @@ fn advance_remote(fixture: &Fixture, descendant: bool) -> TestResult {
     if !descendant {
         git.local(&["reset", "--hard", "-q", "HEAD^"])?;
     }
-    fs::write(work.join("moved.txt"), if descendant { b"descendant\n" } else { b"divergent\n" })?;
+    let content = if descendant { "descendant\n" } else { "divergent\n" };
+    fs::write(work.join("moved.txt"), content)?;
     git.local(&["add", "--all"])?;
     git.local(&["commit", "-qm", "moved"])?;
     git.local(&["push", "-q", "--force", "origin", &format!("HEAD:{TARGET}")])?;
@@ -860,7 +866,7 @@ async fn a_legacy_receipt_can_be_sealed_with_its_missing_provenance() -> TestRes
     .await?;
     assert_eq!(stored.0, effect.parent);
     assert_eq!(stored.1, effect.objects);
-    let mut moved = effect.clone();
+    let mut moved = fixture.effect(&"a".repeat(40));
     moved.parent = "d".repeat(40);
     assert!(!effect_receipt::seal(&fixture.pool, worker, &moved).await?);
     assert!(!effect_receipt::seal(&fixture.pool, worker, &effect).await?);

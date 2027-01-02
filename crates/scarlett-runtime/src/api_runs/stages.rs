@@ -119,7 +119,7 @@ pub async fn load(
     let graph = serde_json::from_slice::<scarlett_flow::graph::Graph>(&compiled)
         .map_err(|error| invalid(error.to_string()))?;
     let checked =
-        scarlett_flow::check(graph.clone()).map_err(|error| invalid(error.to_string()))?;
+        scarlett_flow::check(graph.clone()).map_err(|issues| invalid(format!("{issues:?}")))?;
     if serde_json::to_vec(checked.graph()).map_err(|error| invalid(error.to_string()))? != compiled
     {
         return Err(invalid("run graph digest mismatch"));
@@ -173,12 +173,14 @@ pub async fn load(
         .iter()
         .zip(times.iter().copied())
         .enumerate()
-        .map(|(index, (record, recorded_at))| TimedRecord {
-            seq: u64::try_from(index)
-                .map_err(|_| invalid("record sequence"))?
-                .saturating_add(1),
-            recorded_at,
-            record,
+        .map(|(index, (record, recorded_at))| {
+            Ok(TimedRecord {
+                seq: u64::try_from(index)
+                    .map_err(|_| invalid("record sequence"))?
+                    .saturating_add(1),
+                recorded_at,
+                record,
+            })
         })
         .collect::<Result<Vec<_>, ApiRunError>>()?;
     let last_event_at = times.last().copied().unwrap_or_else(Utc::now);

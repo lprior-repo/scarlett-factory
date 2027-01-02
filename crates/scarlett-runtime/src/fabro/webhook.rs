@@ -164,7 +164,7 @@ async fn outcome(
     let Some((owner, repo)) = payload.repository.coordinates() else {
         return WebhookOutcome::BadRequest;
     };
-    let project = match ports.project_for_repository(owner, repo).await {
+    let project = match ports.project_for_repository(&owner, &repo).await {
         Ok(Some(project)) => project,
         Ok(None) => return WebhookOutcome::Accepted,
         Err(_) => return WebhookOutcome::InternalError,

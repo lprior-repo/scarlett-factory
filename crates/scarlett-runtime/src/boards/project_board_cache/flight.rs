@@ -78,7 +78,7 @@ impl Sched {
             core: Arc::default(),
             callers: RefCell::new(VecDeque::new()),
             tickets: Cell::new(0),
-            me: Rc::downgrade(me),
+            me: me.clone(),
             slots: RefCell::new(Vec::new()),
             free: RefCell::new(Vec::new()),
         })

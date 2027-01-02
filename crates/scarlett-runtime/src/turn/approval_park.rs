@@ -258,7 +258,7 @@ impl ApprovalRegistry {
             };
             return json!({ "accepted": false, "reason": reason });
         };
-        let gate = self.gates.remove(index);
+        let gate = self.gates.remove(*index);
         if response.decision == Some("always_allow_category") {
             self.always_allow
                 .push((gate.tool.clone(), gate.owner.thread.clone()));

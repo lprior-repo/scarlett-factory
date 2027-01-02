@@ -163,7 +163,7 @@ fn recount_hunk<'a>(
         count('-'),
         header.tail
     )));
-    output.extend(body().map(|line| Cow::Borrowed(line)));
+    output.extend(body().map(|line| Cow::Borrowed(*line)));
     Ok(following)
 }
 
@@ -181,7 +181,7 @@ fn recount(patch: &str) -> Result<Cow<'_, str>, String> {
             break;
         };
         if *line == "-- " {
-            output.extend(lines.iter().skip(index).map(|line| Cow::Borrowed(line)));
+            output.extend(lines.iter().skip(index).map(|line| Cow::Borrowed(*line)));
             break;
         }
         if !line.starts_with("@@") {
@@ -198,7 +198,7 @@ fn recount(patch: &str) -> Result<Cow<'_, str>, String> {
         let start = index + 1;
         if let Some(end) = counted_end(&lines, start, &header) {
             let hunk = lines.iter().skip(index).take(end - index);
-            output.extend(hunk.map(|line| Cow::Borrowed(line)));
+            output.extend(hunk.map(|line| Cow::Borrowed(*line)));
             index = end;
             continue;
         }

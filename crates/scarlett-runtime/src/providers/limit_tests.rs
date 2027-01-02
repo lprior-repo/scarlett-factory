@@ -3,7 +3,8 @@ use std::time::Duration;
 
 use futures::StreamExt;
 use rig_core::http_client::{
-    self, BoxedStream, Bytes, HttpClientExt, LazyBody, Request, Response, StreamingResponse,
+    self, BoxedStream, Bytes, HttpClientExt, LazyBody, MultipartForm, Request, Response,
+    StreamingResponse,
 };
 
 use super::*;
@@ -42,6 +43,13 @@ impl HttpClientExt for StubTransport {
     ) -> impl Future<Output = http_client::Result<Response<LazyBody>>> + 'static {
         let body: LazyBody = Box::pin(std::future::ready(Ok(self.buffered.clone())));
         async move { Ok(Response::new(body)) }
+    }
+
+    fn send_multipart(
+        &self,
+        _: Request<MultipartForm>,
+    ) -> impl Future<Output = http_client::Result<Response<LazyBody>>> + 'static {
+        async { panic!("fixture does not support multipart") }
     }
 
     async fn send_streaming(&self, _: Request<Bytes>) -> http_client::Result<StreamingResponse> {

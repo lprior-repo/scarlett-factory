@@ -30,7 +30,7 @@ impl Fields {
 }
 pub(super) struct Day {
     comp: [i64; 3],
-    len: u32,
+    len: usize,
     named_month: Option<i64>,
     iso: bool,
 }
@@ -51,7 +51,7 @@ impl Day {
         if self.len == 3 {
             return false;
         }
-        match self.comp.get_mut(usize::from(self.len)) {
+        match self.comp.get_mut(self.len) {
             Some(slot) => {
                 *slot = n;
                 self.len += 1;
@@ -71,7 +71,7 @@ impl Day {
             return None;
         }
         for idx in self.len..3 {
-            if let Some(slot) = self.comp.get_mut(usize::from(idx)) {
+            if let Some(slot) = self.comp.get_mut(idx) {
                 *slot = 1;
             }
         }
@@ -93,7 +93,7 @@ impl Day {
 }
 pub(super) struct Time {
     comp: [i64; 4],
-    len: u32,
+    len: usize,
     hour_offset: Option<i64>,
 }
 impl Time {
@@ -120,7 +120,7 @@ impl Time {
         if self.len == 4 {
             return false;
         }
-        match self.comp.get_mut(usize::from(self.len)) {
+        match self.comp.get_mut(self.len) {
             Some(slot) => {
                 *slot = n;
                 self.len += 1;
@@ -134,7 +134,7 @@ impl Time {
             return false;
         }
         for idx in self.len..4 {
-            if let Some(slot) = self.comp.get_mut(usize::from(idx)) {
+            if let Some(slot) = self.comp.get_mut(idx) {
                 *slot = 0;
             }
         }
@@ -146,7 +146,7 @@ impl Time {
     }
     pub(super) fn write(mut self) -> Option<[i64; 4]> {
         for idx in self.len..4 {
-            if let Some(slot) = self.comp.get_mut(usize::from(idx)) {
+            if let Some(slot) = self.comp.get_mut(idx) {
                 *slot = 0;
             }
         }

@@ -65,7 +65,7 @@ fn hook_iid<'a>(
     hook: &str,
     noteable_type: Option<&str>,
     noteable: &str,
-    resource: Option<&Map<String, Value>>,
+    resource: Option<&'a Map<String, Value>>,
     object_iid: Option<&'a Value>,
 ) -> Option<&'a Value> {
     if event.is_some_and(|value| value == hook) {
@@ -82,7 +82,7 @@ fn hook_iid<'a>(
 
 fn sender_name<'a>(
     payload: Option<&'a Value>,
-    user: Option<&Map<String, Value>>,
+    user: Option<&'a Map<String, Value>>,
 ) -> Option<&'a str> {
     payload
         .and_then(|value| value.get("user_username"))

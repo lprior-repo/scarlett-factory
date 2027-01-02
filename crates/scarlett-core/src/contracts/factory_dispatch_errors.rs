@@ -53,7 +53,7 @@ pub struct FailureMetadata {
 }
 
 impl FailureCode {
-    pub const ALL: [FailureCode; 31] = [
+    pub const ALL: [FailureCode; 32] = [
         Self::SessionUnavailable,
         Self::SourceControlMissing,
         Self::SourceRepositoryMissing,

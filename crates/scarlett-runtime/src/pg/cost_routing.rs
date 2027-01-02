@@ -181,8 +181,9 @@ fn validate_mutation(actor: &str, key: &str, hash: &str) -> Result<(), CostError
 }
 
 fn from_db(value: DateTime<Utc>) -> Result<Timestamp, CostError> {
-    Timestamp::new(value.timestamp(), value.timestamp_subsec_nanos())
-        .map_err(|_| CostError::InvalidInput)
+    let nanos =
+        i32::try_from(value.timestamp_subsec_nanos()).map_err(|_| CostError::InvalidInput)?;
+    Timestamp::new(value.timestamp(), nanos).map_err(|_| CostError::InvalidInput)
 }
 
 fn recommendation_dto(row: RecommendationRow) -> Result<RoutingRecommendation, CostError> {

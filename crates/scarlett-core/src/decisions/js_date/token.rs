@@ -9,10 +9,10 @@ pub(super) enum Kind {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Token {
-    Number { value: i64, len: u32 },
+    Number { value: i64, len: usize },
     Symbol(char),
     Space,
-    Keyword { kind: Kind, value: i64, len: u32 },
+    Keyword { kind: Kind, value: i64, len: usize },
     Unknown,
     End,
 }
@@ -95,7 +95,7 @@ const KEYWORDS: [(&str, Kind, i64); 27] = [
     ("t", Kind::TimeSeparator, 0),
 ];
 
-fn keyword(word: &str, len: u32) -> Token {
+fn keyword(word: &str, len: usize) -> Token {
     let prefix: String = word.chars().take(3).collect();
     let found = KEYWORDS
         .iter()
@@ -118,7 +118,7 @@ fn is_js_whitespace(c: char) -> bool {
     )
 }
 
-pub(super) fn read_milliseconds(value: i64, len: u32) -> i64 {
+pub(super) fn read_milliseconds(value: i64, len: usize) -> i64 {
     match len {
         1 => value * 100,
         2 => value * 10,
@@ -135,7 +135,7 @@ pub(super) fn read_milliseconds(value: i64, len: u32) -> i64 {
 
 pub(super) struct Scanner {
     chars: Vec<char>,
-    at: u32,
+    at: usize,
     next: Token,
 }
 
@@ -185,15 +185,8 @@ impl Scanner {
         Some((value, digits))
     }
 
-    fn char_len(chars: &[char]) -> u32 {
-        match u32::try_from(chars.len()) {
-            Ok(len) => len,
-            Err(_) => u32::MAX,
-        }
-    }
-
     fn ch(&self) -> Option<char> {
-        self.chars.get(usize::from(self.at)).copied()
+        self.chars.get(self.at).copied()
     }
 
     fn scan(&mut self) -> Token {
@@ -222,7 +215,7 @@ impl Scanner {
 
     fn number(&mut self) -> Token {
         let start = self.at;
-        for _ in self.at..Self::char_len(&self.chars) {
+        for _ in self.at..self.chars.len() {
             if self.ch() == Some('0') {
                 self.at += 1;
             } else {
@@ -231,7 +224,7 @@ impl Scanner {
         }
         let mut value = 0_i64;
         let mut significant = 0;
-        for _ in self.at..Self::char_len(&self.chars) {
+        for _ in self.at..self.chars.len() {
             let Some(digit) = self.ch().and_then(|c| c.to_digit(10)) else {
                 break;
             };
@@ -250,22 +243,19 @@ impl Scanner {
     fn word(&mut self) -> Token {
         let mut word = String::new();
         let mut len = 0;
-        for _ in self.at..Self::char_len(&self.chars) {
+        for _ in self.at..self.chars.len() {
             let Some(c) = self.ch().filter(|c| *c >= 'A' && !is_js_whitespace(*c)) else {
                 break;
             };
             word.push(c.to_ascii_lowercase());
-            len += match u32::try_from(c.len_utf16()) {
-                Ok(len) => len,
-                Err(_) => 0,
-            };
+            len += c.len_utf16();
             self.at += 1;
         }
         keyword(&word, len)
     }
 
     fn white_space(&mut self) -> Token {
-        for _ in self.at..Self::char_len(&self.chars) {
+        for _ in self.at..self.chars.len() {
             if self.ch().is_some_and(is_js_whitespace) {
                 self.at += 1;
             } else {
@@ -277,7 +267,7 @@ impl Scanner {
 
     fn parentheses(&mut self) -> Token {
         let mut depth = 0_i32;
-        for _ in self.at..Self::char_len(&self.chars) {
+        for _ in self.at..self.chars.len() {
             match self.ch() {
                 Some('(') => depth += 1,
                 Some(')') => depth -= 1,

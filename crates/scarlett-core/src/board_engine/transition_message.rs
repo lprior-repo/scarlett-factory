@@ -86,8 +86,8 @@ pub fn message_commit(
             identity: format!("decision:{key}@{}", scope.moved_revision),
         },
         expected_revision: scope.moved_revision,
-        actor: match scope.record_actor.clone() {
-            Some(actor) => actor,
+        actor: match scope.record_actor {
+            Some(actor) => actor.clone(),
             None => Actor::System {
                 id: DISPATCHER_ACTOR_ID.to_owned(),
             },

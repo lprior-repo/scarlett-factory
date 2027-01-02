@@ -186,7 +186,7 @@ fn compare(history: api::ExecutionLog, candidate: CheckedGraph) -> Result<Value,
     }
     let execution = history.execution;
     let status = history.status.as_deref();
-    let mut original = start(history.graph);
+    let mut original = start(history.graph.clone());
     let mut expected = Out::default();
     let mut trial = Trial {
         proposed: start(candidate),

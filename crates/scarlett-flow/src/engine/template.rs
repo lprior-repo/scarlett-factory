@@ -548,6 +548,7 @@ fn expression_end(bytes: &[u8], mut cursor: usize) -> Option<usize> {
     None
 }
 
+#[derive(Default)]
 struct Budget {
     used: usize,
 }

@@ -635,7 +635,7 @@ fn io_error(error: S3ArtifactError) -> std::io::Error {
         }
         S3ArtifactError::Invalid(_) => std::io::ErrorKind::InvalidInput,
         S3ArtifactError::Transport(_) | S3ArtifactError::Unreachable(_) => {
-            std::io::ErrorKind::Unavailable
+            std::io::ErrorKind::NotConnected
         }
     };
     std::io::Error::new(kind, error.to_string())

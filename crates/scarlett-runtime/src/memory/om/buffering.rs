@@ -339,7 +339,10 @@ pub fn stored_chunk_json(chunk: &NewChunk<'_>) -> Value {
     obj.insert("messageIds".to_owned(), Value::from(chunk.message_ids));
     obj.insert(
         "messageTokens".to_owned(),
-        js_json_number(js_round(chunk_message_tokens(chunk))),
+        js_json_number(js_round(match chunk.message_tokens {
+            Some(tokens) => tokens,
+            None => 0.0,
+        })),
     );
     obj.insert(
         "lastObservedAt".to_owned(),

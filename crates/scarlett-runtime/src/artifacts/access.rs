@@ -346,9 +346,9 @@ impl super::ArtifactStore {
     ) -> io::Result<()> {
         let remote = std::sync::Arc::clone(remote);
         let scope = access.scope().clone();
-        let digest = digest.to_owned();
+        let requested = digest.to_owned();
         let fetched =
-            super::s3::run_bounded(async move { remote.get_scoped(&scope, &digest).await })?;
+            super::s3::run_bounded(async move { remote.get_scoped(&scope, &requested).await })?;
         let restored = self.put(&fetched)?;
         if restored != digest {
             return Err(io::Error::new(

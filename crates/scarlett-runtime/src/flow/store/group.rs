@@ -402,21 +402,21 @@ async fn isolate(
                 if current.len() == 1 {
                     push_stale(out, current);
                 } else {
-                    push_half(stack, current);
+                    push_half(&mut stack, current);
                 }
             }
             Err(error) if refresh_error(&error) => {
                 if current.len() == 1 {
                     push_refresh(out, current);
                 } else {
-                    push_half(stack, current);
+                    push_half(&mut stack, current);
                 }
             }
             Err(error) if deterministic(&error) => {
                 if current.len() == 1 {
                     isolate_single(pool, current, out).await?;
                 } else {
-                    push_half(stack, current);
+                    push_half(&mut stack, current);
                 }
             }
             Err(error) => return Err(error),

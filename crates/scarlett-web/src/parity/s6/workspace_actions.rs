@@ -398,8 +398,7 @@ pub fn AddSkillDialog(
                                                                 }
                                                             }
                                                         });
-                                                        }
-                                                    },
+                                                        },
                                                     "Install"
                                                 }
                                             }

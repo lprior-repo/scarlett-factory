@@ -210,7 +210,7 @@ async fn apply_plan(
             let reservation = get_reservation_tx(tx, reservations, request.reservation_id)
                 .await?
                 .ok_or(FleetError::InvalidState)?;
-            outcome_from_reservation(reservation)
+            Ok(outcome_from_reservation(reservation))
         }
         Some(DecisionResult::Blocked(reason)) => {
             sqlx::query(&format!("DELETE FROM {waiting} WHERE work_id=$1"))

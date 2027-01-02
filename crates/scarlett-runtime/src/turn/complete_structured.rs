@@ -581,7 +581,7 @@ fn fallback_output_schema() -> rig_core::schemars::Schema {
         "properties": {"output": {"type": "string"}}
     })) {
         Ok(schema) => schema,
-        Err(_) => rig_core::schemars::Schema::Bool(true),
+        Err(_) => rig_core::schemars::Schema::from(true),
     }
 }
 

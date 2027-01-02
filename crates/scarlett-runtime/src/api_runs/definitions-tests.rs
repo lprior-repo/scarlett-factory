@@ -3,12 +3,6 @@ use crate::api_runs::versions::WorkflowVersion;
 use crate::api_runs::{ApiRunError, PgRunDefinitions, Scope};
 use uuid::Uuid;
 
-fn principal() -> Principal {
-    Principal::System {
-        system_kind: SystemActorKind::Engine,
-    }
-}
-
 // `set` lowers to a noop node whose config is the wrapped expression
 // `${{ <value> }}`. A bare `hello` would be parsed as an identifier, which
 // the expression validator rejects; quote it so the value is a string
