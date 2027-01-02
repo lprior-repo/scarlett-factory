@@ -674,10 +674,6 @@ pub(super) async fn prepare_signal_binding(
             &registry.wait_owner,
         ))
     };
-    let hub = Arc::new(ApprovalHub::default());
-    super::turn::tool_grants::restore(&storage.pool, &hub, &binding.resource, &binding.thread)
-        .await
-        .map_err(CreateError::Database)?;
     let mut sessions = registry.shard(session_id).lock().await;
     if let Some(session) = sessions.get_mut(session_id) {
         if !binding.matches(session) {
@@ -686,8 +682,11 @@ pub(super) async fn prepare_signal_binding(
         if session.stream.is_none() {
             session.stream = events;
         }
-        session.hub = hub;
     } else if let Some(events) = events.filter(|_| recovering) {
+        let hub = Arc::new(ApprovalHub::default());
+        super::turn::tool_grants::restore(&storage.pool, &hub, &binding.resource, &binding.thread)
+            .await
+            .map_err(CreateError::Database)?;
         sessions.insert(
             session_id.to_owned(),
             Session {

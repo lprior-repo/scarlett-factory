@@ -115,5 +115,10 @@ async fn saved_grant_survives_reload_and_deny_or_revoke_changes_the_next_call() 
         policies.resolve("factory_apply_patch").await,
         ToolPermission::Ask
     );
+    tool_grants::remove_live(&restored_policies.hub, THREAD, "edit")?;
+    assert_eq!(
+        restored_policies.resolve("factory_apply_patch").await,
+        ToolPermission::Ask
+    );
     Ok(())
 }

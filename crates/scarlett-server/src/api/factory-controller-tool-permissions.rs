@@ -39,17 +39,14 @@ impl Scoped {
             .as_ref()
             .and_then(|session| session.state().policy(tool));
         let Some(kind) = category(tool) else {
-            return decide(metadata.as_ref(), tool, session.as_ref(), false, self.origin);
+            return decide(
+                metadata.as_ref(),
+                tool,
+                session.as_ref(),
+                false,
+                self.origin,
+            );
         };
-        let live = self
-            .hub
-            .with_state(|state| {
-                state.always_allowed().iter().any(|(name, thread)| {
-                    thread.as_deref() == Some(self.thread.as_str())
-                        && category(name) == Some(kind)
-                })
-            })
-            .unwrap_or(false);
         let stored = match sqlx::query_scalar::<_, bool>(
             r#"SELECT EXISTS (
                 SELECT 1 FROM controller_thread_category_grants grants
@@ -70,12 +67,11 @@ impl Scoped {
                 return ToolPermission::Unavailable;
             }
         };
-        let granted = live || stored;
         decide(
             metadata.as_ref(),
             tool,
             session.as_ref(),
-            granted,
+            stored,
             self.origin,
         )
     }

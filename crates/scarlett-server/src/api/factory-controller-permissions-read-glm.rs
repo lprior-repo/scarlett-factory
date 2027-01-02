@@ -252,9 +252,11 @@ pub(super) async fn current_thread(
     sqlx::query_scalar::<_, String>(
         r#"SELECT id FROM scarlett_threads WHERE "resourceId" = $1
         AND NOT COALESCE(metadata @> '{"forkedSubagent":true}'::jsonb, false)
+        AND metadata ->> 'factorySessionId' = $2
         ORDER BY "updatedAt" DESC, id DESC LIMIT 1"#,
     )
     .bind(resource)
+    .bind(session_id)
     .fetch_optional(pool)
     .await
 }

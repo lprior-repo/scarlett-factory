@@ -54,9 +54,9 @@ pub(in crate::units::factory_scarlett_api_agent_controller) async fn save(
         SELECT threads.id, threads."resourceId", $3, $4 FROM scarlett_threads threads
         WHERE threads.id = $1 AND threads."resourceId" = $2
         ON CONFLICT (thread_id, category) DO UPDATE SET
-            resource_id = EXCLUDED.resource_id,
             tool_name = EXCLUDED.tool_name,
-            granted_at = now()"#,
+            granted_at = now()
+        WHERE controller_thread_category_grants.resource_id = EXCLUDED.resource_id"#,
     )
     .bind(thread)
     .bind(resource)
