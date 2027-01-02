@@ -131,7 +131,12 @@ impl TerminalEmulator {
     pub fn paste_bytes(&self, text: &str) -> Vec<u8> {
         if self.parser.screen().bracketed_paste() {
             let mut bytes = b"\x1b[200~".to_vec();
-            bytes.extend_from_slice(text.as_bytes());
+            for (index, part) in text.split("\x1b[201~").enumerate() {
+                if index > 0 {
+                    bytes.extend_from_slice(b"[201~");
+                }
+                bytes.extend_from_slice(part.as_bytes());
+            }
             bytes.extend_from_slice(b"\x1b[201~");
             bytes
         } else {
@@ -476,6 +481,10 @@ mod tests {
             Some(vec![3])
         );
         assert_eq!(terminal.paste_bytes("a\nb"), b"\x1b[200~a\nb\x1b[201~");
+        assert_eq!(
+            terminal.paste_bytes("before\x1b[201~after"),
+            b"\x1b[200~before[201~after\x1b[201~"
+        );
     }
 
     #[test]
