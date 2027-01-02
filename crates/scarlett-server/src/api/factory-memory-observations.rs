@@ -10,7 +10,7 @@ use axum::{
 };
 use chrono::{DateTime, Utc};
 use scarlett_runtime::pg::memory_api::MemoryScope;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 use std::time::Duration;
 
@@ -152,11 +152,16 @@ pub(super) async fn get(
             return storage_failure(headers);
         }
     };
-    let mut result = json!({"record":head.pop()});
+    let record = match head.pop() {
+        Some(record) => record,
+        None => Value::Null,
+    };
+    let mut result = Map::new();
+    result.insert("record".into(), record);
     if !history.is_empty() {
-        result["history"] = Value::Array(history);
+        result.insert("history".into(), Value::Array(history));
     }
-    native_json(StatusCode::OK, result, headers)
+    native_json(StatusCode::OK, Value::Object(result), headers)
 }
 
 pub(super) async fn buffer(
@@ -176,11 +181,12 @@ pub(super) async fn buffer(
             );
         }
     }
+    let field = |name| body.get(name).and_then(Value::as_str);
     let scope = match scope(
         memory,
-        body["agentId"].as_str(),
-        body["resourceId"].as_str(),
-        body["threadId"].as_str(),
+        field("agentId"),
+        field("resourceId"),
+        field("threadId"),
         headers,
     ) {
         Ok(scope) => scope,
@@ -193,8 +199,12 @@ pub(super) async fn buffer(
             Ok(Err(_)) => return storage_failure(headers),
             Err(_) => break,
         };
-        let record = rows.pop().unwrap_or(Value::Null);
-        if record["isBufferingObservation"] != true && record["isBufferingReflection"] != true {
+        let record = match rows.pop() {
+            Some(record) => record,
+            None => Value::Null,
+        };
+        let buffering = |field| record.get(field).and_then(Value::as_bool) == Some(true);
+        if !buffering("isBufferingObservation") && !buffering("isBufferingReflection") {
             return native_json(StatusCode::OK, json!({"record":record}), headers);
         }
         tokio::time::sleep(Duration::from_millis(250)).await;
@@ -255,14 +265,16 @@ pub(super) async fn search(
         );
     }
     let thread = value(query, "threadId");
-    let Some(limit) = value(query, "limit")
-        .unwrap_or("20")
-        .parse::<i64>()
-        .ok()
-        .filter(|n| (1..=100).contains(n))
-    else {
-        return invalid_query_field(headers, "limit");
+    let limit = match value(query, "limit") {
+        Some(raw) => match raw.parse::<i64>() {
+            Ok(limit) => limit,
+            Err(_) => return invalid_query_field(headers, "limit"),
+        },
+        None => 20,
     };
+    if !(1..=100).contains(&limit) {
+        return invalid_query_field(headers, "limit");
+    }
     let query = sqlx::query_scalar::<_, Value>(SEARCH)
         .bind(resource)
         .bind(thread)
