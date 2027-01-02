@@ -69,7 +69,10 @@ async fn project_caller(
     let project_id = request
         .headers()
         .get(PROJECT_HEADER)
-        .and_then(|value| value.to_str().ok())
+        .and_then(|value| match value.to_str() {
+            Ok(value) => Some(value),
+            Err(_) => None,
+        })
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .map(str::to_owned);
