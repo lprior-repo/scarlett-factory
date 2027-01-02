@@ -134,7 +134,6 @@ impl Builder<'_> {
         }
         for tail in std::mem::take(&mut self.tails) {
             let guarded = self.guarded.contains(&tail);
-            eprintln!("insert {id} tail={tail} guarded={guarded} set={:?}", self.guarded);
             let parent = self
                 .nodes
                 .get_mut(&tail)
@@ -188,7 +187,7 @@ impl Builder<'_> {
             .iter()
             .any(|key| fields.contains_key(*key))
         {
-            return Err("retry, timeout and on_error are not supported inside choose branches");
+            return Err("retry, timeout and on_error are not supported in workflows that use choose");
         }
         if let Some(choose) = fields.remove("choose") {
             if !fields.is_empty() {

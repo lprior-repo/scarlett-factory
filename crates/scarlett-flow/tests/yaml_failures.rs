@@ -288,7 +288,7 @@ fn policies_inside_choose_branches_are_rejected_with_a_located_error() {
         let error = rejected(&source);
         assert_eq!(
             error.message,
-            "retry, timeout and on_error are not supported inside choose branches",
+            "retry, timeout and on_error are not supported in workflows that use choose",
             "{policy}"
         );
         assert!((10..=12).contains(&error.line), "{policy}: {error}");

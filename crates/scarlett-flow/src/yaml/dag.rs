@@ -183,18 +183,12 @@ impl Dag {
                 return Err("duplicate dependency");
             }
             dependencies.push(name.to_owned());
-            let parent_snapshot = self
-                .nodes
-                .get(name)
-                .and_then(Value::as_object)
-                .ok_or("dependency must refer to an earlier step")?
-                .clone();
-            let guarded = policy::guarded_for(self, &parent_snapshot);
             let parent = self
                 .nodes
                 .get_mut(name)
                 .and_then(Value::as_object_mut)
                 .ok_or("dependency must refer to an earlier step")?;
+            let guarded = policy::guarded(parent);
             let routes = parent
                 .entry("parallel")
                 .or_insert_with(|| Value::Array(Vec::new()));
