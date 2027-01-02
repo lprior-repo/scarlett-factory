@@ -6279,7 +6279,7 @@ pub(crate) const OPERATIONS: &[Operation] = &[
         slice: "MA22",
         state: State::Legacy,
         public: false,
-        body_limit: 4718592,
+        body_limit: super::mastra::ma22::LISTEN_BODY_LIMIT,
     },
     Operation {
         family: Family::Mastra,
