@@ -129,6 +129,14 @@ const ROUTES: &[Route] = &[
     },
     Route {
         method: "DELETE",
+        path: "/api/v1/environments/:id",
+    },
+    Route {
+        method: "DELETE",
+        path: "/api/v1/mcp-servers/:id",
+    },
+    Route {
+        method: "DELETE",
         path: "/api/v1/responses/:responseId",
     },
     Route {
@@ -858,6 +866,22 @@ const ROUTES: &[Route] = &[
     Route {
         method: "GET",
         path: "/api/v1/conversations/:conversationId/items",
+    },
+    Route {
+        method: "GET",
+        path: "/api/v1/environments",
+    },
+    Route {
+        method: "GET",
+        path: "/api/v1/environments/:id",
+    },
+    Route {
+        method: "GET",
+        path: "/api/v1/mcp-servers",
+    },
+    Route {
+        method: "GET",
+        path: "/api/v1/mcp-servers/:id",
     },
     Route {
         method: "GET",
@@ -1945,6 +1969,14 @@ const ROUTES: &[Route] = &[
     },
     Route {
         method: "POST",
+        path: "/api/v1/environments",
+    },
+    Route {
+        method: "POST",
+        path: "/api/v1/mcp-servers",
+    },
+    Route {
+        method: "POST",
         path: "/api/v1/responses",
     },
     Route {
@@ -2250,6 +2282,14 @@ const ROUTES: &[Route] = &[
     Route {
         method: "PUT",
         path: "/api/observability/feedback/:feedbackId",
+    },
+    Route {
+        method: "PUT",
+        path: "/api/v1/environments/:id",
+    },
+    Route {
+        method: "PUT",
+        path: "/api/v1/mcp-servers/:id",
     },
     Route {
         method: "PUT",

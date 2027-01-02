@@ -4,6 +4,8 @@ use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use uuid::Uuid;
+
 use crate::durability;
 use crate::error::{BenchError, Result};
 
@@ -17,6 +19,9 @@ const STOP_POLL: Duration = Duration::from_millis(20);
 const INTERRUPTED: i32 = 130;
 const TMPFS_ENV: &str = "LATENCY_TMPFS_DIR";
 const DISK_ENV: &str = "LATENCY_DISK_DIR";
+pub const IDENTITY_ENV: &str = "SCARLETT_LATENCY_CLUSTER_IDENTITY";
+pub const URL_ENV: &str = "SCARLETT_LATENCY_CLUSTER_URL";
+pub const IDENTITY_SETTING: &str = "scarlett_latency.identity";
 
 #[derive(Default)]
 struct Live {
@@ -141,6 +146,7 @@ pub struct Cluster {
     work: PathBuf,
     port: u16,
     child: Option<Child>,
+    identity: String,
 }
 
 fn missing(message: String) -> BenchError {
@@ -221,7 +227,13 @@ fn unique_name() -> String {
     format!("scarlett-latency-{}-{nanos}", std::process::id())
 }
 
-fn server_args(work: &Path, port: u16, vector: &Path, instrument: bool) -> Vec<String> {
+fn server_args(
+    work: &Path,
+    port: u16,
+    vector: &Path,
+    instrument: bool,
+    identity: &str,
+) -> Vec<String> {
     let mut settings = vec![
         String::from("listen_addresses=127.0.0.1"),
         format!("port={port}"),
@@ -234,6 +246,7 @@ fn server_args(work: &Path, port: u16, vector: &Path, instrument: bool) -> Vec<S
             "dynamic_library_path={}/usr/lib/postgresql:$libdir",
             vector.display()
         ),
+        format!("{IDENTITY_SETTING}={identity}"),
     ];
     settings.extend(
         durability::REQUIRED
@@ -291,10 +304,12 @@ impl Cluster {
         let work = base.join(unique_name());
         std::fs::create_dir(&work)?;
         live().dirs.push(work.clone());
+        let identity = Uuid::new_v4().simple().to_string();
         let mut cluster = Self {
             work,
             port: spec.port,
             child: None,
+            identity,
         };
         std::fs::create_dir(cluster.work.join("sock"))?;
         cluster.init()?;
@@ -303,7 +318,23 @@ impl Cluster {
         cluster.wait_ready()?;
         cluster.verify_identity()?;
         cluster.verify_durability()?;
+        cluster.verify_token()?;
         Ok(cluster)
+    }
+
+    fn verify_token(&self) -> Result<()> {
+        let found = self.psql(&format!("SHOW {IDENTITY_SETTING}"))?;
+        if found.trim() == self.identity {
+            Ok(())
+        } else {
+            Err(missing(String::from(
+                "cluster identity token does not match",
+            )))
+        }
+    }
+
+    pub fn identity(&self) -> &str {
+        &self.identity
     }
 
     fn verify_identity(&self) -> Result<()> {
@@ -351,7 +382,7 @@ impl Cluster {
 
     fn spawn(&mut self, spec: &Spec, vector: &Path, instrument: bool) -> Result<()> {
         let log = std::fs::File::create(self.work.join("postgres.log"))?;
-        let server = server_args(&self.work, self.port, vector, instrument);
+        let server = server_args(&self.work, self.port, vector, instrument, &self.identity);
         let mut command = match &spec.perf_out {
             Some(out) => {
                 let mut perf = Command::new("perf");

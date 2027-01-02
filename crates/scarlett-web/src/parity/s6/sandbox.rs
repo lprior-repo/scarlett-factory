@@ -425,7 +425,7 @@ pub fn SandboxScreen(
                         let start_directory = provider_details_directory(&details_resource);
                         rsx! { FilesystemPanel { key: "{start_directory}", registration: registration.clone(), run_id: run_id.clone(), initial_directory: start_directory, leading: toggle() } }
                     },
-                    SandboxMode::Vnc => rsx! { VncPanel { registration: registration.clone(), run_id: run_id.clone(), provider: provider.clone(), leading: toggle() } },
+                    SandboxMode::Vnc => rsx! { VncPanel { key: "{run_id}/{provider:?}", registration: registration.clone(), run_id: run_id.clone(), provider: provider.clone(), leading: toggle() } },
                 }
             }
         }
@@ -712,7 +712,13 @@ fn FilesystemPanel(
                 }
                 div { class: "min-w-0 overflow-auto border-line lg:border-l lg:pl-4",
                     if let Some(entry) = selected.read().as_ref() {
-                        FilePreviewPane { registration: registration.clone(), run_id: run_id.clone(), entry: entry.clone() }
+                        let preview_path = entry.path.clone().unwrap_or_else(|| entry.name.clone());
+                        FilePreviewPane {
+                            key: "{run_id}/{preview_path}",
+                            registration: registration.clone(),
+                            run_id: run_id.clone(),
+                            entry: entry.clone(),
+                        }
                     } else {
                         {empty_state("No file selected", "Select a file from the directory listing to preview its contents.")}
                     }

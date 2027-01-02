@@ -525,18 +525,6 @@ pub async fn environments(project_id: &str) -> Result<Vec<Environment>, RequestE
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
-pub struct ScheduleLastRun {
-    pub id: Option<String>,
-    pub run_id: Option<String>,
-    pub status: String,
-    #[serde(default)]
-    pub duration_ms: Option<i64>,
-    #[serde(default)]
-    pub error: Option<String>,
-}
-
-#[derive(Clone, Debug, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
 pub struct Schedule {
     pub id: String,
     #[serde(default)]
@@ -557,7 +545,7 @@ pub struct Schedule {
     #[serde(default, deserialize_with = "optional_timestamp")]
     pub last_fire_at: Option<i64>,
     #[serde(default)]
-    pub last_run: Option<ScheduleLastRun>,
+    pub last_run_id: Option<String>,
 }
 
 impl Schedule {
@@ -953,11 +941,11 @@ mod tests {
             "status": "active",
             "nextFireAt": 1000,
             "lastFireAt": 900,
-            "lastRun": {"id": "run-1", "status": "succeeded", "durationMs": 1200}
+            "lastRunId": "run-1"
         }))
         .unwrap();
         assert_eq!(schedule.target(), "deploy");
-        assert_eq!(schedule.last_run.as_ref().unwrap().duration_ms, Some(1200));
+        assert_eq!(schedule.last_run_id.as_deref(), Some("run-1"));
         assert!(schedule.matches("DEPLOY"));
     }
 

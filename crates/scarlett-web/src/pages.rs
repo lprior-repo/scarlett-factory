@@ -2,13 +2,12 @@ use dioxus::prelude::*;
 
 use crate::{
     api, attention, audit,
-    parity,
     board::BoardScreen,
-    board_settings, card_page, create_board, datasets,
+    board_settings, card_page, create_board,
     features::{self, Availability, Feature},
     fleet, intake, knowledge, overview, parity,
     parity::s9::{S9Page, ScreenKind},
-    routes::{Route, config_route, return_to_route, skills_route},
+    routes::{Route, config_route, raw_query, return_to_route, skills_route},
     rule_decisions, s3, schedules, sessions, settings,
     shell::{ErrorNotice, FactoryShell, Redirect},
     stored_agents, ui,
@@ -205,6 +204,87 @@ pub(crate) fn StoredAgents() -> Element {
     rsx! { stored_agents::StoredAgents {} }
 }
 
+fn s17_context(project_id: &str) -> crate::parity::s17::ScreenContext {
+    use crate::parity::s17::{Capabilities, Navigation, ScreenContext, StudioClient};
+    let navigator = use_navigator();
+    let local = web_sys::window()
+        .and_then(|window| window.location().hostname().ok())
+        .is_some_and(|host| host == "localhost" || host == "127.0.0.1" || host == "::1");
+    let capabilities = crate::parity::s17::Capabilities {
+        can_execute_tools: local,
+        can_edit_mcp: local,
+        tool_provider_admin: local,
+    };
+    let base = format!(
+        "/factories/{}",
+        crate::parity::s17::encode_segment(project_id)
+    );
+    let navigation = Navigation::new(move |path: &str, replace: bool| {
+        if replace {
+            let _ = navigator.replace(path.to_owned());
+        } else {
+            let _ = navigator.push(path.to_owned());
+        }
+    });
+    ScreenContext::new(
+        StudioClient::http().with_project_id(project_id.to_owned()),
+        navigation,
+        base,
+        capabilities,
+    )
+}
+
+#[component]
+pub(crate) fn Tools(project_id: String, tool: Option<String>) -> Element {
+    let context = s17_context(&project_id);
+    let child = rsx! { crate::parity::s17::ToolsScreen { key: "{project_id}", context, tool } };
+    rsx! { FactoryShell { project_id, active: "tools".to_string(), child } }
+}
+
+#[component]
+pub(crate) fn Processors(project_id: String) -> Element {
+    let context = s17_context(&project_id);
+    let child = rsx! { crate::parity::s17::ProcessorsScreen { key: "{project_id}", context } };
+    rsx! { FactoryShell { project_id, active: "processors".to_string(), child } }
+}
+
+#[component]
+pub(crate) fn Processor(project_id: String, processor_id: String) -> Element {
+    let context = s17_context(&project_id);
+    let child = rsx! { crate::parity::s17::ProcessorScreen { key: "{project_id}:{processor_id}", context, processor_id } };
+    rsx! { FactoryShell { project_id, active: "processors".to_string(), child } }
+}
+
+#[component]
+pub(crate) fn McpServers(project_id: String) -> Element {
+    let context = s17_context(&project_id);
+    let child = rsx! { crate::parity::s17::McpsScreen { key: "{project_id}", context } };
+    rsx! { FactoryShell { project_id, active: "mcps".to_string(), child } }
+}
+
+#[component]
+pub(crate) fn McpServer(
+    project_id: String,
+    server_id: String,
+    tool: Option<String>,
+    task: Option<String>,
+    event: Option<String>,
+    status: Option<String>,
+    surface: Option<String>,
+    client: Option<String>,
+) -> Element {
+    let context = s17_context(&project_id);
+    let child = rsx! { crate::parity::s17::McpServerScreen { key: "{project_id}:{server_id}", context, server_id, tool, task, event, status, surface, client } };
+    rsx! { FactoryShell { project_id, active: "mcps".to_string(), child } }
+}
+
+#[component]
+pub(crate) fn Integrations(project_id: String) -> Element {
+    let context = s17_context(&project_id);
+    let child = rsx! { crate::parity::s17::IntegrationsScreen { key: "{project_id}", context } };
+    rsx! { FactoryShell { project_id, active: "integrations".to_string(), child } }
+}
+
 #[component]
 pub(crate) fn Home() -> Element {
     let projects = use_resource(api::projects);
@@ -266,7 +346,7 @@ pub(crate) fn Signin(#[allow(non_snake_case)] returnTo: Option<String>) -> Eleme
         Some(Ok(settings::AccountState::SignedIn(_))) => rsx! {
             Redirect { to: return_to_route(returnTo.as_deref()).unwrap_or(Route::Home {}) }
         },
-        Some(Ok(settings::AccountState::AuthDisabled)) => rsx! {
+        Some(Ok(settings::AccountState::AuthDisabled(_))) => rsx! {
             Redirect { to: Route::Home {} }
         },
         Some(Ok(settings::AccountState::SignedOut)) => rsx! {
@@ -452,11 +532,15 @@ fn evidence_screen(
         let run = loader_run.clone();
         async move { run.source().await }
     });
-    let mut context = parity::s5::ScreenContext::new(project_id, run_id, api)
-        .with_source_loader(loader);
+    let mut context =
+        parity::s5::ScreenContext::new(project_id, run_id, api).with_source_loader(loader);
     context.query = query
         .iter()
-        .filter_map(|(key, value)| value.as_ref().map(|value| ((*key).to_owned(), value.clone())))
+        .filter_map(|(key, value)| {
+            value
+                .as_ref()
+                .map(|value| ((*key).to_owned(), value.clone()))
+        })
         .collect();
     parity::s5::render(kind, context)
 }
@@ -522,10 +606,161 @@ pub(crate) fn Attention(project_id: String) -> Element {
     rsx! { FactoryShell { project_id, active: "work".to_string(), child } }
 }
 
+pub(crate) fn parity_screen(
+    project_id: String,
+    kind: parity::s16::ScreenKind,
+    dataset_id: Option<String>,
+    item_id: Option<String>,
+    experiment_id: Option<String>,
+) -> Element {
+    let location = use_router().full_route_string();
+    let query = raw_query(&location);
+    let key = format!("{project_id}/{kind:?}/{query}/{dataset_id:?}/{item_id:?}/{experiment_id:?}");
+    let context = parity::s16::ScreenContext {
+        project_id: project_id.clone(),
+        dataset_id,
+        item_id,
+        experiment_id,
+        query: parity::s16::query_pairs(query),
+    };
+    let active = match kind {
+        parity::s16::ScreenKind::Experiments
+        | parity::s16::ScreenKind::CompareExperiments
+        | parity::s16::ScreenKind::ReviewQueue
+        | parity::s16::ScreenKind::Experiment => "experiments",
+        _ => "datasets",
+    };
+    let child = rsx! { parity::s16::Screen { key: "{key}", kind, context } };
+    rsx! { FactoryShell { project_id, active: active.to_string(), child } }
+}
+
 #[component]
-pub(crate) fn Datasets(project_id: String, dataset_id: Option<String>) -> Element {
-    let child = rsx! { datasets::DatasetsPage { project_id: project_id.clone(), dataset_id } };
-    rsx! { FactoryShell { project_id, active: "work".to_string(), child } }
+pub(crate) fn Datasets(project_id: String) -> Element {
+    parity_screen(
+        project_id,
+        parity::s16::ScreenKind::Datasets,
+        None,
+        None,
+        None,
+    )
+}
+
+#[component]
+pub(crate) fn Dataset(project_id: String, dataset_id: String) -> Element {
+    parity_screen(
+        project_id,
+        parity::s16::ScreenKind::Dataset,
+        Some(dataset_id),
+        None,
+        None,
+    )
+}
+
+#[component]
+pub(crate) fn DatasetItem(project_id: String, dataset_id: String, item_id: String) -> Element {
+    parity_screen(
+        project_id,
+        parity::s16::ScreenKind::Dataset,
+        Some(dataset_id),
+        Some(item_id),
+        None,
+    )
+}
+
+#[component]
+pub(crate) fn DatasetEdit(project_id: String, dataset_id: String) -> Element {
+    parity_screen(
+        project_id,
+        parity::s16::ScreenKind::DatasetEdit,
+        Some(dataset_id),
+        None,
+        None,
+    )
+}
+
+#[component]
+pub(crate) fn DatasetItemVersions(
+    project_id: String,
+    dataset_id: String,
+    item_id: String,
+) -> Element {
+    parity_screen(
+        project_id,
+        parity::s16::ScreenKind::ItemVersions,
+        Some(dataset_id),
+        Some(item_id),
+        None,
+    )
+}
+
+#[component]
+pub(crate) fn DatasetVersions(project_id: String, dataset_id: String) -> Element {
+    parity_screen(
+        project_id,
+        parity::s16::ScreenKind::DatasetVersions,
+        Some(dataset_id),
+        None,
+        None,
+    )
+}
+
+#[component]
+pub(crate) fn Experiments(project_id: String) -> Element {
+    parity_screen(
+        project_id,
+        parity::s16::ScreenKind::Experiments,
+        None,
+        None,
+        None,
+    )
+}
+
+#[component]
+pub(crate) fn CompareExperiments(project_id: String) -> Element {
+    parity_screen(
+        project_id,
+        parity::s16::ScreenKind::CompareExperiments,
+        None,
+        None,
+        None,
+    )
+}
+
+#[component]
+pub(crate) fn ExperimentReviewQueue(project_id: String) -> Element {
+    parity_screen(
+        project_id,
+        parity::s16::ScreenKind::ReviewQueue,
+        None,
+        None,
+        None,
+    )
+}
+
+#[component]
+pub(crate) fn Experiment(project_id: String, experiment_id: String) -> Element {
+    parity_screen(
+        project_id,
+        parity::s16::ScreenKind::Experiment,
+        None,
+        None,
+        Some(experiment_id),
+    )
+}
+
+#[component]
+pub(crate) fn ExperimentItem(
+    project_id: String,
+    experiment_id: String,
+    item_id: String,
+) -> Element {
+    parity_screen(
+        project_id,
+        parity::s16::ScreenKind::Experiment,
+        None,
+        Some(item_id),
+        Some(experiment_id),
+    )
 }
 
 #[component]
@@ -1053,6 +1288,170 @@ pub(crate) fn Card(project_id: String, work_item_id: String) -> Element {
     rsx! { FactoryShell { project_id, active: "work".to_string(), child } }
 }
 
+async fn s19_access() -> Result<parity::s19::AccessContext, String> {
+    match settings::load_account()
+        .await
+        .map_err(|error| error.to_string())?
+    {
+        settings::AccountState::AuthDisabled(session) => {
+            let access = session.builder_access;
+            Ok(parity::s19::AccessContext {
+                authenticated: true,
+                auth_enabled: false,
+                user_id: session.user.and_then(|user| user.user_id),
+                can_write_agents: access.can_write_agents,
+                can_write_skills: access.can_write_skills,
+                can_use_favorites: access.can_use_favorites,
+                can_read_infrastructure: access.can_read_infrastructure,
+            })
+        }
+        settings::AccountState::SignedOut => Ok(parity::s19::AccessContext::default()),
+        settings::AccountState::SignedIn(session) => {
+            let user_id = session
+                .user
+                .and_then(|user| user.user_id)
+                .filter(|id| !id.is_empty())
+                .ok_or_else(|| "The signed-in account is missing its user ID.".to_owned())?;
+            let access = session.builder_access;
+            Ok(parity::s19::AccessContext {
+                authenticated: true,
+                auth_enabled: true,
+                user_id: Some(user_id),
+                can_write_agents: access.can_write_agents,
+                can_write_skills: access.can_write_skills,
+                can_use_favorites: access.can_use_favorites,
+                can_read_infrastructure: access.can_read_infrastructure,
+            })
+        }
+    }
+}
+
+fn select_project<'a>(
+    projects: &'a [api::Project],
+    selected: Option<&str>,
+    requested: Option<&str>,
+) -> Option<&'a api::Project> {
+    requested
+        .or(selected)
+        .and_then(|id| projects.iter().find(|project| project.id == id))
+}
+
+fn s19_screen(
+    kind: parity::s19::ScreenKind,
+    id: Option<String>,
+    template_slug: Option<String>,
+) -> Element {
+    let selected = parity::SelectedProject::current();
+    let projects = use_resource(api::projects);
+    let access = use_resource(s19_access);
+    let route = try_consume_context::<dioxus::router::RouterContext>()
+        .map(|router| router.full_route_string())
+        .unwrap_or_default();
+    let query = route
+        .split_once('?')
+        .map(|(_, rest)| rest.split('#').next().unwrap_or(rest))
+        .map(parity::s19::parse_query)
+        .unwrap_or_default();
+    match (&*projects.read(), &*access.read()) {
+        (Some(Ok(projects)), Some(Ok(access))) => {
+            let requested = query
+                .get("project")
+                .and_then(|values| values.first())
+                .map(String::as_str);
+            let Some(project) = select_project(projects, selected.as_deref(), requested) else {
+                return rsx! { parity::s19::ProjectPicker { projects: projects.clone() } };
+            };
+            let registration = parity::s19::registration(parity::s19::BuilderClient::new(
+                std::sync::Arc::new(parity::s19::HttpTransport),
+                project.id.clone(),
+            ));
+            parity::s19::render(
+                &registration,
+                kind,
+                parity::s19::ScreenContext {
+                    id,
+                    template_slug,
+                    query,
+                    access: access.clone(),
+                },
+            )
+        }
+        (Some(Err(error)), _) => rsx! { ErrorNotice { message: error.to_string() } },
+        (_, Some(Err(error))) => rsx! { ErrorNotice { message: error.clone() } },
+        _ => rsx! { p { role: "status", "Loading…" } },
+    }
+}
+
+#[component]
+pub(crate) fn S19BuilderRoot() -> Element {
+    s19_screen(parity::s19::ScreenKind::BuilderRoot, None, None)
+}
+
+#[component]
+pub(crate) fn S19Agents() -> Element {
+    s19_screen(parity::s19::ScreenKind::Agents, None, None)
+}
+
+#[component]
+pub(crate) fn S19CreateAgent() -> Element {
+    s19_screen(parity::s19::ScreenKind::CreateAgent, None, None)
+}
+
+#[component]
+pub(crate) fn S19EditAgent(id: String) -> Element {
+    s19_screen(parity::s19::ScreenKind::EditAgent, Some(id), None)
+}
+
+#[component]
+pub(crate) fn S19ViewAgent(id: String) -> Element {
+    s19_screen(parity::s19::ScreenKind::ViewAgent, Some(id), None)
+}
+
+#[component]
+pub(crate) fn S19Skills() -> Element {
+    s19_screen(parity::s19::ScreenKind::Skills, None, None)
+}
+
+#[component]
+pub(crate) fn S19CreateSkill() -> Element {
+    s19_screen(parity::s19::ScreenKind::CreateSkill, None, None)
+}
+
+#[component]
+pub(crate) fn S19EditSkill(id: String) -> Element {
+    s19_screen(parity::s19::ScreenKind::EditSkill, Some(id), None)
+}
+
+#[component]
+pub(crate) fn S19ViewSkill(id: String) -> Element {
+    s19_screen(parity::s19::ScreenKind::ViewSkill, Some(id), None)
+}
+
+#[component]
+pub(crate) fn S19Favorites() -> Element {
+    s19_screen(parity::s19::ScreenKind::Favorites, None, None)
+}
+
+#[component]
+pub(crate) fn S19Library() -> Element {
+    s19_screen(parity::s19::ScreenKind::Library, None, None)
+}
+
+#[component]
+pub(crate) fn S19Infrastructure() -> Element {
+    s19_screen(parity::s19::ScreenKind::Infrastructure, None, None)
+}
+
+#[component]
+pub(crate) fn S19Templates() -> Element {
+    s19_screen(parity::s19::ScreenKind::Templates, None, None)
+}
+
+#[component]
+pub(crate) fn S19Template(#[allow(non_snake_case)] templateSlug: String) -> Element {
+    s19_screen(parity::s19::ScreenKind::Template, None, Some(templateSlug))
+}
+
 #[component]
 pub(crate) fn Install() -> Element {
     rsx! { parity::s2::screens::InstallApp { screen: parity::s2::InstallScreen::Welcome } }
@@ -1131,5 +1530,29 @@ pub(crate) fn Review(project_id: String) -> Element {
         },
         Some(Ok(_)) => rsx! { Redirect { to: Route::Work { project_id, item: None } } },
         Some(Err(err)) => rsx! { ErrorNotice { message: err.to_string() } },
+    }
+}
+
+#[cfg(test)]
+mod builder_project_tests {
+    use super::*;
+
+    fn factory(id: &str) -> api::Project {
+        api::Project {
+            id: id.to_owned(),
+            name: format!("Factory {id}"),
+        }
+    }
+
+    #[test]
+    fn requested_project_wins_and_missing_selection_requires_a_choice() {
+        let projects = vec![factory("alpha"), factory("beta")];
+        let picked = select_project(&projects, Some("alpha"), Some("beta"));
+        assert_eq!(picked.map(|project| project.id.as_str()), Some("beta"));
+        let selected = select_project(&projects, Some("alpha"), None);
+        assert_eq!(selected.map(|project| project.id.as_str()), Some("alpha"));
+        assert!(select_project(&projects, None, None).is_none());
+        assert!(select_project(&projects, None, Some("gamma")).is_none());
+        assert!(select_project(&[], None, None).is_none());
     }
 }

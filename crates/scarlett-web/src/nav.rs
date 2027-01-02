@@ -254,11 +254,34 @@ pub(crate) static NAV: &[NavEntry] = &[
         Group::Evaluate,
         "Datasets",
         Some(Icon::Data),
-        |project_id| Route::Datasets {
-            project_id,
-            dataset_id: None,
+        |project_id| Route::Datasets { project_id },
+        |route| {
+            matches!(
+                route,
+                Route::Datasets { .. }
+                    | Route::Dataset { .. }
+                    | Route::DatasetItem { .. }
+                    | Route::DatasetEdit { .. }
+                    | Route::DatasetItemVersions { .. }
+                    | Route::DatasetVersions { .. }
+            )
         },
-        |route| matches!(route, Route::Datasets { .. }),
+    ),
+    entry(
+        Group::Evaluate,
+        "Experiments",
+        Some(Icon::Operations),
+        |project_id| Route::Experiments { project_id },
+        |route| {
+            matches!(
+                route,
+                Route::Experiments { .. }
+                    | Route::CompareExperiments { .. }
+                    | Route::ExperimentReviewQueue { .. }
+                    | Route::Experiment { .. }
+                    | Route::ExperimentItem { .. }
+            )
+        },
     ),
     palette(
         entry(
@@ -407,6 +430,21 @@ mod tests {
         assert!(!labels(true, &flags_off()?).contains(&"Go to Knowledge"));
         Ok(())
     }
+    #[test]
+    fn unknown_features_hide_only_their_gated_entries() {
+        let loading = None;
+        let failed = Some(Err(crate::api::ApiError::Http {
+            status: 503,
+            message: None,
+        }));
+        for flags in [&loading, &failed] {
+            let labels = labels(true, flags);
+            assert!(!labels.contains(&"Go to Knowledge"));
+            assert!(labels.contains(&"Go to Attention"));
+            assert!(labels.contains(&"Go to Settings"));
+        }
+    }
+
     #[test]
     fn every_navigation_entry_resolves_to_a_declared_route() -> Result<(), serde_json::Error> {
         assert!(!NAV.is_empty());
