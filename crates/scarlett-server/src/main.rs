@@ -27,6 +27,8 @@ mod model_router;
 mod workflow_smoke;
 mod studio_assets;
 mod workflow_import_boot;
+#[path = "parity/mastra/vault.rs"]
+pub mod vault;
 
 use std::error::Error;
 use std::future::Future;
