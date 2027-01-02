@@ -94,6 +94,7 @@ pub struct Stack {
     process: Option<Process>,
     client: reqwest::Client,
     pool: sqlx::PgPool,
+    recording: std::sync::atomic::AtomicBool,
 }
 
 fn free_port() -> anyhow::Result<u16> {
@@ -128,6 +129,7 @@ impl Stack {
             home: tempfile::tempdir()?,
             port: free_port()?,
             extra_env,
+            recording: std::sync::atomic::AtomicBool::new(true),
             process: None,
             client,
             pool,
@@ -283,6 +285,29 @@ impl Stack {
             .await
     }
 
+    pub fn stop_recording(&self) {
+        self.recording
+            .store(false, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    fn record(&self, method: &str, path: &str) {
+        use std::io::Write as _;
+        if !self.recording.load(std::sync::atomic::Ordering::Relaxed) {
+            return;
+        }
+        let Some(file) = std::env::var_os("SCARLETT_E2E_CALLS_FILE") else {
+            return;
+        };
+        let path = path.split('?').next().unwrap_or(path);
+        if let Ok(mut file) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(file)
+        {
+            let _ = writeln!(file, "{method} {path}");
+        }
+    }
+
     pub async fn send(
         &self,
         caller: &Caller,
@@ -293,6 +318,7 @@ impl Stack {
         extra: &[(&str, &str)],
     ) -> anyhow::Result<Call> {
         let base = self.base();
+        self.record(method, path);
         let method: Method = method.parse()?;
         let mut request = self
             .client

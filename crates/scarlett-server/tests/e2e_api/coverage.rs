@@ -117,6 +117,13 @@ fn called_operations() -> BTreeSet<(String, String)> {
             }
         }
     }
+    if let Some(file) = std::env::var_os("SCARLETT_E2E_CALLS_FILE") {
+        for line in fs::read_to_string(file).unwrap_or_default().lines() {
+            if let Some((verb, path)) = line.split_once(' ') {
+                called.insert((verb.to_owned(), normalize(path)));
+            }
+        }
+    }
     called
 }
 

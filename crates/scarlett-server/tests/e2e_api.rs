@@ -217,6 +217,7 @@ async fn attempt(
 async fn every_operation_answers_signed_in_and_signed_out() -> anyhow::Result<()> {
     let _ = DB_GATE;
     let stack = Stack::start().await?;
+    stack.stop_recording();
     let project = stack.project("sweep").await?;
     let signed_in = Caller::project(project);
     let mut unjustified_501 = Vec::new();
