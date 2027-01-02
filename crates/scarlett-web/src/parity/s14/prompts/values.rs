@@ -210,8 +210,8 @@ fn TypedValue(
     };
     rsx! {
         input {
-            r#type: if entry == Entry::Number { "number" } else { "text" },
-            step: if entry == Entry::Number { "any" },
+            r#type: "text",
+            inputmode: if entry == Entry::Number { "decimal" } else { "text" },
             aria_label: label,
             placeholder,
             value: shown,
