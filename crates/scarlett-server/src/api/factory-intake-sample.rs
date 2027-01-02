@@ -116,11 +116,19 @@ pub(super) async fn untouched_cards<'boards>(
         } else {
             stored_board
         };
-        let effective_board = logical_board.unwrap_or("work");
+        let effective_board = match logical_board {
+            Some(board) => board,
+            None => "work",
+        };
         let Some(current) = boards.iter().find(|board| board.id == effective_board) else {
             continue;
         };
-        let phase = board["stages"][0].as_str().ok_or(SampleError::Shape)?;
+        let phase = board
+            .get("stages")
+            .and_then(Value::as_array)
+            .and_then(|stages| stages.first())
+            .and_then(Value::as_str)
+            .ok_or(SampleError::Shape)?;
         let phase = if aliases_review && phase == "review" {
             "pr-review"
         } else {
@@ -202,8 +210,8 @@ pub(super) fn card_rule_facts(card: &Value) -> Result<Map<String, Value>, Sample
     let card = card.as_object().ok_or(SampleError::Shape)?;
     let metadata = object_or_empty(card.get("metadata"));
     let work = object_or_empty(card.get("workItem"));
-    let sources = if work.is_empty() {
-        &[][..]
+    let sources: &[Value] = if work.is_empty() {
+        &[]
     } else {
         work.get("sources")
             .and_then(Value::as_array)
@@ -254,19 +262,20 @@ fn basic_facts(
 ) -> Result<Map<String, Value>, SampleError> {
     let labels = labels_fact(metadata, work, source.is_some(), normalized);
     let author = if source.is_some() {
-        if work.is_empty() {
+        let author = if work.is_empty() {
             normalized.and_then(|source| source.get("author"))
         } else {
             work.get("author")
+        };
+        match author {
+            Some(author) => author.clone(),
+            None => Value::Null,
         }
-        .cloned()
-        .unwrap_or(Value::Null)
     } else {
-        metadata
-            .get("author")
-            .filter(|value| value.is_string())
-            .cloned()
-            .unwrap_or(Value::Null)
+        match metadata.get("author").filter(|value| value.is_string()) {
+            Some(author) => author.clone(),
+            None => Value::Null,
+        }
     };
     let key = fallback_field(work, normalized, "key");
     let state = fallback_field(work, normalized, "state");
@@ -282,13 +291,9 @@ fn basic_facts(
         title.cloned().ok_or(SampleError::Shape)?,
     );
     insert_non_null(&mut facts, "item.author", author);
-    insert_non_null(&mut facts, "item.key", key.unwrap_or(Value::Null));
-    insert_non_null(&mut facts, "item.state", state.unwrap_or(Value::Null));
-    insert_non_null(
-        &mut facts,
-        "item.pullRequest",
-        pr.number.unwrap_or(Value::Null),
-    );
+    insert_optional(&mut facts, "item.key", key);
+    insert_optional(&mut facts, "item.state", state);
+    insert_optional(&mut facts, "item.pullRequest", pr.number);
     facts.insert(
         "item.assignees".into(),
         Value::Array(assignees(if source.is_some() {
@@ -320,12 +325,14 @@ fn labels_fact(
     normalized: Option<&Map<String, Value>>,
 ) -> Value {
     if sourced {
-        return work
+        return match work
             .get("labels")
             .filter(|value| !value.is_null())
             .or_else(|| normalized.and_then(|row| row.get("labels")))
-            .cloned()
-            .unwrap_or_else(|| Value::Array(Vec::new()));
+        {
+            Some(labels) => labels.clone(),
+            None => Value::Array(Vec::new()),
+        };
     }
     Value::Array(
         metadata
@@ -364,15 +371,16 @@ fn add_source_facts(
             .into(),
         ),
     );
+    let provider = work
+        .get("provider")
+        .filter(|value| !value.is_null())
+        .or_else(|| normalized.and_then(|row| row.get("provider")));
     facts.insert("source.integration".into(), integration.clone());
-    facts.insert(
-        "source.provider".into(),
-        work.get("provider")
-            .filter(|value| !value.is_null())
-            .cloned()
-            .or_else(|| normalized.and_then(|row| row.get("provider")).cloned())
-            .unwrap_or(integration),
-    );
+    let provider = match provider {
+        Some(provider) => provider.clone(),
+        None => integration,
+    };
+    facts.insert("source.provider".into(), provider);
     let key = fallback_field(work, normalized, "key");
     let metadata = work
         .get("metadata")
@@ -403,13 +411,15 @@ fn pull_request_facts(
         working_pull_request(metadata, sources, None)
     };
     let pointer = pointed_pull_request(metadata, sources);
-    let number = pointer.clone().or_else(|| {
-        working
+    let has_pointer = pointer.is_some();
+    let number = match pointer {
+        Some(pointer) => Some(pointer),
+        None => working
             .filter(|entry| open_pull_request(entry))
             .and_then(pull_request_number)
-            .map(Value::from)
-    });
-    let session_opened = pointer.as_ref().is_some_and(|number| {
+            .map(Value::from),
+    };
+    let session_opened = number.as_ref().is_some_and(|number| {
         working
             .and_then(pull_request_number)
             .is_none_or(|working_number| Some(working_number) != number.as_u64())
@@ -421,7 +431,7 @@ fn pull_request_facts(
     } else {
         working.map(|entry| trusted_pull_request_source(metadata, entry))
     };
-    let attached = (pointer.is_some() && !own_pull_request)
+    let attached = (has_pointer && !own_pull_request)
         || if own_pull_request {
             sources
                 .iter()
@@ -450,12 +460,18 @@ fn normalized_provider(
     source: &Map<String, Value>,
     metadata: &Map<String, Value>,
 ) -> Map<String, Value> {
-    let integration = source
-        .get("integrationId")
-        .and_then(Value::as_str)
-        .unwrap_or("");
-    let kind = source.get("type").and_then(Value::as_str).unwrap_or("");
-    let url = source.get("url").and_then(Value::as_str).unwrap_or("");
+    let integration = match source.get("integrationId").and_then(Value::as_str) {
+        Some(integration) => integration,
+        None => "",
+    };
+    let kind = match source.get("type").and_then(Value::as_str) {
+        Some(kind) => kind,
+        None => "",
+    };
+    let url = match source.get("url").and_then(Value::as_str) {
+        Some(url) => url,
+        None => "",
+    };
     let mut result = Map::new();
     result.insert("provider".into(), Value::String(integration.into()));
     result.insert(
@@ -737,14 +753,15 @@ fn settled_status(source: &Value) -> bool {
 }
 
 fn trusted_pull_request_source(metadata: &Map<String, Value>, source: &Value) -> bool {
-    let key = format!(
-        "{}:{}",
-        source.get("provider").and_then(Value::as_str).unwrap_or(""),
-        source
-            .get("externalId")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-    );
+    let provider = match source.get("provider").and_then(Value::as_str) {
+        Some(provider) => provider,
+        None => "",
+    };
+    let external_id = match source.get("externalId").and_then(Value::as_str) {
+        Some(external_id) => external_id,
+        None => "",
+    };
+    let key = format!("{provider}:{external_id}");
     !metadata
         .get("untrustedPullRequests")
         .and_then(Value::as_array)
@@ -816,9 +833,10 @@ fn fallback_field(
 }
 
 fn object_or_empty(value: Option<&Value>) -> &Map<String, Value> {
-    value
-        .and_then(Value::as_object)
-        .unwrap_or_else(|| empty_object())
+    match value.and_then(Value::as_object) {
+        Some(object) => object,
+        None => empty_object(),
+    }
 }
 
 fn empty_object() -> &'static Map<String, Value> {
@@ -828,6 +846,12 @@ fn empty_object() -> &'static Map<String, Value> {
 
 fn insert_non_null(facts: &mut Map<String, Value>, key: &str, value: Value) {
     if !value.is_null() {
+        facts.insert(key.into(), value);
+    }
+}
+
+fn insert_optional(facts: &mut Map<String, Value>, key: &str, value: Option<Value>) {
+    if let Some(value) = value.filter(|value| !value.is_null()) {
         facts.insert(key.into(), value);
     }
 }
