@@ -154,9 +154,7 @@ fn body_limit(method: &Method, path: &str) -> Option<usize> {
     ) {
         return None;
     }
-    if let Some(operation) = super::parity::find(method, path) {
-        return Some(operation.body_limit);
-    }
+    let operation = super::parity::find(method, path);
     let limited_observability_route = matches!(
         path,
         "/api/observability/traces/delete"
@@ -169,11 +167,21 @@ fn body_limit(method: &Method, path: &str) -> Option<usize> {
             | "/api/observability/traces/query/values"
             | "/api/observability/threads/query"
     );
+    // The observability cap is the only place a production limit overrides a
+    // registry row. Every other route keeps the limit its OPERATIONS row
+    // declares, so large-body routes (petri records/blobs, run artifacts) are
+    // not clamped down to DEFAULT_BODY_LIMIT and rejected with 413.
     Some(if limited_observability_route {
-        OBSERVABILITY_BODY_LIMIT
+        operation.map_or(OBSERVABILITY_BODY_LIMIT, |operation| {
+            capped_observability_body_limit(operation)
+        })
     } else {
-        DEFAULT_BODY_LIMIT
+        operation.map_or(DEFAULT_BODY_LIMIT, |operation| operation.body_limit)
     })
+}
+
+fn capped_observability_body_limit(operation: &super::parity::Operation) -> usize {
+    operation.body_limit.min(OBSERVABILITY_BODY_LIMIT)
 }
 
 fn not_found() -> Response {
@@ -241,7 +249,12 @@ mod tests {
         response::Response,
     };
 
-    use super::head_response;
+    use super::{
+        DEFAULT_BODY_LIMIT, OBSERVABILITY_BODY_LIMIT, body_limit, capped_observability_body_limit,
+        head_response,
+    };
+    use crate::units::parity::{Family, Operation, State};
+    use axum::http::Method;
 
     async fn catalog_request(
         method: &str,
@@ -634,6 +647,83 @@ mod tests {
             assert_eq!(response.status(), axum::http::StatusCode::UNAUTHORIZED);
         }
         Ok(())
+    }
+
+    #[test]
+    fn observability_cap_applies_regardless_of_operation_state() {
+        for state in [
+            State::Legacy,
+            State::ExplicitDispatch,
+            State::Typed501,
+            State::ExistingSurface,
+        ] {
+            let operation = Operation {
+                family: Family::Mastra,
+                operation: "test",
+                method: "POST",
+                path: "/api/observability/traces/delete",
+                slice: "test",
+                state,
+                public: false,
+                body_limit: 268_435_456,
+            };
+            assert_eq!(
+                capped_observability_body_limit(&operation),
+                OBSERVABILITY_BODY_LIMIT
+            );
+        }
+        let operation = Operation {
+            family: Family::Mastra,
+            operation: "test",
+            method: "POST",
+            path: "/api/observability/traces/delete",
+            slice: "test",
+            state: State::Legacy,
+            public: false,
+            body_limit: OBSERVABILITY_BODY_LIMIT,
+        };
+        assert_eq!(
+            capped_observability_body_limit(&operation),
+            OBSERVABILITY_BODY_LIMIT
+        );
+    }
+
+    #[test]
+    fn registry_rows_keep_their_declared_body_limit_outside_observability() {
+        // Large-body routes must not be clamped to DEFAULT_BODY_LIMIT (413).
+        assert_eq!(
+            body_limit(&Method::POST, "/api/v1/runs/run/petri/platform-records"),
+            Some(268_435_456)
+        );
+        assert_eq!(
+            body_limit(&Method::POST, "/api/v1/runs/run/petri/logs/build/records"),
+            Some(268_435_456)
+        );
+        assert_eq!(
+            body_limit(
+                &Method::PUT,
+                "/api/v1/runs/run/artifacts/content/sha256:abc"
+            ),
+            Some(10_485_760)
+        );
+        assert_eq!(
+            body_limit(&Method::POST, "/api/v1/workflow-versions"),
+            Some(2_097_152)
+        );
+        assert_eq!(
+            body_limit(&Method::POST, "/api/v1/responses"),
+            Some(DEFAULT_BODY_LIMIT)
+        );
+        // Observability remains capped at its own smaller production limit.
+        assert_eq!(
+            body_limit(&Method::POST, "/api/observability/traces/delete"),
+            Some(OBSERVABILITY_BODY_LIMIT)
+        );
+        // Unregistered routes fall back to the default limit.
+        assert_eq!(
+            body_limit(&Method::POST, "/api/v1/not-a-registered-row"),
+            Some(DEFAULT_BODY_LIMIT)
+        );
     }
 
     #[tokio::test]
