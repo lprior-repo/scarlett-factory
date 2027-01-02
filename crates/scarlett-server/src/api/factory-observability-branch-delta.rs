@@ -126,9 +126,9 @@ fn parse_params(q: &HashMap<String, String>) -> Result<DeltaParams, (StatusCode,
     })
 }
 
-fn delta_sql() -> String {
+fn delta_sql(scope: &super::ObservabilityScope) -> String {
     let fields = super::FIELDS;
-    let scope = super::SCOPE;
+    let scope = scope.span_predicate("s.");
     format!(
         r#"WITH horizon AS (
     SELECT pg_snapshot_xmin(pg_current_snapshot()) AS xid
@@ -200,6 +200,7 @@ async fn bootstrap(pool: &PgPool, limit: i64) -> Result<(StatusCode, Value), Str
 
 async fn poll(
     pool: &PgPool,
+    scope: &super::ObservabilityScope,
     params: &DeltaParams,
     after: (i64, i64),
 ) -> Result<(StatusCode, Value), String> {
@@ -214,7 +215,7 @@ async fn poll(
         .execute(&mut *tx)
         .await
         .map_err(db)?;
-    let result = sqlx::query_as::<_, (Value, String)>(&delta_sql())
+    let result = sqlx::query_as::<_, (Value, String)>(&delta_sql(scope))
         .bind(after.0.to_string())
         .bind(after.1)
         .bind(&params.filters)
@@ -265,6 +266,7 @@ async fn poll(
 
 pub(in crate::units) async fn read(
     pool: &PgPool,
+    scope: &super::ObservabilityScope,
     query: &str,
 ) -> Result<(StatusCode, Value), String> {
     let q: HashMap<String, String> = form_urlencoded::parse(query.as_bytes())
@@ -276,6 +278,6 @@ pub(in crate::units) async fn read(
     };
     match params.after {
         None => bootstrap(pool, params.limit).await,
-        Some(after) => poll(pool, &params, after).await,
+        Some(after) => poll(pool, scope, &params, after).await,
     }
 }

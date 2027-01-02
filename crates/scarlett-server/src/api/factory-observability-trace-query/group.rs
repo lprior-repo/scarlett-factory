@@ -1,16 +1,17 @@
 use super::super::factory_scarlett_api_observability::QUERY_BODY_LIMIT;
-use super::super::observability_traces::COMPLETED_CURRENT_ROOTS_WHERE;
+use super::super::observability_scope::ObservabilityScope;
+use super::super::observability_traces::completed_current_roots_where;
 use super::cursor::encode_group_cursor;
 use super::sql::compile_root;
 use super::{MAX_TRACE_BYTES, Plan, TracePage};
 use serde_json::{Value, json};
 
-pub(super) fn build_group_sql(plan: &Plan) -> (String, Vec<Value>) {
+pub(super) fn build_group_sql(plan: &Plan, scope: &ObservabilityScope) -> (String, Vec<Value>) {
     let mut binds: Vec<Value> = Vec::new();
     let mut idx = 3usize;
     let mut where_conj = String::new();
     if let Some(planned) = &plan.planned {
-        let compiled = compile_root(planned, "c", &mut idx, &mut binds);
+        let compiled = compile_root(planned, "c", &mut idx, &mut binds, scope);
         if !compiled.is_empty() {
             where_conj = format!("      AND ({compiled})");
         }
@@ -23,11 +24,12 @@ pub(super) fn build_group_sql(plan: &Plan) -> (String, Vec<Value>) {
         keyset = format!("      AND c.\"threadId\" > {placeholder}");
     }
     let limit_idx = idx;
+    let roots = completed_current_roots_where(scope);
     let sql = format!(
         r#"WITH keys AS MATERIALIZED (
     SELECT c."threadId"
     FROM public.scarlett_ai_spans c
-    WHERE {COMPLETED_CURRENT_ROOTS_WHERE}
+    WHERE {roots}
       AND c."threadId" IS NOT NULL
 {where_conj}
 {keyset}

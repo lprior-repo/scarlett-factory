@@ -1,4 +1,5 @@
-use super::super::observability_traces::COMPLETED_CURRENT_ROOTS_WHERE;
+use super::super::observability_scope::ObservabilityScope;
+use super::super::observability_traces::completed_current_roots_where;
 use super::predicate::{compile_where, metadata_string_sql};
 use super::validate::{
     Dim, DistinctTarget, DurationStat, Measure, Order, Plan, TokenKind, TokenStat, UsageStat,
@@ -302,7 +303,7 @@ fn instant(millis: i64) -> Result<Value, DbFailure> {
     ))
 }
 
-fn build(plan: &Plan) -> Result<(String, Vec<Value>), DbFailure> {
+fn build(plan: &Plan, scope: &ObservabilityScope) -> Result<(String, Vec<Value>), DbFailure> {
     if plan.measures.len() > MAX_MEASURES {
         return Err(DbFailure::Resource);
     }
@@ -365,12 +366,13 @@ fn build(plan: &Plan) -> Result<(String, Vec<Value>), DbFailure> {
         facts.push("1 AS root".into());
     }
     let population = if usage { "candidates" } else { "facts" };
+    let roots = completed_current_roots_where(scope);
     let mut sql = format!(
-        "WITH {population} AS (SELECT {} FROM public.scarlett_ai_spans c WHERE {COMPLETED_CURRENT_ROOTS_WHERE}",
+        "WITH {population} AS (SELECT {} FROM public.scarlett_ai_spans c WHERE {roots}",
         facts.join(", ")
     );
     if let Some(tree) = &plan.where_tree {
-        let where_sql = compile_where(tree, &mut binds).ok_or_else(invalid_plan)?;
+        let where_sql = compile_where(tree, &mut binds, scope).ok_or_else(invalid_plan)?;
         let _ = write!(sql, " AND ({where_sql})");
     }
     if usage {
@@ -499,8 +501,9 @@ fn build(plan: &Plan) -> Result<(String, Vec<Value>), DbFailure> {
 pub(super) async fn fetch(
     connection: &mut sqlx::PgConnection,
     plan: &Plan,
+    scope: &ObservabilityScope,
 ) -> Result<Vec<u8>, DbFailure> {
-    let (sql, binds) = build(plan)?;
+    let (sql, binds) = build(plan, scope)?;
     let mut query = sqlx::query(&sql);
     for value in binds {
         query = match value {

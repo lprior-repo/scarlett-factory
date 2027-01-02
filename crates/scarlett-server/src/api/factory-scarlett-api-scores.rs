@@ -10,6 +10,7 @@ use sqlx::{PgPool, Row};
 
 use super::factory_hono_query;
 use super::factory_request_auth::{RequestAuth, RequestAuthError, resolve_request_auth};
+use super::observability_scope::{self, ObservabilityScope};
 use super::factory_scarlett_api_agents;
 use super::factory_scarlett_api_stored_agents::get_resolved_in;
 use super::factory_scarlett_api_workflows::workflow_is_registered;
@@ -97,9 +98,13 @@ pub(super) async fn handle(
         Ok(auth) => auth,
         Err(error) => return auth_failure(&headers, error),
     };
+    let project = match observability_scope::resolve(&request) {
+        Ok(scope) => scope,
+        Err((status, error)) => return native_json(status, error, &headers),
+    };
     if path == "/api/scores" {
         if method == Method::POST {
-            return score_save::save(&storage.pool, &auth, request).await;
+            return score_save::save(&storage.pool, &auth, &project, request).await;
         }
         return not_found();
     }
@@ -112,6 +117,7 @@ pub(super) async fn handle(
         return list_scoped(
             &storage.pool,
             &auth,
+            &project,
             &headers,
             pagination,
             query.as_deref(),
@@ -124,6 +130,7 @@ pub(super) async fn handle(
         return list_scoped(
             &storage.pool,
             &auth,
+            &project,
             &headers,
             pagination,
             query.as_deref(),
@@ -147,6 +154,7 @@ pub(super) async fn handle(
             &storage.pool,
             scope.as_ref(),
             &auth,
+            &project,
             &headers,
             pagination,
             query.as_deref(),
@@ -412,9 +420,14 @@ pub(super) async fn list_span(
         Ok(auth) => auth,
         Err(error) => return auth_failure(request.headers(), error),
     };
+    let project = match observability_scope::resolve(&request) {
+        Ok(scope) => scope,
+        Err((status, error)) => return native_json(status, error, request.headers()),
+    };
     list_scoped(
         pool,
         &auth,
+        &project,
         request.headers(),
         parse_pagination(request.uri().query(), PagePolicy::Observability),
         None,
@@ -431,9 +444,14 @@ pub(super) async fn list_trace(pool: &PgPool, request: Request, trace: &str) -> 
         Ok(auth) => auth,
         Err(error) => return auth_failure(request.headers(), error),
     };
+    let project = match observability_scope::resolve(&request) {
+        Ok(scope) => scope,
+        Err((status, error)) => return native_json(status, error, request.headers()),
+    };
     list_scoped(
         pool,
         &auth,
+        &project,
         request.headers(),
         parse_pagination(request.uri().query(), PagePolicy::Observability),
         None,
@@ -447,12 +465,17 @@ pub(super) async fn get_trace_score(pool: &PgPool, request: Request, trace: &str
         Ok(auth) => auth,
         Err(error) => return auth_failure(request.headers(), error),
     };
+    let project = match observability_scope::resolve(&request) {
+        Ok(scope) => scope,
+        Err((status, error)) => return native_json(status, error, request.headers()),
+    };
     let headers = request.headers().clone();
     let trace_id = hono_decode_component(trace).into_owned();
     let score_id = hono_decode_component(score_id).into_owned();
+    let project_id = project.project_id().to_string();
     let mut tx = match pool.begin().await { Ok(tx) => tx, Err(_) => return internal_error(&headers) };
-    let sql = format!("SELECT {PROJ_COLS} FROM public.scarlett_scorers WHERE \"userId\" IS NOT DISTINCT FROM $1 AND \"organizationId\" IS NOT DISTINCT FROM $2 AND \"id\" = $3 AND \"traceId\" = $4", PROJ_COLS = PROJ_COLS);
-    let row = sqlx::query_as::<_, ScoreRow>(&sql).bind(&auth.user_id).bind(&auth.org_id).bind(&score_id).bind(&trace_id).fetch_optional(&mut *tx).await;
+    let sql = format!("SELECT {PROJ_COLS} FROM public.scarlett_scorers WHERE \"userId\" IS NOT DISTINCT FROM $1 AND \"organizationId\" IS NOT DISTINCT FROM $2 AND \"id\" = $3 AND \"traceId\" = $4 AND \"projectId\" IS NOT DISTINCT FROM $5", PROJ_COLS = PROJ_COLS);
+    let row = sqlx::query_as::<_, ScoreRow>(&sql).bind(&auth.user_id).bind(&auth.org_id).bind(&score_id).bind(&trace_id).bind(&project_id).fetch_optional(&mut *tx).await;
     let row = match row { Ok(row) => row, Err(_) => return internal_error(&headers) };
     let _ = tx.rollback().await;
     let score = row.map(|row| Value::Object(project_row(&row, &auth.org_id))).unwrap_or(Value::Null);
@@ -476,6 +499,7 @@ enum Filter {
 async fn list_scoped(
     pool: &PgPool,
     auth: &RequestAuth,
+    project: &ObservabilityScope,
     headers: &HeaderMap,
     pagination: Result<(i64, i64), Vec<Value>>,
     query: Option<&str>,
@@ -492,18 +516,20 @@ async fn list_scoped(
         }
     };
     let offset = page.saturating_mul(per_page);
+    let project_id = project.project_id().to_string();
     let mut where_parts: Vec<String> = vec![
         "\"userId\" IS NOT DISTINCT FROM $1".to_string(),
         "\"organizationId\" IS NOT DISTINCT FROM $2".to_string(),
+        "\"projectId\" IS NOT DISTINCT FROM $3".to_string(),
     ];
-    let mut bound_filters: Vec<String> = Vec::new();
-    let mut param = 3;
+    let mut bound_filters: Vec<String> = vec![project_id];
+    let mut param = 4;
     let by_span = matches!(filter, Filter::Span { .. });
     let by_trace = matches!(filter, Filter::Trace(_));
     let by_scorer = matches!(filter, Filter::Scorer(_));
     match filter {
         Filter::Span { trace_id, span_id } => {
-            where_parts.push("\"traceId\" = $3 AND \"spanId\" = $4".to_owned());
+            where_parts.push(format!("\"traceId\" = ${param} AND \"spanId\" = ${}", param + 1));
             bound_filters.extend([trace_id, span_id]);
             param += 2;
         }
@@ -625,6 +651,7 @@ async fn list_entity(
     pool: &PgPool,
     scope: Option<&StoredScope>,
     auth: &RequestAuth,
+    project: &ObservabilityScope,
     headers: &HeaderMap,
     pagination: Result<(i64, i64), Vec<Value>>,
     query: Option<&str>,
@@ -664,6 +691,7 @@ async fn list_entity(
     list_scoped(
         pool,
         auth,
+        project,
         headers,
         pagination,
         query,

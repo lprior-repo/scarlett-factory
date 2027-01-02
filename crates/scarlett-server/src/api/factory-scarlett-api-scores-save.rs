@@ -2,6 +2,7 @@ use super::super::factory_scores_json::{JsObject, JsValue, Malformed, parse};
 use super::{
     ENTITY_TYPES, PROJ_COLS, RequestAuth, ScoreRow, internal_error, native_json, project_row,
 };
+use super::super::observability_scope::ObservabilityScope;
 use axum::{
     body::to_bytes,
     extract::Request,
@@ -15,7 +16,12 @@ use sqlx::PgPool;
 
 const BODY_LIMIT: usize = 4_718_592;
 
-pub(super) async fn save(pool: &PgPool, auth: &RequestAuth, request: Request) -> Response {
+pub(super) async fn save(
+    pool: &PgPool,
+    auth: &RequestAuth,
+    project: &ObservabilityScope,
+    request: Request,
+) -> Response {
     let (parts, body) = request.into_parts();
     let headers = &parts.headers;
     let bytes = match to_bytes(body, BODY_LIMIT).await {
@@ -193,7 +199,7 @@ pub(super) async fn save(pool: &PgPool, auth: &RequestAuth, request: Request) ->
         }
     };
     let _organization_id = nullish_string(&mut score, "organizationId", &mut issues);
-    let project_id = nullish_string(&mut score, "projectId", &mut issues);
+    let _project_id = nullish_string(&mut score, "projectId", &mut issues);
     let batch_id = nullish_string(&mut score, "batchId", &mut issues);
     let dataset_id = nullish_string(&mut score, "datasetId", &mut issues);
     let dataset_item_id = nullish_string(&mut score, "datasetItemId", &mut issues);
@@ -316,7 +322,7 @@ pub(super) async fn save(pool: &PgPool, auth: &RequestAuth, request: Request) ->
     let sql_base = r#"INSERT INTO public.scarlett_scorers ("id","userId","organizationId","scorerId","entityId","entityType","runId","traceId","spanId",scorer,"preprocessStepResult","extractStepResult","analyzeStepResult",score,reason,metadata,"preprocessPrompt","extractPrompt","generateScorePrompt","generateReasonPrompt","analyzePrompt","reasonPrompt",input,output,"additionalContext","requestContext",entity,source,"resourceId","threadId","projectId","batchId","datasetId","datasetItemId","createdAt","updatedAt","createdAtZ","updatedAtZ")
 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11::jsonb,$12::jsonb,$13::jsonb,$14,$15,$16::jsonb,$17,$18,$19,$20,$21,$22,$23::jsonb,$24::jsonb,$25::jsonb,$26::jsonb,$27::jsonb,$28,$29,$30,$31,$32,$33,$34,$35,$36,$37,$38)
 ON CONFLICT ("id") DO UPDATE SET "userId"=EXCLUDED."userId","organizationId"=EXCLUDED."organizationId","scorerId"=EXCLUDED."scorerId","entityId"=EXCLUDED."entityId","entityType"=EXCLUDED."entityType","runId"=EXCLUDED."runId","traceId"=EXCLUDED."traceId","spanId"=EXCLUDED."spanId",scorer=EXCLUDED.scorer,"preprocessStepResult"=EXCLUDED."preprocessStepResult","extractStepResult"=EXCLUDED."extractStepResult","analyzeStepResult"=EXCLUDED."analyzeStepResult",score=EXCLUDED.score,reason=EXCLUDED.reason,metadata=EXCLUDED.metadata,"preprocessPrompt"=EXCLUDED."preprocessPrompt","extractPrompt"=EXCLUDED."extractPrompt","generateScorePrompt"=EXCLUDED."generateScorePrompt","generateReasonPrompt"=EXCLUDED."generateReasonPrompt","analyzePrompt"=EXCLUDED."analyzePrompt","reasonPrompt"=EXCLUDED."reasonPrompt",input=EXCLUDED.input,output=EXCLUDED.output,"additionalContext"=EXCLUDED."additionalContext","requestContext"=EXCLUDED."requestContext",entity=EXCLUDED.entity,source=EXCLUDED.source,"resourceId"=EXCLUDED."resourceId","threadId"=EXCLUDED."threadId","projectId"=EXCLUDED."projectId","batchId"=EXCLUDED."batchId","datasetId"=EXCLUDED."datasetId","datasetItemId"=EXCLUDED."datasetItemId","createdAt"=EXCLUDED."createdAt","updatedAt"=EXCLUDED."updatedAt","createdAtZ"=EXCLUDED."createdAtZ","updatedAtZ"=EXCLUDED."updatedAtZ"
-WHERE scarlett_scorers."userId" IS NOT DISTINCT FROM EXCLUDED."userId" AND scarlett_scorers."organizationId" IS NOT DISTINCT FROM EXCLUDED."organizationId"
+WHERE scarlett_scorers."userId" IS NOT DISTINCT FROM EXCLUDED."userId" AND scarlett_scorers."organizationId" IS NOT DISTINCT FROM EXCLUDED."organizationId" AND scarlett_scorers."projectId" IS NOT DISTINCT FROM EXCLUDED."projectId"
 RETURNING 0::bigint AS total"#;
     let sql = format!("{sql_base}, {PROJ_COLS}");
     let row = sqlx::query_as::<_, ScoreRow>(&sql)
@@ -350,7 +356,7 @@ RETURNING 0::bigint AS total"#;
         .bind(&source)
         .bind(&resource_id)
         .bind(&thread_id)
-        .bind(&project_id)
+        .bind(project.project_id().to_string())
         .bind(&batch_id)
         .bind(&dataset_id)
         .bind(&dataset_item_id)

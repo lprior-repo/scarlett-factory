@@ -59,7 +59,7 @@ pub(super) async fn handle(
             .then(|| super::factory_request_auth::resolve_request_auth(&request).ok())
             .flatten();
         let scope = if analytics::is_route(&path) {
-            match observability_scope::resolve(&storage.pool, &request).await {
+            match observability_scope::resolve(&request) {
                 Ok(scope) => Some(scope),
                 Err((status, error)) => return native_json(status, error, &headers),
             }
@@ -281,7 +281,7 @@ pub(super) async fn handle(
     if matches!(*request.method(), Method::GET | Method::HEAD)
         && super::observability_discovery::is_metric_discovery(&path)
     {
-        let scope = match observability_scope::resolve(&storage.pool, &request).await {
+        let scope = match observability_scope::resolve(&request) {
             Ok(scope) => scope,
             Err((status, error)) => return native_json(status, error, headers),
         };
@@ -326,12 +326,8 @@ pub(super) async fn handle(
         if let Some(validation_error) = validate_pagination_and_filters(query, headers) {
             return validation_error;
         }
-        let trace_read = path.starts_with("/api/observability/traces")
-            || path == "/api/observability/branches";
-        let scope = if !trace_read
-            && matches!(*request.method(), Method::GET | Method::HEAD)
-        {
-            match observability_scope::resolve(&storage.pool, &request).await {
+        let scope = if matches!(*request.method(), Method::GET | Method::HEAD) {
+            match observability_scope::resolve(&request) {
                 Ok(scope) => Some(scope),
                 Err((status, error)) => return native_json(status, error, headers),
             }
@@ -369,13 +365,22 @@ pub(super) async fn handle(
             }
             let query = query.unwrap_or_default();
             let result = if trace_delta {
-                super::observability_traces::read_delta(pool, query, path.ends_with("/light")).await
+                match scope.as_ref() {
+                    Some(scope) => super::observability_traces::read_delta(pool, scope, query, path.ends_with("/light")).await,
+                    None => return observability_unavailable(Some(query), headers),
+                }
             } else if branches_delta {
-                super::observability_traces::branch_delta::read(pool, query).await
+                match scope.as_ref() {
+                    Some(scope) => super::observability_traces::branch_delta::read(pool, scope, query).await,
+                    None => return observability_unavailable(Some(query), headers),
+                }
             } else if path.starts_with("/api/observability/traces")
                 || path == "/api/observability/branches"
             {
-                super::observability_traces::read(pool, &path, query).await
+                match scope.as_ref() {
+                    Some(scope) => super::observability_traces::read(pool, scope, &path, query).await,
+                    None => return observability_unavailable(Some(query), headers),
+                }
             } else if let Some(scope) = scope {
                 read_signals(pool, &scope, &path, query, signal_delta).await
             } else {
@@ -539,7 +544,7 @@ async fn update_feedback_review(
 ) -> Response {
     use super::observability_feedback_review as feedback;
 
-    let scope_lookup = local.then(|| observability_scope::resolve(pool, &request));
+    let scope_lookup = local.then(|| observability_scope::resolve(&request));
     let (parts, body) = request.into_parts();
     let headers = &parts.headers;
     let Some(scope_lookup) = scope_lookup else {
@@ -549,7 +554,7 @@ async fn update_feedback_review(
             headers,
         );
     };
-    let scope = match scope_lookup.await {
+    let scope = match scope_lookup {
         Ok(scope) => scope,
         Err((status, error)) => return native_json(status, error, headers),
     };

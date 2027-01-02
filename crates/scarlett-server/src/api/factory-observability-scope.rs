@@ -1,43 +1,32 @@
-use std::future::Future;
-
 use axum::{extract::Request, http::StatusCode};
 use serde_json::{Value, json};
-use sqlx::PgPool;
 use uuid::Uuid;
 
-use super::factory_request_auth::{RequestAuth, RequestAuthError, resolve_request_auth};
+use super::factory_request_auth::{RequestAuthError, resolve_request_auth};
+use super::parity::project::ProjectScope;
 
 pub(super) const PROJECT_HEADER: &str = "x-scarlett-project";
-const MIGRATION: &str = include_str!("../../../../migrations/0410-observability-project-scope.sql");
-const PROJECT_LOOKUP: &str =
-    "SELECT EXISTS (SELECT 1 FROM factory_projects WHERE org_id = $1 AND id = $2)";
+const MIGRATION: &str = concat!(
+    include_str!("../../../../migrations/0410-observability-project-scope.sql"),
+    include_str!("../../../../migrations/0460-observability-project-backfill.sql")
+);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct ObservabilityScope {
     organization_id: String,
     user_id: String,
-    project: ProjectFilter,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ProjectFilter {
-    Project(Uuid),
-    #[cfg(test)]
-    Unscoped,
-}
-
-#[cfg(test)]
-#[derive(Clone, Copy)]
-pub(super) struct RequireProjectForTest;
-
-enum Claim {
-    Denied((StatusCode, Value)),
-    Project(RequestAuth, Uuid),
-    #[cfg(test)]
-    Unscoped,
+    project_id: Uuid,
 }
 
 impl ObservabilityScope {
+    pub(super) fn new(project: &ProjectScope, user_id: impl Into<String>) -> Self {
+        Self {
+            organization_id: project.org_id().to_owned(),
+            user_id: user_id.into(),
+            project_id: project.project_id(),
+        }
+    }
+
     pub(super) fn organization_id(&self) -> &str {
         &self.organization_id
     }
@@ -46,111 +35,51 @@ impl ObservabilityScope {
         &self.user_id
     }
 
-    pub(super) fn project_id(&self) -> Option<Uuid> {
-        match self.project {
-            ProjectFilter::Project(id) => Some(id),
-            #[cfg(test)]
-            ProjectFilter::Unscoped => None,
-        }
+    pub(super) fn project_id(&self) -> Uuid {
+        self.project_id
     }
 
     pub(super) fn event_predicate(&self, prefix: &str) -> String {
-        match self.project {
-            ProjectFilter::Project(id) => format!("{prefix}project_id='{id}'::uuid"),
-            #[cfg(test)]
-            ProjectFilter::Unscoped => format!(
-                "COALESCE({prefix}payload->>'organizationId','local')='local' AND COALESCE({prefix}payload->>'userId','local')='local'"
-            ),
-        }
+        format!(
+            "COALESCE({prefix}payload->>'organizationId','local')={} AND {prefix}project_id='{}'::uuid",
+            sql_string(&self.organization_id),
+            self.project_id
+        )
     }
 
     pub(super) fn span_predicate(&self, prefix: &str) -> String {
-        match self.project {
-            ProjectFilter::Project(id) => format!("{prefix}project_id='{id}'::uuid"),
-            #[cfg(test)]
-            ProjectFilter::Unscoped => format!(
-                "COALESCE({prefix}\"organizationId\",'local')='local' AND COALESCE({prefix}\"userId\",'local')='local'"
-            ),
-        }
-    }
-
-    #[cfg(test)]
-    pub(super) fn unscoped_for_test() -> Self {
-        Self {
-            organization_id: "local".to_owned(),
-            user_id: "local".to_owned(),
-            project: ProjectFilter::Unscoped,
-        }
+        format!(
+            "COALESCE({prefix}\"organizationId\",'local')={} AND {prefix}project_id='{}'::uuid",
+            sql_string(&self.organization_id),
+            self.project_id
+        )
     }
 }
 
-pub(super) fn resolve<'a>(
-    pool: &'a PgPool,
+fn sql_string(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "''"))
+}
+
+pub(super) fn resolve(
     request: &Request,
-) -> impl Future<Output = Result<ObservabilityScope, (StatusCode, Value)>> + Send + use<'a> {
-    let claim = claim(request);
-    async move {
-        let (auth, project) = match claim {
-            Claim::Denied(response) => return Err(response),
-            #[cfg(test)]
-            Claim::Unscoped => return Ok(ObservabilityScope::unscoped_for_test()),
-            Claim::Project(auth, project) => (auth, project),
-        };
-        let found: bool = sqlx::query_scalar(PROJECT_LOOKUP)
-            .bind(&auth.org_id)
-            .bind(project)
-            .fetch_one(pool)
-            .await
-            .map_err(|error| {
-                tracing::warn!(%error, "Observability project lookup failed");
-                (
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    json!({"error":"Project lookup failed"}),
-                )
-            })?;
-        if !found {
-            return Err(project_not_found());
+) -> Result<ObservabilityScope, (StatusCode, Value)> {
+    let auth = resolve_request_auth(request).map_err(|error| match error {
+        RequestAuthError::AuthRequired => {
+            (StatusCode::UNAUTHORIZED, json!({"error":"unauthorized"}))
         }
-        Ok(ObservabilityScope {
-            organization_id: auth.org_id,
-            user_id: auth.user_id,
-            project: ProjectFilter::Project(project),
-        })
+        RequestAuthError::OrgRequired => (
+            StatusCode::FORBIDDEN,
+            json!({"error":"organization_required"}),
+        ),
+    })?;
+    let project = request
+        .extensions()
+        .get::<ProjectScope>()
+        .ok_or_else(project_required)?;
+    if project.org_id() != auth.org_id {
+        return Err(project_not_found());
     }
-}
-
-fn claim(request: &Request) -> Claim {
-    let mut headers = request.headers().get_all(PROJECT_HEADER).iter();
-    let header = headers.next();
-    #[cfg(test)]
-    if header.is_none()
-        && request
-            .extensions()
-            .get::<RequireProjectForTest>()
-            .is_none()
-    {
-        return Claim::Unscoped;
-    }
-    let auth = match resolve_request_auth(request) {
-        Ok(auth) => auth,
-        Err(RequestAuthError::AuthRequired | RequestAuthError::OrgRequired) => {
-            return Claim::Denied((StatusCode::UNAUTHORIZED, json!({"error":"unauthorized"})));
-        }
-    };
-    let Some(header) = header.filter(|value| !value.is_empty()) else {
-        return Claim::Denied(project_required());
-    };
-    if headers.next().is_some() {
-        return Claim::Denied(project_required());
-    }
-    match header
-        .to_str()
-        .ok()
-        .and_then(|raw| Uuid::parse_str(raw).ok())
-    {
-        Some(project) => Claim::Project(auth, project),
-        None => Claim::Denied(project_not_found()),
-    }
+    Ok(ObservabilityScope::new(project, auth.user_id))
 }
 
 pub(crate) async fn migrate<'e>(

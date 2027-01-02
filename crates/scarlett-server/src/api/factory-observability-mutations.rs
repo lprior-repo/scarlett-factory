@@ -47,7 +47,7 @@ impl<'a> Mutation<'a> {
         let auth = matches!(self, Self::ScoreTraces)
             .then(|| resolve_request_auth(&request).ok())
             .flatten();
-        let scope = match observability_scope::resolve(pool, &request).await {
+        let scope = match observability_scope::resolve(&request) {
             Ok(scope) => local.then_some(scope),
             Err((status, error)) => return native_json(status, error, request.headers()),
         };

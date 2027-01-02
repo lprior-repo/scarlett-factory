@@ -2,6 +2,7 @@ use axum::http::StatusCode;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use std::collections::{HashMap, HashSet};
+use super::observability_scope::ObservabilityScope;
 
 #[path = "factory-observability-branch-delta.rs"]
 pub(super) mod branch_delta;
@@ -14,19 +15,18 @@ pub(super) mod delta_tests;
 
 pub(super) async fn read_delta(
     pool: &PgPool,
+    scope: &ObservabilityScope,
     query: &str,
     light: bool,
 ) -> Result<(StatusCode, Value), String> {
-    delta::read(pool, query, light).await
+    delta::read(pool, scope, query, light).await
 }
 
-pub(super) const SCOPE: &str = "(\"organizationId\" IS NULL OR \"organizationId\"='local') AND (\"userId\" IS NULL OR \"userId\"='local')";
-
-macro_rules! completed_roots {
-    () => {
-        r#"c."parentSpanId" IS NULL
-      AND (c."organizationId" IS NULL OR c."organizationId" = 'local')
-      AND (c."userId" IS NULL OR c."userId" = 'local')
+pub(super) fn completed_roots(scope: &ObservabilityScope) -> String {
+    let project = scope.span_predicate("c.");
+    let root_project = scope.span_predicate("root.");
+    format!(r#"c."parentSpanId" IS NULL
+      AND {project}
       AND c."endedAt" IS NOT NULL
       AND c."spanId" = (
           SELECT root."spanId" FROM public.scarlett_ai_spans root
@@ -35,25 +35,21 @@ macro_rules! completed_roots {
               WHERE event.trace_id = root."traceId" AND event.span_id = root."spanId"
               ORDER BY event.cursor_id DESC LIMIT 1
           ) marker ON true
-          WHERE root."traceId" = c."traceId" AND root."parentSpanId" IS NULL
+          WHERE root."traceId" = c."traceId" AND root."parentSpanId" IS NULL AND {root_project}
           ORDER BY marker.cursor_id DESC NULLS LAST, root."spanId" LIMIT 1
-      )"#
-    };
+      )"#)
 }
 
-pub(super) const COMPLETED_ROOTS_ALL_TIME: &str = completed_roots!();
-pub(super) const COMPLETED_CURRENT_ROOTS_WHERE: &str = concat!(
-    completed_roots!(),
-    r#"
-      AND c."startedAt" >= ($1::timestamptz AT TIME ZONE 'UTC')
-      AND c."startedAt" < ($2::timestamptz AT TIME ZONE 'UTC')"#
-);
+pub(super) fn completed_current_roots_where(scope: &ObservabilityScope) -> String {
+    format!("{}\n      AND c.\"startedAt\" >= ($1::timestamptz AT TIME ZONE 'UTC')\n      AND c.\"startedAt\" < ($2::timestamptz AT TIME ZONE 'UTC')", completed_roots(scope))
+}
 const FIELDS: &str = r#"to_jsonb(s) - 'createdAtZ' - 'updatedAtZ' - 'startedAtZ' - 'endedAtZ' || jsonb_build_object('createdAt',(s."createdAt" AT TIME ZONE 'UTC'),'updatedAt',(s."updatedAt" AT TIME ZONE 'UTC'),'startedAt',(s."startedAt" AT TIME ZONE 'UTC'),'endedAt',(s."endedAt" AT TIME ZONE 'UTC'))"#;
 
 /// Native PostgreSQL-backed trace read routes. `path` is the decoded URI path;
 /// all user values are passed as PostgreSQL bind parameters.
 pub(super) async fn read(
     client: &PgPool,
+    scope: &ObservabilityScope,
     path: &str,
     query: &str,
 ) -> Result<(StatusCode, Value), String> {
@@ -64,16 +60,16 @@ pub(super) async fn read(
     if parts.as_slice() == ["api", "observability", "branches"]
         && q.get("mode").is_some_and(|m| m == "delta")
     {
-        return branch_delta::read(client, query).await;
+        return branch_delta::read(client, scope, query).await;
     }
     match parts.as_slice() {
-        ["api", "observability", "traces", "light"] => list_traces(client, &q, true).await,
-        ["api", "observability", "traces", trace_id] => get_trace(client, trace_id, false).await,
+        ["api", "observability", "traces", "light"] => list_traces(client, scope, &q, true).await,
+        ["api", "observability", "traces", trace_id] => get_trace(client, scope, trace_id, false).await,
         ["api", "observability", "traces", trace_id, "light"] => {
-            get_trace(client, trace_id, true).await
+            get_trace(client, scope, trace_id, true).await
         }
         ["api", "observability", "traces", trace_id, "spans", span_id] => {
-            get_span(client, trace_id, span_id).await
+            get_span(client, scope, trace_id, span_id).await
         }
         [
             "api",
@@ -82,18 +78,19 @@ pub(super) async fn read(
             trace_id,
             "branches",
             span_id,
-        ] => get_branch(client, trace_id, span_id, q.get("depth")).await,
+        ] => get_branch(client, scope, trace_id, span_id, q.get("depth")).await,
         ["api", "observability", "traces", trace_id, "trajectory"] => {
-            trajectory(client, trace_id).await
+            trajectory(client, scope, trace_id).await
         }
-        ["api", "observability", "traces"] => list_traces(client, &q, false).await,
-        ["api", "observability", "branches"] => list_branches(client, &q).await,
+        ["api", "observability", "traces"] => list_traces(client, scope, &q, false).await,
+        ["api", "observability", "branches"] => list_branches(client, scope, &q).await,
         _ => Ok((StatusCode::NOT_FOUND, json!({"error":"Not found"}))),
     }
 }
 
-async fn get_trace(c: &PgPool, id: &str, light: bool) -> Result<(StatusCode, Value), String> {
-    let rows = sqlx::query_scalar::<_, Value>(&format!("SELECT {FIELDS} AS span FROM scarlett_ai_spans s WHERE \"traceId\"=$1 AND {SCOPE} ORDER BY \"startedAt\",\"spanId\""))
+async fn get_trace(c: &PgPool, scope: &ObservabilityScope, id: &str, light: bool) -> Result<(StatusCode, Value), String> {
+    let owner = scope.span_predicate("s.");
+    let rows = sqlx::query_scalar::<_, Value>(&format!("SELECT {FIELDS} AS span FROM scarlett_ai_spans s WHERE \"traceId\"=$1 AND {owner} ORDER BY \"startedAt\",\"spanId\""))
         .bind(id).fetch_all(c).await.map_err(db)?;
     if rows.is_empty() {
         return Ok((
@@ -109,8 +106,9 @@ async fn get_trace(c: &PgPool, id: &str, light: bool) -> Result<(StatusCode, Val
     let spans: Vec<Value> = rows.into_iter().map(|r| span(r, projection)).collect();
     Ok((StatusCode::OK, json!({"traceId":id,"spans":spans})))
 }
-async fn get_span(c: &PgPool, t: &str, s: &str) -> Result<(StatusCode, Value), String> {
-    let row = sqlx::query_scalar::<_, Value>(&format!("SELECT {FIELDS} AS span FROM scarlett_ai_spans s WHERE \"traceId\"=$1 AND \"spanId\"=$2 AND {SCOPE}"))
+async fn get_span(c: &PgPool, scope: &ObservabilityScope, t: &str, s: &str) -> Result<(StatusCode, Value), String> {
+    let owner = scope.span_predicate("s.");
+    let row = sqlx::query_scalar::<_, Value>(&format!("SELECT {FIELDS} AS span FROM scarlett_ai_spans s WHERE \"traceId\"=$1 AND \"spanId\"=$2 AND {owner}"))
         .bind(t).bind(s).fetch_optional(c).await.map_err(db)?;
     match row {
         Some(r) => Ok((
@@ -156,6 +154,7 @@ fn branch_depth(raw: Option<&str>) -> Result<Option<u64>, &'static [&'static str
 
 async fn get_branch(
     c: &PgPool,
+    scope: &ObservabilityScope,
     t: &str,
     anchor: &str,
     depth: Option<&String>,
@@ -173,7 +172,8 @@ async fn get_branch(
             ));
         }
     };
-    let all = sqlx::query_scalar::<_, Value>(&format!("SELECT {FIELDS} AS span FROM scarlett_ai_spans s WHERE \"traceId\"=$1 AND {SCOPE} ORDER BY \"startedAt\",\"spanId\""))
+    let owner = scope.span_predicate("s.");
+    let all = sqlx::query_scalar::<_, Value>(&format!("SELECT {FIELDS} AS span FROM scarlett_ai_spans s WHERE \"traceId\"=$1 AND {owner} ORDER BY \"startedAt\",\"spanId\""))
         .bind(t).fetch_all(c).await.map_err(db)?;
     let spans: Vec<Value> = all
         .into_iter()
@@ -222,8 +222,8 @@ async fn get_branch(
 #[path = "factory-observability-trajectory.rs"]
 mod trajectory;
 
-async fn trajectory(c: &PgPool, t: &str) -> Result<(StatusCode, Value), String> {
-    let (status, trace) = get_trace(c, t, false).await?;
+async fn trajectory(c: &PgPool, scope: &ObservabilityScope, t: &str) -> Result<(StatusCode, Value), String> {
+    let (status, trace) = get_trace(c, scope, t, false).await?;
     if status != StatusCode::OK {
         return Ok((status, trace));
     }
@@ -236,19 +236,22 @@ async fn trajectory(c: &PgPool, t: &str) -> Result<(StatusCode, Value), String> 
 
 async fn list_traces(
     c: &PgPool,
+    scope: &ObservabilityScope,
     q: &HashMap<String, String>,
     light: bool,
 ) -> Result<(StatusCode, Value), String> {
-    list(c, q, light, false).await
+    list(c, scope, q, light, false).await
 }
 async fn list_branches(
     c: &PgPool,
+    scope: &ObservabilityScope,
     q: &HashMap<String, String>,
 ) -> Result<(StatusCode, Value), String> {
-    list(c, q, false, true).await
+    list(c, scope, q, false, true).await
 }
 async fn list(
     c: &PgPool,
+    scope: &ObservabilityScope,
     q: &HashMap<String, String>,
     light: bool,
     branches: bool,
@@ -372,6 +375,8 @@ async fn list(
     SELECT (SELECT COUNT(*) FROM filtered), COALESCE(jsonb_agg(item),'[]'::jsonb), pg_snapshot_xmin(pg_current_snapshot())::text FROM page"#
         )
     };
+    let owner = scope.span_predicate("s.");
+    let sql = sql.replace("{SCOPE}", &owner);
     let key = if branches { "branches" } else { "spans" };
     let page_body = |rows: Value,
                      total: i64,

@@ -3,7 +3,8 @@
 //! Start at the indexed time range, then ensure each candidate is still its
 //! trace's current root, including across owners and outside the range. Limit
 //! narrow keys before projecting any payload.
-use super::super::observability_traces::COMPLETED_CURRENT_ROOTS_WHERE;
+use super::super::observability_scope::ObservabilityScope;
+use super::super::observability_traces::completed_current_roots_where;
 use super::offset::{OffsetPlan, SortDirection, SortField};
 use super::{MAX_TRACE_BYTES, Plan, Planned};
 use serde_json::{Value, json};
@@ -11,9 +12,6 @@ use serde_json::{Value, json};
 const TO_CHAR_ISO: &str = "'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'";
 const TO_CHAR_MS: &str = "'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'";
 const QUERY_TIMEOUT_MESSAGE: &str = "The query exceeded its execution timeout";
-
-pub(crate) const RELATED_SCOPE: &str = r#"(s."organizationId" IS NULL OR s."organizationId" = 'local')
-                  AND (s."userId" IS NULL OR s."userId" = 'local')"#;
 
 /// Column resolution pinned from pg index.js compileScalarPredicate: status is
 /// derived from error presence, model and provider fall back from columns to
@@ -87,6 +85,7 @@ pub(crate) fn compile_root(
     alias: &str,
     idx: &mut usize,
     binds: &mut Vec<Value>,
+    scope: &ObservabilityScope,
 ) -> String {
     match planned {
         Planned::Comparison {
@@ -102,9 +101,10 @@ pub(crate) fn compile_root(
             quantifier,
             predicate,
         } => {
-            let child = compile_root(predicate, "s", idx, binds);
+            let child = compile_root(predicate, "s", idx, binds, scope);
+            let related = scope.span_predicate("s.");
             let exists = format!(
-                "EXISTS (SELECT 1 FROM public.scarlett_ai_spans s WHERE s.\"traceId\" = {alias}.\"traceId\" AND {RELATED_SCOPE} AND ({child}))"
+                "EXISTS (SELECT 1 FROM public.scarlett_ai_spans s WHERE s.\"traceId\" = {alias}.\"traceId\" AND {related} AND ({child}))"
             );
             if quantifier == "none" {
                 format!("NOT {exists}")
@@ -115,11 +115,11 @@ pub(crate) fn compile_root(
         Planned::Boolean { operator, args } => {
             let joiner = if operator == "and" { " AND " } else { " OR " };
             args.iter()
-                .map(|arg| format!("({})", compile_root(arg, alias, idx, binds)))
+                .map(|arg| format!("({})", compile_root(arg, alias, idx, binds, scope)))
                 .collect::<Vec<_>>()
                 .join(joiner)
         }
-        Planned::Not(inner) => format!("NOT ({})", compile_root(inner, alias, idx, binds)),
+        Planned::Not(inner) => format!("NOT ({})", compile_root(inner, alias, idx, binds, scope)),
         Planned::Presence { field, operator } => {
             let expr = field_expr(field, alias);
             if operator == "exists" {
@@ -152,12 +152,12 @@ pub(crate) fn compile_root(
     }
 }
 
-pub(super) fn build_sql(plan: &Plan) -> (String, Vec<Value>) {
+pub(super) fn build_sql(plan: &Plan, scope: &ObservabilityScope) -> (String, Vec<Value>) {
     let mut binds: Vec<Value> = Vec::new();
     let mut idx = 3usize;
     let mut where_conj = String::new();
     if let Some(planned) = &plan.planned {
-        let compiled = compile_root(planned, "c", &mut idx, &mut binds);
+        let compiled = compile_root(planned, "c", &mut idx, &mut binds, scope);
         if !compiled.is_empty() {
             where_conj = format!("      AND ({compiled})");
         }
@@ -173,12 +173,13 @@ pub(super) fn build_sql(plan: &Plan) -> (String, Vec<Value>) {
         );
     }
     let limit_idx = idx;
+    let roots = completed_current_roots_where(scope);
     let projection = wire_projection();
     let sql = format!(
         r#"WITH keys AS MATERIALIZED (
     SELECT c."traceId", c."spanId", c."startedAt"
     FROM public.scarlett_ai_spans c
-    WHERE {COMPLETED_CURRENT_ROOTS_WHERE}
+    WHERE {roots}
 {where_conj}
 {keyset}
     ORDER BY c."startedAt" DESC, c."traceId" ASC
@@ -236,12 +237,13 @@ pub(super) fn wire_projection() -> String {
 pub(super) fn build_offset_sql(
     plan: &Plan,
     offset: &OffsetPlan,
+    scope: &ObservabilityScope,
 ) -> (String, String, Vec<Value>, usize, usize) {
     let mut binds: Vec<Value> = Vec::new();
     let mut idx = 3usize;
     let mut where_conj = String::new();
     if let Some(planned) = &plan.planned {
-        let compiled = compile_root(planned, "c", &mut idx, &mut binds);
+        let compiled = compile_root(planned, "c", &mut idx, &mut binds, scope);
         if !compiled.is_empty() {
             where_conj = format!("      AND ({compiled})");
         }
@@ -256,8 +258,9 @@ pub(super) fn build_offset_sql(
         SortDirection::Asc => "ASC",
         SortDirection::Desc => "DESC",
     };
+    let roots = completed_current_roots_where(scope);
     let selection = format!(
-        "FROM public.scarlett_ai_spans c WHERE {COMPLETED_CURRENT_ROOTS_WHERE}\n{where_conj}"
+        "FROM public.scarlett_ai_spans c WHERE {roots}\n{where_conj}"
     );
     let order = format!(r#"{sort_col} {direction} NULLS LAST, "traceId" ASC"#);
     let projection = wire_projection();

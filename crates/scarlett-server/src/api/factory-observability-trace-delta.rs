@@ -159,12 +159,18 @@ fn parse_params(q: &HashMap<String, String>) -> Result<DeltaParams, (StatusCode,
 
 /// The candidate window only prunes traces. Canonical root and effective
 /// delivery tuple must consider markers outside that window in the same snapshot.
-pub(in crate::units) const ROOT_CHANGES_CTES: &str = r#"WITH horizon AS (
+pub(in crate::units) fn root_changes_ctes(scope: &super::ObservabilityScope) -> String {
+    let project = super::ObservabilityScope::project_id(scope);
+    format!(r#"WITH horizon AS (
     SELECT pg_snapshot_xmin(pg_current_snapshot()) AS xid
 ),
 candidates AS (
     SELECT DISTINCT c.trace_id
-    FROM public.scarlett_span_changes c CROSS JOIN horizon h
+    FROM public.scarlett_span_changes c
+    JOIN public.scarlett_ai_spans candidate
+      ON candidate."traceId" = c.trace_id AND candidate."spanId" = c.span_id
+       AND candidate.project_id = '{project}'::uuid
+    CROSS JOIN horizon h
     WHERE c.xact_id < h.xid
       AND (c.xact_id, c.cursor_id) > ($1::text::xid8, $2::bigint)
 ),
@@ -181,6 +187,7 @@ eff AS (
             ORDER BY event.cursor_id DESC LIMIT 1
         ) marker
         WHERE root."traceId" = c.trace_id AND root."parentSpanId" IS NULL
+          AND root.project_id = '{project}'::uuid
         ORDER BY marker.cursor_id DESC, root."spanId" LIMIT 1
     ) s
     CROSS JOIN LATERAL (
@@ -217,13 +224,16 @@ eff AS (
     CROSS JOIN horizon h
     WHERE delivery.xact_id < h.xid
       AND (delivery.xact_id, delivery.cursor_id) > ($1::text::xid8, $2::bigint)
-)"#;
+)
+"#)
+}
 
-fn delta_sql() -> String {
+fn delta_sql(scope: &super::ObservabilityScope) -> String {
+    let changes = root_changes_ctes(scope);
     let fields = super::FIELDS;
-    let scope = super::SCOPE;
+    let scope = scope.span_predicate("s.");
     format!(
-        r#"{ROOT_CHANGES_CTES},
+        r#"{changes},
 page AS (
     SELECT {fields} AS item, e.eff_xact AS xact_id, e.eff_cursor AS cursor_id
     FROM eff e
@@ -276,6 +286,7 @@ async fn bootstrap(pool: &PgPool, limit: i64) -> Result<(StatusCode, Value), Str
 
 async fn poll(
     pool: &PgPool,
+    scope: &super::ObservabilityScope,
     params: &DeltaParams,
     after: (i64, i64),
     light: bool,
@@ -291,7 +302,7 @@ async fn poll(
         .execute(&mut *tx)
         .await
         .map_err(db)?;
-    let result = sqlx::query_as::<_, (Value, String)>(&delta_sql())
+    let result = sqlx::query_as::<_, (Value, String)>(&delta_sql(scope))
         .bind(after.0.to_string())
         .bind(after.1)
         .bind(&params.filters)
@@ -349,6 +360,7 @@ async fn poll(
 /// raw query string; the dispatcher only reaches here with mode=delta.
 pub(super) async fn read(
     pool: &PgPool,
+    scope: &super::ObservabilityScope,
     query: &str,
     light: bool,
 ) -> Result<(StatusCode, Value), String> {
@@ -361,6 +373,6 @@ pub(super) async fn read(
     };
     match params.after {
         None => bootstrap(pool, params.limit).await,
-        Some(after) => poll(pool, &params, after, light).await,
+        Some(after) => poll(pool, scope, &params, after, light).await,
     }
 }
