@@ -266,7 +266,12 @@ impl LlmPort for HttpLlm {
             let reply = self
                 .json_reply(&provider, &api_key, &path, &body, Duration::from_secs(120))
                 .await?;
-            fb14_wire::chat_completion(&provider.id, &request.model, &reply)
+            fb14_wire::chat_completion(
+                &provider.id,
+                &request.model,
+                &reply,
+                request.structured_schema.is_some(),
+            )
         })
     }
 
@@ -324,7 +329,7 @@ impl LlmPort for HttpLlm {
                                 }));
                             }
                             None => {
-                                pending.extend(decoder.finish());
+                                pending.extend(decoder.finish(&provider, &model));
                                 done = true;
                             }
                         }
@@ -359,7 +364,7 @@ impl HttpLlm {
         let reply = self
             .json_reply(&provider, &api_key, &path, &body, request.timeout)
             .await?;
-        let completion = fb14_wire::chat_completion(&provider.id, &request.model, &reply)?;
+        let completion = fb14_wire::chat_completion(&provider.id, &request.model, &reply, false)?;
         let usage = completion
             .response
             .get("usage")

@@ -355,6 +355,7 @@ pub fn chat_completion(
     provider: &str,
     model: &str,
     reply: &Value,
+    structured: bool,
 ) -> Result<Completion, LlmFailure> {
     if let Some(error) = reply.get("error").filter(|error| !error.is_null()) {
         return Err(invalid_request(format!(
@@ -380,7 +381,19 @@ pub fn chat_completion(
         "finish_reason": choice.get("finish_reason").cloned().unwrap_or(Value::Null),
         "usage": usage,
     });
-    let output = (!content.is_empty()).then(|| Value::Array(content));
+    let output = if structured {
+        let text = message
+            .get("content")
+            .and_then(Value::as_str)
+            .ok_or_else(|| invalid_request("structured provider reply has no text content"))?;
+        Some(serde_json::from_str(text).map_err(|error| {
+            invalid_request(format!(
+                "structured provider reply was not valid JSON: {error}"
+            ))
+        })?)
+    } else {
+        None
+    };
     Ok(Completion { response, output })
 }
 
@@ -399,53 +412,62 @@ fn reply_content(message: &Value) -> Vec<Value> {
         .into_iter()
         .flatten()
     {
-        let function = call.get("function").cloned().unwrap_or(Value::Null);
-        let arguments = function
-            .get("arguments")
-            .and_then(Value::as_str)
-            .map_or_else(
-                || json!({}),
-                |arguments| {
-                    serde_json::from_str(arguments).unwrap_or_else(|_| json!({"raw": arguments}))
-                },
-            );
-        content.push(json!({
-            "type": "tool_call",
-            "id": call.get("id").cloned().unwrap_or(Value::Null),
-            "name": function.get("name").cloned().unwrap_or(Value::Null),
-            "input": arguments,
-        }));
+        content.push(tool_call_content(call));
     }
     content
 }
 
+fn tool_call_content(call: &Value) -> Value {
+    let function = call.get("function").cloned().unwrap_or(Value::Null);
+    let arguments = function
+        .get("arguments")
+        .and_then(Value::as_str)
+        .map_or_else(
+            || json!({}),
+            |arguments| {
+                serde_json::from_str(arguments).unwrap_or_else(|_| json!({"raw": arguments}))
+            },
+        );
+    json!({
+        "type": "tool_call",
+        "id": call.get("id").cloned().unwrap_or(Value::Null),
+        "name": function.get("name").cloned().unwrap_or(Value::Null),
+        "input": arguments,
+    })
+}
+
 pub fn token_counts(usage: &Value) -> TokenCounts {
-    let prompt = usage
-        .get("prompt_tokens_details")
-        .cloned()
-        .unwrap_or(Value::Null);
+    let prompt = usage.get("prompt_tokens_details").unwrap_or(&Value::Null);
     let completion = usage
         .get("completion_tokens_details")
-        .cloned()
-        .unwrap_or(Value::Null);
+        .unwrap_or(&Value::Null);
+    let cache_read = prompt
+        .get("cached_tokens")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    let cache_write = prompt
+        .get("cache_write_tokens")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    let reasoning = completion
+        .get("reasoning_tokens")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
     TokenCounts {
         input: usage
             .get("prompt_tokens")
             .and_then(Value::as_u64)
-            .unwrap_or(0),
+            .unwrap_or(0)
+            .saturating_sub(cache_read)
+            .saturating_sub(cache_write),
         output: usage
             .get("completion_tokens")
             .and_then(Value::as_u64)
-            .unwrap_or(0),
-        reasoning: completion
-            .get("reasoning_tokens")
-            .and_then(Value::as_u64)
-            .unwrap_or(0),
-        cache_read: prompt
-            .get("cached_tokens")
-            .and_then(Value::as_u64)
-            .unwrap_or(0),
-        cache_write: 0,
+            .unwrap_or(0)
+            .saturating_sub(reasoning),
+        reasoning,
+        cache_read,
+        cache_write,
         long_cache_write: 0,
     }
 }
@@ -458,6 +480,11 @@ pub struct SseDecoder {
     started: bool,
     finished: bool,
     ended: bool,
+    id: Value,
+    content: String,
+    tool_calls: Vec<Value>,
+    usage: TokenCounts,
+    finish_reason: Value,
 }
 
 impl SseDecoder {
@@ -474,25 +501,12 @@ impl SseDecoder {
             self.buffer.drain(..=end);
             self.push_line(provider, model, &line, &mut events);
         }
-        if !self.started
-            && self
-                .buffer
-                .strip_prefix("data:")
-                .is_some_and(|data| !data.trim().is_empty())
-        {
-            self.started = true;
-            events.push(Ok(json!({
-                "type": "started",
-                "id": Value::Null,
-                "model": {"provider": provider, "model": model},
-            })));
-        }
         events
     }
 
     /// Flush at end of body. Emits a terminal `ended` event when the provider
     /// never sent `[DONE]`/a finish reason, and reports a truncated tail.
-    pub fn finish(&mut self) -> Vec<Result<Value, LlmFailure>> {
+    pub fn finish(&mut self, provider: &str, model: &str) -> Vec<Result<Value, LlmFailure>> {
         if self.finished {
             return Vec::new();
         }
@@ -507,9 +521,98 @@ impl SseDecoder {
         }
         if !self.ended {
             self.ended = true;
-            events.push(Ok(json!({"type": "ended"})));
+            events.push(Ok(self.ended_event(provider, model)));
         }
         events
+    }
+
+    fn ended_event(&self, provider: &str, model: &str) -> Value {
+        let mut content = Vec::new();
+        if !self.content.is_empty() {
+            content.push(json!({"type": "text", "text": self.content}));
+        }
+        content.extend(self.tool_calls.iter().map(tool_call_content));
+        json!({
+            "type": "ended",
+            "response": {
+                "id": self.id,
+                "model": {"provider": provider, "model": model},
+                "content": content,
+                "finish_reason": self.finish_reason,
+                "usage": self.usage.clone(),
+            }
+        })
+    }
+
+    fn record_chunk(&mut self, value: &Value) {
+        if let Some(id) = value.get("id").filter(|id| !id.is_null()) {
+            self.id = id.clone();
+        }
+        let choice = value
+            .get("choices")
+            .and_then(Value::as_array)
+            .and_then(|choices| choices.first());
+        let delta = choice.and_then(|choice| choice.get("delta"));
+        if let Some(text) = delta
+            .and_then(|delta| delta.get("content"))
+            .and_then(Value::as_str)
+        {
+            self.content.push_str(text);
+        }
+        for call in delta
+            .and_then(|delta| delta.get("tool_calls"))
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            let index = call
+                .get("index")
+                .and_then(Value::as_u64)
+                .and_then(|index| usize::try_from(index).ok())
+                .unwrap_or(0);
+            if index >= self.tool_calls.len() {
+                self.tool_calls.resize(index + 1, json!({}));
+            }
+            let stored = &mut self.tool_calls[index];
+            if !stored.is_object() {
+                *stored = json!({});
+            }
+            let Some(object) = stored.as_object_mut() else {
+                continue;
+            };
+            if let Some(id) = call.get("id") {
+                object.insert("id".to_owned(), id.clone());
+            }
+            if let Some(function) = call.get("function") {
+                let entry = object
+                    .entry("function".to_owned())
+                    .or_insert_with(|| json!({}));
+                if let Some(stored_function) = entry.as_object_mut() {
+                    if let Some(name) = function.get("name") {
+                        stored_function.insert("name".to_owned(), name.clone());
+                    }
+                    if let Some(arguments) = function.get("arguments").and_then(Value::as_str) {
+                        let combined = stored_function
+                            .get("arguments")
+                            .and_then(Value::as_str)
+                            .map_or_else(
+                                || arguments.to_owned(),
+                                |current| format!("{current}{arguments}"),
+                            );
+                        stored_function.insert("arguments".to_owned(), json!(combined));
+                    }
+                }
+            }
+        }
+        if let Some(usage) = value.get("usage").filter(|usage| !usage.is_null()) {
+            self.usage = token_counts(usage);
+        }
+        if let Some(reason) = choice
+            .and_then(|choice| choice.get("finish_reason"))
+            .filter(|reason| !reason.is_null())
+        {
+            self.finish_reason = reason.clone();
+        }
     }
 
     fn push_line(
@@ -528,12 +631,15 @@ impl SseDecoder {
         }
         if data == "[DONE]" {
             self.finished = true;
-            self.ended = true;
-            events.push(Ok(json!({"type": "ended"})));
+            if !self.ended {
+                self.ended = true;
+                events.push(Ok(self.ended_event(provider, model)));
+            }
             return;
         }
         match serde_json::from_str::<Value>(data) {
             Ok(value) => {
+                self.record_chunk(&value);
                 if !self.started {
                     self.started = true;
                     events.push(Ok(json!({
@@ -541,15 +647,6 @@ impl SseDecoder {
                         "id": value.get("id").cloned().unwrap_or(Value::Null),
                         "model": {"provider": provider, "model": model},
                     })));
-                }
-                let finished = value
-                    .get("choices")
-                    .and_then(Value::as_array)
-                    .and_then(|choices| choices.first())
-                    .and_then(|choice| choice.get("finish_reason"))
-                    .is_some_and(|reason| !reason.is_null());
-                if finished {
-                    self.ended = true;
                 }
                 events.extend(sse_events(provider, model, &value));
             }
@@ -604,16 +701,6 @@ fn sse_events(provider: &str, model: &str, value: &Value) -> Vec<Result<Value, L
     }
     if let Some(usage) = value.get("usage").filter(|usage| !usage.is_null()) {
         events.push(Ok(json!({"type": "usage", "usage": token_counts(usage)})));
-    }
-    if let Some(reason) = choice
-        .and_then(|choice| choice.get("finish_reason"))
-        .filter(|reason| !reason.is_null())
-    {
-        events.push(Ok(json!({
-            "type": "ended",
-            "finish_reason": reason,
-            "model": {"provider": provider, "model": model},
-        })));
     }
     events
 }
@@ -804,8 +891,9 @@ mod tests {
             &json!({
                 "id": "chatcmpl-1",
                 "choices": [{"finish_reason": "stop", "message": {"role": "assistant", "content": "Hello"}}],
-                "usage": {"prompt_tokens": 11, "completion_tokens": 7, "prompt_tokens_details": {"cached_tokens": 3}, "completion_tokens_details": {"reasoning_tokens": 2}},
+                "usage": {"prompt_tokens": 200, "completion_tokens": 30, "prompt_tokens_details": {"cached_tokens": 50, "cache_write_tokens": 100}, "completion_tokens_details": {"reasoning_tokens": 20}},
             }),
+            false,
         )
         .expect("reply maps");
         assert_eq!(completion.response["id"], "chatcmpl-1");
@@ -815,12 +903,9 @@ mod tests {
         );
         assert_eq!(
             completion.response["usage"],
-            json!({"input": 11, "output": 7, "reasoning": 2, "cache_read": 3, "cache_write": 0})
+            json!({"input": 50, "output": 10, "reasoning": 20, "cache_read": 50, "cache_write": 100})
         );
-        assert_eq!(
-            completion.output,
-            Some(json!([{"type": "text", "text": "Hello"}]))
-        );
+        assert_eq!(completion.output, None);
     }
 
     #[test]
@@ -832,6 +917,7 @@ mod tests {
                 "id": "chatcmpl-2",
                 "choices": [{"finish_reason": "tool_calls", "message": {"role": "assistant", "content": null, "tool_calls": [{"id": "call-1", "type": "function", "function": {"name": "lookup", "arguments": "{\"q\":\"rust\"}"}}]}}],
             }),
+            false,
         )
         .expect("reply maps");
         assert_eq!(
@@ -847,6 +933,7 @@ mod tests {
             "acme",
             "acme-large",
             &json!({"error": {"message": "bad key"}}),
+            false,
         )
         .expect_err("error envelope fails");
         assert!(error.message.contains("bad key"));
@@ -860,8 +947,7 @@ mod tests {
             "acme-large",
             b"data: {\"id\":\"chatcmpl-1\",\"choices\":[{\"delta\":{\"content\":\"Hel",
         );
-        assert_eq!(first.len(), 1);
-        assert_eq!(first[0].as_ref().expect("started")["type"], "started");
+        assert!(first.is_empty());
         let second = decoder.push(
             "acme",
             "acme-large",
@@ -881,8 +967,43 @@ mod tests {
                 .iter()
                 .any(|event| event["type"] == "usage" && event["usage"]["input"] == 4)
         );
-        assert!(values.iter().any(|event| event["type"] == "ended"));
-        assert!(decoder.finish().is_empty());
+        let ended = values
+            .iter()
+            .filter(|event| event["type"] == "ended")
+            .collect::<Vec<_>>();
+        assert_eq!(ended.len(), 1);
+        assert_eq!(
+            ended[0]["response"]["content"],
+            json!([{"type": "text", "text": "Hello"}])
+        );
+        assert_eq!(ended[0]["response"]["finish_reason"], "stop");
+        assert_eq!(ended[0]["response"]["usage"]["input"], 4);
+        assert!(decoder.finish("acme", "acme-large").is_empty());
+    }
+
+    #[test]
+    fn structured_replies_return_the_parsed_output_object() {
+        let completion = chat_completion(
+            "acme",
+            "acme-large",
+            &json!({"choices": [{"finish_reason": "stop", "message": {"content": "{\"answer\":42}"}}]}),
+            true,
+        )
+        .expect("structured reply maps");
+        assert_eq!(completion.output, Some(json!({"answer": 42})));
+        assert!(completion.response.get("output").is_none());
+    }
+
+    #[test]
+    fn invalid_structured_json_is_rejected() {
+        let error = chat_completion(
+            "acme",
+            "acme-large",
+            &json!({"choices": [{"message": {"content": "not json"}}]}),
+            true,
+        )
+        .expect_err("structured reply must be JSON");
+        assert_eq!(error.kind, "invalid_request");
     }
 
     #[test]
@@ -893,7 +1014,6 @@ mod tests {
             "acme-large",
             b"data: {\"error\":{\"message\":\"rate limited\"}}\n\n",
         );
-        // started frame, then the error
         assert_eq!(events.len(), 2);
         let error = events
             .into_iter()

@@ -11,7 +11,6 @@ pub(crate) mod fb10;
 pub(crate) mod fb11;
 pub(crate) mod fb12;
 pub(crate) mod fb13;
-pub(crate) mod fb14;
 pub(crate) mod fb14_catalog;
 pub(crate) mod fb14_credentials;
 pub(crate) mod fb14_llm;
