@@ -15,6 +15,7 @@ const TRACE_V1: &str =
 pub(super) enum Feed {
     Trace,
     Signal,
+    Branch,
 }
 
 struct Spec {
@@ -58,6 +59,17 @@ impl Feed {
                 migration: include_str!(
                     "../../../../migrations/factory-observability-signal-changes.sql"
                 ),
+                upgrade: None,
+            },
+            Self::Branch => Spec {
+                kind: "branch",
+                base: "public.scarlett_ai_spans",
+                outbox: "public.scarlett_branch_changes",
+                trigger: "scarlett_branch_changes_audit",
+                routine: "public.scarlett_branch_changes_audit()",
+                ledger: "public.scarlett_branch_changes_schema",
+                advisory_key: 7_214_013_110,
+                migration: include_str!("../../../../migrations/0270-branch-changes.sql"),
                 upgrade: None,
             },
         }
@@ -264,10 +276,16 @@ fn installed_state(feed: Feed, spec: &Spec, catalog: &Catalog) -> Result<State, 
         {
             Ok(State::Ready)
         }
-        (Feed::Signal, [1]) if catalog.valid_trigger && matches(spec.migration) => Ok(State::Ready),
-        (Feed::Trace, [1] | [1, 2]) | (Feed::Signal, [1]) => Err(protocol(format!(
-            "{kind} ledger {versions:?} has an invalid capture trigger, function, or outbox shape"
-        ))),
+        (Feed::Signal, [1]) | (Feed::Branch, [1])
+            if catalog.valid_trigger && matches(spec.migration) =>
+        {
+            Ok(State::Ready)
+        }
+        (Feed::Trace, [1] | [1, 2]) | (Feed::Signal, [1]) | (Feed::Branch, [1]) => {
+            Err(protocol(format!(
+                "{kind} ledger {versions:?} has an invalid capture trigger, function, or outbox shape"
+            )))
+        }
         _ => Err(protocol(format!(
             "{kind} ledger version set {versions:?} is not supported"
         ))),

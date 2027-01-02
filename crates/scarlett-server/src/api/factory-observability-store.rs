@@ -7,6 +7,8 @@ use uuid::Uuid;
 #[path = "factory-observability-changes-status.rs"]
 mod changes_status;
 
+#[path = "factory-observability-branch-changes.rs"]
+mod branch_changes;
 #[path = "factory-observability-signal-changes.rs"]
 mod signal_changes;
 #[path = "factory-observability-trace-changes.rs"]
@@ -58,14 +60,17 @@ pub(super) async fn install(pool: &PgPool) -> Result<(), sqlx::Error> {
     )
     .execute(pool)
     .await?;
+    super::observability_scope::migrate(pool).await?;
     trace_changes::install(pool).await?;
-    signal_changes::install(pool).await
+    signal_changes::install(pool).await?;
+    branch_changes::install(pool).await
 }
 
 // Only persist timing and aggregate verdicts. Never copy source, findings,
 // credentials, file paths or command output into telemetry.
-pub(super) async fn record_review(
+pub(super) async fn record_review_for(
     pool: &PgPool,
+    project: Option<Uuid>,
     started: DateTime<Utc>,
     certificate: &Value,
 ) -> Result<(), sqlx::Error> {
@@ -79,11 +84,11 @@ pub(super) async fn record_review(
     let mut tx = pool.begin().await?;
     sqlx::query(r#"INSERT INTO scarlett_ai_spans
         ("traceId", "spanId", name, "spanType", "isEvent", "startedAt", "endedAt", "createdAt",
-         "entityType", "entityId", "entityName", "serviceName", environment, tags, output, "startedAtZ", "endedAtZ", "createdAtZ")
+         "entityType", "entityId", "entityName", "serviceName", environment, tags, output, "startedAtZ", "endedAtZ", "createdAtZ", project_id)
         VALUES ($1,$2,'Verification review','workflow_run',false,$3,$4,$4,
-                'workflow_run','verified-factory','Verified Factory','scarlett','local','["verification"]'::jsonb,$5,$6,$7,$7)"#)
+                'workflow_run','verified-factory','Verified Factory','scarlett','local','["verification"]'::jsonb,$5,$6,$7,$7,$8)"#)
         .bind(&trace).bind(&span).bind(started.naive_utc()).bind(ended.naive_utc())
-        .bind(json!({"approved":approved})).bind(started).bind(ended).execute(&mut *tx).await?;
+        .bind(json!({"approved":approved})).bind(started).bind(ended).bind(project).execute(&mut *tx).await?;
     for (kind, mut event) in [
         (
             "metric",
@@ -134,8 +139,17 @@ pub(super) async fn record_review(
             .execute(&mut *tx)
             .await?;
         }
-        sqlx::query("INSERT INTO scarlett_observability_events(kind,id,payload,timestamp) VALUES ($1,$2,$3,$4)")
-            .bind(kind).bind(&id).bind(event).bind(ended).execute(&mut *tx).await?;
+        sqlx::query("INSERT INTO scarlett_observability_events(kind,id,payload,timestamp,project_id) VALUES ($1,$2,$3,$4,$5)")
+            .bind(kind).bind(&id).bind(event).bind(ended).bind(project).execute(&mut *tx).await?;
     }
     tx.commit().await
+}
+
+#[cfg(test)]
+pub(super) async fn record_review(
+    pool: &PgPool,
+    started: DateTime<Utc>,
+    certificate: &Value,
+) -> Result<(), sqlx::Error> {
+    record_review_for(pool, None, started, certificate).await
 }

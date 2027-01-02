@@ -14,6 +14,7 @@ use super::observability_feedback_percentiles::{
     validate_feedback_filters,
 };
 use super::observability_numeric_aggregate::{AggregateError, STATEMENT_TIMEOUT_SQL};
+use super::observability_scope::ObservabilityScope;
 use super::observability_score_breakdown::date;
 
 const QUERY_DEADLINE: std::time::Duration = std::time::Duration::from_secs(5);
@@ -36,7 +37,7 @@ const DOMAIN_UNAVAILABLE: &str = "Observability storage domain is not available"
 pub(super) async fn handle(
     pool: &PgPool,
     body: Option<Value>,
-    local: bool,
+    scope: Option<&ObservabilityScope>,
 ) -> Result<super::observability_analytics::AdmissionReply<(StatusCode, Vec<u8>)>, AggregateError> {
     let Some(Value::Object(root)) = body else {
         let (status, value) = root_issue(super::factory_js_text::json_type(body.as_ref()));
@@ -52,14 +53,14 @@ pub(super) async fn handle(
             ));
         }
     };
-    if !local {
+    let Some(scope) = scope else {
         return Ok(super::observability_analytics::AdmissionReply::Complete(
             respond(
                 StatusCode::NOT_IMPLEMENTED,
                 json!({"error": DOMAIN_UNAVAILABLE}),
             ),
         ));
-    }
+    };
     let resolved = match resolve_group_by(&request.group_by, &GROUP_BY_COLUMNS) {
         Ok(resolved) => resolved,
         Err(message) => {
@@ -78,7 +79,7 @@ pub(super) async fn handle(
             ),
         ));
     };
-    let outcome = tokio::time::timeout_at(deadline, breakdown(pool, &request, &resolved))
+    let outcome = tokio::time::timeout_at(deadline, breakdown(pool, scope, &request, &resolved))
         .await
         .map_err(|_| AggregateError::Deadline("feedback breakdown"))??;
     match outcome {
@@ -232,6 +233,7 @@ fn dimension_expression(key: &str) -> String {
 
 async fn breakdown(
     pool: &PgPool,
+    scope: &ObservabilityScope,
     request: &Validated,
     resolved: &[String],
 ) -> Result<FetchOutcome, AggregateError> {
@@ -246,7 +248,7 @@ async fn breakdown(
             .execute(&mut *transaction)
             .await
             .map_err(db_error)?;
-        fetch(&mut transaction, request, resolved).await
+        fetch(&mut transaction, scope, request, resolved).await
     }
     .await;
     let finalized = transaction.rollback().await.map_err(db_error);
@@ -267,6 +269,7 @@ async fn breakdown(
 
 async fn fetch(
     transaction: &mut sqlx::PgConnection,
+    scope: &ObservabilityScope,
     request: &Validated,
     resolved: &[String],
 ) -> Result<FetchOutcome, AggregateError> {
@@ -283,6 +286,7 @@ async fn fetch(
     feedback_conditions(
         &mut conditions,
         &mut binds,
+        scope,
         &request.feedback_type,
         request.feedback_source.as_deref(),
         request.filters.as_ref(),
@@ -370,7 +374,7 @@ fn encode_groups(
     let zone = resolved
         .iter()
         .any(|key| key == "timestamp")
-        .then(|| js_date_zone(None));
+        .then(|| js_date_zone(Some("UTC")));
     let (status, body) = encode_breakdown_groups(
         &rows,
         resolved,

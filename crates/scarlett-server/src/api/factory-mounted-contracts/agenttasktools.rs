@@ -430,12 +430,64 @@ async fn approval_round_trip(path: &str, approved: bool) -> TestResult {
     let suffix = if path == "generate" { "-generate" } else { "" };
     let route = format!("/api/agents/code-agent/{action}-tool-call{suffix}");
     let decision = json!({"runId":"review-task-write","toolCallId":"call-task"});
+    for (input, field, received) in [
+        (json!({}), "runId", "undefined"),
+        (
+            json!({"runId":1,"toolCallId":"call-task"}),
+            "runId",
+            "number",
+        ),
+        (
+            json!({"runId":"review-task-write"}),
+            "toolCallId",
+            "undefined",
+        ),
+        (
+            json!({"runId":"review-task-write","toolCallId":false}),
+            "toolCallId",
+            "boolean",
+        ),
+    ] {
+        let (status, error) = send(&router, Method::POST, &route, Some(input)).await?;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+        assert_eq!(error["error"], "Invalid request body");
+        assert_eq!(error["issues"][0]["field"], field);
+        assert_eq!(
+            error["issues"][0]["message"],
+            format!("Invalid input: expected string, received {received}")
+        );
+    }
+    for (input, message) in [
+        (
+            json!({"runId":"","toolCallId":"call-task"}),
+            "Run id is required",
+        ),
+        (
+            json!({"runId":"review-task-write","toolCallId":""}),
+            "Tool call id is required",
+        ),
+    ] {
+        let (status, error) = send(&router, Method::POST, &route, Some(input)).await?;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+        assert_eq!(error["error"], message);
+    }
     let mut foreign = decision.clone();
     foreign["threadId"] = json!(THREAD);
     foreign["resourceId"] = json!("other-resource");
     let (status, error) = send(&router, Method::POST, &route, Some(foreign)).await?;
     assert_eq!(status, StatusCode::NOT_FOUND, "{error}");
     assert_eq!(stored_tasks(&fx).await?, None);
+
+    sqlx::query("UPDATE public.scarlett_workflow_snapshot SET snapshot=jsonb_set(snapshot,'{owner}','\"another-user\"'::jsonb) WHERE run_id=$1")
+        .bind("review-task-write")
+        .execute(&fx.pool)
+        .await?;
+    let (status, error) = send(&router, Method::POST, &route, Some(decision.clone())).await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{error}");
+    sqlx::query("UPDATE public.scarlett_workflow_snapshot SET snapshot=jsonb_set(snapshot,'{owner}','\"local\"'::jsonb) WHERE run_id=$1")
+        .bind("review-task-write")
+        .execute(&fx.pool)
+        .await?;
 
     let (status, _, bytes) = raw(&router, Method::POST, &route, Some(decision.clone())).await?;
     let response = String::from_utf8_lossy(&bytes);
@@ -459,6 +511,53 @@ async fn approval_round_trip(path: &str, approved: bool) -> TestResult {
             .fetch_one(&fx.pool)
             .await?;
     assert_eq!(writes, i64::from(approved));
+    Ok(())
+}
+
+#[tokio::test]
+async fn concurrent_approvals_execute_the_tool_exactly_once() -> TestResult {
+    let fx = fixture().await?;
+    let (base, requests, _server) = mock_provider("task_write", WRITE).await?;
+    let router = routed(router_for(&fx).await?, base);
+    let mut body = generate_body(Some((THREAD, RESOURCE)));
+    body["requireToolApproval"] = json!(true);
+    body["runId"] = json!("concurrent-review-task-write");
+    let (status, _, bytes) = raw(
+        &router,
+        Method::POST,
+        "/api/agents/code-agent/stream",
+        Some(body),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&bytes));
+    assert!(String::from_utf8_lossy(&bytes).contains("call-task"));
+    let decision = json!({"runId":"concurrent-review-task-write","toolCallId":"call-task"});
+    let route = "/api/agents/code-agent/approve-tool-call";
+    let (first, second) = tokio::join!(
+        raw(&router, Method::POST, route, Some(decision.clone())),
+        raw(&router, Method::POST, route, Some(decision))
+    );
+    let (first, second) = (first?, second?);
+    assert_eq!(
+        [first.0, second.0]
+            .into_iter()
+            .filter(|status| status.is_success())
+            .count(),
+        1,
+        "first={} second={}",
+        String::from_utf8_lossy(&first.2),
+        String::from_utf8_lossy(&second.2)
+    );
+    let requests = requests.lock().expect("request capture lock");
+    assert_eq!(requests.len(), 2);
+    let executions = requests
+        .iter()
+        .flat_map(|request| request["input"].as_array().into_iter().flatten())
+        .filter(|item| is_result(item))
+        .count();
+    assert_eq!(executions, 1);
+    drop(requests);
+    assert!(stored_tasks(&fx).await?.is_some());
     Ok(())
 }
 
