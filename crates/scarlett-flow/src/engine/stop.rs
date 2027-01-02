@@ -1,15 +1,27 @@
 use super::*;
 
 fn assert_scope_preconditions(s: &State) {
-    assert!(!s.root_kill || s.root_cancel);
-    assert!(s.slots.iter().all(|slot| !slot.killed || slot.cancelled));
+    if s.root_kill {
+        assert!(s.root_cancel);
+    }
+    assert!(s.slots.iter().all(|slot| match slot.killed {
+        true => slot.cancelled,
+        false => true,
+    }));
 }
 
 fn assert_scope_postconditions(s: &State, target: &Target, kill: bool) {
-    assert!(!s.root_kill || s.root_cancel);
-    assert!(s.slots.iter().all(|slot| !slot.killed || slot.cancelled));
+    if s.root_kill {
+        assert!(s.root_cancel);
+    }
+    assert!(s.slots.iter().all(|slot| match slot.killed {
+        true => slot.cancelled,
+        false => true,
+    }));
     if matches!(target, Target::Root) {
-        assert!(s.root_cancel || s.root_kill);
+        if !s.root_cancel {
+            assert!(s.root_kill);
+        }
         assert!(s.slots.iter().all(|slot| slot.cancelled));
         if kill {
             assert!(s.slots.iter().all(|slot| slot.killed));
@@ -24,8 +36,9 @@ fn never_ran_indices(s: &State) -> Vec<NodeId> {
             continue;
         };
         if slot.fired.is_empty() {
-            if let Some(node) = u32::try_from(index).ok().map(NodeId::new) {
-                never_ran.push(node);
+            match u32::try_from(index) {
+                Ok(raw) => never_ran.push(NodeId::new(raw)),
+                Err(_) => {}
             }
         }
     }
