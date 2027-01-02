@@ -161,6 +161,12 @@ pub enum FundingError {
     InvalidOperatorText,
     #[error("Attempt has unresolved held or unknown provider calls")]
     UnresolvedCalls,
+    #[error("Cost budget exhausted; owner approval is required")]
+    CostApprovalRequired,
+    #[error("Cost budget scope cannot be enforced")]
+    CostEnforcementUnavailable,
+    #[error(transparent)]
+    CostControl(#[from] crate::pg::cost_control::CostError),
     #[error(transparent)]
     Database(#[from] sqlx::Error),
 }
@@ -554,6 +560,27 @@ pub async fn fund_attempt_in(
     amount_microusd: i64,
     project_limit_microusd: Option<i64>,
 ) -> Result<AttemptIdentity, FundingError> {
+    fund_attempt_with_cost_in(
+        tx,
+        stored,
+        attempt_ordinal,
+        generation_cap,
+        amount_microusd,
+        project_limit_microusd,
+        None,
+    )
+    .await
+}
+
+pub async fn fund_attempt_with_cost_in(
+    tx: &mut Transaction<'_, Postgres>,
+    stored: &AttemptIdentity,
+    attempt_ordinal: i64,
+    generation_cap: u32,
+    amount_microusd: i64,
+    project_limit_microusd: Option<i64>,
+    cost: Option<crate::pg::cost_control::DispatchCostContext<'_>>,
+) -> Result<AttemptIdentity, FundingError> {
     stored.validate()?;
     if attempt_ordinal < stored.attempt_ordinal {
         return Err(FundingError::LeaseConflict);
@@ -566,6 +593,9 @@ pub async fn fund_attempt_in(
             adopted => {
                 adopted?;
             }
+        }
+        if let Some(context) = cost {
+            crate::pg::cost_control::authorize_dispatch_in(tx, stored, context).await?;
         }
         return Ok(stored.clone());
     }
@@ -601,6 +631,9 @@ pub async fn fund_attempt_in(
     .execute(&mut **tx)
     .await?;
     reserve_retry_in(tx, &retry, amount_microusd, project_limit_microusd).await?;
+    if let Some(context) = cost {
+        crate::pg::cost_control::authorize_dispatch_in(tx, &retry, context).await?;
+    }
     Ok(retry)
 }
 
@@ -721,6 +754,15 @@ async fn reserve_call_number_in(
         .ok_or(FundingError::AttemptAllowanceExceeded)?
     };
     let ticket_id = Uuid::new_v4().to_string();
+    crate::pg::cost_control::reserve_provider_call_in(
+        tx,
+        &ticket_id,
+        identity,
+        call_number,
+        max_microusd,
+        jiff::Timestamp::now(),
+    )
+    .await?;
     sqlx::query(
         "INSERT INTO factory_work_item_funding_tickets \
          (ticket_id, pending_start_id, org_id, factory_project_id, work_item_id, \
@@ -741,10 +783,10 @@ async fn reserve_call_number_in(
     .bind(call_number)
     .bind(provider)
     .bind(model)
-    .bind(scope)
-    .bind(max_microusd)
-    .execute(&mut **tx)
-    .await?;
+        .bind(scope)
+        .bind(max_microusd)
+        .execute(&mut **tx)
+        .await?;
     read_ticket(tx, &ticket_id, true)
         .await?
         .ok_or(FundingError::TicketConflict)
@@ -896,6 +938,13 @@ async fn settle_call_in_inner(
     if updated != 1 {
         return Err(FundingError::SettlementConflict);
     }
+    crate::pg::cost_control::settle_provider_call_in(
+        tx,
+        ticket_id,
+        actual_microusd,
+        reservation.status == ReservationStatus::Reserved,
+    )
+    .await?;
     Ok(Settlement {
         actual_microusd,
         refunded_microusd: ticket.reserved_microusd - actual_microusd,
@@ -947,6 +996,7 @@ pub async fn mark_unknown_in(
     .bind(reason)
     .execute(&mut **tx)
     .await?;
+    crate::pg::cost_control::mark_provider_call_unknown_in(tx, ticket_id).await?;
     read_ticket(tx, ticket_id, false)
         .await?
         .ok_or(FundingError::TicketConflict)
@@ -1063,6 +1113,15 @@ pub async fn end_attempts_in(
         .bind(row.try_get::<i64, _>("attempt_ordinal")?)
         .execute(&mut **tx)
         .await?;
+        crate::pg::cost_control::release_attempt_grant_in(
+            tx,
+            pending_start_id,
+            row.try_get::<i64, _>("work_item_generation")?,
+            row.try_get::<i64, _>("attempt_ordinal")?,
+            row.try_get::<i64, _>("remaining_microusd")?,
+        )
+        .await
+        .map_err(FundingError::from)?;
         let returned = sqlx::query(
             "UPDATE factory_work_item_funding SET reserved_microusd = reserved_microusd - $4, \
              updated_at = clock_timestamp() WHERE org_id = $1 AND factory_project_id = $2 \
@@ -1290,6 +1349,14 @@ pub async fn release_retry_in(
             return Err(FundingError::MissingPolicy);
         }
     }
+    crate::pg::cost_control::release_attempt_grant_in(
+        tx,
+        &identity.pending_start_id,
+        identity.work_item_generation,
+        identity.attempt_ordinal,
+        reservation.remaining_microusd,
+    )
+    .await?;
     sqlx::query(
         "UPDATE factory_work_item_funding_reservations SET status = 'released', \
          remaining_microusd = 0, updated_at = clock_timestamp() \

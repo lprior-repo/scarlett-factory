@@ -36,6 +36,7 @@ pub enum FailureCode {
     RunUserUnauthenticated,
     FactoryOrgKeyMissing,
     ManualApprovalRequired,
+    CostApprovalRequired,
     RunFailed,
     RunAllowanceSpent,
     Unknown,
@@ -51,7 +52,7 @@ pub struct FailureMetadata {
 }
 
 impl FailureCode {
-    pub const ALL: [FailureCode; 30] = [
+    pub const ALL: [FailureCode; 31] = [
         Self::SessionUnavailable,
         Self::SourceControlMissing,
         Self::SourceRepositoryMissing,
@@ -77,6 +78,7 @@ impl FailureCode {
         Self::RunUserUnauthenticated,
         Self::FactoryOrgKeyMissing,
         Self::ManualApprovalRequired,
+        Self::CostApprovalRequired,
         Self::RunFailed,
         Self::RunAllowanceSpent,
         Self::Unknown,
@@ -111,6 +113,7 @@ impl FailureCode {
             Self::RunUserUnauthenticated => "run_user_unauthenticated",
             Self::FactoryOrgKeyMissing => "factory_org_key_missing",
             Self::ManualApprovalRequired => "manual_approval_required",
+            Self::CostApprovalRequired => "cost_approval_required",
             Self::RunFailed => "run_failed",
             Self::RunAllowanceSpent => "run_allowance_spent",
             Self::Unknown => "unknown",
@@ -168,6 +171,11 @@ impl FailureCode {
                 true,
                 Some(false),
                 "Manual approval is required to authorize work-item spending",
+            ),
+            CostApprovalRequired => (
+                true,
+                Some(false),
+                "Project owner approval is required to increase a cost budget",
             ),
             RunFailed => (true, None, "Agent run ended in error"),
             RunAllowanceSpent => (
