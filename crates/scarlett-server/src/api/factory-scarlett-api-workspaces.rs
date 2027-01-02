@@ -505,21 +505,6 @@ pub(in crate::units) fn skills_base_parts(parts: &axum::http::request::Parts) ->
         .map_or(SKILLS_SH_API_URL, |base| &base.0)
 }
 
-#[derive(Clone)]
-pub(super) struct SkillsRegistryGitHub {
-    pub api: String,
-    pub raw: String,
-}
-
-pub(super) fn skills_registry_github(request: &Request) -> (&str, &str) {
-    request
-        .extensions()
-        .get::<SkillsRegistryGitHub>()
-        .map_or(("https://api.github.com", "https://raw.githubusercontent.com"), |base| {
-            (base.api.as_str(), base.raw.as_str())
-        })
-}
-
 pub(in crate::units) async fn skills_sh_search(request: Request) -> Response {
     skills_sh_search_with_limit(request, None).await
 }
@@ -547,7 +532,7 @@ pub(in crate::units) async fn skills_sh_search_with_limit(
             .map_err(|message| UpstreamError::Failed(js_units(&message)));
         return match body {
             Ok(body) => native_raw_json(StatusCode::OK, body, request.headers()),
-            Err(error) => upstream_error(error, &request),
+            Err(error) => upstream_error_timeout(error, SKILLS_SH_TIMEOUT, &request),
         };
     }
     let url = format!(
@@ -556,7 +541,7 @@ pub(in crate::units) async fn skills_sh_search_with_limit(
         encode_uri_component(&search),
         js_number_string(number_param(&request, "limit", 10.0))
     );
-    skills_sh_get(&url, Duration::from_secs(10), request, |data| {
+    skills_sh_get(&url, SKILLS_SH_TIMEOUT, request, |data| {
         let skills = skill_list(data)?;
         search_body(&search, skills, data)
     })
@@ -589,7 +574,7 @@ pub(in crate::units) async fn skills_sh_popular_with_limit(
     let offset = number_param(&request, "offset", 0.0);
     match popular_window(skills_base(&request), limit, offset).await {
         Ok(text) => native_raw_json(StatusCode::OK, text, request.headers()),
-        Err(failure) => upstream_error_timeout(failure, Duration::from_secs(30), &request),
+        Err(failure) => upstream_error_timeout(failure, POPULAR_SKILLS_SH_TIMEOUT, &request),
     }
 }
 
@@ -603,7 +588,13 @@ async fn popular_window(base: &str, limit: f64, offset: f64) -> Result<String, U
     let JsValue::Number(total) = count else {
         return Err(invalid_registry_response("Invalid total".to_owned()));
     };
-    let has_more = matches!(data.get("hasMore"), Some(JsValue::Bool(true)));
+    let has_more = data
+        .get("hasMore")
+        .and_then(|value| match value {
+            JsValue::Bool(value) => Some(*value),
+            _ => None,
+        })
+        .ok_or_else(|| invalid_registry_response("Invalid hasMore".to_owned()))?;
     let mut skills = skill_list(&data).map_err(invalid_registry_response)?;
     if end > PAGE_SIZE && has_more {
         let next = popular_page(base, page + 1.0).await?;
@@ -619,7 +610,7 @@ async fn popular_window(base: &str, limit: f64, offset: f64) -> Result<String, U
 
 async fn popular_page(base: &str, page: f64) -> Result<JsValue, UpstreamError> {
     let url = format!("{base}/api/skills/all-time/{}", js_number_string(page));
-    fetch_skills_sh(&url, Duration::from_secs(30)).await
+    fetch_skills_sh(&url, POPULAR_SKILLS_SH_TIMEOUT).await
 }
 
 fn invalid_registry_response(message: String) -> UpstreamError {
@@ -639,32 +630,19 @@ pub(in crate::units) async fn skills_sh_preview(request: Request) -> Response {
             .collect::<Vec<_>>();
         return invalid_query(issues, &request);
     };
-    let base = skills_base(&request).to_owned();
-    match skill_bundle::preview_skills_sh(&base, &owner, &repo, &skill_name).await {
+    match skill_bundle::preview_registry(skills_base(&request), &owner, &repo, &skill_name).await {
         Ok(content) => native_json(
             StatusCode::OK,
             json!({"content":content}),
             request.headers(),
         ),
-        Err(failure) => match failure {
-            skill_bundle::PreviewError::Missing => error(
-                StatusCode::NOT_FOUND,
-                format!("Could not find skill \"{skill_name}\" for {owner}/{repo}"),
-                &request,
-            ),
-            skill_bundle::PreviewError::Empty => error(
-                StatusCode::NOT_FOUND,
-                format!("No content available for skill \"{skill_name}\""),
-                &request,
-            ),
-            skill_bundle::PreviewError::Upstream(failure) => {
-                upstream_error_timeout(failure, Duration::from_secs(10), &request)
-            }
-        },
+        Err((status, message)) => error(status, message, &request),
     }
 }
 
 const SKILLS_SH_API_URL: &str = "https://skills.sh";
+const SKILLS_SH_TIMEOUT: Duration = Duration::from_secs(10);
+const POPULAR_SKILLS_SH_TIMEOUT: Duration = Duration::from_secs(30);
 static SKILLS_SH_CLIENT: LazyLock<Result<reqwest::Client, ()>> = LazyLock::new(|| {
     reqwest::Client::builder()
         .user_agent("scarlett-factory/1.0")
@@ -679,41 +657,6 @@ pub(in crate::units) enum UpstreamError {
     Timeout,
     Failed(Vec<u16>),
     Missing,
-}
-
-pub(in crate::units) fn preview_content(raw: &str) -> String {
-    let content = strip_frontmatter(raw);
-    let trimmed = content.trim();
-    if trimmed.is_empty() {
-        raw.to_owned()
-    } else {
-        trimmed.to_owned()
-    }
-}
-
-fn strip_frontmatter(raw: &str) -> &str {
-    let rest = raw.strip_prefix('\u{feff}').unwrap_or(raw);
-    let Some(after_open) = rest.strip_prefix("---") else {
-        return raw;
-    };
-    let Some(after_open) = after_open
-        .strip_prefix("\r\n")
-        .or_else(|| after_open.strip_prefix('\n'))
-    else {
-        return raw;
-    };
-    let mut offset = 0;
-    let mut previous_ended_line = false;
-    for line in after_open.split_inclusive('\n') {
-        let body = line.trim_end_matches(['\r', '\n']);
-        let closing = previous_ended_line && body.trim_end_matches([' ', '\t']) == "---";
-        previous_ended_line = line.ends_with('\n');
-        offset += line.len();
-        if closing {
-            return &after_open[offset..];
-        }
-    }
-    raw
 }
 
 pub(in crate::units) fn upstream_message(failure: &UpstreamError, timeout: Duration) -> String {
