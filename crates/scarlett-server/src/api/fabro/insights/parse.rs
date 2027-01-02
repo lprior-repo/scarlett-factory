@@ -119,9 +119,7 @@ pub(super) fn parse(sql: &str) -> Result<Box<Query>, Refusal> {
         .with_recursion_limit(RECURSION_LIMIT)
         .with_tokens_with_locations(tokens);
     let query = parser.parse_query().map_err(|error| match error {
-        ParserError::RecursionLimitExceeded => {
-            Refusal::syntax("the query is too complex to check")
-        }
+        ParserError::RecursionLimitExceeded => Refusal::syntax("the query is too complex to check"),
         error => Refusal::syntax(error.to_string()),
     })?;
     while parser.consume_token(&Token::SemiColon) {}

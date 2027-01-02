@@ -1,12 +1,20 @@
 mod compile;
 mod execute;
 mod expression;
+#[cfg(test)]
+mod http_tests;
 mod names;
 mod parse;
 mod runs;
-mod store;
+#[cfg(test)]
+mod runs_tests;
 #[cfg(test)]
 mod safety_tests;
+mod store;
+#[cfg(test)]
+mod store_tests;
+#[cfg(test)]
+mod test_db;
 #[cfg(test)]
 mod tests;
 
@@ -15,12 +23,12 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
+use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, HeaderValue, Request, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
-use axum::Router;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -47,14 +55,19 @@ pub struct Page {
 
 impl Default for Page {
     fn default() -> Self {
-        Self { limit: DEFAULT_PAGE_LIMIT, offset: 0 }
+        Self {
+            limit: DEFAULT_PAGE_LIMIT,
+            offset: 0,
+        }
     }
 }
 
 impl Page {
     pub fn new(limit: Option<i64>, offset: Option<i64>) -> Self {
         Self {
-            limit: limit.unwrap_or(DEFAULT_PAGE_LIMIT as i64).clamp(1, MAX_PAGE_LIMIT as i64) as u32,
+            limit: limit
+                .unwrap_or(DEFAULT_PAGE_LIMIT as i64)
+                .clamp(1, MAX_PAGE_LIMIT as i64) as u32,
             offset: offset.unwrap_or(0).clamp(0, MAX_PAGE_OFFSET as i64) as u32,
         }
     }
@@ -75,10 +88,13 @@ impl Page {
 }
 
 fn urlencoded(query: &str) -> Vec<(String, String)> {
-    query.split('&').map(|pair| {
-        let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
-        (percent_decode(key), percent_decode(value))
-    }).collect()
+    query
+        .split('&')
+        .map(|pair| {
+            let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+            (percent_decode(key), percent_decode(value))
+        })
+        .collect()
 }
 
 fn percent_decode(input: &str) -> String {
@@ -87,7 +103,10 @@ fn percent_decode(input: &str) -> String {
     let mut index = 0;
     while index < bytes.len() {
         match bytes[index] {
-            b'+' => { output.push(b' '); index += 1; }
+            b'+' => {
+                output.push(b' ');
+                index += 1;
+            }
             b'%' if index + 2 < bytes.len() => {
                 let hex = std::str::from_utf8(&bytes[index + 1..index + 3]).unwrap_or("");
                 if let Ok(byte) = u8::from_str_radix(hex, 16) {
@@ -98,7 +117,10 @@ fn percent_decode(input: &str) -> String {
                     index += 1;
                 }
             }
-            byte => { output.push(byte); index += 1; }
+            byte => {
+                output.push(byte);
+                index += 1;
+            }
         }
     }
     String::from_utf8_lossy(&output).into_owned()
@@ -128,8 +150,11 @@ impl fmt::Display for FabroError {
             Self::ProjectNotFound => write!(f, "Project not found."),
             Self::QueryNotFound => write!(f, "Saved query not found."),
             Self::RunNotFound => write!(f, "Run not found."),
-            Self::InvalidSql(message) | Self::QueryRejected(message) | Self::QueryFailed(message)
-            | Self::Unavailable(message) | Self::Internal(message) => f.write_str(message),
+            Self::InvalidSql(message)
+            | Self::QueryRejected(message)
+            | Self::QueryFailed(message)
+            | Self::Unavailable(message)
+            | Self::Internal(message) => f.write_str(message),
             Self::NotImplemented(operation) => write!(f, "{operation} is not implemented"),
             Self::BodyTooLarge => write!(f, "Request body exceeds the 4.5 MiB limit"),
             Self::Timeout => write!(f, "Query exceeded the execution time limit"),
@@ -153,20 +178,47 @@ pub trait ProjectProvider: Send + Sync + 'static {
 }
 
 pub trait RunRecords: Send + Sync + 'static {
-    fn run_usage(&self, scope: Scope, run_id: Uuid) -> BoxFuture<Result<Option<Value>, FabroError>>;
+    fn run_usage(&self, scope: Scope, run_id: Uuid)
+    -> BoxFuture<Result<Option<Value>, FabroError>>;
     fn aggregate_usage(&self, scope: Scope) -> BoxFuture<Result<Value, FabroError>>;
     fn insight_runs(&self, scope: Scope) -> BoxFuture<Result<Vec<Value>, FabroError>>;
 }
 
 pub trait InsightsStore: Send + Sync + 'static {
-    fn list_queries(&self, scope: &Scope, page: Page) -> BoxFuture<Result<PageData<SavedQuery>, FabroError>>;
-    fn get_query(&self, scope: &Scope, id: &str) -> BoxFuture<Result<Option<SavedQuery>, FabroError>>;
-    fn save_query(&self, scope: &Scope, input: SaveQueryInput) -> BoxFuture<Result<SavedQuery, FabroError>>;
-    fn update_query(&self, scope: &Scope, id: &str, input: SaveQueryInput) -> BoxFuture<Result<Option<SavedQuery>, FabroError>>;
+    fn list_queries(
+        &self,
+        scope: &Scope,
+        page: Page,
+    ) -> BoxFuture<Result<PageData<SavedQuery>, FabroError>>;
+    fn get_query(
+        &self,
+        scope: &Scope,
+        id: &str,
+    ) -> BoxFuture<Result<Option<SavedQuery>, FabroError>>;
+    fn save_query(
+        &self,
+        scope: &Scope,
+        input: SaveQueryInput,
+    ) -> BoxFuture<Result<SavedQuery, FabroError>>;
+    fn update_query(
+        &self,
+        scope: &Scope,
+        id: &str,
+        input: SaveQueryInput,
+    ) -> BoxFuture<Result<Option<SavedQuery>, FabroError>>;
     fn delete_query(&self, scope: &Scope, id: &str) -> BoxFuture<Result<bool, FabroError>>;
-    fn list_history(&self, scope: &Scope, page: Page) -> BoxFuture<Result<PageData<QueryHistory>, FabroError>>;
+    fn list_history(
+        &self,
+        scope: &Scope,
+        page: Page,
+    ) -> BoxFuture<Result<PageData<QueryHistory>, FabroError>>;
     fn execute(&self, scope: &Scope, sql: &str) -> BoxFuture<Result<QueryResult, FabroError>>;
-    fn record_history(&self, scope: &Scope, sql: &str, result: &QueryResult) -> BoxFuture<Result<(), FabroError>>;
+    fn record_history(
+        &self,
+        scope: &Scope,
+        sql: &str,
+        result: &QueryResult,
+    ) -> BoxFuture<Result<(), FabroError>>;
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -240,8 +292,14 @@ impl InsightsState {
 pub fn routes(state: InsightsState) -> Router {
     Router::new()
         .route("/api/v1/runs/{id}/usage", get(run_usage))
-        .route("/api/v1/insights/queries", get(list_queries).post(create_query))
-        .route("/api/v1/insights/queries/{id}", get(get_query).put(update_query).delete(delete_query))
+        .route(
+            "/api/v1/insights/queries",
+            get(list_queries).post(create_query),
+        )
+        .route(
+            "/api/v1/insights/queries/{id}",
+            get(get_query).put(update_query).delete(delete_query),
+        )
         .route("/api/v1/insights/execute", post(execute_query))
         .route("/api/v1/insights/history", get(list_history))
         .route("/api/v1/usage", get(usage))
@@ -255,18 +313,31 @@ async fn authenticate(state: &InsightsState, headers: &HeaderMap) -> Result<Scop
 
 fn project_header(headers: &HeaderMap) -> Result<Option<Uuid>, FabroError> {
     let mut values = headers.get_all("x-scarlett-project").iter();
-    let Some(value) = values.next() else { return Ok(None) };
+    let Some(value) = values.next() else {
+        return Ok(None);
+    };
     if values.next().is_some() {
-        return Err(FabroError::InvalidSql("X-Scarlett-Project must be supplied exactly once".into()));
+        return Err(FabroError::InvalidSql(
+            "X-Scarlett-Project must be supplied exactly once".into(),
+        ));
     }
     let value = value.to_str().map_err(|_| FabroError::ProjectNotFound)?;
-    Uuid::parse_str(value).map(Some).map_err(|_| FabroError::ProjectNotFound)
+    Uuid::parse_str(value)
+        .map(Some)
+        .map_err(|_| FabroError::ProjectNotFound)
 }
 
 fn json_response<T: Serialize>(status: StatusCode, value: &T) -> Response {
     let mut body = String::new();
-    scarlett_core::contracts::js_json::write_js_value(&serde_json::to_value(value).expect("serializable response"), &mut body);
-    Response::builder().status(status).header(header::CONTENT_TYPE, "application/json").body(Body::from(body)).expect("valid response")
+    scarlett_core::contracts::js_json::write_js_value(
+        &serde_json::to_value(value).expect("serializable response"),
+        &mut body,
+    );
+    Response::builder()
+        .status(status)
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(body))
+        .expect("valid response")
 }
 
 impl IntoResponse for FabroError {
@@ -275,31 +346,45 @@ impl IntoResponse for FabroError {
             Self::ScopeRequired => (StatusCode::BAD_REQUEST, "project_required"),
             Self::ProjectNotFound => (StatusCode::NOT_FOUND, "project_not_found"),
             Self::QueryNotFound | Self::RunNotFound => (StatusCode::NOT_FOUND, "not_found"),
-            Self::InvalidSql(_) | Self::QueryRejected(_) | Self::QueryFailed(_) => (StatusCode::BAD_REQUEST, "bad_request"),
+            Self::InvalidSql(_) | Self::QueryRejected(_) | Self::QueryFailed(_) => {
+                (StatusCode::BAD_REQUEST, "bad_request")
+            }
             Self::BodyTooLarge => (StatusCode::PAYLOAD_TOO_LARGE, "payload_too_large"),
             Self::Timeout => (StatusCode::BAD_REQUEST, "query_timeout"),
             Self::Unavailable(_) => (StatusCode::SERVICE_UNAVAILABLE, "insights_unavailable"),
             Self::NotImplemented(_) => (StatusCode::NOT_IMPLEMENTED, "not_implemented"),
-            Self::Database(_) | Self::Internal(_) => (StatusCode::INTERNAL_SERVER_ERROR, "internal_error"),
+            Self::Database(_) | Self::Internal(_) => {
+                (StatusCode::INTERNAL_SERVER_ERROR, "internal_error")
+            }
         };
         let detail = match &self {
-            Self::Database(_) | Self::Internal(_) => "The request could not be completed".to_string(),
+            Self::Database(_) | Self::Internal(_) => {
+                "The request could not be completed".to_string()
+            }
             _ => self.to_string(),
         };
         let request_id = Uuid::new_v4().to_string();
         let body = json!({"errors": [{"status": status.as_u16().to_string(), "title": status.canonical_reason().unwrap_or("Unknown"), "detail": detail, "code": code}], "request_id": request_id});
         let mut response = json_response(status, &body);
-        response.headers_mut().insert("x-request-id", HeaderValue::from_str(&request_id).expect("uuid header"));
+        response.headers_mut().insert(
+            "x-request-id",
+            HeaderValue::from_str(&request_id).expect("uuid header"),
+        );
         response
     }
 }
 
-async fn decode_body<T: for<'de> Deserialize<'de>>(request: Request<Body>) -> Result<T, FabroError> {
-    let bytes = to_bytes(request.into_body(), MAX_BODY_BYTES.saturating_mul(2)).await.map_err(|_| FabroError::InvalidSql("Invalid request body.".into()))?;
+async fn decode_body<T: for<'de> Deserialize<'de>>(
+    request: Request<Body>,
+) -> Result<T, FabroError> {
+    let bytes = to_bytes(request.into_body(), MAX_BODY_BYTES.saturating_mul(2))
+        .await
+        .map_err(|_| FabroError::InvalidSql("Invalid request body.".into()))?;
     if bytes.len() > MAX_BODY_BYTES {
         return Err(FabroError::BodyTooLarge);
     }
-    serde_json::from_slice(&bytes).map_err(|_| FabroError::InvalidSql("Invalid request body.".into()))
+    serde_json::from_slice(&bytes)
+        .map_err(|_| FabroError::InvalidSql("Invalid request body.".into()))
 }
 
 fn split_request(request: Request<Body>) -> (HeaderMap, axum::http::Uri, Request<Body>) {
@@ -308,14 +393,23 @@ fn split_request(request: Request<Body>) -> (HeaderMap, axum::http::Uri, Request
     (parts.headers, parts.uri, remaining)
 }
 
-async fn list_queries(State(state): State<InsightsState>, request: Request<Body>) -> Result<Response, FabroError> {
+async fn list_queries(
+    State(state): State<InsightsState>,
+    request: Request<Body>,
+) -> Result<Response, FabroError> {
     let (headers, uri, _) = split_request(request);
     let scope = authenticate(&state, &headers).await?;
-    let result = state.store.list_queries(&scope, Page::from_uri(&uri)).await?;
+    let result = state
+        .store
+        .list_queries(&scope, Page::from_uri(&uri))
+        .await?;
     Ok(json_response(StatusCode::OK, &result))
 }
 
-async fn create_query(State(state): State<InsightsState>, request: Request<Body>) -> Result<Response, FabroError> {
+async fn create_query(
+    State(state): State<InsightsState>,
+    request: Request<Body>,
+) -> Result<Response, FabroError> {
     let (headers, _, request) = split_request(request);
     let scope = authenticate(&state, &headers).await?;
     let input: SaveQueryInput = decode_body(request).await?;
@@ -324,22 +418,42 @@ async fn create_query(State(state): State<InsightsState>, request: Request<Body>
     Ok(json_response(StatusCode::CREATED, &result))
 }
 
-async fn get_query(State(state): State<InsightsState>, Path(id): Path<String>, headers: HeaderMap) -> Result<Response, FabroError> {
+async fn get_query(
+    State(state): State<InsightsState>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+) -> Result<Response, FabroError> {
     let scope = authenticate(&state, &headers).await?;
-    let result = state.store.get_query(&scope, &id).await?.ok_or(FabroError::QueryNotFound)?;
+    let result = state
+        .store
+        .get_query(&scope, &id)
+        .await?
+        .ok_or(FabroError::QueryNotFound)?;
     Ok(json_response(StatusCode::OK, &result))
 }
 
-async fn update_query(State(state): State<InsightsState>, Path(id): Path<String>, request: Request<Body>) -> Result<Response, FabroError> {
+async fn update_query(
+    State(state): State<InsightsState>,
+    Path(id): Path<String>,
+    request: Request<Body>,
+) -> Result<Response, FabroError> {
     let (headers, _, request) = split_request(request);
     let scope = authenticate(&state, &headers).await?;
     let input: SaveQueryInput = decode_body(request).await?;
     validate_saved_query(&input)?;
-    let result = state.store.update_query(&scope, &id, input).await?.ok_or(FabroError::QueryNotFound)?;
+    let result = state
+        .store
+        .update_query(&scope, &id, input)
+        .await?
+        .ok_or(FabroError::QueryNotFound)?;
     Ok(json_response(StatusCode::OK, &result))
 }
 
-async fn delete_query(State(state): State<InsightsState>, Path(id): Path<String>, headers: HeaderMap) -> Result<Response, FabroError> {
+async fn delete_query(
+    State(state): State<InsightsState>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+) -> Result<Response, FabroError> {
     let scope = authenticate(&state, &headers).await?;
     if !state.store.delete_query(&scope, &id).await? {
         return Err(FabroError::QueryNotFound);
@@ -347,31 +461,54 @@ async fn delete_query(State(state): State<InsightsState>, Path(id): Path<String>
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
-async fn execute_query(State(state): State<InsightsState>, request: Request<Body>) -> Result<Response, FabroError> {
+async fn execute_query(
+    State(state): State<InsightsState>,
+    request: Request<Body>,
+) -> Result<Response, FabroError> {
     let (headers, _, request) = split_request(request);
     let scope = authenticate(&state, &headers).await?;
     let input: ExecuteInput = decode_body(request).await?;
     validate_sql(&input.sql)?;
     let result = state.store.execute(&scope, &input.sql).await?;
-    state.store.record_history(&scope, &input.sql, &result).await?;
+    state
+        .store
+        .record_history(&scope, &input.sql, &result)
+        .await?;
     Ok(json_response(StatusCode::OK, &result))
 }
 
-async fn list_history(State(state): State<InsightsState>, request: Request<Body>) -> Result<Response, FabroError> {
+async fn list_history(
+    State(state): State<InsightsState>,
+    request: Request<Body>,
+) -> Result<Response, FabroError> {
     let (headers, uri, _) = split_request(request);
     let scope = authenticate(&state, &headers).await?;
-    let result = state.store.list_history(&scope, Page::from_uri(&uri)).await?;
+    let result = state
+        .store
+        .list_history(&scope, Page::from_uri(&uri))
+        .await?;
     Ok(json_response(StatusCode::OK, &result))
 }
 
-async fn run_usage(State(state): State<InsightsState>, Path(id): Path<String>, headers: HeaderMap) -> Result<Response, FabroError> {
+async fn run_usage(
+    State(state): State<InsightsState>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+) -> Result<Response, FabroError> {
     let scope = authenticate(&state, &headers).await?;
     let id = Uuid::parse_str(&id).map_err(|_| FabroError::InvalidSql("Invalid run id.".into()))?;
-    let result = state.runs.run_usage(scope, id).await?.ok_or(FabroError::RunNotFound)?;
+    let result = state
+        .runs
+        .run_usage(scope, id)
+        .await?
+        .ok_or(FabroError::RunNotFound)?;
     Ok(json_response(StatusCode::OK, &result))
 }
 
-async fn usage(State(state): State<InsightsState>, headers: HeaderMap) -> Result<Response, FabroError> {
+async fn usage(
+    State(state): State<InsightsState>,
+    headers: HeaderMap,
+) -> Result<Response, FabroError> {
     let scope = authenticate(&state, &headers).await?;
     let result = state.runs.aggregate_usage(scope).await?;
     Ok(json_response(StatusCode::OK, &result))
@@ -389,10 +526,14 @@ fn validate_sql(sql: &str) -> Result<(), FabroError> {
         return Err(FabroError::InvalidSql("sql must not be empty".into()));
     }
     if sql.len() > MAX_SQL_BYTES {
-        return Err(FabroError::InvalidSql("sql exceeds the 32768 byte limit".into()));
+        return Err(FabroError::InvalidSql(
+            "sql exceeds the 32768 byte limit".into(),
+        ));
     }
     if sql.as_bytes().contains(&0) {
-        return Err(FabroError::InvalidSql("sql must not contain NUL bytes".into()));
+        return Err(FabroError::InvalidSql(
+            "sql must not contain NUL bytes".into(),
+        ));
     }
     Ok(())
 }

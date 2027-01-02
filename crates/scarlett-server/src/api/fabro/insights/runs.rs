@@ -1,7 +1,7 @@
 use scarlett_runtime::api_runs::uuid_to_ulid;
 use serde_json::{Value, json};
-use sqlx::postgres::{PgPool, PgRow};
 use sqlx::Row;
+use sqlx::postgres::{PgPool, PgRow};
 use uuid::Uuid;
 
 use super::{BoxFuture, FabroError, RunRecords, Scope, timestamp};

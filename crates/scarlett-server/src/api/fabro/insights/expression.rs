@@ -36,9 +36,11 @@ impl Compiler<'_> {
                 else_result,
             } => self.case(operand.as_deref(), conditions, else_result.as_deref()),
             Expr::Subquery(query) => Ok(format!("({})", self.query(query)?.0)),
-            Expr::Exists { subquery, negated } => {
-                Ok(format!("({}EXISTS ({}))", not(*negated), self.query(subquery)?.0))
-            }
+            Expr::Exists { subquery, negated } => Ok(format!(
+                "({}EXISTS ({}))",
+                not(*negated),
+                self.query(subquery)?.0
+            )),
             _ => self.predicate(expression),
         }
     }
@@ -54,9 +56,7 @@ impl Compiler<'_> {
             Expr::IsUnknown(inner) => self.suffix(inner, "IS UNKNOWN"),
             Expr::IsNotUnknown(inner) => self.suffix(inner, "IS NOT UNKNOWN"),
             Expr::IsDistinctFrom(left, right) => self.infix(left, "IS DISTINCT FROM", right),
-            Expr::IsNotDistinctFrom(left, right) => {
-                self.infix(left, "IS NOT DISTINCT FROM", right)
-            }
+            Expr::IsNotDistinctFrom(left, right) => self.infix(left, "IS NOT DISTINCT FROM", right),
             Expr::InList {
                 expr,
                 list,
@@ -406,9 +406,7 @@ impl Compiler<'_> {
             return Err(Refusal::not_allowed(format!("FILTER on {name}")));
         }
         if within_group.is_empty() == (rule.kind == Kind::OrderedSet) {
-            return Err(Refusal::syntax(format!(
-                "WITHIN GROUP does not fit {name}"
-            )));
+            return Err(Refusal::syntax(format!("WITHIN GROUP does not fit {name}")));
         }
         let mut sql = match rule.kind {
             Kind::Keyword => format!("{}({arguments})", name.to_ascii_uppercase()),

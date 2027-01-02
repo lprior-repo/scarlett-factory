@@ -62,7 +62,10 @@ impl ProjectProvider for PostgresProjects {
     }
 }
 
-async fn scoped(pool: &PgPool, scope: &Scope) -> Result<Transaction<'static, Postgres>, sqlx::Error> {
+async fn scoped(
+    pool: &PgPool,
+    scope: &Scope,
+) -> Result<Transaction<'static, Postgres>, sqlx::Error> {
     let mut transaction = pool.begin().await?;
     sqlx::query(
         "SELECT set_config('scarlett.org_id', $1, true), set_config('scarlett.project_id', $2, true)",

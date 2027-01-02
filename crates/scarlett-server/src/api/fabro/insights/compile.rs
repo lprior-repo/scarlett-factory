@@ -123,11 +123,7 @@ impl Compiler<'_> {
             .any(|relation| relation.columns.iter().any(|name| name == column))
     }
 
-    pub(super) fn qualified_column(
-        &self,
-        relation: &str,
-        column: &str,
-    ) -> Result<String, Refusal> {
+    pub(super) fn qualified_column(&self, relation: &str, column: &str) -> Result<String, Refusal> {
         let found = self.relation(relation)?;
         if !found.columns.iter().any(|name| name == column) {
             return Err(Refusal::syntax(format!(
@@ -482,10 +478,7 @@ impl Compiler<'_> {
         self.ordering(order, &[], true)
     }
 
-    fn from_list(
-        &mut self,
-        from: &[TableWithJoins],
-    ) -> Result<(String, Vec<Relation>), Refusal> {
+    fn from_list(&mut self, from: &[TableWithJoins]) -> Result<(String, Vec<Relation>), Refusal> {
         let mut parts = Vec::with_capacity(from.len());
         let mut level = Vec::new();
         for item in from {
@@ -674,7 +667,9 @@ impl Compiler<'_> {
 }
 
 fn unknown_relation(name: &str) -> Refusal {
-    Refusal::NotAllowed(format!("The relation {name} is not available to insight queries"))
+    Refusal::NotAllowed(format!(
+        "The relation {name} is not available to insight queries"
+    ))
 }
 
 fn merge(level: &mut Vec<Relation>, added: Vec<Relation>) -> Result<(), Refusal> {

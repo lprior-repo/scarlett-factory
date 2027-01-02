@@ -200,9 +200,9 @@ fn query_error(error: sqlx::Error) -> FabroError {
     let code = code.as_deref().unwrap_or_default();
     match code {
         "57014" => FabroError::Timeout,
-        "54000" => FabroError::QueryRejected(
-            "A value or row of the result is larger than 256 KiB".into(),
-        ),
+        "54000" => {
+            FabroError::QueryRejected("A value or row of the result is larger than 256 KiB".into())
+        }
         "53400" => {
             FabroError::QueryRejected("The query needs more temporary space than allowed".into())
         }
