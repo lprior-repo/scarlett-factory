@@ -934,6 +934,7 @@ async fn execute(
             run_id: &run_id,
             owner: &auth.user_id,
             scope: thread_guard.scope(),
+            tenant: Some(&scope),
             headers: &headers,
             journal: None,
         };

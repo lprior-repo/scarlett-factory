@@ -485,6 +485,7 @@ async fn run(
         &run_id,
         &auth.user_id,
         Some((resource.as_str(), thread.as_str())),
+        Some(&scope),
         headers,
     )
     .await;
