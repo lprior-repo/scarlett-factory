@@ -304,7 +304,7 @@ fn loopback_get_project_id(
     if request.method() != Method::GET {
         return Err(factory_request_gate::not_found(request));
     }
-    if !plain_loopback_request(request) {
+    if !plain_loopback_request(request) && !factory_request_gate::browser_read(request) {
         return Err(unauthorized(request.headers()));
     }
     path.map(|Path(id)| id).map_err(|_| {
