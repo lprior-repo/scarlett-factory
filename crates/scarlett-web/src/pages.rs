@@ -200,71 +200,13 @@ pub(crate) fn RunAskFabro(project_id: String, run_id: String) -> Element {
 }
 
 #[component]
-pub(crate) fn FactoryHomePage(project_id: String) -> Element {
-    let child =
-        rsx! { s3::UnavailableScreen { screen: s3::Screen::Home, scope: project_id.clone() } };
-    rsx! { FactoryShell { project_id, active: "home".to_string(), board_context: false, child } }
-}
-
-#[component]
-pub(crate) fn Start(project_id: String, workflow_id: Option<String>) -> Element {
-    let scope = match workflow_id.clone() {
-        Some(workflow_id) => format!("{project_id} / {workflow_id}"),
-        None => project_id.clone(),
-    };
-    let child = rsx! { s3::UnavailableScreen { screen: s3::Screen::Start, scope } };
-    rsx! { FactoryShell { project_id, active: "start".to_string(), board_context: false, child } }
-}
-
-#[component]
-pub(crate) fn StartPrototype(project_id: String) -> Element {
-    let child = rsx! { s3::UnavailableScreen { screen: s3::Screen::StartPrototype, scope: project_id.clone() } };
-    rsx! { FactoryShell { project_id, active: "start".to_string(), board_context: false, child } }
-}
-
-#[component]
-pub(crate) fn ChatsNew(project_id: String) -> Element {
-    let child =
-        rsx! { s3::UnavailableScreen { screen: s3::Screen::ChatsNew, scope: project_id.clone() } };
-    rsx! { FactoryShell { project_id, active: "chats".to_string(), board_context: false, child } }
-}
-
-#[component]
-pub(crate) fn ChatsDetail(project_id: String, chat_id: String) -> Element {
-    let child = rsx! { s3::UnavailableScreen { screen: s3::Screen::Chat, scope: format!("{project_id} / {chat_id}") } };
-    rsx! { FactoryShell { project_id, active: "chats".to_string(), board_context: false, child } }
-}
-
-#[component]
-pub(crate) fn AskFabro(project_id: String, run_id: Option<String>) -> Element {
-    let scope = match run_id {
-        Some(run_id) => format!("{project_id} / {run_id}"),
-        None => project_id.clone(),
-    };
-    let child = rsx! { s3::UnavailableScreen { screen: s3::Screen::Ask, scope } };
-    rsx! { FactoryShell { project_id, active: "ask".to_string(), board_context: false, child } }
-}
-
-#[component]
-pub(crate) fn RunDetail(project_id: String, run_id: String) -> Element {
-    let child = rsx! { s3::UnavailableScreen { screen: s3::Screen::Run, scope: format!("{project_id} / {run_id}") } };
-    rsx! { FactoryShell { project_id, active: "home".to_string(), board_context: false, child } }
-}
-
-#[component]
-pub(crate) fn RunAskFabro(project_id: String, run_id: String) -> Element {
-    let child = rsx! { s3::UnavailableScreen { screen: s3::Screen::RunAsk, scope: format!("{project_id} / {run_id}") } };
-    rsx! { FactoryShell { project_id, active: "ask".to_string(), board_context: false, child } }
-}
-
-#[component]
 pub(crate) fn Workflows(source: Option<String>, workflow_id: Option<String>) -> Element {
-    rsx! { crate::workflow_runs::Workflows { source, workflow_id } }
+    rsx! { crate::workflow_runs::ProjectWorkflows { child: rsx! { crate::workflow_runs::Workflows { source, workflow_id } } } }
 }
 
 #[component]
 pub(crate) fn WorkflowDefinition(workflow_id: crate::workflow_runs::WorkflowSegment) -> Element {
-    rsx! { crate::workflow_runs::WorkflowDefinition { workflow_id } }
+    rsx! { crate::workflow_runs::ProjectWorkflows { child: rsx! { crate::workflow_runs::WorkflowDefinition { workflow_id } } } }
 }
 
 #[component]
@@ -272,7 +214,7 @@ pub(crate) fn WorkflowRuns(
     workflow_id: crate::workflow_runs::WorkflowSegment,
     page: Option<u32>,
 ) -> Element {
-    rsx! { crate::workflow_runs::WorkflowRuns { workflow_id, page } }
+    rsx! { crate::workflow_runs::ProjectWorkflows { child: rsx! { crate::workflow_runs::WorkflowRuns { workflow_id, page } } } }
 }
 
 #[component]
@@ -280,7 +222,7 @@ pub(crate) fn WorkflowRun(
     workflow_id: crate::workflow_runs::WorkflowSegment,
     run_id: crate::workflow_runs::WorkflowSegment,
 ) -> Element {
-    rsx! { crate::workflow_runs::WorkflowRun { workflow_id, run_id } }
+    rsx! { crate::workflow_runs::ProjectWorkflows { child: rsx! { crate::workflow_runs::WorkflowRun { workflow_id, run_id } } } }
 }
 
 #[component]
@@ -1558,56 +1500,6 @@ pub(crate) fn S19Templates() -> Element {
 #[component]
 pub(crate) fn S19Template(#[allow(non_snake_case)] templateSlug: String) -> Element {
     s19_screen(parity::s19::ScreenKind::Template, None, Some(templateSlug))
-}
-
-#[component]
-pub(crate) fn Install() -> Element {
-    rsx! { parity::s2::screens::InstallApp { screen: parity::s2::InstallScreen::Welcome } }
-}
-
-#[component]
-pub(crate) fn InstallWelcome() -> Element {
-    rsx! { parity::s2::screens::InstallApp { screen: parity::s2::InstallScreen::Welcome } }
-}
-
-#[component]
-pub(crate) fn InstallServer() -> Element {
-    rsx! { parity::s2::screens::InstallApp { screen: parity::s2::InstallScreen::Server } }
-}
-
-#[component]
-pub(crate) fn InstallObjectStore() -> Element {
-    rsx! { parity::s2::screens::InstallApp { screen: parity::s2::InstallScreen::ObjectStore } }
-}
-
-#[component]
-pub(crate) fn InstallSandbox() -> Element {
-    rsx! { parity::s2::screens::InstallApp { screen: parity::s2::InstallScreen::Sandbox } }
-}
-
-#[component]
-pub(crate) fn InstallLlm() -> Element {
-    rsx! { parity::s2::screens::InstallApp { screen: parity::s2::InstallScreen::Llm } }
-}
-
-#[component]
-pub(crate) fn InstallGithub() -> Element {
-    rsx! { parity::s2::screens::InstallApp { screen: parity::s2::InstallScreen::Github } }
-}
-
-#[component]
-pub(crate) fn InstallGithubDone() -> Element {
-    rsx! { parity::s2::screens::InstallApp { screen: parity::s2::InstallScreen::GithubDone } }
-}
-
-#[component]
-pub(crate) fn InstallReview() -> Element {
-    rsx! { parity::s2::screens::InstallApp { screen: parity::s2::InstallScreen::Review } }
-}
-
-#[component]
-pub(crate) fn InstallFinishing() -> Element {
-    rsx! { parity::s2::screens::InstallApp { screen: parity::s2::InstallScreen::Finishing } }
 }
 
 #[component]
