@@ -399,16 +399,21 @@ pub(super) async fn handle(
                 dataset_not_found(request.headers())
             };
         }
-        match dataset_in_scope(&storage.pool, id, &scope).await {
-            Ok(true) => {}
-            Ok(false) => return dataset_not_found(request.headers()),
-            Err(error) => {
-                tracing::error!(%error, "Could not check dataset ownership");
-                return native_json(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    json!({"error":"Error getting dataset"}),
-                    request.headers(),
-                );
+        let validates_body_first = method == Method::POST
+            && matches!(rest, ["items"] | ["items", "batch"]);
+        let scoped_delete = method == Method::DELETE && rest.is_empty();
+        if !validates_body_first && !scoped_delete {
+            match dataset_in_scope(&storage.pool, id, &scope).await {
+                Ok(true) => {}
+                Ok(false) => return dataset_not_found(request.headers()),
+                Err(error) => {
+                    tracing::error!(%error, "Could not check dataset ownership");
+                    return native_json(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        json!({"error":"Error getting dataset"}),
+                        request.headers(),
+                    );
+                }
             }
         }
     }
@@ -423,7 +428,7 @@ pub(super) async fn handle(
         (Method::GET, [id, "items"]) => {
             dataset_items(&storage.pool, request.headers(), id, &query).await
         }
-        (Method::POST, [id, "items"]) => add_item(&storage.pool, request, id).await,
+        (Method::POST, [id, "items"]) => add_item(&storage.pool, request, id, &scope).await,
         (Method::PATCH, [id, "items", item_id]) => {
             update_item(&storage.pool, request, id, item_id).await
         }
@@ -516,7 +521,9 @@ pub(super) async fn handle(
             )
             .await
         }
-        (Method::POST, [id, "items", "batch"]) => batch_add_items(&storage.pool, request, id).await,
+        (Method::POST, [id, "items", "batch"]) => {
+            batch_add_items(&storage.pool, request, id, &scope).await
+        }
         (Method::DELETE, [id, "items", "batch"]) => {
             batch_delete_items(&storage.pool, request, id).await
         }

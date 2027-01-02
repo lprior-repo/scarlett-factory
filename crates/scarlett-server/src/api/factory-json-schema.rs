@@ -20,29 +20,69 @@ pub(super) fn schema_issues(value: &Value, schema: &Value, root: &str) -> Vec<St
     check.issues
 }
 
+const SCHEMA_KEYWORDS: [&str; 13] = [
+    "not",
+    "items",
+    "additionalItems",
+    "additionalProperties",
+    "contains",
+    "propertyNames",
+    "if",
+    "then",
+    "else",
+    "unevaluatedItems",
+    "unevaluatedProperties",
+    "contentSchema",
+    "extends",
+];
+const SCHEMA_KEYWORD_LISTS: [&str; 4] = ["prefixItems", "allOf", "anyOf", "oneOf"];
+const SCHEMA_KEYWORD_MAPS: [&str; 6] = [
+    "properties",
+    "patternProperties",
+    "$defs",
+    "definitions",
+    "dependentSchemas",
+    "dependencies",
+];
+
+fn push_schema<'a>(pending: &mut Vec<&'a Value>, schema: &'a Value) {
+    match schema {
+        Value::Array(schemas) => pending.extend(schemas),
+        schema => pending.push(schema),
+    }
+}
+
 pub(super) fn unsupported_schema_pattern(schema: &Value) -> Option<(&str, String)> {
     let mut pending = vec![schema];
-    while let Some(value) = pending.pop() {
-        match value {
-            Value::Object(fields) => {
-                if let Some(Value::String(pattern)) = fields.get("pattern")
-                    && let Err(error) = regex::Regex::new(pattern)
-                {
-                    let text = error.to_string();
-                    let reason = text.lines().last().unwrap_or_default();
-                    return Some((pattern, reason.trim_start_matches("error: ").to_owned()));
-                }
+    while let Some(schema) = pending.pop() {
+        let Some(fields) = schema.as_object() else {
+            continue;
+        };
+        if let Some(Value::String(pattern)) = fields.get("pattern")
+            && let Err(error) = regex::Regex::new(pattern)
+        {
+            let text = error.to_string();
+            let reason = text.lines().last().unwrap_or_default();
+            return Some((pattern, reason.trim_start_matches("error: ").to_owned()));
+        }
+        for keyword in SCHEMA_KEYWORDS {
+            if let Some(child) = fields.get(keyword) {
+                push_schema(&mut pending, child);
+            }
+        }
+        for keyword in SCHEMA_KEYWORD_LISTS {
+            if let Some(Value::Array(schemas)) = fields.get(keyword) {
+                pending.extend(schemas);
+            }
+        }
+        for keyword in SCHEMA_KEYWORD_MAPS {
+            if let Some(Value::Object(schemas)) = fields.get(keyword) {
                 pending.extend(
-                    fields
-                        .iter()
-                        .filter(|(key, _)| {
-                            !matches!(key.as_str(), "const" | "default" | "enum" | "examples")
-                        })
-                        .map(|(_, field)| field),
+                    schemas
+                        .values()
+                        .filter(|schema| !schema.is_array() || keyword != "dependencies"),
                 );
             }
-            Value::Array(items) => pending.extend(items),
-            _ => {}
         }
     }
     None
@@ -357,8 +397,82 @@ fn equal(left: &Value, right: &Value) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{MAX_ISSUES, matches_schema, schema_issues};
+    use super::{MAX_ISSUES, matches_schema, schema_issues, unsupported_schema_pattern};
     use serde_json::json;
+
+    #[test]
+    fn unsupported_pattern_inside_a_property_schema_is_reported() {
+        let schema = json!({
+            "type":"object",
+            "properties":{
+                "default":{"type":"string","pattern":"(?=x)"},
+                "kind":{"type":"string"}
+            }
+        });
+        let (pattern, reason) =
+            unsupported_schema_pattern(&schema).expect("pattern is under properties.default");
+        assert_eq!(pattern, "(?=x)");
+        assert!(!reason.is_empty(), "{reason}");
+    }
+
+    #[test]
+    fn literal_values_that_hold_pattern_data_are_not_schemas() {
+        let schema = json!({
+            "type":"object",
+            "properties":{
+                "kind":{
+                    "type":"object",
+                    "properties":{"value":{"type":"string"}},
+                    "const":{"pattern":"(?=a)"},
+                    "default":{"pattern":"(?=b)","enum":["("],"examples":[{"pattern":"("}]},
+                    "enum":[{"pattern":"(?=c)"}],
+                    "examples":[{"pattern":"(?=d)"}]
+                }
+            }
+        });
+        assert_eq!(unsupported_schema_pattern(&schema), None);
+        let annotated = json!({
+            "x-literal":{"pattern":"(?=e)"},
+            "dependencies":{"a":["pattern"],"b":["default"]}
+        });
+        assert_eq!(unsupported_schema_pattern(&annotated), None);
+        let dependency_schema = json!({"dependencies":{"a":{"pattern":"(?=f)"}}});
+        assert_eq!(
+            unsupported_schema_pattern(&dependency_schema).map(|(pattern, _)| pattern),
+            Some("(?=f)")
+        );
+    }
+
+    #[test]
+    fn schema_valued_keywords_are_traversed_at_every_depth() {
+        for schema in [
+            json!({"$defs":{"node":{"pattern":"(?=x)"}}}),
+            json!({"definitions":{"node":{"pattern":"(?=x)"}}}),
+            json!({"allOf":[{"type":"string"},{"pattern":"(?=x)"}]}),
+            json!({"anyOf":[{"pattern":"(?=x)"}]}),
+            json!({"oneOf":[{"pattern":"(?=x)"}]}),
+            json!({"prefixItems":[{"pattern":"(?=x)"}]}),
+            json!({"items":{"pattern":"(?=x)"}}),
+            json!({"items":[{"pattern":"(?=x)"}]}),
+            json!({"additionalProperties":{"pattern":"(?=x)"}}),
+            json!({"additionalItems":{"pattern":"(?=x)"}}),
+            json!({"contains":{"pattern":"(?=x)"}}),
+            json!({"propertyNames":{"pattern":"(?=x)"}}),
+            json!({"properties":{"node":{"if":{"pattern":"(?=x)"}}}}),
+            json!({"patternProperties":{"^a":{"pattern":"(?=x)"}}}),
+            json!({"dependentSchemas":{"a":{"pattern":"(?=x)"}}}),
+            json!({"dependencies":{"a":{"pattern":"(?=x)"}}}),
+            json!({"unevaluatedProperties":{"pattern":"(?=x)"}}),
+            json!({"not":{"pattern":"(?=x)"}}),
+            json!({"then":{"pattern":"(?=x)"}}),
+        ] {
+            assert_eq!(
+                unsupported_schema_pattern(&schema).map(|(pattern, _)| pattern),
+                Some("(?=x)"),
+                "{schema}"
+            );
+        }
+    }
 
     #[test]
     fn names_each_part_that_breaks_the_schema() {

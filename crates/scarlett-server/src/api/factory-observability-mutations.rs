@@ -8,8 +8,8 @@ use serde_json::json;
 use sqlx::PgPool;
 
 use super::super::{
-    factory_request_auth::resolve_request_auth,
     factory_scarlett_api_gate::DEFAULT_BODY_LIMIT,
+    factory_scarlett_eval_scope::EvalScope,
     factory_stored_judge_runtime::StoredJudgeConfig,
     hono_decode_component, native_json,
     observability_signal_delete::{self, Kind},
@@ -44,9 +44,14 @@ impl<'a> Mutation<'a> {
 
     pub(super) async fn execute(self, pool: &PgPool, request: Request) -> Response {
         let local = local_enabled(&request);
-        let auth = matches!(self, Self::ScoreTraces)
-            .then(|| resolve_request_auth(&request).ok())
-            .flatten();
+        let scope = if matches!(self, Self::DeleteTraces | Self::ScoreTraces) {
+            match EvalScope::resolve(pool, &request).await {
+                Ok(scope) => Some(scope),
+                Err(response) => return response,
+            }
+        } else {
+            None
+        };
         let limit = match self {
             Self::DeleteTraces => QUERY_BODY_LIMIT,
             Self::ScoreTraces => observability_trace_score::BODY_LIMIT,
@@ -89,7 +94,13 @@ impl<'a> Mutation<'a> {
                 )
             }
             Self::DeleteTraces => (
-                observability_trace_delete::handle(pool, parsed, local).await,
+                observability_trace_delete::handle(
+                    pool,
+                    scope.as_ref().expect("project scope resolved for project mutation"),
+                    parsed,
+                    local,
+                )
+                .await,
                 "Error deleting traces",
             ),
             Self::ScoreTraces => {
@@ -99,8 +110,14 @@ impl<'a> Mutation<'a> {
                     .cloned()
                     .unwrap_or_default();
                 (
-                    observability_trace_score::handle(pool, parsed, local, auth.as_ref(), &config)
-                        .await,
+                    observability_trace_score::handle(
+                        pool,
+                        parsed,
+                        local,
+                        scope.as_ref().expect("project scope resolved for project mutation"),
+                        &config,
+                    )
+                    .await,
                     "Error scoring traces",
                 )
             }

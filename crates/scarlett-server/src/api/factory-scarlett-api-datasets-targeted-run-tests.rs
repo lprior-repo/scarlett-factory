@@ -25,7 +25,9 @@ async fn send(
         .uri(path)
         .header("host", "localhost")
         .header("content-type", "application/json");
-    let request = request.header("origin", origin.unwrap_or("http://localhost"));
+    let request = request
+        .header("origin", origin.unwrap_or("http://localhost"))
+        .header("x-scarlett-project", PROJECT_ID);
     let response = router
         .clone()
         .oneshot(request.body(Body::from(body.to_owned()))?)
@@ -448,7 +450,8 @@ async fn targeted_run_rejects_bad_requests_and_records_processor_failure() -> Te
         .await?,
         (StatusCode::UNAUTHORIZED, json!({"error":"unauthorized"}))
     );
-    sqlx::query("INSERT INTO scarlett_datasets(id,name,version,\"createdAt\",\"updatedAt\") VALUES('other','other',0,now(),now())")
+    sqlx::query("INSERT INTO scarlett_datasets(id,name,version,\"organizationId\",\"projectId\",\"createdAt\",\"updatedAt\") VALUES('other','other',0,'local',$1,now(),now())")
+        .bind(FOREIGN_PROJECT_ID)
         .execute(&pool).await?;
     assert_eq!(
         send(
@@ -461,7 +464,7 @@ async fn targeted_run_rejects_bad_requests_and_records_processor_failure() -> Te
         .await?,
         (
             StatusCode::NOT_FOUND,
-            json!({"error":"Experiment not found: targeted"})
+            json!({"error":"Dataset not found"})
         )
     );
     assert_eq!(
@@ -492,7 +495,24 @@ async fn targeted_run_rejects_bad_requests_and_records_processor_failure() -> Te
             (status, json!({"error":error}))
         );
     }
-    sqlx::query(r#"UPDATE scarlett_experiments SET "targetId"=$1 WHERE id='targeted'"#)
+    for (target_id, status, error) in [
+        ("code", StatusCode::NOT_IMPLEMENTED, "native_route_unavailable"),
+        (
+            "missing-controller",
+            StatusCode::NOT_FOUND,
+            "Target not found: agent-controller \"missing-controller\"",
+        ),
+    ] {
+        sqlx::query(r#"UPDATE scarlett_experiments SET "targetType"='agent-controller',"targetId"=$1 WHERE id='targeted'"#)
+            .bind(target_id)
+            .execute(&pool)
+            .await?;
+        assert_eq!(
+            send(&router, Method::POST, &path, "{}", None).await?,
+            (status, json!({"error":error}))
+        );
+    }
+    sqlx::query(r#"UPDATE scarlett_experiments SET "targetType"='workflow',"targetId"=$1 WHERE id='targeted'"#)
         .bind(TARGET)
         .execute(&pool)
         .await?;

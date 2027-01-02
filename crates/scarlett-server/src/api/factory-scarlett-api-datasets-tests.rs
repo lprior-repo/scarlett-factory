@@ -873,3 +873,46 @@ mod managed_tests;
 mod targeted_run_tests;
 #[path = "factory-scarlett-api-datasets-tenancy-tests.rs"]
 mod tenancy_tests;
+
+#[tokio::test]
+async fn delete_dataset_preserves_experiment_results_and_detaches_experiment()
+-> Result<(), Box<dyn Error>> {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let (router, pool) = fixture(&db).await?;
+    sqlx::query("INSERT INTO scarlett_datasets(id,name,version,\"organizationId\",\"projectId\",\"createdAt\",\"updatedAt\") VALUES('completed-ds','completed',0,'local',$1,now(),now())")
+        .bind(PROJECT_ID)
+        .execute(&pool)
+        .await?;
+    sqlx::query("INSERT INTO scarlett_experiments(id,name,status,\"totalItems\",\"succeededCount\",\"failedCount\",\"skippedCount\",\"datasetId\",\"datasetVersion\",\"organizationId\",\"projectId\",\"createdAt\",\"completedAt\",\"updatedAt\") VALUES('completed-exp','completed-exp','completed',1,1,0,0,'completed-ds',0,'local',$1,now(),now(),now())")
+        .bind(PROJECT_ID)
+        .execute(&pool)
+        .await?;
+    sqlx::query(r#"INSERT INTO scarlett_experiment_results(id,"experimentId","itemId",input,output,"startedAt","completedAt","retryCount",attempt,"organizationId","projectId","createdAt") VALUES('completed-result','completed-exp','completed-item','{"question":42}','{"answer":42}',now(),now(),0,0,'local',$1,now())"#)
+        .bind(PROJECT_ID)
+        .execute(&pool)
+        .await?;
+
+    let (status, body) = request_dataset(
+        &router,
+        Method::DELETE,
+        "/api/datasets/completed-ds",
+        Value::Null,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body, json!({"success":true}));
+    let result: (Value, Value) = sqlx::query_as(
+        r#"SELECT input,output FROM scarlett_experiment_results WHERE id='completed-result'"#,
+    )
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(result.0, json!({"question":42}));
+    assert_eq!(result.1, json!({"answer":42}));
+    let attachment: (String, Option<String>, Option<i32>) = sqlx::query_as(
+        r#"SELECT status,"datasetId","datasetVersion" FROM scarlett_experiments WHERE id='completed-exp'"#,
+    )
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(attachment, ("completed".to_owned(), None, None));
+    Ok(())
+}

@@ -4,6 +4,7 @@ use sqlx::PgPool;
 
 use super::{
     factory_request_auth::RequestAuth,
+    factory_scarlett_eval_scope::EvalScope,
     factory_stored_judge_runtime::{self, StoredJudgeConfig, TraceScoreTarget, TraceScorerError},
 };
 
@@ -53,11 +54,12 @@ pub(super) async fn handle(
     pool: &PgPool,
     body: Option<Value>,
     local: bool,
-    auth: Option<&RequestAuth>,
+    scope: &EvalScope,
     config: &StoredJudgeConfig,
 ) -> Result<(StatusCode, Value), String> {
-    let Some(auth) = auth else {
-        return Ok((StatusCode::UNAUTHORIZED, json!({"error":"unauthorized"})));
+    let auth = RequestAuth {
+        user_id: scope.user_id.clone(),
+        org_id: scope.org_id.clone(),
     };
     if !local {
         return Ok((StatusCode::NOT_IMPLEMENTED, validation::unavailable()));
@@ -85,7 +87,7 @@ pub(super) async fn handle(
             ));
         }
     };
-    let scorer = match resolve_scorer(pool, config, &auth.org_id, &parsed.scorer_name).await {
+    let scorer = match resolve_scorer(pool, config, &scope.org_id, &parsed.scorer_name).await {
         Ok(scorer) => scorer,
         Err(response) => return Ok(response),
     };
@@ -104,10 +106,17 @@ pub(super) async fn handle(
         "traceCount":count,
     });
     let pool = pool.clone();
-    let auth = auth.clone();
+    let project_id = scope.project_id.clone();
     tokio::spawn(async move {
-        factory_stored_judge_runtime::execute_trace_scoring(pool, scorer, auth, targets, permit)
-            .await;
+        factory_stored_judge_runtime::execute_trace_scoring(
+            pool,
+            scorer,
+            auth,
+            project_id,
+            targets,
+            permit,
+        )
+        .await;
     });
     Ok((StatusCode::OK, response))
 }

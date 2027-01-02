@@ -325,6 +325,7 @@ struct Claimed {
     target_id: String,
     user_id: String,
     org_id: String,
+    project_id: String,
     attempt: i32,
     scorer_ids: Json<Vec<String>>,
     scorer_versions: Option<Json<BTreeMap<String, String>>>,
@@ -338,6 +339,7 @@ impl Claimed {
         ExperimentScore {
             org_id: &self.org_id,
             user_id: &self.user_id,
+            project_id: &self.project_id,
             experiment_id: &self.experiment_id,
             item_id: &self.item_id,
             dataset_id: &self.dataset_id,
@@ -376,6 +378,9 @@ async fn claim(pool: &PgPool, token: &str) -> sqlx::Result<Option<Claimed>> {
         r#"WITH next AS (SELECT id FROM scarlett_experiment_scorer_jobs
              WHERE (status='pending' OR (status='running' AND "leaseUntil"<=statement_timestamp()))
                AND "createdAt">statement_timestamp()-make_interval(secs=>$2::integer)
+               AND EXISTS(SELECT 1 FROM scarlett_experiments e
+                 WHERE e.id=scarlett_experiment_scorer_jobs."experimentId"
+                   AND e."projectId" IS NOT NULL)
              ORDER BY "createdAt",id LIMIT 1 FOR UPDATE SKIP LOCKED),
            claimed AS (UPDATE scarlett_experiment_scorer_jobs j
              SET status='running',"claimToken"=$1,"updatedAt"=statement_timestamp(),
@@ -384,8 +389,9 @@ async fn claim(pool: &PgPool, token: &str) -> sqlx::Result<Option<Claimed>> {
            SELECT j.id,j."experimentId" AS experiment_id,j."itemId" AS item_id,j.attempt,
              j."datasetId" AS dataset_id,j."targetId" AS target_id,j."userId" AS user_id,
              j."organizationId" AS org_id,j."scorerIds" AS scorer_ids,j."scorerVersions" AS scorer_versions,
-             r.input,r.output,j."leaseUntil" AS expires_at
-           FROM claimed j JOIN scarlett_experiment_results r ON r.id=j."resultId""#,
+             r.input,r.output,j."leaseUntil" AS expires_at,e."projectId" AS project_id
+           FROM claimed j JOIN scarlett_experiment_results r ON r.id=j."resultId"
+           JOIN scarlett_experiments e ON e.id=j."experimentId""#,
     ).bind(token).bind(MAX_AGE_SECONDS).bind(LEASE_SECONDS).fetch_optional(&mut *tx).await?;
     tx.commit().await?;
     Ok(job)

@@ -187,7 +187,7 @@ pub(in super::super) async fn delete_experiment(
         Err(error) => return failure(&error),
     };
     for chunk in traces.chunks(TRACE_DELETE_CHUNK) {
-        if let Err(error) = observability_trace_delete::cascade(pool, chunk).await {
+        if let Err(error) = observability_trace_delete::cascade(pool, scope, chunk).await {
             return failure(&error);
         }
     }

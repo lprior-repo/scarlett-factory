@@ -199,6 +199,9 @@ fn admit(
     let registered = match target_type {
         "workflow" => workflow_is_registered(target_id),
         "agent" => agent_is_registered(target_id),
+        "agent-controller" => {
+            super::experiments::input::agent_controller_is_registered(target_id)
+        }
         "scorer" => scorer_is_registered(target_id),
         _ => false,
     };

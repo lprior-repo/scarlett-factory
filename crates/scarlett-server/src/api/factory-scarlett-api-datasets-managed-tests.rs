@@ -76,6 +76,7 @@ async fn path_request(
         .header("origin", "http://localhost")
         .header("host", "localhost")
         .header("content-type", "application/json")
+        .header("x-scarlett-project", PROJECT_ID)
         .body(Body::from(body.to_string()))?;
     let response = router.clone().oneshot(request).await?;
     let status = response.status();

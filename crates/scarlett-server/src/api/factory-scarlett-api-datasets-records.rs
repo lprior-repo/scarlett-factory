@@ -357,7 +357,7 @@ pub(super) async fn delete_dataset(
     };
     if !in_scope {
         transaction.rollback().await.ok();
-        return dataset_not_found(headers);
+        return native_json(StatusCode::OK, json!({"success":true}), headers);
     }
     if sqlx::query(
         "SELECT id FROM scarlett_experiments WHERE \"datasetId\"=$1 ORDER BY id FOR UPDATE",

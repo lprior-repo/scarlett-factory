@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use tokio::task::JoinHandle;
 
-use super::{fixture, score_body, send};
+use super::{LOCAL_PROJECT_ID, OTHER_PROJECT_ID, fixture, score_body, send, send_for_project};
 use crate::units::factory_scarlett_api_agent_generate::ProviderEndpointOverride;
 use crate::units::factory_stored_judge_runtime::StoredJudgeConfig;
 
@@ -238,7 +238,22 @@ fn request(run: &str, judge: Value) -> Value {
 }
 
 async fn read_run(router: &Router, run: &str) -> Result<Value, Box<dyn Error>> {
-    let (status, body) = send(router, Method::GET, &format!("/api/scores/run/{run}"), None).await?;
+    read_run_for_project(router, LOCAL_PROJECT_ID, run).await
+}
+
+async fn read_run_for_project(
+    router: &Router,
+    project_id: &str,
+    run: &str,
+) -> Result<Value, Box<dyn Error>> {
+    let (status, body) = send_for_project(
+        router,
+        Method::GET,
+        &format!("/api/scores/run/{run}"),
+        None,
+        project_id,
+    )
+    .await?;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(body["scores"].is_array(), "{body}");
     Ok(body["scores"].clone())
@@ -504,6 +519,61 @@ async fn assert_lock_timeout(
     );
     lock.rollback().await?;
     assert_eq!(read_run(on, run).await?, json!([]));
+    Ok(())
+}
+
+#[tokio::test]
+async fn mounted_generate_scopes_judge_cache_and_scores_by_project()
+-> Result<(), Box<dyn Error>> {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let (router, pool) = fixture(&db).await?;
+    publish_judge(&router, &pool).await?;
+    let model = Loopback::start().await?;
+    let off = model.generation_only(router);
+    let on = off.clone().layer(Extension(StoredJudgeConfig::gateway(
+        &model.base,
+        "fixture-judge-key",
+    )?));
+
+    let mut keys = Vec::new();
+    for (project_id, run) in [
+        (LOCAL_PROJECT_ID, "project-scope-local"),
+        (OTHER_PROJECT_ID, "project-scope-other"),
+    ] {
+        let (status, body) = send_for_project(
+            &on,
+            Method::POST,
+            GENERATE,
+            Some(request(run, live_override())),
+            project_id,
+        )
+        .await?;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["text"], ANSWER);
+        let rows = read_run_for_project(&on, project_id, run).await?;
+        assert_eq!(rows.as_array().map(Vec::len), Some(1), "{rows}");
+        assert_eq!(rows[0]["projectId"], project_id);
+        keys.push(rows[0]["id"].as_str().ok_or("missing score ID")?.to_owned());
+    }
+    assert_eq!(model.judge_calls(), 2);
+    let requests = model.capture.lock().unwrap();
+    assert_ne!(
+        requests.judge[0]["prompt_cache_key"], requests.judge[1]["prompt_cache_key"],
+        "an identical judge prompt in another project must not share the gateway cache key"
+    );
+    assert_ne!(keys[0], keys[1]);
+    drop(requests);
+    for (key, project_id) in keys
+        .iter()
+        .zip([LOCAL_PROJECT_ID, OTHER_PROJECT_ID])
+    {
+        let stored_project: Option<String> =
+            sqlx::query_scalar(r#"SELECT "projectId" FROM scarlett_scorers WHERE id = $1"#)
+                .bind(key)
+                .fetch_one(&pool)
+                .await?;
+        assert_eq!(stored_project.as_deref(), Some(project_id));
+    }
     Ok(())
 }
 

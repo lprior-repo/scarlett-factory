@@ -418,13 +418,13 @@ async fn score_one_trace(
                 r#"SELECT s."traceId" AS trace_id, s."spanId" AS span_id,
                       s."spanType" AS span_type, s."entityType" AS entity_type,
                       s."entityId" AS entity_id, s."entityName" AS entity_name,
-                      s."resourceId" AS resource_id,
                       COALESCE(s.input, 'null'::jsonb) AS input,
                       COALESCE(s.output, 'null'::jsonb) AS output
                FROM public.scarlett_ai_spans s
                WHERE s."traceId" = $1
-                 AND (s."organizationId" IS NULL OR s."organizationId" = $3)
-                 AND (s."userId" IS NULL OR s."userId" = $4)
+                 AND s."organizationId" = $3
+                 AND s."userId" = $4
+                 AND s."projectId" = $5
                  AND (($2::text IS NOT NULL AND s."spanId" = $2)
                       OR ($2::text IS NULL AND s."parentSpanId" IS NULL))
                ORDER BY s."startedAt", s."spanId"
@@ -434,6 +434,7 @@ async fn score_one_trace(
             .bind(target.span_id.as_deref())
             .bind(&auth.org_id)
             .bind(&auth.user_id)
+            .bind(project_id)
             .fetch_optional(connection)
             .await
         })
@@ -450,6 +451,7 @@ async fn score_one_trace(
             &scorer.definition.id,
             scorer.definition.instructions.trim(),
             &prompt,
+            project_id,
             scorer.range,
         ),
     )
@@ -561,6 +563,7 @@ async fn persist_trace_score(
 
 pub(super) struct CompletedRun<'a> {
     pub auth: &'a RequestAuth,
+    pub project_id: &'a str,
     pub agent_id: &'a str,
     pub agent_name: &'a str,
     pub run_id: &'a str,
@@ -732,14 +735,20 @@ struct JudgeOutput {
     reason: String,
 }
 
-fn judge_cache_key(judge_id: &str, instructions: &str, (min, max): (f64, f64)) -> String {
+fn judge_cache_key(
+    judge_id: &str,
+    instructions: &str,
+    project_id: &str,
+    (min, max): (f64, f64),
+) -> String {
     let mut hasher = Sha256::new();
     let min_bits = min.to_bits().to_string();
     let max_bits = max.to_bits().to_string();
     for field in [
-        "stored-judge-cache-v1",
+        "stored-judge-cache-v2",
         judge_id,
         instructions,
+        project_id,
         &min_bits,
         &max_bits,
     ] {
@@ -774,9 +783,10 @@ fn build_judge_request(
     judge_id: &str,
     instructions: &str,
     user: &str,
+    project_id: &str,
     (min, max): (f64, f64),
 ) -> Result<(Value, String), &'static str> {
-    let cache_key = judge_cache_key(judge_id, instructions, (min, max));
+    let cache_key = judge_cache_key(judge_id, instructions, project_id, (min, max));
     let full_instructions =
         format!("{instructions}\n\nReturn a score between {min} and {max}, inclusive.");
     let request = CompletionRequest::new(Message::user(user))
@@ -830,10 +840,12 @@ async fn evaluate(
     judge_id: &str,
     instructions: &str,
     user: &str,
+    project_id: &str,
     range: (f64, f64),
 ) -> Result<(JudgeOutput, Option<Value>), &'static str> {
     let (min, max) = range;
-    let (body, cache_key) = build_judge_request(model, judge_id, instructions, user, range)?;
+    let (body, cache_key) =
+        build_judge_request(model, judge_id, instructions, user, project_id, range)?;
     let response = gateway
         .client
         .post(gateway.endpoint.clone())
@@ -898,15 +910,22 @@ async fn score_one(
     (min, max): (f64, f64),
     user: &str,
 ) {
-    let id = score_id(run, &definition.id);
+    let id = score_id(
+        run.auth,
+        run.project_id,
+        run.agent_id,
+        run.run_id,
+        &definition.id,
+    );
     let exists = database
         .run(async |connection| {
             sqlx::query_scalar::<_, bool>(
-                r#"SELECT EXISTS(SELECT 1 FROM public.scarlett_scorers WHERE id = $1 AND "userId" = $2 AND "organizationId" = $3)"#,
+                r#"SELECT EXISTS(SELECT 1 FROM public.scarlett_scorers WHERE id = $1 AND "userId" = $2 AND "organizationId" = $3 AND "projectId" = $4)"#,
             )
             .bind(&id)
             .bind(&run.auth.user_id)
             .bind(&run.auth.org_id)
+            .bind(run.project_id)
             .fetch_one(connection)
             .await
         })
@@ -925,6 +944,7 @@ async fn score_one(
         &definition.id,
         definition.instructions.trim(),
         user,
+        run.project_id,
         (min, max),
     )
     .await
@@ -954,14 +974,21 @@ async fn score_one(
     }
 }
 
-fn score_id(run: &CompletedRun<'_>, scorer_id: &str) -> String {
+fn score_id(
+    auth: &RequestAuth,
+    project_id: &str,
+    agent_id: &str,
+    run_id: &str,
+    scorer_id: &str,
+) -> String {
     let mut hasher = Sha256::new();
     for field in [
-        "stored-agent-judge-v1",
-        &run.auth.org_id,
-        &run.auth.user_id,
-        run.agent_id,
-        run.run_id,
+        "stored-agent-judge-v2",
+        &auth.org_id,
+        &auth.user_id,
+        project_id,
+        agent_id,
+        run_id,
         scorer_id,
     ] {
         hasher.update((field.len() as u64).to_be_bytes());

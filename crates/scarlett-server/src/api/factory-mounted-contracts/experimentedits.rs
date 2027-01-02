@@ -1,4 +1,58 @@
 use super::*;
+use axum::{
+    body::{Body, to_bytes},
+    http::{Request, header},
+};
+use tower::ServiceExt as _;
+
+const PROJECT_ID: &str = "b2100000-0000-4000-8000-000000000031";
+const FOREIGN_PROJECT_ID: &str = "b2100000-0000-4000-8000-000000000032";
+
+async fn send(
+    router: &Router,
+    method: Method,
+    path: &str,
+    body: Option<Value>,
+) -> TestResult<(StatusCode, Value)> {
+    let mut builder = Request::builder()
+        .method(method)
+        .uri(path)
+        .header(header::HOST, "localhost")
+        .header(header::ORIGIN, "http://localhost")
+        .header("x-scarlett-project", PROJECT_ID);
+    let body = match body {
+        Some(value) => {
+            builder = builder.header(header::CONTENT_TYPE, "application/json");
+            Body::from(serde_json::to_vec(&value)?)
+        }
+        None => Body::empty(),
+    };
+    let response = router.clone().oneshot(builder.body(body)?).await?;
+    let status = response.status();
+    let bytes = to_bytes(response.into_body(), 16 * 1024 * 1024).await?;
+    let body = if bytes.is_empty() {
+        Value::Null
+    } else {
+        serde_json::from_slice(&bytes)?
+    };
+    Ok((status, body))
+}
+
+async fn seed_projects(pool: &sqlx::PgPool) -> TestResult {
+    for (id, name) in [
+        (PROJECT_ID, "Mounted experiment edits"),
+        (FOREIGN_PROJECT_ID, "Mounted experiment edits foreign"),
+    ] {
+        sqlx::query(
+            "INSERT INTO factory_projects (id, org_id, created_by, name, created_at, updated_at) VALUES ($1::uuid, 'local', 'local', $2, now(), now())",
+        )
+        .bind(id)
+        .bind(name)
+        .execute(pool)
+        .await?;
+    }
+    Ok(())
+}
 
 async fn ensure_dataset_schema(pool: &sqlx::PgPool) -> TestResult {
     crate::units::factory_scarlett_api_datasets::ensure_schema(pool)
@@ -7,13 +61,14 @@ async fn ensure_dataset_schema(pool: &sqlx::PgPool) -> TestResult {
     Ok(())
 }
 
-async fn seed_dataset(pool: &sqlx::PgPool, id: &str) -> TestResult {
+async fn seed_dataset(pool: &sqlx::PgPool, id: &str, project_id: &str) -> TestResult {
     sqlx::query(
-        r#"INSERT INTO scarlett_datasets (id,name,version,"createdAt","updatedAt")
-           VALUES ($1,$2,0,now(),now())"#,
+        r#"INSERT INTO scarlett_datasets (id,name,version,"organizationId","projectId","createdAt","updatedAt")
+           VALUES ($1,$2,0,'local',$3,now(),now())"#,
     )
     .bind(id)
     .bind(format!("{id} dataset"))
+    .bind(project_id)
     .execute(pool)
     .await?;
     Ok(())
@@ -37,16 +92,18 @@ async fn seed_experiment(
     dataset_id: &str,
     experiment_id: &str,
     name: &str,
+    project_id: &str,
 ) -> TestResult {
     sqlx::query(
         r#"INSERT INTO scarlett_experiments
            (id,name,description,metadata,status,"totalItems","succeededCount","failedCount",
-            "skippedCount","datasetId","datasetVersion","createdAt","startedAt","updatedAt")
-           VALUES ($1,$2,'initial description','{"revision":1}'::jsonb,'running',1,0,0,0,$3,0,now(),now(),now())"#,
+            "skippedCount","datasetId","datasetVersion","organizationId","projectId","createdAt","startedAt","updatedAt")
+           VALUES ($1,$2,'initial description','{"revision":1}'::jsonb,'running',1,0,0,0,$3,0,'local',$4,now(),now(),now())"#,
     )
     .bind(experiment_id)
     .bind(name)
     .bind(dataset_id)
+    .bind(project_id)
     .execute(pool)
     .await?;
     Ok(())
@@ -56,13 +113,15 @@ async fn seed_experiment(
 async fn mounted_experiment_patch_updates_the_owned_experiment() -> TestResult {
     let fx = fixture().await?;
     ensure_dataset_schema(&fx.pool).await?;
+    seed_projects(&fx.pool).await?;
     let router = router_for(&fx).await?;
-    seed_dataset(&fx.pool, "mounted-experiment-patch").await?;
+    seed_dataset(&fx.pool, "mounted-experiment-patch", PROJECT_ID).await?;
     seed_experiment(
         &fx.pool,
         "mounted-experiment-patch",
         "experiment-patch",
         "Before patch",
+        PROJECT_ID,
     )
     .await?;
 
@@ -108,14 +167,16 @@ async fn mounted_experiment_patch_updates_the_owned_experiment() -> TestResult {
 async fn mounted_experiment_results_submit_and_review_round_trip() -> TestResult {
     let fx = fixture().await?;
     ensure_dataset_schema(&fx.pool).await?;
+    seed_projects(&fx.pool).await?;
     let router = router_for(&fx).await?;
-    seed_dataset(&fx.pool, "mounted-experiment-results").await?;
+    seed_dataset(&fx.pool, "mounted-experiment-results", PROJECT_ID).await?;
     seed_item(&fx.pool, "mounted-experiment-results", "item-result").await?;
     seed_experiment(
         &fx.pool,
         "mounted-experiment-results",
         "experiment-results",
         "Result experiment",
+        PROJECT_ID,
     )
     .await?;
 
@@ -201,20 +262,27 @@ async fn mounted_experiment_results_submit_and_review_round_trip() -> TestResult
     );
 
     let foreign_experiment = "foreign-experiment-results";
-    seed_dataset(&fx.pool, "mounted-experiment-results-foreign").await?;
+    seed_dataset(
+        &fx.pool,
+        "mounted-experiment-results-foreign",
+        FOREIGN_PROJECT_ID,
+    )
+    .await?;
     seed_experiment(
         &fx.pool,
         "mounted-experiment-results-foreign",
         foreign_experiment,
         "Foreign result experiment",
+        FOREIGN_PROJECT_ID,
     )
     .await?;
     sqlx::query(
         r#"INSERT INTO scarlett_experiment_results
-           (id,"experimentId","itemId",input,output,"startedAt","completedAt","retryCount",attempt,"createdAt")
+           (id,"experimentId","itemId",input,output,"startedAt","completedAt","retryCount",attempt,"organizationId","projectId","createdAt")
            VALUES ('foreign-result','foreign-experiment-results','item-result','{"question":"private"}'::jsonb,
-                   '{"answer":"secret"}'::jsonb,now(),now(),0,0,now())"#,
+                   '{"answer":"secret"}'::jsonb,now(),now(),0,0,'local',$1,now())"#,
     )
+    .bind(FOREIGN_PROJECT_ID)
     .execute(&fx.pool)
     .await?;
     let (status, foreign) = send(
@@ -303,22 +371,25 @@ async fn mounted_experiment_results_submit_and_review_round_trip() -> TestResult
 async fn mounted_experiment_delete_removes_results_but_keeps_dataset_items() -> TestResult {
     let fx = fixture().await?;
     ensure_dataset_schema(&fx.pool).await?;
+    seed_projects(&fx.pool).await?;
     let router = router_for(&fx).await?;
-    seed_dataset(&fx.pool, "mounted-experiment-delete").await?;
+    seed_dataset(&fx.pool, "mounted-experiment-delete", PROJECT_ID).await?;
     seed_item(&fx.pool, "mounted-experiment-delete", "item-delete").await?;
     seed_experiment(
         &fx.pool,
         "mounted-experiment-delete",
         "experiment-delete",
         "Delete me",
+        PROJECT_ID,
     )
     .await?;
     sqlx::query(
         r#"INSERT INTO scarlett_experiment_results
-           (id,"experimentId","itemId",input,output,"startedAt","completedAt","retryCount",attempt,"createdAt")
+           (id,"experimentId","itemId",input,output,"startedAt","completedAt","retryCount",attempt,"organizationId","projectId","createdAt")
            VALUES ('result-delete','experiment-delete','item-delete','{"question":"capital"}'::jsonb,
-                   '{"answer":"Paris"}'::jsonb,now(),now(),0,0,now())"#,
+                   '{"answer":"Paris"}'::jsonb,now(),now(),0,0,'local',$1,now())"#,
     )
+    .bind(PROJECT_ID)
     .execute(&fx.pool)
     .await?;
 

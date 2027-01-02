@@ -26,6 +26,7 @@ pub(super) async fn list(
 async fn load(pool: &PgPool, scope: &EvalScope) -> Result<Map<String, Value>, sqlx::Error> {
     let mut scorers = serde_json::from_str::<Map<String, Value>>(SCORERS)
         .map_err(|error| sqlx::Error::Decode(Box::new(error)))?;
+    let mut definitions = scorers.clone();
     let stored = sqlx::query_as::<_, (String, String, Option<String>, String, String)>(
         r#"SELECT d.id,v.name,v.description,v.instructions,
                   concat(v.model->>'provider','/',v.model->>'name')
@@ -51,9 +52,9 @@ async fn load(pool: &PgPool, scope: &EvalScope) -> Result<Map<String, Value>, sq
                 "judge":{"model":model,"instructions":instructions}
             }},
             "agentIds":[],"agentNames":[],"workflowIds":[],
-            "isRegistered":true,"source":"stored"
+            "isRegistered":false,"source":"stored"
         });
-        scorers.insert(id, entry);
+        definitions.insert(id, entry);
     }
     for agent in editor_agents(pool).await? {
         let (Some(id), Some(attached)) = (agent["id"].as_str(), agent["scorers"].as_object())
@@ -61,19 +62,84 @@ async fn load(pool: &PgPool, scope: &EvalScope) -> Result<Map<String, Value>, sq
             continue;
         };
         let name = agent["name"].as_str().unwrap_or(id);
-        for (scorer_id, config) in attached {
-            let Some(entry) = scorers.get_mut(scorer_id).and_then(Value::as_object_mut) else {
-                continue;
-            };
-            if let Some(sampling) = config.get("sampling").filter(|value| !value.is_null()) {
-                entry.entry("sampling").or_insert_with(|| sampling.clone());
-            }
-            for (field, value) in [("agentIds", id), ("agentNames", name)] {
-                if let Some(values) = entry.get_mut(field).and_then(Value::as_array_mut) {
-                    values.push(json!(value));
-                }
+        for config in attached.values() {
+            attach(
+                &mut scorers,
+                &definitions,
+                config,
+                Some((id, name)),
+                None,
+            );
+        }
+    }
+    for workflow in super::super::factory_workflow_live_catalog::list_active(pool).await? {
+        let (Some(id), Some(graph)) = (
+            workflow.get("id").and_then(Value::as_str),
+            workflow.get("graph").and_then(Value::as_array),
+        ) else {
+            continue;
+        };
+        scarlett_core::contracts::workflow_dynamic_graph::for_each_single_step_entry(
+            graph,
+            |entry| {
+                let step = if entry.get("type").and_then(Value::as_str) == Some("step") {
+                    entry.get("step").unwrap_or(entry)
+                } else {
+                    entry
+                };
+                let attached = step
+                    .get("scorers")
+                    .or_else(|| entry.get("scorers"))
+                    .or_else(|| entry.pointer("/options/scorers"));
+                for_each_config(attached, |config| {
+                    attach(&mut scorers, &definitions, config, None, Some(id));
+                });
+            },
+        );
+    }
+    Ok(scorers)
+}
+
+fn for_each_config(value: Option<&Value>, mut visit: impl FnMut(&Value)) {
+    match value {
+        Some(Value::Object(configs)) => configs.values().for_each(visit),
+        Some(Value::Array(configs)) => configs.iter().for_each(visit),
+        _ => {}
+    }
+}
+
+fn attach(
+    scorers: &mut Map<String, Value>,
+    definitions: &Map<String, Value>,
+    config: &Value,
+    agent: Option<(&str, &str)>,
+    workflow: Option<&str>,
+) {
+    let Some(scorer_id) = config.get("scorer").and_then(Value::as_str) else {
+        return;
+    };
+    let Some(definition) = definitions.get(scorer_id) else {
+        return;
+    };
+    let entry = scorers
+        .entry(scorer_id.to_owned())
+        .or_insert_with(|| definition.clone());
+    let Some(entry) = entry.as_object_mut() else {
+        return;
+    };
+    if let Some(sampling) = config.get("sampling").filter(|value| !value.is_null()) {
+        entry.entry("sampling").or_insert_with(|| sampling.clone());
+    }
+    if let Some((id, name)) = agent {
+        for (field, value) in [("agentIds", id), ("agentNames", name)] {
+            if let Some(values) = entry.get_mut(field).and_then(Value::as_array_mut) {
+                values.push(json!(value));
             }
         }
     }
-    Ok(scorers)
+    if let Some(id) = workflow
+        && let Some(values) = entry.get_mut("workflowIds").and_then(Value::as_array_mut)
+    {
+        values.push(json!(id));
+    }
 }

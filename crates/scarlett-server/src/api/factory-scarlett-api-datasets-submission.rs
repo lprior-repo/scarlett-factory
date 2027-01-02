@@ -110,7 +110,7 @@ fn coerce_date(value: &Value) -> Option<Timestamp> {
 
 fn utc(datetime: civil::DateTime) -> Option<Timestamp> {
     datetime
-        .to_zoned(TimeZone::UTC)
+        .to_zoned_datetime(TimeZone::UTC)
         .ok()
         .map(|zoned| zoned.timestamp())
 }

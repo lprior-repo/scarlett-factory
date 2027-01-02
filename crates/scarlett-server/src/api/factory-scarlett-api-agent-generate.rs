@@ -942,7 +942,28 @@ async fn execute(
             ),
             AgentProvider::Chat(_) => Vec::new(),
         };
-        let scoring = scoring::Selection::new(&input, &judge, thread_scope);
+        let mut scoring = scoring::Selection::new(&input, &judge, thread_scope);
+        if scoring
+            .as_ref()
+            .is_some_and(|selection| selection.requires_project_scope())
+        {
+            match super::factory_scarlett_eval_scope::EvalScope::resolve_owned(
+                &storage.pool,
+                auth.clone(),
+                headers.clone(),
+            )
+            .await
+            {
+                Ok(scope) => {
+                    scoring = scoring.map(|selection| selection.with_project_id(scope.project_id));
+                }
+                Err(response) => {
+                    journal.settle("failed").await;
+                    thread_guard.finish("failed");
+                    return response;
+                }
+            }
+        }
         let (provider_headers, provider_response) = if let Some(state) = resume.as_mut() {
             wire.body = state.wire.take();
             (HeaderMap::new(), state.response.take())

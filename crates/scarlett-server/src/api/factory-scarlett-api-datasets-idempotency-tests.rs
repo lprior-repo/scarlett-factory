@@ -20,6 +20,8 @@ const TOOL_POLICY_MESSAGE: &str = "Dataset item unmockedToolPolicy must be 'allo
 const SCORER_IDS_MESSAGE: &str = "Dataset item scorerIds must be an array of strings.";
 const NONFINITE_MESSAGE: &str =
     "Dataset item payload must be JSON-serializable: non-finite number would become null.";
+const PROJECT_ID: &str = "a1000000-0000-4000-8000-000000000011";
+const FOREIGN_PROJECT_ID: &str = "a1000000-0000-4000-8000-000000000012";
 
 async fn dataset_request(
     router: &Router,
@@ -57,6 +59,7 @@ async fn send_request(
         .header("origin", "http://localhost")
         .header("host", "localhost")
         .header("content-type", "application/json")
+        .header("x-scarlett-project", PROJECT_ID)
         .body(Body::from(raw.to_owned()))?;
     let response = router.clone().oneshot(request).await?;
     let status = response.status();
@@ -86,7 +89,21 @@ async fn idempotency_fixture(db: &ReplayDb) -> Result<(Router, PgPool), Box<dyn 
     crate::units::factory_scarlett_api_datasets::ensure_schema(&pool)
         .await
         .map_err(std::io::Error::other)?;
-    sqlx::query("INSERT INTO scarlett_datasets(id,name,version,\"createdAt\",\"updatedAt\") VALUES('ds','d',0,now(),now())")
+    sqlx::query(
+        "CREATE TABLE IF NOT EXISTS public.factory_projects (id uuid PRIMARY KEY, org_id text NOT NULL, created_by text NOT NULL, name text NOT NULL, created_at timestamptz NOT NULL, updated_at timestamptz NOT NULL)",
+    )
+    .execute(&pool)
+    .await?;
+    for id in [PROJECT_ID, FOREIGN_PROJECT_ID] {
+        sqlx::query(
+            "INSERT INTO public.factory_projects (id,org_id,created_by,name,created_at,updated_at) VALUES ($1::uuid,'local','local','Dataset fixture',now(),now()) ON CONFLICT (id) DO NOTHING",
+        )
+        .bind(id)
+        .execute(&pool)
+        .await?;
+    }
+    sqlx::query("INSERT INTO scarlett_datasets(id,name,version,\"organizationId\",\"projectId\",\"createdAt\",\"updatedAt\") VALUES('ds','d',0,'local',$1,now(),now())")
+        .bind(PROJECT_ID)
         .execute(&pool)
         .await?;
     Ok((router, pool))
@@ -582,7 +599,8 @@ async fn deleted_dataset_recreation_inserts_fresh_without_orphan_history()
     let (status, deleted) = send_request(&router, "/api/datasets/ds", Method::DELETE, "{}").await?;
     assert_eq!(status, StatusCode::OK, "{deleted}");
     assert_eq!(counts(&pool).await?, (0, 0, 0));
-    sqlx::query("INSERT INTO scarlett_datasets(id,name,version,\"createdAt\",\"updatedAt\") VALUES('ds','d',0,now(),now())")
+    sqlx::query("INSERT INTO scarlett_datasets(id,name,version,\"organizationId\",\"projectId\",\"createdAt\",\"updatedAt\") VALUES('ds','d',0,'local',$1,now(),now())")
+        .bind(PROJECT_ID)
         .execute(&pool)
         .await?;
     let (status, recreated) = dataset_request(&router, Method::POST, "", body).await?;
@@ -1056,18 +1074,17 @@ async fn matched_scope_delete_succeeds_and_neighbor_dataset_is_isolated()
 -> Result<(), Box<dyn Error>> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let (router, pool) = idempotency_fixture(&db).await?;
-    sqlx::query("UPDATE scarlett_datasets SET \"organizationId\"='org-a',\"projectId\"='proj-a' WHERE id='ds'")
+    sqlx::query("INSERT INTO scarlett_datasets(id,name,version,\"organizationId\",\"projectId\",\"createdAt\",\"updatedAt\") VALUES('ds-neighbor','n',1,'local',$1,now(),now())")
+        .bind(FOREIGN_PROJECT_ID)
         .execute(&pool)
         .await?;
-    sqlx::query("INSERT INTO scarlett_datasets(id,name,version,\"organizationId\",\"projectId\",\"createdAt\",\"updatedAt\") VALUES('ds-neighbor','n',1,'org-a','proj-a',now(),now())")
-        .execute(&pool)
-        .await?;
-    sqlx::query("INSERT INTO scarlett_dataset_items(id,\"datasetId\",\"datasetVersion\",\"externalId\",\"organizationId\",\"projectId\",\"isDeleted\",input,\"createdAt\",\"updatedAt\") VALUES('nb-1','ds-neighbor',1,'ext-nb','org-a','proj-a',false,'{\"q\":1}'::jsonb,now(),now())")
+    sqlx::query("INSERT INTO scarlett_dataset_items(id,\"datasetId\",\"datasetVersion\",\"externalId\",\"organizationId\",\"projectId\",\"isDeleted\",input,\"createdAt\",\"updatedAt\") VALUES('nb-1','ds-neighbor',1,'ext-nb','local',$1,false,'{\"q\":1}'::jsonb,now(),now())")
+        .bind(FOREIGN_PROJECT_ID)
         .execute(&pool)
         .await?;
     let (status, body) = send_request(
         &router,
-        "/api/datasets/ds?organizationId=org-a&projectId=proj-a",
+        "/api/datasets/ds",
         Method::DELETE,
         "{}",
     )

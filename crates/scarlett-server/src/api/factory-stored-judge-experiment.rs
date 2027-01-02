@@ -5,6 +5,7 @@ use super::*;
 pub(in super::super) struct ExperimentScore<'a> {
     pub org_id: &'a str,
     pub user_id: &'a str,
+    pub project_id: &'a str,
     pub experiment_id: &'a str,
     pub item_id: &'a str,
     pub dataset_id: &'a str,
@@ -188,6 +189,7 @@ pub(in super::super) async fn judge_experiment(
                     &definition.id,
                     definition.instructions.trim(),
                     prompt,
+                    run.project_id,
                     range,
                 )
                 .await
@@ -307,7 +309,7 @@ async fn persist_experiment(
             input,output,entity,source,"datasetId","datasetItemId","analyzeStepResult",metadata,"projectId",
             "createdAt","updatedAt","createdAtZ","updatedAtZ")
            VALUES ($1,$2,$3,$4,$5,'DATASET_ITEM',$6,$7,$8,$9,$10,$11,$12,'EVAL',$13,$5,$14,$15,
-            (SELECT "projectId" FROM public.scarlett_experiments WHERE id=$6),$16,$16,$17,$17)"#,
+            $16,$17,$17,$18,$18)"#,
     )
     .bind(id)
     .bind(run.user_id)
@@ -324,6 +326,7 @@ async fn persist_experiment(
     .bind(run.dataset_id)
     .bind(json!({"score":judged.score,"reason":reason}))
     .bind(usage.map(|usage| json!({"judgeUsage":usage})))
+    .bind(run.project_id)
     .bind(now.naive_utc())
     .bind(now)
     .execute(connection)

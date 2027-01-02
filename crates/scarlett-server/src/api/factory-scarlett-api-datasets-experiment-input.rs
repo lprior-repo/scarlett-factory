@@ -138,11 +138,17 @@ fn parse_version(value: &Value) -> Result<i32, &'static str> {
     Ok(number as i32)
 }
 
+pub(in super::super) fn agent_controller_is_registered(target_id: &str) -> bool {
+    target_id == "code"
+}
+
 pub(super) fn target_exists(target_type: &str, target_id: &str) -> bool {
     match target_type {
         "agent" => agent_is_registered(target_id),
+        "agent-controller" => agent_controller_is_registered(target_id),
         "workflow" => workflow_is_registered(target_id),
-        _ => scorer_is_registered(target_id),
+        "scorer" => scorer_is_registered(target_id),
+        _ => false,
     }
 }
 

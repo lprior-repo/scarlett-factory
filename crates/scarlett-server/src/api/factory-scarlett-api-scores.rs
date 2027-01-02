@@ -397,17 +397,13 @@ pub(super) async fn list_span(
     trace: &str,
     span: &str,
 ) -> Response {
-    let auth = match resolve_request_auth(&request) {
-        Ok(auth) => auth,
-        Err(error) => return auth_failure(request.headers(), error),
+    let scope = match EvalScope::resolve(pool, &request).await {
+        Ok(scope) => scope,
+        Err(response) => return response,
     };
     list_scoped(
         pool,
-        &Owner {
-            user_id: &auth.user_id,
-            org_id: &auth.org_id,
-            project_id: None,
-        },
+        &Owner::from(&scope),
         request.headers(),
         parse_pagination(request.uri().query(), PagePolicy::Observability),
         None,
