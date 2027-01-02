@@ -57,6 +57,7 @@ pub struct ApiPrincipal {
     default_project_id: Option<Uuid>,
     kind: PrincipalKind,
     sandbox_inventory: bool,
+    run_tools: bool,
 }
 
 impl ApiPrincipal {
@@ -74,6 +75,7 @@ impl ApiPrincipal {
             default_project_id,
             kind,
             sandbox_inventory: false,
+            run_tools: false,
         }
     }
 
@@ -120,6 +122,10 @@ impl ApiPrincipal {
         }
     }
 
+    pub fn run_tools(&self) -> bool {
+        self.run_tools
+    }
+
     pub fn require_sandbox_inventory(&self) -> Result<(), ApiError> {
         match self.kind {
             PrincipalKind::Local | PrincipalKind::Session { .. } | PrincipalKind::Token { .. } => {
@@ -154,6 +160,9 @@ impl ApiPrincipal {
         }
         if run_sandbox_operation(path) {
             return Err(ApiError::forbidden());
+        }
+        if self.run_tools && run_management_path(method, path) {
+            return Ok(());
         }
         if run_id_in_path(path) == Some(run_id) {
             return Ok(());
@@ -222,6 +231,7 @@ pub struct NewCredential<'a> {
     pub default_project_id: Option<Uuid>,
     pub run_id: Option<Uuid>,
     pub sandbox_inventory: bool,
+    pub run_tools: bool,
     pub expires_at: Timestamp,
     pub created_at: Timestamp,
 }
@@ -262,6 +272,7 @@ pub struct CredentialRecord {
     pub default_project_id: Option<Uuid>,
     pub run_id: Option<Uuid>,
     pub sandbox_inventory: bool,
+    pub run_tools: bool,
     pub expires_at: Timestamp,
     pub revoked_at: Option<Timestamp>,
     pub created_at: Timestamp,
@@ -277,6 +288,7 @@ struct PgCredentialRecord {
     default_project_id: Option<Uuid>,
     run_id: Option<Uuid>,
     sandbox_inventory: bool,
+    run_tools: bool,
     expires_at: PgTimestamp,
     revoked_at: Option<PgTimestamp>,
     created_at: PgTimestamp,
@@ -293,6 +305,7 @@ impl From<PgCredentialRecord> for CredentialRecord {
             default_project_id: record.default_project_id,
             run_id: record.run_id,
             sandbox_inventory: record.sandbox_inventory,
+            run_tools: record.run_tools,
             expires_at: record.expires_at.0,
             revoked_at: record.revoked_at.map(|timestamp| timestamp.0),
             created_at: record.created_at.0,
@@ -324,14 +337,15 @@ impl CredentialStore {
                 .is_some_and(|id| !credential.project_ids.contains(&id))
             || credential.kind == CredentialKind::Worker && credential.run_id.is_none()
             || credential.kind != CredentialKind::Worker && credential.run_id.is_some()
-            || credential.kind != CredentialKind::Worker && credential.sandbox_inventory
+            || credential.kind != CredentialKind::Worker
+                && (credential.sandbox_inventory || credential.run_tools)
         {
             return Err(CredentialError::Invalid);
         }
         sqlx::query(
             "INSERT INTO scarlett_api_credentials \
-             (id, token_hash, kind, org_id, user_id, project_ids, default_project_id, run_id, sandbox_inventory, expires_at, created_at) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
+             (id, token_hash, kind, org_id, user_id, project_ids, default_project_id, run_id, sandbox_inventory, run_tools, expires_at, created_at) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
         )
         .bind(credential.id)
         .bind(hash_token(credential.token).as_slice())
@@ -342,6 +356,7 @@ impl CredentialStore {
         .bind(credential.default_project_id)
         .bind(credential.run_id)
         .bind(credential.sandbox_inventory)
+        .bind(credential.run_tools)
         .bind(PgTimestamp(credential.expires_at))
         .bind(PgTimestamp(credential.created_at))
         .execute(&self.pool)
@@ -373,7 +388,7 @@ impl CredentialStore {
         user_id: &str,
     ) -> Result<Vec<CredentialRecord>, CredentialError> {
         let rows = sqlx::query_as::<_, PgCredentialRecord>(
-            "SELECT id, kind, org_id, user_id, project_ids, default_project_id, run_id, sandbox_inventory, expires_at, revoked_at, created_at \
+            "SELECT id, kind, org_id, user_id, project_ids, default_project_id, run_id, sandbox_inventory, run_tools, expires_at, revoked_at, created_at \
              FROM scarlett_api_credentials WHERE org_id = $1 AND user_id = $2 AND kind = 'session' \
              ORDER BY created_at DESC, id",
         )
@@ -406,7 +421,7 @@ impl CredentialStore {
 
     async fn lookup(&self, token: &str) -> Result<CredentialRecord, ApiError> {
         sqlx::query_as::<_, PgCredentialRecord>(
-            "SELECT id, kind, org_id, user_id, project_ids, default_project_id, run_id, sandbox_inventory, expires_at, revoked_at, created_at \
+            "SELECT id, kind, org_id, user_id, project_ids, default_project_id, run_id, sandbox_inventory, run_tools, expires_at, revoked_at, created_at \
              FROM scarlett_api_credentials WHERE token_hash = $1",
         )
         .bind(hash_token(token).as_slice())
@@ -458,6 +473,7 @@ impl CredentialStore {
             principal_kind,
         );
         principal.sandbox_inventory = record.sandbox_inventory;
+        principal.run_tools = record.run_tools;
         Ok(principal)
     }
 }
@@ -526,6 +542,37 @@ pub fn generate_token() -> Result<String, ApiError> {
         )
     })?;
     Ok(URL_SAFE_NO_PAD.encode(bytes))
+}
+
+fn run_management_path(method: &Method, path: &str) -> bool {
+    let Some(rest) = path.strip_prefix("/api/v1/runs") else {
+        return false;
+    };
+    match rest {
+        "" => method == Method::GET,
+        "/resolve" => method == Method::GET,
+        "/archive" | "/unarchive" | "/delete" => method == Method::POST,
+        _ => {
+            let mut segments = rest.split('/');
+            if segments.next() != Some("") {
+                return false;
+            }
+            let Some(id) = segments.next().filter(|id| !id.is_empty()) else {
+                return false;
+            };
+            if parse_run_id(id).is_none() {
+                return false;
+            }
+            match (segments.next(), segments.next(), segments.next()) {
+                (None, None, None) => method == Method::GET,
+                (Some("parent"), None, None) => {
+                    matches!(method, Method::PUT | Method::DELETE)
+                }
+                (Some("archive" | "unarchive"), None, None) => method == Method::POST,
+                _ => false,
+            }
+        }
+    }
 }
 
 fn run_sandbox_operation(path: &str) -> bool {
@@ -820,6 +867,63 @@ mod tests {
                     axum::http::StatusCode::FORBIDDEN
                 );
             }
+        }
+    }
+
+    #[test]
+    fn run_tools_worker_is_limited_to_management_operations() {
+        let run_id = Uuid::new_v4();
+        let other = Uuid::new_v4();
+        let mut principal = ApiPrincipal::new(
+            "org",
+            "worker",
+            vec![Uuid::new_v4()],
+            None,
+            PrincipalKind::Worker {
+                credential_id: Uuid::nil(),
+                run_id,
+            },
+        );
+        assert_eq!(
+            principal
+                .confine_worker_dispatch(&Method::GET, "/api/v1/runs")
+                .unwrap_err()
+                .status(),
+            axum::http::StatusCode::FORBIDDEN
+        );
+        principal.run_tools = true;
+        for (method, path) in [
+            (Method::GET, "/api/v1/runs".to_owned()),
+            (Method::GET, "/api/v1/runs/resolve?selector=flow".to_owned()),
+            (Method::GET, format!("/api/v1/runs/{other}")),
+            (Method::PUT, format!("/api/v1/runs/{other}/parent")),
+            (Method::DELETE, format!("/api/v1/runs/{other}/parent")),
+            (Method::POST, format!("/api/v1/runs/{other}/archive")),
+            (Method::POST, format!("/api/v1/runs/{other}/unarchive")),
+        ] {
+            let path = path.split('?').next().unwrap_or(&path);
+            assert!(
+                principal.confine_worker_dispatch(&method, path).is_ok(),
+                "{method} {path}"
+            );
+        }
+        for (method, path) in [
+            (Method::PATCH, format!("/api/v1/runs/{other}")),
+            (Method::DELETE, format!("/api/v1/runs/{other}")),
+            (Method::GET, format!("/api/v1/runs/{other}/settings")),
+            (Method::POST, "/api/v1/runs/archive".to_owned()),
+            (Method::POST, "/api/v1/runs/unarchive".to_owned()),
+            (Method::POST, "/api/v1/runs/delete".to_owned()),
+            (Method::GET, format!("/api/v1/runs/{other}/sandbox")),
+        ] {
+            assert_eq!(
+                principal
+                    .confine_worker_dispatch(&method, &path)
+                    .unwrap_err()
+                    .status(),
+                axum::http::StatusCode::FORBIDDEN,
+                "{method} {path}"
+            );
         }
     }
 

@@ -4,7 +4,7 @@ use sqlx::{PgPool, Postgres, Row, Transaction};
 use uuid::Uuid;
 
 use super::status::from_flow;
-use super::{ApiRunError, MAX_TITLE_BYTES, Run, Scope, check_identity, store};
+use super::{ApiRunError, MAX_TITLE_BYTES, Run, Scope, StoredSettings, check_identity, store};
 use crate::flow::store::delete::{Removal, RemovalError, is_deadlock, remove_in_tx};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -329,8 +329,12 @@ pub async fn delete(
     }
 }
 
-pub async fn settings(pool: &PgPool, scope: &Scope, run: Uuid) -> Result<Value, ApiRunError> {
-    sqlx::query_scalar(
+pub async fn settings(
+    pool: &PgPool,
+    scope: &Scope,
+    run: Uuid,
+) -> Result<StoredSettings, ApiRunError> {
+    let settings = sqlx::query_scalar::<_, Value>(
         "SELECT settings FROM public.scarlett_api_runs
          WHERE org = $1 AND project_id = $2 AND run_id = $3",
     )
@@ -339,5 +343,10 @@ pub async fn settings(pool: &PgPool, scope: &Scope, run: Uuid) -> Result<Value, 
     .bind(run)
     .fetch_optional(pool)
     .await?
-    .ok_or(ApiRunError::NotFound)
+    .ok_or(ApiRunError::NotFound)?;
+    Ok(if settings.as_object().is_some_and(|settings| !settings.is_empty()) {
+        StoredSettings::Stored(settings)
+    } else {
+        StoredSettings::NotStored
+    })
 }

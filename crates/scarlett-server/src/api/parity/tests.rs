@@ -115,6 +115,7 @@ impl Fixture {
                 default_project_id: None,
                 run_id,
                 sandbox_inventory,
+                run_tools: false,
                 expires_at,
                 created_at: Timestamp::now(),
             })
@@ -906,6 +907,7 @@ async fn full_router_enforces_credentials_projects_and_worker_confinement()
                 default_project_id: None,
                 run_id,
                 sandbox_inventory: false,
+                run_tools: false,
                 expires_at,
                 created_at: Timestamp::now(),
             })
