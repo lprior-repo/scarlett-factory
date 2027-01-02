@@ -12,7 +12,7 @@ use super::versions::ProjectScope;
 use super::{ApiRunError, Identity, Parent, Scope, Start};
 
 impl StoredDefinition {
-    fn created_run(&self) -> CreatedRun {
+    pub(crate) fn created_run(&self) -> CreatedRun {
         let definition = PreparedDefinition {
             run_id: self.run_id,
             workflow_version_id: self.workflow_version_id,
@@ -230,6 +230,19 @@ pub(crate) async fn start_native_run(
     principal: &Principal,
 ) -> Result<StoredDefinition, DefinitionError> {
     let mut transaction = pool.begin().await?;
+    let stored =
+        start_native_run_in(&mut transaction, scope, definition, intent, principal).await?;
+    transaction.commit().await?;
+    Ok(stored)
+}
+
+pub(crate) async fn start_native_run_in(
+    transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    scope: &ProjectScope,
+    definition: &PreparedDefinition,
+    intent: &RunIntent,
+    principal: &Principal,
+) -> Result<StoredDefinition, DefinitionError> {
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
         .bind(format!(
             "{}:{}:{run_id}",
@@ -237,21 +250,8 @@ pub(crate) async fn start_native_run(
             scope.project(),
             run_id = definition.run_id
         ))
-        .execute(&mut *transaction)
+        .execute(&mut **transaction)
         .await?;
-    let stored =
-        start_native_run_in(&mut transaction, scope, definition, intent, principal).await?;
-    transaction.commit().await?;
-    Ok(stored)
-}
-
-async fn start_native_run_in(
-    transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
-    scope: &ProjectScope,
-    definition: &PreparedDefinition,
-    intent: &RunIntent,
-    principal: &Principal,
-) -> Result<StoredDefinition, DefinitionError> {
     let digest = digest_of(definition, intent);
     let run_scope = Scope::new(scope.org(), scope.project().to_string())
         .map_err(|error| DefinitionError::RunPort(error.to_string()))?;
