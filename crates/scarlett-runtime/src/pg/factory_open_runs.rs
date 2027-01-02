@@ -422,11 +422,7 @@ pub async fn import_older(
     runs: &[FactoryOpenRun],
     now: i64,
 ) -> Result<(), FactoryOpenRunsError> {
-    let candidates = runs
-        .iter()
-        .filter(|run| run.thread_id == thread_id && run.heartbeat_at.is_none_or(|at| at <= now));
-    let kickoff_ids: Vec<&str> = candidates
-        .clone()
+    let kickoff_ids: Vec<&str> = import_candidates(runs, thread_id, now)
         .map(|run| run.kickoff_id.as_str())
         .collect();
     if kickoff_ids.is_empty() {
@@ -442,7 +438,7 @@ pub async fn import_older(
     .await?;
     let copied: HashSet<String> = copied_ids.into_iter().collect();
 
-    for run in candidates {
+    for run in import_candidates(runs, thread_id, now) {
         if copied.contains(&run.kickoff_id) {
             continue;
         }
@@ -459,6 +455,16 @@ pub async fn import_older(
         }
     }
     Ok(())
+}
+
+fn import_candidates<'a>(
+    runs: &'a [FactoryOpenRun],
+    thread_id: &str,
+    now: i64,
+) -> impl Iterator<Item = &'a FactoryOpenRun> {
+    runs.iter().filter(move |run| {
+        run.thread_id == thread_id && run.heartbeat_at.is_none_or(|at| at <= now)
+    })
 }
 
 async fn insert_run(

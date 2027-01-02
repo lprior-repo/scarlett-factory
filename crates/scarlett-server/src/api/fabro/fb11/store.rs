@@ -474,19 +474,19 @@ fn optional_git(
     prefix: &str,
 ) -> Result<Option<GitTarget>, StoreError> {
     let repo: Option<String> = row
-        .try_get(format!("{prefix}_repository"))
+        .try_get(format!("{prefix}_repository").as_str())
         .map_err(|_| StoreError::Database)?;
     repo.map(|repo| {
         Ok(GitTarget {
             repo,
             branch: row
-                .try_get(format!("{prefix}_branch"))
+                .try_get(format!("{prefix}_branch").as_str())
                 .map_err(|_| StoreError::Database)?,
             tag: row
-                .try_get(format!("{prefix}_tag"))
+                .try_get(format!("{prefix}_tag").as_str())
                 .map_err(|_| StoreError::Database)?,
             sha: row
-                .try_get(format!("{prefix}_sha"))
+                .try_get(format!("{prefix}_sha").as_str())
                 .map_err(|_| StoreError::Database)?,
         })
     })

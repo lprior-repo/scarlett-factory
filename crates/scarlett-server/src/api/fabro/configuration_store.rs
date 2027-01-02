@@ -75,6 +75,14 @@ impl PgConfigurationStore {
         }
     }
 
+    pub(crate) fn pool(&self) -> &PgPool {
+        &self.pool
+    }
+
+    pub(crate) fn local_enabled(&self) -> bool {
+        self.local_enabled
+    }
+
     fn add_local_environment(
         &self,
         environments: &mut Vec<Environment>,
@@ -142,14 +150,14 @@ fn stored_string_list(
 }
 
 fn environment_columns() -> &'static str {
-    "id, revision, provider, cwd, image_docker, image_dockerfile_inline, resources_cpu, resources_memory, resources_disk, network_mode, network_allow_json, lifecycle_preserve, lifecycle_stop_on_terminal, lifecycle_auto_stop, labels_json, env_json"
+    "id, revision, provider, cwd, image_docker, image_dockerfile_inline, resources_cpu, resources_memory, resources_disk, network_mode, network_allow_json, lifecycle_preserve, lifecycle_stop_on_terminal, lifecycle_auto_stop, labels_json, env_json, allow_local"
 }
 
 fn bind_environment_write<'q>(
     mut query: sqlx::query::Query<'q, Postgres, sqlx::postgres::PgArguments>,
-    scope: &Scope,
-    id: &ConfigurationId,
-    revision: &ConfigurationRevision,
+    scope: &'q Scope,
+    id: &'q ConfigurationId,
+    revision: &'q ConfigurationRevision,
     settings: &'q EnvironmentSettings,
 ) -> Result<sqlx::query::Query<'q, Postgres, sqlx::postgres::PgArguments>, ConfigurationError> {
     let dockerfile = settings
@@ -179,7 +187,8 @@ fn bind_environment_write<'q>(
         .bind(settings.lifecycle.stop_on_terminal)
         .bind(settings.lifecycle.auto_stop.map(|value| value.to_string()))
         .bind(map_json(&settings.labels, ConfigurationKind::Environment)?)
-        .bind(map_json(&settings.env, ConfigurationKind::Environment)?);
+        .bind(map_json(&settings.env, ConfigurationKind::Environment)?)
+        .bind(settings.allow_local);
     Ok(query)
 }
 
@@ -220,9 +229,64 @@ fn cas_error(
     }
 }
 
+pub(crate) async fn seed_default_environment(
+    connection: &mut PgConnection,
+    scope: &Scope,
+    provider: &str,
+) -> Result<(), ConfigurationError> {
+    let kind = ConfigurationKind::Environment;
+    let image = match provider {
+        "docker" => ImageSettings {
+            docker: Some("buildpack-deps:noble".to_owned()),
+            dockerfile: None,
+        },
+        "daytona" => ImageSettings {
+            docker: None,
+            dockerfile: Some(DockerfileSource::Inline {
+                value: "FROM buildpack-deps:noble\n".to_owned(),
+            }),
+        },
+        _ => {
+            return Err(ConfigurationError::Validation(format!(
+                "no built-in default environment exists for sandbox provider `{provider}`"
+            )));
+        }
+    };
+    let settings = EnvironmentSettings {
+        provider: provider.to_owned(),
+        cwd: None,
+        image,
+        resources: ResourceSettings {
+            cpu: Some(2),
+            memory: Some(Size::from_str("4GB").map_err(|_| ConfigurationError::store(kind))?),
+            disk: None,
+        },
+        network: NetworkSettings::default(),
+        lifecycle: LifecycleSettings::default(),
+        labels: HashMap::new(),
+        env: HashMap::new(),
+    };
+    let id = ConfigurationId::new(kind, "default")?;
+    let revision = environment_revision(&settings)?;
+    bind_environment_write(
+        sqlx::query(
+            "INSERT INTO scarlett_api_environments (org_id, project_id, id, revision, provider, cwd, image_docker, image_dockerfile_inline, resources_cpu, resources_memory, resources_disk, network_mode, network_allow_json, lifecycle_preserve, lifecycle_stop_on_terminal, lifecycle_auto_stop, labels_json, env_json) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18) ON CONFLICT (org_id, project_id, id) DO NOTHING",
+        ),
+        scope,
+        &id,
+        &revision,
+        &settings,
+    )?
+    .execute(connection)
+    .await
+    .map_err(|_| ConfigurationError::store(kind))?;
+    Ok(())
+}
+
 fn local_environment() -> Result<Environment, ConfigurationError> {
     let settings = EnvironmentSettings {
         provider: "local".to_owned(),
+        allow_local: true,
         cwd: None,
         image: ImageSettings::default(),
         resources: ResourceSettings::default(),
@@ -351,6 +415,9 @@ fn environment_from_row(row: &sqlx::postgres::PgRow) -> Result<Environment, Conf
         provider: row
             .try_get("provider")
             .map_err(|_| ConfigurationError::store(kind))?,
+        allow_local: row
+            .try_get("allow_local")
+            .map_err(|_| ConfigurationError::store(kind))?,
         cwd: row
             .try_get("cwd")
             .map_err(|_| ConfigurationError::store(kind))?,
@@ -417,9 +484,9 @@ const MCP_COLUMNS: &str = "id, revision, display_name, description, transport_ty
 
 fn bind_mcp_write<'q>(
     mut query: sqlx::query::Query<'q, Postgres, sqlx::postgres::PgArguments>,
-    scope: &Scope,
-    id: &ConfigurationId,
-    revision: &ConfigurationRevision,
+    scope: &'q Scope,
+    id: &'q ConfigurationId,
+    revision: &'q ConfigurationRevision,
     replacement: &'q McpServerReplace,
 ) -> Result<sqlx::query::Query<'q, Postgres, sqlx::postgres::PgArguments>, ConfigurationError> {
     let (transport_type, protocol, command_json, url, port, env_json, headers_json) =
@@ -708,6 +775,46 @@ impl PgConfigurationStore {
     }
 }
 
+impl PgConfigurationStore {
+    pub async fn record_run_revisions(
+        &self,
+        scope: Scope,
+        connection: &mut PgConnection,
+        environment: &Environment,
+        mcp_servers: &[McpServer],
+    ) -> Result<(), ConfigurationError> {
+        let insert = sqlx::query(
+            "INSERT INTO scarlett_environment_revisions (org_id, project_id, id, revision, provider, cwd, image_docker, image_dockerfile_inline, resources_cpu, resources_memory, resources_disk, network_mode, network_allow_json, lifecycle_preserve, lifecycle_stop_on_terminal, lifecycle_auto_stop, labels_json, env_json, allow_local) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19) ON CONFLICT (org_id, project_id, id, revision) DO NOTHING",
+        );
+        bind_environment_write(
+            insert,
+            &scope,
+            &environment.id,
+            &environment.revision,
+            &environment.settings,
+        )?
+        .execute(&mut *connection)
+        .await
+        .map_err(|_| ConfigurationError::store(ConfigurationKind::Environment))?;
+        for server in mcp_servers {
+            let insert = sqlx::query(
+                "INSERT INTO scarlett_mcp_server_revisions (org_id, project_id, id, revision, display_name, description, transport_type, protocol, command_json, url, port, env_json, headers_json, startup_timeout_secs, tool_timeout_secs) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) ON CONFLICT (org_id, project_id, id, revision) DO NOTHING",
+            );
+            bind_mcp_write(
+                insert,
+                &scope,
+                &server.id,
+                &server.revision,
+                &server.replacement,
+            )?
+            .execute(&mut *connection)
+            .await
+            .map_err(|_| ConfigurationError::store(ConfigurationKind::McpServer))?;
+        }
+        Ok(())
+    }
+}
+
 pub(crate) async fn lock_environment_for_automation_reference_check(
     connection: &mut PgConnection,
     scope: &Scope,
@@ -794,7 +901,7 @@ impl EnvironmentStore for PgConfigurationStore {
             let revision = environment_revision(&settings)?;
             let result = bind_environment_write(
                 sqlx::query(
-                    "INSERT INTO scarlett_api_environments (org_id, project_id, id, revision, provider, cwd, image_docker, image_dockerfile_inline, resources_cpu, resources_memory, resources_disk, network_mode, network_allow_json, lifecycle_preserve, lifecycle_stop_on_terminal, lifecycle_auto_stop, labels_json, env_json) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18) ON CONFLICT (org_id, project_id, id) DO NOTHING",
+                    "INSERT INTO scarlett_api_environments (org_id, project_id, id, revision, provider, cwd, image_docker, image_dockerfile_inline, resources_cpu, resources_memory, resources_disk, network_mode, network_allow_json, lifecycle_preserve, lifecycle_stop_on_terminal, lifecycle_auto_stop, labels_json, env_json, allow_local) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19) ON CONFLICT (org_id, project_id, id) DO NOTHING",
                 ),
                 &scope,
                 &id,
@@ -838,7 +945,7 @@ impl EnvironmentStore for PgConfigurationStore {
                 .map_err(|_| ConfigurationError::store(ConfigurationKind::Environment))?;
             let row = bind_environment_write(
                 sqlx::query(
-                    "WITH locked AS (SELECT revision FROM scarlett_api_environments WHERE org_id = $1 AND project_id = $2 AND id = $3 FOR UPDATE), mutated AS (UPDATE scarlett_api_environments SET revision = $4, provider = $5, cwd = $6, image_docker = $7, image_dockerfile_inline = $8, resources_cpu = $9, resources_memory = $10, resources_disk = $11, network_mode = $12, network_allow_json = $13, lifecycle_preserve = $14, lifecycle_stop_on_terminal = $15, lifecycle_auto_stop = $16, labels_json = $17, env_json = $18, updated_at = now() WHERE org_id = $1 AND project_id = $2 AND id = $3 AND revision = $19 AND EXISTS (SELECT 1 FROM locked WHERE locked.revision = $19) RETURNING id) SELECT EXISTS (SELECT 1 FROM mutated) AS changed, (SELECT revision FROM locked) AS actual_revision",
+                    "WITH locked AS (SELECT revision FROM scarlett_api_environments WHERE org_id = $1 AND project_id = $2 AND id = $3 FOR UPDATE), mutated AS (UPDATE scarlett_api_environments SET revision = $4, provider = $5, cwd = $6, image_docker = $7, image_dockerfile_inline = $8, resources_cpu = $9, resources_memory = $10, resources_disk = $11, network_mode = $12, network_allow_json = $13, lifecycle_preserve = $14, lifecycle_stop_on_terminal = $15, lifecycle_auto_stop = $16, labels_json = $17, env_json = $18, allow_local = $19, updated_at = now() WHERE org_id = $1 AND project_id = $2 AND id = $3 AND revision = $20 AND EXISTS (SELECT 1 FROM locked WHERE locked.revision = $20) RETURNING id) SELECT EXISTS (SELECT 1 FROM mutated) AS changed, (SELECT revision FROM locked) AS actual_revision"
                 ),
                 &scope,
                 &id,

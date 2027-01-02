@@ -115,6 +115,9 @@ pub(in super::super) async fn list(
     Path(project): Path<String>,
     request: Request,
 ) -> Response {
+    if let Err(response) = super::require_project_scope(&request, &project) {
+        return response;
+    }
     let headers = request.headers();
     let auth = match factory_request_auth::resolve_native_flow_read_auth(&request) {
         Ok(auth) => auth,

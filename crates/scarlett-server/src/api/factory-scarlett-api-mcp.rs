@@ -5,6 +5,7 @@ use axum::{
     response::Response,
 };
 use serde_json::{Value, json};
+use std::future::Future;
 
 use super::builtin_mcp::project::Scope;
 use super::builtin_mcp::registry::{Hosted, emit_allowed};
@@ -14,14 +15,31 @@ use super::{factory_health, factory_js_text, local_auth_host, native_json, nativ
 /// The one admission point for project-scoped MCP REST calls. Both the GET and
 /// POST routers resolve the caller's header here, and the verified scope is
 /// passed to the hosted handler so no second resolver exists.
-async fn gated_scope(request: &Request, server: &Hosted) -> Result<Option<Scope>, Response> {
-    if !server.needs_scope(request) {
-        return Ok(None);
-    }
-    Scope::of(request)
-        .await
-        .map(Some)
-        .map_err(|error| error.rest(request))
+fn gated_scope(
+    request: &Request,
+    server: &Hosted,
+) -> Result<
+    impl Future<Output = Result<Option<Scope>, Response>> + Send,
+    Response,
+> {
+    let headers = request.headers().clone();
+    let scope = if server.needs_scope(request) {
+        match Scope::of(request) {
+            Ok(future) => Some(future),
+            Err(error) => return Err(error.rest_headers(&headers)),
+        }
+    } else {
+        None
+    };
+    Ok(async move {
+        match scope {
+            Some(future) => match future.await {
+                Ok(scope) => Ok(Some(scope)),
+                Err(error) => Err(error.rest_headers(&headers)),
+            },
+            None => Ok(None),
+        }
+    })
 }
 
 fn number_message(number: f64, min: f64, max: Option<f64>) -> Option<String> {
@@ -339,8 +357,11 @@ async fn post_server(mut request: Request, hosted: Option<Hosted>) -> Response {
         return plain_not_found(request.headers());
     };
     let scope = match &hosted {
-        Some(server) => match gated_scope(&request, server).await {
-            Ok(scope) => scope,
+        Some(server) => match gated_scope(&request, server) {
+            Ok(future) => match future.await {
+                Ok(scope) => scope,
+                Err(response) => return response,
+            },
             Err(response) => return response,
         },
         None => None,
@@ -498,13 +519,21 @@ pub(super) async fn handle(request: Request) -> Response {
         return plain_not_found(request.headers());
     }
     let scope = match &hosted {
-        Some(server) => match gated_scope(&request, server).await {
-            Ok(scope) => scope,
+        Some(server) => match gated_scope(&request, server) {
+            Ok(future) => match future.await {
+                Ok(scope) => scope,
+                Err(response) => return response,
+            },
             Err(response) => return response,
         },
         None => None,
     };
-    if !super::factory_catalog_routes::local_origin(request.headers()) {
+    if !super::factory_catalog_routes::local_origin(request.headers())
+        && request
+            .extensions()
+            .get::<super::parity::principal::ApiPrincipal>()
+            .is_none()
+    {
         return native_json(
             StatusCode::UNAUTHORIZED,
             json!({"error":"unauthorized"}),

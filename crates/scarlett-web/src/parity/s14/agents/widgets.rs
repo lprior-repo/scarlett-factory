@@ -137,7 +137,7 @@ pub(super) fn visible_result(
 
 impl Listing {
     pub(super) fn read(&self) -> ReadableRef<'static, Memo<Option<Result<Value, Failure>>>> {
-        self.visible.read()
+        self.visible.read_unchecked()
     }
 
     pub(super) fn restart(&mut self) {
@@ -148,7 +148,7 @@ impl Listing {
 pub(super) fn use_listing(url: impl Fn() -> Option<String> + 'static) -> Listing {
     let editor = use_editor();
     let request = Request::new(&editor.session.read().project, url());
-    let current = use_signal(|| request.clone());
+    let mut current = use_signal(|| request.clone());
     if &*current.peek() != &request {
         current.set(request.clone());
     }

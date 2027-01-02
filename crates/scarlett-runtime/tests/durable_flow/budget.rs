@@ -80,7 +80,7 @@ async fn settle_model(pool: &PgPool, project: &str, charge: Option<i64>) -> Resu
     let lease = view(pool, &shard_lease, run).await?;
     assert!(turn::save(pool, &lease, &model_save(message(pool, &shard_lease, run).await?, 40, false)).await?);
     if let Some(charge) = charge {
-        sqlx::query("INSERT INTO flow.model_receipt (run_id,execution,firing,attempt,charge_microusd) VALUES ($1,0,1,0,$2)")
+        sqlx::query("INSERT INTO flow.model_receipt (run_id,execution,firing,attempt,cost_microusd) VALUES ($1,0,1,0,NULLIF($2::bigint,-1))")
             .bind(run)
             .bind(charge)
             .execute(pool)

@@ -207,30 +207,26 @@ fn model_choices(current: &str, models: &[CatalogModel]) -> Vec<Choice> {
     choices
 }
 
-async fn load_card(url: &str, factory_id: Option<&str>) -> Result<CardState, ApiError> {
+fn card_state(config: OmConfig) -> CardState {
+    let editing_ready = attachment_key(&config.observe_attachments) != "custom";
+    let editing_note = if editing_ready {
+        None
+    } else {
+        Some(
+            "Observe attachments is set to a custom MIME list; choose a preset to replace it."
+                .to_owned(),
+        )
+    };
+    CardState {
+        config,
+        editing_ready,
+        editing_note,
+    }
+}
+
+async fn load_card(url: &str) -> Result<CardState, ApiError> {
     let loaded = api::get::<ConfigResponse>(url).await?.config;
-    let wire = attachment_choice(&loaded.observe_attachments).wire();
-    let mut body = json!({ "value": wire });
-    if let Some(factory) = factory_id {
-        body["factoryId"] = json!(factory);
-    }
-    match api::put::<SaveResponse>(ATTACHMENTS_ROUTE, &body).await {
-        Ok(saved) if saved.ok => Ok(CardState {
-            config: saved.config,
-            editing_ready: true,
-            editing_note: None,
-        }),
-        Ok(_) => Ok(CardState {
-            config: loaded,
-            editing_ready: false,
-            editing_note: Some("Factory did not confirm the memory setting.".to_owned()),
-        }),
-        Err(error) => Ok(CardState {
-            config: loaded,
-            editing_ready: false,
-            editing_note: Some(error.to_string()),
-        }),
-    }
+    Ok(card_state(loaded))
 }
 
 async fn put_config(path: &str, body: &impl Serialize) -> Result<OmConfig, String> {
@@ -317,13 +313,10 @@ fn MemoryScopeCard(
 ) -> Element {
     let reload = use_signal(|| 0_u32);
     let failure = use_signal(|| None::<String>);
-    let factory_for_load = factory_id.clone();
-    let state = use_resource(use_reactive!(
-        |(url, factory_for_load, reload)| async move {
-            let _epoch = reload();
-            load_card(&url, factory_for_load.as_deref()).await
-        }
-    ));
+    let state = use_resource(use_reactive!(|(url, reload)| async move {
+        let _epoch = reload();
+        load_card(&url).await
+    }));
     let section = match &*state.read() {
         Some(Ok(card)) => rsx! {
             ScopeCardBody {
@@ -487,7 +480,7 @@ fn ScopeCardBody(
                     AttachmentButton {
                         choice,
                         current: attachment_choice(&config.observe_attachments),
-                        ready,
+                        ready: ready || attachment_key(&config.observe_attachments) == "custom",
                         factory_id: factory_id.clone(),
                         reload,
                         failure,
@@ -658,6 +651,41 @@ mod tests {
         assert_eq!(parsed.config.reflection_threshold, 40_000);
         assert_eq!(parsed.config.observe_attachments, json!("auto"));
         assert_eq!(parsed.config.observer.provider_status, "unavailable");
+    }
+
+    #[test]
+    fn card_state_is_ready_for_presets_and_locked_for_custom_lists() {
+        let auto = serde_json::from_value::<ConfigResponse>(config_json(json!("auto")))
+            .unwrap()
+            .config;
+        let ready = card_state(auto);
+        assert!(ready.editing_ready);
+        assert_eq!(ready.editing_note, None);
+
+        let custom = serde_json::from_value::<ConfigResponse>(config_json(json!(["image/*"])))
+            .unwrap()
+            .config;
+        let locked = card_state(custom.clone());
+        assert!(!locked.editing_ready);
+        assert!(locked.editing_note.is_some());
+        assert_eq!(locked.config.observe_attachments, json!(["image/*"]));
+        assert_eq!(attachment_key(&locked.config.observe_attachments), "custom");
+    }
+
+    #[test]
+    fn saving_thresholds_sends_only_thresholds() {
+        let patch = ThresholdPatch {
+            factory_id: Some("f1".to_owned()),
+            observation_threshold: Some(30_000),
+            reflection_threshold: None,
+        };
+        let body = serde_json::to_value(&patch).unwrap();
+        assert_eq!(
+            body,
+            json!({"factoryId": "f1", "observationThreshold": 30_000})
+        );
+        assert!(body.get("observeAttachments").is_none());
+        assert!(body.get("value").is_none());
     }
 
     #[test]

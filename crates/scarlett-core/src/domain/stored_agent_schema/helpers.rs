@@ -626,7 +626,10 @@ pub(crate) fn connection_label_rule_issues(
                     &path,
                     &format!(
                         "Duplicate connection label \"{}\" on toolkit \"{toolkit}\" (labels must be unique case-insensitively)",
-                        label.unwrap_or_default()
+                        match label {
+                            Some(label) => label,
+                            None => "",
+                        }
                     ),
                 ));
             }
@@ -658,91 +661,103 @@ pub(crate) fn push_issues(issues: &mut Vec<Value>, found: Vec<Issue>) {
     );
 }
 
+fn push_field_issue(
+    issues: &mut Vec<Issue>,
+    map: &Map<String, Value>,
+    field: &str,
+    key: &str,
+    kind: &str,
+    valid: fn(&Value) -> bool,
+) {
+    if let Some(value) = map.get(key).filter(|value| !valid(value)) {
+        issues.push(expected_issue(&format!("{field}.{key}"), kind, Some(value)));
+    }
+}
+
+fn push_active_tools_issues(issues: &mut Vec<Issue>, map: &Map<String, Value>, field: &str) {
+    let Some(active) = map.get("activeTools") else {
+        return;
+    };
+    match active.as_array() {
+        Some(items) => issues.extend(
+            items
+                .iter()
+                .enumerate()
+                .filter(|(_, item)| !item.is_string())
+                .map(|(index, item)| {
+                    expected_issue(
+                        &format!("{field}.activeTools.{index}"),
+                        "string",
+                        Some(item),
+                    )
+                }),
+        ),
+        None => issues.push(expected_issue(
+            &format!("{field}.activeTools"),
+            "array",
+            Some(active),
+        )),
+    }
+}
+
+fn push_aborted_once(issues: &mut Vec<Issue>, field: &str, invalid: bool, pushed: &mut bool) {
+    if invalid && !*pushed {
+        issues.push(aborted_issue(field, "Invalid input"));
+        *pushed = true;
+    }
+}
+
 pub(crate) fn default_options_static(field: &str, value: Option<&Value>) -> Vec<Issue> {
     let Some(map) = value.and_then(Value::as_object) else {
         return vec![expected_issue(field, "object", value)];
     };
     let mut issues = Vec::new();
-    if let Some(run_id) = map.get("runId").filter(|value| !value.is_string()) {
-        issues.push(expected_issue(
-            &format!("{field}.runId"),
-            "string",
-            Some(run_id),
-        ));
-    }
-    if let Some(save) = map.get("savePerStep").filter(|value| !value.is_boolean()) {
-        issues.push(expected_issue(
-            &format!("{field}.savePerStep"),
-            "boolean",
-            Some(save),
-        ));
-    }
-    if let Some(max_steps) = map.get("maxSteps").filter(|value| !value.is_number()) {
-        issues.push(expected_issue(
-            &format!("{field}.maxSteps"),
-            "number",
-            Some(max_steps),
-        ));
-    }
-    if let Some(active) = map.get("activeTools") {
-        match active.as_array() {
-            Some(items) => issues.extend(
-                items
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, item)| !item.is_string())
-                    .map(|(index, item)| {
-                        expected_issue(
-                            &format!("{field}.activeTools.{index}"),
-                            "string",
-                            Some(item),
-                        )
-                    }),
-            ),
-            None => issues.push(expected_issue(
-                &format!("{field}.activeTools"),
-                "array",
-                Some(active),
-            )),
-        }
-    }
-    if let Some(retries) = map
-        .get("maxProcessorRetries")
-        .filter(|value| !value.is_number())
-    {
-        issues.push(expected_issue(
-            &format!("{field}.maxProcessorRetries"),
-            "number",
-            Some(retries),
-        ));
-    }
-    let tool_choice_invalid = map
+    push_field_issue(&mut issues, map, field, "runId", "string", Value::is_string);
+    push_field_issue(
+        &mut issues,
+        map,
+        field,
+        "savePerStep",
+        "boolean",
+        Value::is_boolean,
+    );
+    push_field_issue(
+        &mut issues,
+        map,
+        field,
+        "maxSteps",
+        "number",
+        Value::is_number,
+    );
+    push_active_tools_issues(&mut issues, map, field);
+    push_field_issue(
+        &mut issues,
+        map,
+        field,
+        "maxProcessorRetries",
+        "number",
+        Value::is_number,
+    );
+    let settings_invalid = map
         .get("toolChoice")
-        .is_some_and(|choice| !tool_choice_valid(choice));
-    let model_settings_invalid = map
-        .get("modelSettings")
-        .is_some_and(|settings| !model_settings_valid(settings));
-    let mut aborted_pushed = tool_choice_invalid || model_settings_invalid;
-    if aborted_pushed {
-        issues.push(aborted_issue(field, "Invalid input"));
-    }
+        .is_some_and(|choice| !tool_choice_valid(choice))
+        || map
+            .get("modelSettings")
+            .is_some_and(|settings| !model_settings_valid(settings));
+    let mut aborted_pushed = false;
+    push_aborted_once(&mut issues, field, settings_invalid, &mut aborted_pushed);
     push_boolean_field(&mut issues, map, field, "returnScorerData");
     let tracing_invalid = map
         .get("tracingOptions")
         .is_some_and(|options| !tracing_options_valid(options));
-    if tracing_invalid && !aborted_pushed {
-        issues.push(aborted_issue(field, "Invalid input"));
-        aborted_pushed = true;
-    }
+    push_aborted_once(&mut issues, field, tracing_invalid, &mut aborted_pushed);
     push_boolean_field(&mut issues, map, field, "requireToolApproval");
     push_boolean_field(&mut issues, map, field, "autoResumeSuspendedTools");
     push_boolean_field(&mut issues, map, field, "eagerToolExecution");
     let concurrency_invalid = map
         .get("toolCallConcurrency")
         .is_some_and(|concurrency| !tool_call_concurrency_valid(concurrency));
-    if concurrency_invalid && !aborted_pushed {
-        issues.push(aborted_issue(field, "Invalid input"));
-    }
+    push_aborted_once(&mut issues, field, concurrency_invalid, &mut aborted_pushed);
     push_boolean_field(&mut issues, map, field, "includeRawChunks");
     issues
 }

@@ -17,17 +17,12 @@ fn validate_keys(lease: &Lease, keys: &[StepKey]) -> Result<(), sqlx::Error> {
             "too many step keys".to_owned().into(),
         ));
     }
-    let mut index = 0;
-    while index < count {
-        let Some(key) = keys.get(index) else {
-            return Err(sqlx::Error::Protocol("step key vanished".to_owned().into()));
-        };
+    for key in keys {
         if key.run_id != lease.run_id || key.execution != lease.execution {
             return Err(sqlx::Error::Protocol(
                 "step key does not belong to lease".to_owned().into(),
             ));
         }
-        index += 1;
     }
     Ok(())
 }
@@ -103,20 +98,17 @@ async fn fetch_missing(
     .bind(lease.execution)
     .fetch_all(&mut **tx)
     .await?;
-    let mut missing = Vec::new();
-    let mut index = 0;
-    while index < rows.len() {
-        let Some(row) = rows.get(index) else { break };
-        let firing: i64 = row.try_get("firing")?;
-        let attempt: i32 = row.try_get("attempt")?;
-        missing.push(StepKey {
-            run_id: lease.run_id,
-            execution: lease.execution,
-            firing,
-            attempt,
-        });
-        index += 1;
-    }
+    let missing = rows
+        .into_iter()
+        .map(|row| {
+            Ok(StepKey {
+                run_id: lease.run_id,
+                execution: lease.execution,
+                firing: row.try_get("firing")?,
+                attempt: row.try_get("attempt")?,
+            })
+        })
+        .collect::<Result<Vec<_>, sqlx::Error>>()?;
     if missing.len() > firings.len() {
         return Err(sqlx::Error::Protocol(
             "invalid missing step count".to_owned(),

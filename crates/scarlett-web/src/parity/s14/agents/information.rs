@@ -48,30 +48,41 @@ pub(super) struct Provider {
     pub models: Vec<String>,
 }
 
+fn field<'a>(value: &'a Value, key: &str) -> Option<&'a Value> {
+    value.get(key)
+}
+
 pub(super) fn providers(listing: Listing) -> Vec<Provider> {
     let listing = listing.read();
     let Some(Ok(raw)) = &*listing else {
         return Vec::new();
     };
-    raw["providers"]
-        .as_array()
+    field(raw, "providers")
+        .and_then(Value::as_array)
         .into_iter()
         .flatten()
         .filter_map(|provider| {
-            let id = provider["id"].as_str()?;
-            let name = provider["name"].as_str().unwrap_or(id);
+            let id = field(provider, "id")?.as_str()?;
+            let name = match field(provider, "name").and_then(Value::as_str) {
+                Some(name) => name,
+                None => id,
+            };
             Some(Provider {
                 id: id.to_owned(),
-                label: if provider["connected"] == Value::Bool(false) {
+                label: if field(provider, "connected") == Some(&Value::Bool(false)) {
                     format!("{name} (not connected)")
                 } else {
                     name.to_owned()
                 },
-                models: provider["models"]
-                    .as_array()
+                models: field(provider, "models")
+                    .and_then(Value::as_array)
                     .into_iter()
                     .flatten()
-                    .filter_map(|model| model.as_str().or(model["id"].as_str()))
+                    .filter_map(|model| {
+                        model
+                            .as_str()
+                            .or_else(|| field(model, "id").and_then(Value::as_str))
+                    })
                     .map(str::to_owned)
                     .collect(),
             })
@@ -90,11 +101,10 @@ pub(super) fn ModelFields(
 ) -> Element {
     let listing = use_listing(|| Some("/api/agents/providers".to_owned()));
     let known = providers(listing);
-    let models = known
-        .iter()
-        .find(|entry| entry.id == provider)
-        .map(|entry| entry.models.clone())
-        .unwrap_or_default();
+    let models = match known.iter().find(|entry| entry.id == provider) {
+        Some(entry) => entry.models.clone(),
+        None => Vec::new(),
+    };
     let listed = known.iter().any(|entry| entry.id == provider);
     let (held_provider, held_model) = (provider.clone(), model.clone());
     rsx! {

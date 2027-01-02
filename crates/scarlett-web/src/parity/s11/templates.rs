@@ -55,16 +55,16 @@ pub fn NewInsight(project_id: String, api: InsightsPort) -> Element {
             h2 { "Start from a template" }
             div { class: "insight-templates",
                 for template in TEMPLATES {
-                    a {
+                    Link {
                         key: "{template.title}",
                         class: "insight-template",
-                        href: super::editor::template_path(&project_id, &template),
+                        to: NavigationTarget::Internal(super::editor::template_path(&project_id, &template)),
                         strong { "{template.title}" }
                         p { "{template.description}" }
                     }
                 }
             }
-            a { href: super::editor::insights_path(&project_id), "Write my own report with SQL" }
+            Link { to: NavigationTarget::Internal(super::editor::insights_path(&project_id)), "Write my own report with SQL" }
         }
         }
     }
@@ -77,7 +77,7 @@ pub fn InsightsPlaceholder(project_id: String) -> Element {
             h1 { id: "insights-placeholder-heading", tabindex: -1, "Insights" }
             p { "Not available yet" }
             p { "Insights is on the map but not built yet." }
-            a { href: super::editor::insights_path(&project_id), "Open the local Insights editor" }
+            Link { to: NavigationTarget::Internal(super::editor::insights_path(&project_id)), "Open the local Insights editor" }
         }
     }
 }

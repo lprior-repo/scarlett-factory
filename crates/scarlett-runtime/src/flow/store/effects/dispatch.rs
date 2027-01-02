@@ -60,6 +60,7 @@ struct Columns {
     local_leases: Vec<Option<i64>>,
     reservations: Vec<i64>,
     record_seqs: Vec<i64>,
+    started: Vec<bool>,
 }
 
 fn push_step(
@@ -83,6 +84,7 @@ fn push_step(
     assert!(cols.run_ids.len() == cols.local_leases.len());
     assert!(cols.run_ids.len() == cols.reservations.len());
     assert!(cols.run_ids.len() == cols.record_seqs.len());
+    assert!(cols.run_ids.len() == cols.started.len());
     cols.run_ids.push(lease.run_id);
     cols.executions.push(lease.execution);
     cols.firings.push(step.firing);
@@ -101,6 +103,7 @@ fn push_step(
         .push(if is_local { Some(lease.lease_no) } else { None });
     cols.reservations.push(reserve);
     cols.record_seqs.push(lease.next_seq);
+    cols.started.push(is_local);
     assert!(cols.run_ids.len() == cols.executions.len());
     assert!(cols.run_ids.len() == cols.firings.len());
     assert!(cols.run_ids.len() == cols.attempts.len());
@@ -169,8 +172,8 @@ async fn insert_columns(
     assert!(cols.run_ids.len() == cols.record_seqs.len());
     let result = sqlx::query(
         "WITH input AS (
-             SELECT * FROM UNNEST($1::uuid[], $2::integer[], $3::bigint[], $4::integer[], $5::smallint[], $6::text[], $7::text[], $8::text[], $9::bytea[], $10::text[], $11::bigint[], $12::bigint[], $13::bigint[])
-                 AS e(run_id, execution, firing, attempt, shard, queue, machine, repeat, body, state, local_lease, reserve, record_seq)
+             SELECT * FROM UNNEST($1::uuid[], $2::integer[], $3::bigint[], $4::integer[], $5::smallint[], $6::text[], $7::text[], $8::text[], $9::bytea[], $10::text[], $11::bigint[], $12::bigint[], $13::bigint[], $14::boolean[])
+                 AS e(run_id, execution, firing, attempt, shard, queue, machine, repeat, body, state, local_lease, reserve, record_seq, started)
          ), added AS (
              SELECT run_id, execution, count(*)::bigint AS amount FROM input GROUP BY run_id, execution
          ), current AS (
@@ -183,9 +186,10 @@ async fn insert_columns(
              WHERE COALESCE(c.amount, 0) + a.amount <= 1000
          )
         INSERT INTO flow.step
-            (run_id, execution, firing, attempt, shard, queue, machine, repeat, body, state, local_lease, reserved_microusd, record_seq)
-        SELECT i.run_id, i.execution, i.firing, i.attempt, i.shard, i.queue, i.machine, i.repeat, i.body, i.state, i.local_lease, i.reserve, i.record_seq
-        FROM input i JOIN allowed a ON a.run_id=i.run_id AND a.execution=i.execution",
+            (run_id, execution, firing, attempt, shard, queue, machine, repeat, body, state, local_lease, reserved_microusd, record_seq, started_at)
+        SELECT i.run_id, i.execution, i.firing, i.attempt, i.shard, i.queue, i.machine, i.repeat, i.body, i.state, i.local_lease, i.reserve, i.record_seq,
+               CASE WHEN i.started THEN clock_timestamp() ELSE NULL END
+         FROM input i JOIN allowed a ON a.run_id=i.run_id AND a.execution=i.execution",
     )
     .bind(&cols.run_ids)
     .bind(&cols.executions)
@@ -200,6 +204,7 @@ async fn insert_columns(
     .bind(&cols.local_leases)
     .bind(&cols.reservations)
     .bind(&cols.record_seqs)
+    .bind(&cols.started)
     .execute(&mut **tx)
     .await?;
     let expected =
@@ -233,6 +238,7 @@ pub(super) async fn apply(
         local_leases: Vec::new(),
         reservations: Vec::new(),
         record_seqs: Vec::new(),
+        started: Vec::new(),
     };
     for (lease, save) in batch {
         collect(&mut cols, lease, save)?;

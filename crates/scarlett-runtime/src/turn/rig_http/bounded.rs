@@ -96,16 +96,22 @@ pub(crate) async fn read_bounded(
     limit_bytes: usize,
     body_timeout: Duration,
 ) -> Result<Bytes, BoundedError> {
+    let limit = match u64::try_from(limit_bytes) {
+        Ok(limit) => limit,
+        Err(_) => return Err(BoundedError::BufferUnavailable),
+    };
     if let Some(declared) = response.content_length()
-        && declared > limit_bytes as u64
+        && declared > limit
     {
         return Err(oversize(limit_bytes));
     }
-    let capacity = response
-        .content_length()
-        .and_then(|declared| usize::try_from(declared).ok())
-        .unwrap_or(0)
-        .min(limit_bytes);
+    let capacity = match response.content_length() {
+        Some(declared) => match usize::try_from(declared) {
+            Ok(capacity) => capacity.min(limit_bytes),
+            Err(_) => 0,
+        },
+        None => 0,
+    };
     let mut body = Vec::new();
     body.try_reserve_exact(capacity)
         .map_err(|_| BoundedError::BufferUnavailable)?;

@@ -405,7 +405,7 @@ async fn stream_events_respect_scope_filters_and_closed_subscribers() {
         )
         .await
         .unwrap();
-    let event = matching.next().await.unwrap().unwrap();
+    let event = matching.recv().await.unwrap().unwrap();
     assert_eq!(event["type"], "background-task-resumed");
     assert!(matching.try_recv().is_err());
 }

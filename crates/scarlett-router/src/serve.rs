@@ -14,10 +14,6 @@ mod telemetry;
 use crate::benchmark::Benchmarks;
 use crate::heartbeat::{self, SpeedCache, now};
 use crate::plan::{self, Tuning};
-use crate::{
-    elog,
-    scrub::{self, Redactor},
-};
 use ai_deals_core::{
     book::Heartbeat,
     core::{Attempt, Cause, Core, Dispatch, Effect, Input, Lane, MAX_TRIED, Refusal, Usage},
@@ -38,6 +34,7 @@ use bytes::Bytes;
 use drain::Drain;
 use futures_util::{FutureExt, StreamExt, stream::BoxStream};
 use parking_lot::Mutex;
+use scarlett_scrub::{self as scrub, Redactor, elog};
 use std::{
     collections::HashMap,
     future::Future,

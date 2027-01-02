@@ -1,4 +1,8 @@
+use std::cmp::Ordering;
+use std::sync::LazyLock;
+
 use super::factory_board_routes::explicitly_accepts_json;
+use super::parity::route_index::{DecodedPath, MatchRules, RouteIndex};
 use crate::original::Original;
 use axum::extract::{Request, State};
 use axum::http::{HeaderMap, Method, StatusCode};
@@ -10,55 +14,81 @@ struct Route {
     path: &'static str,
 }
 
-include!("factory-route-registry.generated.rs");
-
-pub(super) fn is_registered(method: &Method, path: &str) -> bool {
-    if path.starts_with("/api/auth/")
-        && path
-            .split('/')
-            .all(|segment| crate::factory_spa::percent_decode(segment).is_some())
-    {
-        return true;
+impl super::parity::route_index::IndexedRoute for Route {
+    fn method(&self) -> &str {
+        self.method
     }
-    super::fabro::terminal::registered(method, path)
-        || (method == Method::GET
-            && (matches!(
-                path,
-                "/ready" | "/web/verification" | "/web/jira/status" | "/web/jira/projects"
-            ) || path_matches("/web/jira/issues/:identifier", path)
-                || path_matches("/api/flow/:project/runs", path)
-                || path_matches("/api/flow/:project/runs/:run", path)
-                || path_matches("/api/flow/:project/runs/:run/diagram", path)
-                || path_matches("/web/factory/projects/:id/source-control-catalog", path)))
-        || (method == Method::POST
-            && (path == "/web/verification/review"
-                || path_matches("/api/flow/:project/preview", path)
-                || path_matches("/api/flow/:project/runs", path)
-                || path_matches("/api/flow/:project/runs/:run/cancel", path)
-                || path_matches("/api/flow/:project/runs/:run/answer", path)
-                || path_matches("/web/user-sessions/:id/title", path)
-                || path_matches("/api/agents/:agentId/network/approval", path)
-                || path_matches("/api/agents/:agentId/approve-network-tool-call", path)
-                || path_matches("/api/agents/:agentId/decline-network-tool-call", path)
-                || path_matches("/api/agents/:agentId/approve-tool-call", path)
-                || path_matches("/api/agents/:agentId/decline-tool-call", path)
-                || path_matches("/api/agents/:agentId/approve-tool-call-generate", path)
-                || path_matches("/api/agents/:agentId/decline-tool-call-generate", path)
-                || path_matches("/api/agents/:agentId/stream/ui", path)
-                || path_matches(
-                    "/api/workflows/:workflowId/restart-all-active-workflow-runs",
-                    path,
-                )
-                || path_matches(
-                    "/api/workflows/:workflowId/restart-all-active-workflow-runs-async",
-                    path,
-                )
-                || path_matches("/api/workflows/:workflowId/time-travel-stream", path)))
-        || registered_in(ROUTES, &[], false, method, path)
-        || super::parity::find(method, path).is_some()
+
+    fn path(&self) -> &str {
+        self.path
+    }
 }
 
-pub(super) fn allowed_methods(path: &str) -> Vec<&'static str> {
+include!("factory-route-registry.generated.rs");
+
+static ROUTE_INDEX: LazyLock<RouteIndex<'static, Route>> = LazyLock::new(|| {
+    RouteIndex::new(ROUTES, MatchRules::Registry, |_, _| Ordering::Equal)
+});
+
+pub(super) fn is_registered(method: &Method, path: &str) -> bool {
+    is_registered_decoded(method, &DecodedPath::borrowed(path))
+}
+
+pub(super) fn is_registered_decoded(method: &Method, path: &DecodedPath) -> bool {
+    let raw = path.raw();
+    if raw.starts_with("/api/auth/") && path.segments().is_some() {
+        return true;
+    }
+    let templates_match = |templates: &[&str]| {
+        path.segments().is_some_and(|segments| {
+            templates.iter().any(|template| {
+                super::parity::route_index::template_matches(
+                    template,
+                    segments.clone(),
+                    MatchRules::Registry,
+                )
+            })
+        })
+    };
+    super::fabro::terminal::registered(method, raw)
+        || (method == Method::GET
+            && (matches!(
+                raw,
+                "/ready" | "/web/verification" | "/web/jira/status" | "/web/jira/projects"
+            ) || templates_match(&[
+                "/web/jira/issues/:identifier",
+                "/api/flow/:project/runs",
+                "/api/flow/:project/runs/:run",
+                "/api/flow/:project/runs/:run/diagram",
+                "/web/factory/projects/:id/source-control-catalog",
+            ])))
+        || (method == Method::POST
+            && (raw == "/web/verification/review"
+                || templates_match(&[
+                    "/api/flow/:project/preview",
+                    "/api/flow/:project/runs",
+                    "/api/flow/:project/runs/:run/cancel",
+                    "/api/flow/:project/runs/:run/answer",
+                    "/web/user-sessions/:id/title",
+                    "/api/agents/:agentId/network/approval",
+                    "/api/agents/:agentId/approve-network-tool-call",
+                    "/api/agents/:agentId/decline-network-tool-call",
+                    "/api/agents/:agentId/approve-tool-call",
+                    "/api/agents/:agentId/decline-tool-call",
+                    "/api/agents/:agentId/approve-tool-call-generate",
+                    "/api/agents/:agentId/decline-tool-call-generate",
+                    "/api/agents/:agentId/stream/ui",
+                    "/api/workflows/:workflowId/restart-all-active-workflow-runs",
+                    "/api/workflows/:workflowId/restart-all-active-workflow-runs-async",
+                    "/api/workflows/:workflowId/time-travel-stream",
+                ])))
+        || path
+            .segments()
+            .is_some_and(|segments| ROUTE_INDEX.find(method, segments).is_some())
+        || super::parity::find_decoded(method, path).is_some()
+}
+
+pub(super) fn allowed_methods_decoded(path: &DecodedPath) -> Vec<&'static str> {
     [
         (Method::GET, "GET,HEAD"),
         (Method::POST, "POST"),
@@ -67,22 +97,23 @@ pub(super) fn allowed_methods(path: &str) -> Vec<&'static str> {
         (Method::DELETE, "DELETE"),
     ]
     .into_iter()
-    .filter(|(method, _)| is_registered(method, path))
+    .filter(|(method, _)| is_registered_decoded(method, path))
     .map(|(_, allowed)| allowed)
     .collect()
 }
 
-pub(super) fn registered_request(request: &Request, path: &str) -> bool {
-    if path.starts_with("/web/gitlab/") {
+pub(super) fn registered_request_decoded(request: &Request, path: &DecodedPath) -> bool {
+    if path.raw().starts_with("/web/gitlab/") {
         let configured = request
             .extensions()
             .get::<super::ProjectReads>()
             .is_some_and(|projects| projects.gitlab.is_some());
-        return registered_in(&[], GITLAB_ROUTES, configured, request.method(), path);
+        return registered_in_decoded(&[], GITLAB_ROUTES, configured, request.method(), path);
     }
-    is_registered(request.method(), path)
+    is_registered_decoded(request.method(), path)
 }
 
+#[cfg(test)]
 fn registered_in(
     routes: &[Route],
     gitlab_routes: &[Route],
@@ -99,12 +130,44 @@ fn registered_in(
         })
 }
 
+fn registered_in_decoded(
+    routes: &[Route],
+    gitlab_routes: &[Route],
+    gitlab_is_configured: bool,
+    method: &Method,
+    path: &DecodedPath,
+) -> bool {
+    let Some(segments) = path.segments() else {
+        return false;
+    };
+    routes
+        .iter()
+        .chain(gitlab_routes.iter().filter(|_| gitlab_is_configured))
+        .any(|route| {
+            (route.method == "ALL" || route.method.eq_ignore_ascii_case(method.as_str()))
+                && super::parity::route_index::template_matches(
+                    route.path,
+                    segments.clone(),
+                    MatchRules::Registry,
+                )
+        })
+}
+
 fn mcp_path(path: &str) -> bool {
     path == "/mcp" || path.starts_with("/mcp/")
 }
 
 pub(super) async fn fallback(State(_original): State<Original>, request: Request) -> Response {
-    let routed = super::factory_scarlett_api_stored_agents::hono_routed_path(request.uri().path());
+    let decoded;
+    let routed = match request.extensions().get::<DecodedPath<'static>>() {
+        Some(path) => path,
+        None => {
+            decoded = DecodedPath::new(
+                super::factory_scarlett_api_stored_agents::hono_routed_path(request.uri().path()),
+            );
+            &decoded
+        }
+    };
     if *request.method() == Method::GET && request.uri().path() == "/api/openapi.json" {
         return openapi_json(request.headers());
     }
@@ -113,7 +176,7 @@ pub(super) async fn fallback(State(_original): State<Original>, request: Request
     {
         return api_reference_html(request.headers());
     }
-    if !registered_request(&request, &routed) {
+    if !registered_request_decoded(&request, routed) {
         if request.method() == Method::OPTIONS {
             return preflight(request.headers());
         }
@@ -254,6 +317,7 @@ fn explicitly_accepts_html(request_headers: &HeaderMap) -> bool {
         .is_some_and(|accept| accept.contains("text/html"))
 }
 
+#[cfg(test)]
 fn path_matches(template: &str, path: &str) -> bool {
     let Some(decoded) = path
         .split('/')
@@ -340,7 +404,8 @@ fn add_default_cors(request_headers: &HeaderMap, response_headers: &mut HeaderMa
 
 #[cfg(test)]
 mod tests {
-    use super::{Route, is_registered, path_matches, registered_in};
+    use super::parity::route_index::{MatchRules, RouteIndex};
+    use super::{DecodedPath, Route, is_registered, path_matches, registered_in};
     use axum::http::Method;
     use axum::{
         body::{Body, to_bytes},
@@ -390,6 +455,131 @@ mod tests {
         assert!(!path_matches("/api/items/{id}", "/api/items/a%0"));
         assert!(is_registered(&Method::GET, "/api/auth/nope"));
         assert!(!is_registered(&Method::GET, "/api/auth/nope%zz"));
+    }
+
+    #[test]
+    fn indexed_registry_matches_the_linear_router() {
+        for route in ROUTES {
+            let sample = route
+                .path
+                .split('/')
+                .map(|segment| if segment.starts_with(':') { "value" } else { segment })
+                .collect::<Vec<_>>()
+                .join("/");
+            for path in [
+                sample.clone(),
+                format!("{sample}/"),
+                sample.replacen("value", "a%2Fb", 1),
+                sample.replacen("value", "a%zz", 1),
+                "/api/__route_index_absent__".to_owned(),
+            ] {
+                for method in [
+                    Method::GET,
+                    Method::HEAD,
+                    Method::POST,
+                    Method::PUT,
+                    Method::PATCH,
+                    Method::DELETE,
+                ] {
+                    let decoded = DecodedPath::new(path.clone());
+                    let indexed = decoded.segments().is_some_and(|segments| {
+                        super::ROUTE_INDEX.find(&method, segments).is_some()
+                    });
+                    let linear = registered_in(ROUTES, &[], false, &method, &path);
+                    assert_eq!(indexed, linear, "{method} {path}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn indexed_registry_resolves_conflicting_static_parameter_and_wildcard_routes() {
+        let routes = [
+            Route {
+                method: "GET",
+                path: "/api/items/:id",
+            },
+            Route {
+                method: "GET",
+                path: "/api/items/special",
+            },
+            Route {
+                method: "GET",
+                path: "/api/items/*",
+            },
+            Route {
+                method: "GET",
+                path: "/api/items/:id/detail",
+            },
+            Route {
+                method: "POST",
+                path: "/api/items/:id",
+            },
+            Route {
+                method: "GET",
+                path: "/api/anything",
+            },
+            Route {
+                method: "ALL",
+                path: "/api/fallback/*",
+            },
+        ];
+        let paths = [
+            "/api/items/special",
+            "/api/items/value",
+            "/api/items/special/detail",
+            "/api/items/value/detail",
+            "/api/items/value/deeper",
+            "/api/items/",
+            "/api/items",
+            "/api/items/value/",
+            "/api/items/a%2Fb",
+            "/api/items/a%20b",
+            "/api/items/special%2Fdetail",
+            "/api/items/a%zz",
+            "/api/items/a%",
+            "/api/fallback",
+            "/api/fallback/deeper",
+            "/api/fallback/deeper/more",
+            "/api/anything",
+            "/api/absent",
+        ];
+        let index = RouteIndex::new(&routes, MatchRules::Registry, |_, _| {
+            std::cmp::Ordering::Equal
+        });
+        for method in [
+            Method::GET,
+            Method::HEAD,
+            Method::POST,
+            Method::PUT,
+            Method::PATCH,
+            Method::DELETE,
+        ] {
+            for path in &paths {
+                let decoded = DecodedPath::borrowed(path);
+                let indexed = decoded
+                    .segments()
+                    .is_some_and(|segments| index.find(&method, segments).is_some());
+                let linear = routes.iter().any(|route| {
+                    (route.method == "ALL"
+                        || route.method.eq_ignore_ascii_case(method.as_str()))
+                        && path_matches(route.path, path)
+                });
+                assert_eq!(indexed, linear, "{method} {path}");
+            }
+        }
+        let finds = |method: &Method, path: &str| {
+            DecodedPath::borrowed(path)
+                .segments()
+                .and_then(|segments| index.find(method, segments))
+                .is_some()
+        };
+        assert!(finds(&Method::GET, "/api/items/special"));
+        assert!(finds(&Method::GET, "/api/items/value/deeper"));
+        assert!(finds(&Method::GET, "/api/items/a%2Fb"));
+        assert!(finds(&Method::POST, "/api/items/value"));
+        assert!(!finds(&Method::HEAD, "/api/items/special"));
+        assert!(!finds(&Method::GET, "/api/items/a%zz"));
     }
 
     #[test]

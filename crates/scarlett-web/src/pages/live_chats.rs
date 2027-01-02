@@ -1,0 +1,600 @@
+mod client;
+mod stream;
+
+use dioxus::prelude::*;
+use serde_json::json;
+
+use client::{Agent, Message, Thread};
+use stream::StreamUpdate;
+
+use crate::routes::Route;
+
+const MAX_PROMPT_CHARS: usize = 32_000;
+const MAX_TITLE_CHARS: usize = 120;
+
+#[derive(Clone, Debug, PartialEq)]
+struct Loaded {
+    resource_id: String,
+    thread: Thread,
+    agent: Agent,
+    messages: Vec<Message>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum Load {
+    New {
+        resource_id: String,
+        agents: Vec<Agent>,
+    },
+    Detail(Loaded),
+}
+
+async fn load(project: String, chat_id: Option<String>) -> Result<Load, String> {
+    let Some(chat_id) = chat_id else {
+        return Ok(Load::New {
+            resource_id: project.clone(),
+            agents: client::agents(&project).await?,
+        });
+    };
+    let thread = client::load_thread(&project, &chat_id).await?;
+    let resource_id = thread.resource_id.clone();
+    let agent_id = thread.agent_id().ok_or_else(|| {
+        "This memory thread is not a live chat, so its agent cannot be determined safely.".to_owned()
+    })?;
+    let agent = client::agent(&project, agent_id).await?;
+    let messages = client::load_messages(&project, &chat_id, agent_id).await?;
+    Ok(Load::Detail(Loaded {
+        resource_id,
+        thread,
+        agent,
+        messages,
+    }))
+}
+
+#[component]
+pub(super) fn Chat(project_id: String, chat_id: Option<String>) -> Element {
+    let mut revision = use_signal(|| 0_u64);
+    let request_project = project_id.clone();
+    let request_chat = chat_id.clone();
+    let request_revision = revision();
+    let loaded = use_resource(use_reactive!(|(request_project, request_chat, request_revision)| {
+        let _ = request_revision;
+        async move { load(request_project, request_chat).await }
+    }));
+    let snapshot = loaded.read();
+
+    rsx! {
+        section { class: "live-chats", aria_label: "Chats",
+            match &*snapshot {
+                None => rsx! { p { role: "status", "Loading chat…" } },
+                Some(Err(message)) => rsx! {
+                    div {
+                        p { role: "alert", "{message}" }
+                        button {
+                            r#type: "button",
+                            onclick: move |_| revision += 1,
+                            "Try again"
+                        }
+                    }
+                },
+                Some(Ok(Load::New { resource_id, agents })) => rsx! {
+                    NewChat {
+                        project_id: project_id.clone(),
+                        resource_id: resource_id.clone(),
+                        agents: agents.clone(),
+                    }
+                },
+                Some(Ok(Load::Detail(loaded))) => rsx! {
+                    Conversation {
+                        key: "{loaded.thread.id}",
+                        project_id: project_id.clone(),
+                        loaded: loaded.clone(),
+                    }
+                },
+            }
+        }
+    }
+}
+
+#[component]
+fn NewChat(project_id: String, resource_id: String, agents: Vec<Agent>) -> Element {
+    let mut selected = use_signal(String::new);
+    let mut title = use_signal(String::new);
+    let mut busy = use_signal(|| false);
+    let mut error = use_signal(|| None::<String>);
+    let navigator = use_navigator();
+    let selected_id = if agents.iter().any(|agent| agent.id == selected()) {
+        selected()
+    } else {
+        agents.first().map(|agent| agent.id.clone()).unwrap_or_default()
+    };
+    let selected_description = agents
+        .iter()
+        .find(|agent| agent.id == selected_id)
+        .map(|agent| agent.description.clone());
+    let submit_agents = agents.clone();
+
+    rsx! {
+        div { class: "live-chat-new",
+            h1 { "New chat" }
+            p { "Choose an agent for one persistent conversation." }
+            if agents.is_empty() {
+                p { role: "alert", "No agents are available in this project." }
+            } else {
+                form {
+                    onsubmit: move |event: FormEvent| {
+                        event.prevent_default();
+                        let submitted_agent_id = if submit_agents.iter().any(|agent| agent.id == selected()) {
+                            selected()
+                        } else {
+                            submit_agents.first().map(|agent| agent.id.clone()).unwrap_or_default()
+                        };
+                        if busy() || submitted_agent_id.is_empty() {
+                            return;
+                        }
+                        let title = title.peek().trim().to_owned();
+                        if title.chars().count() > MAX_TITLE_CHARS
+                            || title.chars().any(char::is_control)
+                        {
+                            error.set(Some(format!(
+                                "Title must be at most {MAX_TITLE_CHARS} characters with no control characters."
+                            )));
+                            return;
+                        }
+                        let project = project_id.clone();
+                        let resource = resource_id.clone();
+                        let agent_id = submitted_agent_id;
+                        busy.set(true);
+                        error.set(None);
+                        spawn(async move {
+                            let result = match client::agent(&project, &agent_id).await {
+                                Ok(agent) if agent.read_only() => Err(
+                                    "This agent has read-only memory. Choose a writable agent for a persistent chat.".to_owned(),
+                                ),
+                                Ok(_) => client::create_thread(&project, &agent_id, &resource, &title).await,
+                                Err(message) => Err(message),
+                            };
+                            match result {
+                                Ok(thread) => {
+                                    let _ = navigator.push(Route::ChatsDetail {
+                                        project_id: project,
+                                        chat_id: thread.id,
+                                    });
+                                }
+                                Err(message) => {
+                                    busy.set(false);
+                                    error.set(Some(message));
+                                }
+                            }
+                        });
+                    },
+                    label { r#for: "live-chat-agent", "Agent" }
+                    select {
+                        id: "live-chat-agent",
+                        value: "{selected_id}",
+                        onchange: move |event| selected.set(event.value()),
+                        for agent in agents.iter() {
+                            option { key: "{agent.id}", value: "{agent.id}", "{agent.name}" }
+                        }
+                    }
+                    if let Some(description) = selected_description {
+                        p { "{description}" }
+                    }
+                    label { r#for: "live-chat-title", "Title (optional)" }
+                    input {
+                        id: "live-chat-title",
+                        r#type: "text",
+                        maxlength: MAX_TITLE_CHARS,
+                        value: "{title}",
+                        oninput: move |event| title.set(event.value()),
+                    }
+                    if let Some(message) = error() {
+                        p { role: "alert", "{message}" }
+                    }
+                    button { r#type: "submit", disabled: busy(), "Create chat" }
+                }
+            }
+        }
+    }
+}
+
+fn put<T: 'static>(signal: Signal<T>, value: T) {
+    *signal.write_unchecked() = value;
+}
+
+fn edit<T: 'static>(signal: Signal<T>, change: impl FnOnce(&mut T)) {
+    change(&mut *signal.write_unchecked());
+}
+
+#[derive(Clone, Copy)]
+struct ConversationState {
+    messages: Signal<Vec<Message>>,
+    pending_user: Signal<Option<Message>>,
+    draft: Signal<String>,
+    reply: Signal<Option<String>>,
+    run_id: Signal<Option<String>>,
+    busy: Signal<bool>,
+    error: Signal<Option<String>>,
+    generation: Signal<u64>,
+}
+
+impl ConversationState {
+    fn current(self, generation: u64) -> bool {
+        *self.generation.peek() == generation
+    }
+
+    fn next_generation(self) -> u64 {
+        let generation = (*self.generation.peek()).wrapping_add(1);
+        put(self.generation, generation);
+        generation
+    }
+
+    fn clear_turn(self) {
+        put(self.pending_user, None);
+        put(self.reply, None);
+        put(self.run_id, None);
+        put(self.busy, false);
+    }
+}
+
+#[component]
+fn Conversation(project_id: String, loaded: Loaded) -> Element {
+    let state = ConversationState {
+        messages: use_signal(|| loaded.messages.clone()),
+        pending_user: use_signal(|| None),
+        draft: use_signal(String::new),
+        reply: use_signal(|| None),
+        run_id: use_signal(|| None),
+        busy: use_signal(|| false),
+        error: use_signal(|| None),
+        generation: use_signal(|| 0_u64),
+    };
+    let messages = state.messages.read().clone();
+    let title = loaded.thread.title().to_owned();
+    let reload_project = project_id.clone();
+    let reload_loaded = loaded.clone();
+    let submit_project = project_id.clone();
+    let submit_loaded = loaded.clone();
+    let abort_project = project_id.clone();
+    let abort_loaded = loaded.clone();
+
+    rsx! {
+        div { class: "live-chat-detail",
+            header {
+                h1 { "{title}" }
+                p { "Agent: {loaded.agent.name}" }
+                if loaded.agent.read_only() {
+                    p { role: "status", "Read-only memory: turns are not saved or included in later history." }
+                }
+                Link { to: Route::ChatsNew { project_id: project_id.clone() }, "New chat" }
+                button {
+                    r#type: "button",
+                    onclick: move |_| {
+                        let generation = state.next_generation();
+                        state.clear_turn();
+                        put(state.busy, true);
+                        put(state.error, None);
+                        spawn(reload(state, reload_project.clone(), reload_loaded.clone(), generation, None));
+                    },
+                    "Reload"
+                }
+            }
+            div { class: "live-chat-transcript", aria_live: "polite",
+                if messages.is_empty() && state.pending_user.peek().is_none() {
+                    p { "No messages yet. Describe what changed, what is blocked, or what needs input." }
+                }
+                for message in messages.iter() {
+                    article { key: "{message.id}", class: "live-chat-message",
+                        h2 { "{message_role(&message.role)}" }
+                        p { style: "white-space: pre-wrap", "{message.text()}" }
+                    }
+                }
+                if let Some(message) = state.pending_user.peek().as_ref() {
+                    article { key: "{message.id}", class: "live-chat-message",
+                        h2 { "You" }
+                        p { style: "white-space: pre-wrap", "{message.text()}" }
+                    }
+                }
+                if let Some(reply) = state.reply.peek().as_ref() {
+                    article { class: "live-chat-message",
+                        h2 { "{loaded.agent.name}" }
+                        p { style: "white-space: pre-wrap", "{reply}" }
+                    }
+                }
+            }
+            if let Some(message) = state.error.peek().as_ref() {
+                p { role: "alert", "{message}" }
+            }
+            form {
+                onsubmit: move |event: FormEvent| {
+                    event.prevent_default();
+                    if *state.busy.peek() {
+                        return;
+                    }
+                    let prompt = state.draft.peek().trim().to_owned();
+                    if prompt.is_empty() {
+                        put(state.error, Some("Enter a message before sending.".into()));
+                        return;
+                    }
+                    if prompt.chars().count() > MAX_PROMPT_CHARS {
+                        put(state.error, Some(format!(
+                            "Message must be at most {MAX_PROMPT_CHARS} characters."
+                        )));
+                        return;
+                    }
+                    let generation = state.next_generation();
+                    let prior = state.messages.peek().clone();
+                    put(state.draft, String::new());
+                    put(state.busy, true);
+                    put(state.error, None);
+                    put(state.reply, Some(String::new()));
+                    put(state.run_id, None);
+                    put(state.pending_user, Some(local_message(generation, "user", &prompt)));
+                    spawn(submit(
+                        state,
+                        submit_project.clone(),
+                        submit_loaded.clone(),
+                        prior,
+                        prompt,
+                        generation,
+                    ));
+                },
+                label { r#for: "live-chat-prompt", "Message" }
+                textarea {
+                    id: "live-chat-prompt",
+                    rows: 5,
+                    maxlength: MAX_PROMPT_CHARS,
+                    disabled: *state.busy.read(),
+                    value: "{state.draft}",
+                    oninput: move |event| put(state.draft, event.value()),
+                }
+                button {
+                    r#type: "submit",
+                    disabled: *state.busy.read() || state.draft.peek().trim().is_empty(),
+                    if *state.busy.read() { "Sending…" } else { "Send" }
+                }
+                if *state.busy.read() {
+                    button {
+                        r#type: "button",
+                        onclick: move |_| {
+                            spawn(abort_turn(state, abort_project.clone(), abort_loaded.clone()));
+                        },
+                        "Abort"
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn message_role(role: &str) -> &str {
+    match role {
+        "user" => "You",
+        "assistant" => "Agent",
+        other => other,
+    }
+}
+
+fn local_message(generation: u64, role: &str, text: &str) -> Message {
+    Message {
+        id: format!("local-{generation}-{role}"),
+        role: role.into(),
+        content: client::stored_content(text),
+        created_at: None,
+    }
+}
+
+async fn reload(
+    state: ConversationState,
+    project: String,
+    loaded: Loaded,
+    generation: u64,
+    error: Option<String>,
+) {
+    let result = client::load_messages(&project, &loaded.thread.id, &loaded.agent.id)
+    .await;
+    if !state.current(generation) {
+        return;
+    }
+    match result {
+        Ok(messages) => {
+            put(state.messages, messages);
+            state.clear_turn();
+            put(state.error, error);
+        }
+        Err(message) => {
+            let pending = state.pending_user.peek().clone();
+            let reply = state.reply.peek().clone().filter(|reply| !reply.is_empty());
+            state.clear_turn();
+            if let Some(message) = pending {
+                edit(state.messages, |messages| messages.push(message));
+            }
+            if let Some(reply) = reply {
+                edit(state.messages, |messages| {
+                    messages.push(local_message(generation, "assistant", &reply));
+                });
+            }
+            put(state.error, Some(match error {
+                Some(error) => format!("{error} The chat history could not be reloaded: {message}"),
+                None => format!("Could not reload the chat: {message}"),
+            }));
+        }
+    }
+}
+
+async fn submit(
+    state: ConversationState,
+    project: String,
+    loaded: Loaded,
+    prior: Vec<Message>,
+    prompt: String,
+    generation: u64,
+) {
+    let code_agent = loaded.agent.id == "code-agent";
+    let read_only = loaded.agent.read_only();
+    let server_history = code_agent || read_only;
+    let mut history = prior;
+
+    if !server_history {
+        match client::save_message(
+            &project,
+            &loaded.agent.id,
+            &loaded.thread.id,
+            &loaded.resource_id,
+            "user",
+            &prompt,
+        )
+        .await
+        {
+            Ok(message) if state.current(generation) => {
+                put(state.pending_user, None);
+                edit(state.messages, |messages| messages.push(message.clone()));
+                history.push(message);
+            }
+            Ok(_) => return,
+            Err(message) if state.current(generation) => {
+                if let Some(message) = state.pending_user.peek().clone() {
+                    edit(state.messages, |messages| messages.push(message));
+                }
+                state.clear_turn();
+                put(state.error, Some(format!(
+                    "Could not save the user message: {message}. The unsent message is shown locally; reload before retrying."
+                )));
+                return;
+            }
+            Err(_) => return,
+        }
+    }
+
+    let history = if server_history {
+        client::history(&[], Some(("user", &prompt)))
+    } else {
+        client::history(&history, None)
+    };
+    let body = json!({
+        "messages": history,
+        "memory": {"resource": loaded.resource_id, "thread": loaded.thread.id},
+    });
+    let update_state = state;
+    let result = stream::send(&project, &loaded.agent.id, &body, move |update| {
+        if !update_state.current(generation) {
+            return;
+        }
+        match update {
+            StreamUpdate::Run(run_id) => put(update_state.run_id, Some(run_id)),
+            StreamUpdate::Text(text) => {
+                edit(update_state.reply, |reply| {
+                    if let Some(reply) = reply {
+                        reply.push_str(&text);
+                    }
+                });
+            }
+        }
+    })
+    .await;
+
+    if !state.current(generation) {
+        return;
+    }
+    match result {
+        Ok(_) if code_agent => reload(state, project, loaded, generation, None).await,
+        Ok(turn) if read_only => {
+            if let Some(message) = state.pending_user.peek().clone() {
+                edit(state.messages, |messages| messages.push(message));
+            }
+            edit(state.messages, |messages| {
+                messages.push(local_message(generation, "assistant", &turn.text));
+            });
+            state.clear_turn();
+        }
+        Ok(turn) => {
+            match client::save_message(
+                &project,
+                &loaded.agent.id,
+                &loaded.thread.id,
+                &loaded.resource_id,
+                "assistant",
+                &turn.text,
+            )
+            .await
+            {
+                Ok(message) if state.current(generation) => {
+                    edit(state.messages, |messages| messages.push(message));
+                    state.clear_turn();
+                }
+                Ok(_) => {}
+                Err(message) if state.current(generation) => {
+                    state.clear_turn();
+                    put(state.error, Some(format!(
+                        "The agent replied, but the reply could not be saved: {message}. Reload before retrying."
+                    )));
+                }
+                Err(_) => {}
+            }
+        }
+        Err(message) if code_agent => {
+            reload(state, project, loaded, generation, Some(message)).await;
+        }
+        Err(message) if read_only => {
+            if let Some(message) = state.pending_user.peek().clone() {
+                edit(state.messages, |messages| messages.push(message));
+            }
+            if let Some(reply) = state.reply.peek().clone().filter(|reply| !reply.is_empty()) {
+                edit(state.messages, |messages| {
+                    messages.push(local_message(generation, "assistant", &reply));
+                });
+            }
+            state.clear_turn();
+            put(state.error, Some(format!(
+                "{message} This read-only turn was not saved."
+            )));
+        }
+        Err(message) => {
+            if let Some(reply) = state.reply.peek().clone().filter(|reply| !reply.is_empty()) {
+                edit(state.messages, |messages| {
+                    messages.push(local_message(generation, "assistant", &reply));
+                });
+            }
+            state.clear_turn();
+            put(state.error, Some(format!(
+                "{message} The user message was saved; the partial assistant reply was not. Reload before retrying."
+            )));
+        }
+    }
+}
+
+async fn abort_turn(state: ConversationState, project: String, loaded: Loaded) {
+    if !*state.busy.peek() {
+        return;
+    }
+    let generation = state.next_generation();
+    let run_id = state.run_id.peek().clone();
+    let result = client::abort(
+        &project,
+        &loaded.agent.id,
+        &loaded.thread.id,
+        &loaded.resource_id,
+        run_id.as_deref(),
+    )
+    .await;
+    if !state.current(generation) {
+        return;
+    }
+    match result {
+        Ok(result) => {
+            let message = if result.aborted {
+                "Chat turn aborted."
+            } else if result.reason.as_deref() == Some("finished") {
+                "The turn had already finished; reloaded its saved history."
+            } else {
+                "No active turn was aborted; reloaded the canonical chat history."
+            };
+            reload(state, project, loaded, generation, Some(message.to_owned())).await;
+        }
+        Err(message) => {
+            put(state.error, Some(format!(
+                "Abort could not be confirmed: {message}. Try Abort again or Reload before sending another message."
+            )));
+        }
+    }
+}

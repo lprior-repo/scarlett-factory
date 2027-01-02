@@ -656,6 +656,7 @@ fn clone_generation(job: &Generation) -> Generation {
         run_id: job.run_id.clone(),
         is_stream: true,
         resume: None,
+        scope: job.scope.clone(),
     }
 }
 

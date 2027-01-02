@@ -3,7 +3,7 @@ use super::*;
 #[tokio::test]
 async fn mcp_tool_and_resource_requests_validate_payloads() -> TestResult {
     let fx = fixture().await?;
-    let router = router_for(&fx).await?;
+    let router = mcp_authenticated(&fx, router_for(&fx).await?, MCP_TEST_PROJECT).await?;
     let cases = [
         (
             "/api/mcp/no-such-server/tools/t1/execute",
@@ -62,7 +62,7 @@ async fn mcp_tool_and_resource_requests_validate_payloads() -> TestResult {
 #[tokio::test]
 async fn mcp_tool_and_resource_routes_return_typed_missing_server_errors() -> TestResult {
     let fx = fixture().await?;
-    let router = router_for(&fx).await?;
+    let router = mcp_authenticated(&fx, router_for(&fx).await?, MCP_TEST_PROJECT).await?;
     let cases = [
         (Method::GET, "/api/mcp/no-such-server/tools", None),
         (Method::GET, "/api/mcp/no-such-server/tools/t1", None),

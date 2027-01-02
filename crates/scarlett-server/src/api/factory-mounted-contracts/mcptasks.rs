@@ -3,7 +3,7 @@ use super::*;
 #[tokio::test]
 async fn mounted_mcp_task_list_validates_filters_before_missing_server_lookup() -> TestResult {
     let fx = fixture().await?;
-    let router = router_for(&fx).await?;
+    let router = mcp_authenticated(&fx, router_for(&fx).await?, MCP_TEST_PROJECT).await?;
 
     let (status, body) = send(
         &router,
@@ -107,7 +107,7 @@ async fn mounted_mcp_task_list_validates_filters_before_missing_server_lookup() 
 async fn mounted_mcp_task_find_input_and_cancel_validate_before_missing_server_lookup() -> TestResult
 {
     let fx = fixture().await?;
-    let router = router_for(&fx).await?;
+    let router = mcp_authenticated(&fx, router_for(&fx).await?, MCP_TEST_PROJECT).await?;
     let find_path = "/api/mcp/no-such-server/tasks/find";
     let input_path = "/api/mcp/no-such-server/tasks/task-key/input";
     let cancel_path = "/api/mcp/no-such-server/tasks/task-key/cancel";

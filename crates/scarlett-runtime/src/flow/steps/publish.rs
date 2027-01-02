@@ -136,11 +136,13 @@ impl Publish {
         }
     }
 
-    async fn seal(&self, effect: Effect) -> bool {
-        matches!(
-            effect_receipt::seal(&self.pool, self.claimed(), &effect).await,
-            Ok(true)
-        )
+    async fn seal(
+        &self,
+        sealed: crate::run_start::checkout::SealedPublication,
+    ) -> Result<bool, PublishError> {
+        effect_receipt::seal(&self.pool, self.claimed(), &sealed)
+            .await
+            .map_err(|_| PublishError::SealStorage)
     }
 
     async fn record(&self, commit: &str) {
@@ -201,7 +203,7 @@ impl Publish {
                         && !signals.cancel.is_cancelled()
                         && !signals.kill.is_cancelled()
                 },
-                |effect| self.seal(effect),
+                |sealed| self.seal(sealed),
             )
             .await
             .map_err(|error| match error {

@@ -269,7 +269,12 @@ async fn the_current_revision_needs_its_headers_and_answers_every_list_call() ->
             "_meta":meta
         }})
     );
-    let read_only = mount(base, Settings::new(None, ORIGIN, None, true, false));
+    let read_only = in_project(
+        &fx,
+        mount(base, Settings::new(None, ORIGIN, None, true, false)),
+        PROJECT,
+    )
+    .await?;
     let (_, narrowed) = modern(&read_only, "server/discover", None, json!({}), json!({})).await?;
     assert_eq!(
         narrowed["result"]["capabilities"]["extensions"],
@@ -485,7 +490,8 @@ async fn resources_list_and_read_only_the_projects_own_artifacts() -> TestResult
         (Method::GET, list, None),
         (Method::POST, read, Some(json!({"uri":uri(&text)}))),
     ] {
-        let (status, refused) = send(&server(), method, path, body).await?;
+        let unscoped = mcp_authenticated(&fx, server(), PROJECT).await?;
+        let (status, refused) = send(&unscoped, method, path, body).await?;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{path}");
         assert_eq!(refused["code"], "project_required");
     }

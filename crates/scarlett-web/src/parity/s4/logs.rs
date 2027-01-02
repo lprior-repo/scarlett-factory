@@ -1,6 +1,6 @@
 use dioxus::prelude::*;
 
-use super::client::Api;
+use super::client::{Api, ApiError};
 use super::common::{Failure, Loading, Notice};
 use super::model::CommandLog;
 
@@ -88,7 +88,7 @@ pub async fn load_log(
     project: &str,
     run_id: &str,
     stage_id: &str,
-) -> Result<LogView, String> {
+) -> Result<LogView, ApiError> {
     load_log_from(api, project, run_id, stage_id, 0).await
 }
 
@@ -98,35 +98,46 @@ pub async fn load_log_from(
     run_id: &str,
     stage_id: &str,
     start_offset: u64,
-) -> Result<LogView, String> {
+) -> Result<LogView, ApiError> {
     let mut bytes = Vec::new();
     let mut offset = start_offset;
     loop {
         let page = api
             .command_log(project, run_id, stage_id, offset, LOG_PAGE_BYTES)
-            .await
-            .map_err(|error| error.to_string())?;
+            .await?;
         if page.offset != offset {
-            return Err(
+            return Err(ApiError::transport(
                 "Factory returned a log slice at an unexpected byte offset. Retry the request."
                     .to_owned(),
-            );
+            ));
         }
-        let chunk = page.bytes().map_err(str::to_owned)?;
+        let chunk = page
+            .bytes()
+            .map_err(|message| ApiError::transport(message.to_owned()))?;
         if page.next_offset <= offset && !page.eof {
-            return Err(
+            return Err(ApiError::transport(
                 "Factory returned a log slice that made no progress. Retry the request.".to_owned(),
-            );
+            ));
         }
         if page.next_offset.saturating_sub(offset) as usize != chunk.len() {
-            return Err("Factory returned a log slice whose byte count does not match its offsets. Retry the request.".to_owned());
+            return Err(ApiError::transport("Factory returned a log slice whose byte count does not match its offsets. Retry the request.".to_owned()));
         }
         let remaining = MAX_LOG_BYTES.saturating_add(1).saturating_sub(bytes.len());
         bytes.extend_from_slice(&chunk[..chunk.len().min(remaining)]);
         offset = page.next_offset;
         if page.eof || bytes.len() > MAX_LOG_BYTES {
-            return LogView::from_slice(&bytes, start_offset, offset, page.total_bytes, page.eof);
+            return LogView::from_slice(&bytes, start_offset, offset, page.total_bytes, page.eof)
+                .map_err(ApiError::transport);
         }
+    }
+}
+
+fn log_error_message(error: &ApiError) -> String {
+    match (error.status, error.code.as_deref()) {
+        (Some(status), Some(code)) => format!("{} (HTTP {status}, {code})", error.message),
+        (Some(status), None) => format!("{} (HTTP {status})", error.message),
+        (None, Some(code)) => format!("{} ({code})", error.message),
+        (None, None) => error.message.clone(),
     }
 }
 
@@ -156,7 +167,7 @@ pub fn CommandLogs(project: String, api: Api, run_id: String, stage_id: String) 
             }, "Reload output" }
             match &*loaded {
                 None => rsx! { Loading { label: "Loading command output…" } },
-                Some(Err(message)) => rsx! { Failure { title: "Failed to load output.", message: message.clone(), on_retry: move |_| revision += 1 } },
+                Some(Err(error)) => rsx! { Failure { title: "Failed to load output.", message: log_error_message(error), on_retry: move |_| revision += 1 } },
                 Some(Ok(view)) => {
                     let continuation_offset = view.next_offset;
                     rsx! {

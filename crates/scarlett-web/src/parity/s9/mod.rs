@@ -23,13 +23,12 @@ pub enum ScreenKind {
     Storage,
     Monitoring,
     LiveEvents,
-    V2Settings,
     MastraSettings,
     MastraResources,
 }
 
 impl ScreenKind {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 11] = [
         Self::SettingsIndex,
         Self::Server,
         Self::Models,
@@ -39,14 +38,13 @@ impl ScreenKind {
         Self::Storage,
         Self::Monitoring,
         Self::LiveEvents,
-        Self::V2Settings,
         Self::MastraSettings,
         Self::MastraResources,
     ];
 
     pub fn title(self) -> &'static str {
         match self {
-            Self::SettingsIndex | Self::V2Settings | Self::MastraSettings => "Settings",
+            Self::SettingsIndex | Self::MastraSettings => "Settings",
             Self::Server => "Server",
             Self::Models => "Models",
             Self::Integrations => "Integrations",
@@ -71,11 +69,10 @@ pub struct ScreenDescriptor {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ScreenFamily {
     Platform,
-    V2,
     Mastra,
 }
 
-pub const SCREENS: [ScreenDescriptor; 12] = [
+pub const SCREENS: [ScreenDescriptor; 11] = [
     ScreenDescriptor {
         kind: ScreenKind::SettingsIndex,
         path: "/settings",
@@ -131,12 +128,6 @@ pub const SCREENS: [ScreenDescriptor; 12] = [
         family: ScreenFamily::Platform,
     },
     ScreenDescriptor {
-        kind: ScreenKind::V2Settings,
-        path: "/v2/#settings",
-        title: "Settings",
-        family: ScreenFamily::V2,
-    },
-    ScreenDescriptor {
         kind: ScreenKind::MastraSettings,
         path: "/settings",
         title: "Settings",
@@ -174,7 +165,7 @@ impl AccessContext {
         }
         if matches!(
             kind,
-            ScreenKind::V2Settings | ScreenKind::MastraSettings | ScreenKind::MastraResources
+            ScreenKind::MastraSettings | ScreenKind::MastraResources
         ) {
             return Ok(());
         }
@@ -215,7 +206,7 @@ impl AccessRefusal {
 
 #[derive(Clone)]
 pub struct Registration {
-    pub screens: &'static [ScreenDescriptor; 12],
+    pub screens: &'static [ScreenDescriptor; 11],
     pub client: Arc<dyn PlatformClient>,
     pub events: Arc<dyn stream::EventStreamClient>,
 }
@@ -272,7 +263,6 @@ pub fn screen(registration: Registration, kind: ScreenKind, access: AccessContex
         ScreenKind::Storage => platform::storage_screen(registration.client, access),
         ScreenKind::Monitoring => platform::monitoring_screen(registration.client, access),
         ScreenKind::LiveEvents => platform::live_events_screen(registration.events, access),
-        ScreenKind::V2Settings => platform::v2_settings_placeholder(),
         ScreenKind::MastraSettings => studio::mastra_settings_screen(),
         ScreenKind::MastraResources => studio::resources_screen(),
     }
@@ -283,9 +273,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn registration_has_twelve_screens_and_upstream_paths() {
-        assert_eq!(SCREENS.len(), 12);
-        assert_eq!(ScreenKind::ALL.len(), 12);
+    fn registration_has_eleven_screens_and_upstream_paths() {
+        assert_eq!(SCREENS.len(), 11);
+        assert_eq!(ScreenKind::ALL.len(), 11);
         assert_eq!(
             SCREENS.iter().map(|screen| screen.kind).collect::<Vec<_>>(),
             ScreenKind::ALL,
@@ -296,7 +286,6 @@ mod tests {
                 .iter()
                 .any(|screen| screen.path == "/settings/live-events")
         );
-        assert!(SCREENS.iter().any(|screen| screen.path == "/v2/#settings"));
         assert!(SCREENS.iter().any(|screen| screen.path == "/resources"));
     }
 
@@ -355,9 +344,9 @@ mod tests {
             })
         );
         assert_eq!(
-            unreadable.authorize(ScreenKind::V2Settings),
+            unreadable.authorize(ScreenKind::MastraSettings),
             Ok(()),
-            "Mastra and v2 screens carry no server settings"
+            "Studio screens carry no server settings"
         );
     }
 }

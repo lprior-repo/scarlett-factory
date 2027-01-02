@@ -4,8 +4,7 @@ pub fn item_suffix(id: &str) -> String {
         .chars()
         .filter(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
         .collect();
-    let start = kept.len().saturating_sub(12);
-    kept[start..].iter().collect()
+    kept.iter().skip(kept.len().saturating_sub(12)).collect()
 }
 
 pub fn pull_request_branch(id: &str, gitlab: bool, number: i64) -> String {
@@ -40,12 +39,12 @@ pub fn older_github_work_item_branch(branch: &str) -> Option<String> {
     } else {
         return None;
     };
-    let after_kind = &rest[kind_len..];
+    let after_kind = rest.get(kind_len..)?;
     let digits_len = after_kind.bytes().take_while(u8::is_ascii_digit).count();
     if !matches!(after_kind.as_bytes().first(), Some(b'1'..=b'9')) {
         return None;
     }
-    let tail = after_kind[digits_len..].strip_prefix('-')?;
+    let tail = after_kind.get(digits_len..)?.strip_prefix('-')?;
     let suffix_ok = (1..=12).contains(&tail.len())
         && tail
             .bytes()
@@ -53,5 +52,9 @@ pub fn older_github_work_item_branch(branch: &str) -> Option<String> {
     if !suffix_ok {
         return None;
     }
-    Some(branch[.."factory/".len() + kind_len + digits_len].to_owned())
+    Some(
+        branch
+            .get(.."factory/".len() + kind_len + digits_len)?
+            .to_owned(),
+    )
 }

@@ -472,7 +472,7 @@ impl VectorPgStore {
         })
     }
 
-    fn index_name(&self, logical: &str) -> Result<IndexName<'_>, VectorPgError> {
+    fn index_name<'a>(&self, logical: &'a str) -> Result<IndexName<'a>, VectorPgError> {
         IndexName::new(&self.config.schema, logical, self.project_id)
     }
 

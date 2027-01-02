@@ -45,10 +45,12 @@ pub fn graphql_post(
     };
     let response = http.post(&request)?;
     if !(200..300).contains(&response.status) {
-        let errors = serde_json::from_str::<Value>(&response.body)
-            .ok()
-            .and_then(|body| body.get("errors").cloned());
-        let detail = first_error(&errors)
+        let body = match serde_json::from_str::<Value>(&response.body) {
+            Ok(body) => body,
+            Err(_) => Value::Null,
+        };
+        let errors = body.get("errors");
+        let detail = first_error(errors)
             .and_then(|e| e.get("message"))
             .and_then(Value::as_str);
         let message = match detail.filter(|d| !d.is_empty()) {
@@ -58,7 +60,7 @@ pub fn graphql_post(
         return Err(LinearError::Graphql {
             message,
             status: Some(response.status),
-            code: error_code(&errors),
+            code: error_code(errors),
             retry_after_seconds: retry_after_seconds(response.retry_after.as_deref()),
             path: None,
         });
@@ -81,14 +83,17 @@ pub fn run(
         let message = list
             .first()
             .and_then(|e| e.get("message"))
-            .and_then(Value::as_str)
-            .unwrap_or("unknown error");
+            .and_then(Value::as_str);
+        let message = match message {
+            Some(message) => message,
+            None => "unknown error",
+        };
         return Err(LinearError::Graphql {
             message: format!("Linear API error: {message}"),
             status: None,
-            code: error_code(&body.get("errors").cloned()),
+            code: error_code(body.get("errors")),
             retry_after_seconds: None,
-            path: error_path(&body.get("errors").cloned()),
+            path: error_path(body.get("errors")),
         });
     }
     match body.get_mut("data").map(Value::take) {
@@ -97,14 +102,13 @@ pub fn run(
     }
 }
 
-fn first_error(errors: &Option<Value>) -> Option<&Value> {
+fn first_error(errors: Option<&Value>) -> Option<&Value> {
     errors
-        .as_ref()
         .and_then(Value::as_array)
         .and_then(|list| list.first())
 }
 
-fn error_code(errors: &Option<Value>) -> Option<String> {
+fn error_code(errors: Option<&Value>) -> Option<String> {
     first_error(errors)
         .and_then(|e| e.get("extensions"))
         .and_then(|x| x.get("code"))
@@ -112,7 +116,7 @@ fn error_code(errors: &Option<Value>) -> Option<String> {
         .map(str::to_owned)
 }
 
-fn error_path(errors: &Option<Value>) -> Option<Vec<Value>> {
+fn error_path(errors: Option<&Value>) -> Option<Vec<Value>> {
     let path = first_error(errors)?.get("path")?.as_array()?;
     path.iter()
         .all(|part| part.is_string() || part.is_number())
@@ -136,9 +140,16 @@ fn node_number(value: &str) -> Option<f64> {
         _ => None,
     };
     match radix {
-        Some(radix) => i64::from_str_radix(&value[2..], radix)
-            .ok()
-            .map(|n| n as f64),
-        None => value.parse::<f64>().ok(),
+        Some(radix) => match value.get(2..) {
+            Some(digits) => match i64::from_str_radix(digits, radix) {
+                Ok(number) => Some(number as f64),
+                Err(_) => None,
+            },
+            None => None,
+        },
+        None => match value.parse::<f64>() {
+            Ok(number) => Some(number),
+            Err(_) => None,
+        },
     }
 }

@@ -283,6 +283,15 @@ pub async fn record_publish(
     at_ms: i64,
     publish: &Publish<'_>,
 ) -> Result<bool, EventError> {
+    record_publish_on(pool, run, at_ms, publish).await
+}
+
+pub async fn record_publish_on<'e>(
+    executor: impl PgExecutor<'e>,
+    run: &Run<'_>,
+    at_ms: i64,
+    publish: &Publish<'_>,
+) -> Result<bool, EventError> {
     let done = sqlx::query(
         "INSERT INTO scarlett.event (idem_key, kind, at, org_id, factory_project_id, \
          work_item_id, run_id, role, attempt, detail) \
@@ -301,7 +310,7 @@ pub async fn record_publish(
         "kind": publish.kind, "repository": publish.repository, "branch": publish.branch,
         "commit": publish.commit, "tree": publish.tree,
     }))
-    .execute(pool)
+    .execute(executor)
     .await?;
     Ok(done.rows_affected() == 1)
 }

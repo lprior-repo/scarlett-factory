@@ -44,7 +44,7 @@ fn grip_id(path: &[usize]) -> String {
 
 fn field_id(root: &Group, path: &[usize]) -> String {
     let mut path = path.to_vec();
-    while matches!(root.node(&path), Some(Node::Group(_))) {
+    while let Some(Node::Group(_)) = root.node(&path) {
         path.push(0);
     }
     format!("rule-field-{}", key_of(&path))
@@ -52,7 +52,11 @@ fn field_id(root: &Group, path: &[usize]) -> String {
 
 impl Tree {
     fn root(self) -> Group {
-        self.draft.read().form.rules.clone().unwrap_or_default()
+        let draft = self.draft.read();
+        match &draft.form.rules {
+            Some(rules) => rules.clone(),
+            None => Group::default(),
+        }
     }
 
     fn commit(mut self, next: Group, merge: Option<String>, focus: Option<String>) {

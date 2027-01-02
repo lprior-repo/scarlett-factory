@@ -28,10 +28,10 @@ pub(super) struct EventStreamSession {
 
 impl EventStreamSession {
     fn active(&self) -> bool {
-        self.generation.peek() == self.current
+        **self.generation.peek() == self.current
     }
 
-    fn publish(&self) {
+    fn publish(&mut self) {
         self.output
             .set(FeedState::Ready(self.feed.borrow().clone()));
     }
@@ -40,10 +40,11 @@ impl EventStreamSession {
         let cursor = self.feed.borrow().cursor.clone();
         let body = StudioClient::event_request_body(self.arguments.clone(), cursor.as_deref());
         let controller = web_sys::AbortController::new().ok();
-        self.abort.set(controller.clone());
+        let mut abort = self.abort;
+        abort.set(controller.clone());
         let stream_feed = self.feed.clone();
-        let output = self.output;
-        let warning = self.warning;
+        let mut output = self.output;
+        let mut warning = self.warning;
         let generation = self.generation;
         let current = self.current;
         stream_event(
@@ -53,7 +54,7 @@ impl EventStreamSession {
             body,
             controller.as_ref(),
             move |frame| {
-                if generation.peek() != current {
+                if **generation.peek() != current {
                     return;
                 }
                 match text(frame, "type") {
@@ -71,7 +72,7 @@ impl EventStreamSession {
         .await
     }
 
-    pub async fn run(self) {
+    pub async fn run(mut self) {
         for attempt in 0..=MAX_EVENT_STREAM_RECONNECTS {
             if !self.active() {
                 return;

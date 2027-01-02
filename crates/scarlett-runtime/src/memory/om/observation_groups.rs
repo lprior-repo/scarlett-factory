@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
@@ -9,23 +10,23 @@ const OPEN: &str = "<observation-group";
 const CLOSE: &str = "</observation-group>";
 const NESTED_OPEN_LINE: &str = "\n<observation-group";
 
-static ATTRIBUTE: LazyLock<Regex> =
-    LazyLock::new(|| compile(r#"([A-Za-z0-9_][A-Za-z0-9_-]*)="([^"]*)""#));
-static NONCRITICAL_EMOJI: LazyLock<Regex> = LazyLock::new(|| compile(r"[🟡🟢]\s*"));
-static ARROW_INDICATOR: LazyLock<Regex> = LazyLock::new(|| compile(r"\s*->\s*"));
-static DOUBLE_SPACE: LazyLock<Regex> = LazyLock::new(|| compile(r" {2,}"));
-static MESSAGE_BOUNDARY: LazyLock<Regex> = LazyLock::new(|| {
-    compile(
+fn optional_regex(pattern: &str) -> Option<Regex> {
+    match Regex::new(pattern) {
+        Ok(regex) => Some(regex),
+        Err(_) => None,
+    }
+}
+
+static ATTRIBUTE: LazyLock<Option<Regex>> =
+    LazyLock::new(|| optional_regex(r#"([A-Za-z0-9_][A-Za-z0-9_-]*)="([^"]*)""#));
+static NONCRITICAL_EMOJI: LazyLock<Option<Regex>> = LazyLock::new(|| optional_regex(r"[🟡🟢]\s*"));
+static ARROW_INDICATOR: LazyLock<Option<Regex>> = LazyLock::new(|| optional_regex(r"\s*->\s*"));
+static DOUBLE_SPACE: LazyLock<Option<Regex>> = LazyLock::new(|| optional_regex(r" {2,}"));
+static MESSAGE_BOUNDARY: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    optional_regex(
         r"(?-u)\n{2,}--- message boundary \(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z\) ---\n{2,}",
     )
 });
-
-fn compile(pattern: &str) -> Regex {
-    match Regex::new(pattern) {
-        Ok(regex) => regex,
-        Err(err) => unreachable!("invalid constant regex: {err}"),
-    }
-}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ObservationGroup {
@@ -53,7 +54,10 @@ struct Scan<'a> {
 }
 
 fn slice(text: &str, from: usize, to: usize) -> &str {
-    text.get(from..to).unwrap_or("")
+    match text.get(from..to) {
+        Some(value) => value,
+        None => "",
+    }
 }
 
 fn find_from(text: &str, pattern: &str, from: usize) -> Option<usize> {
@@ -72,7 +76,10 @@ fn scan(observations: &str) -> Scan<'_> {
     let mut close_floor = 0;
     let mut nested_floor = 0;
 
-    while cursor < len {
+    for _ in 0..len {
+        if cursor >= len {
+            break;
+        }
         let Some(start) = find_from(observations, OPEN, cursor) else {
             break;
         };
@@ -200,7 +207,10 @@ fn collapse_blank_lines(text: &str) -> String {
 }
 
 fn parse_attributes(text: &str) -> HashMap<&str, &str> {
-    ATTRIBUTE
+    let Some(attribute) = ATTRIBUTE.as_ref() else {
+        return HashMap::new();
+    };
+    attribute
         .captures_iter(text)
         .filter_map(|captures| Some((captures.get(1)?.as_str(), captures.get(2)?.as_str())))
         .collect()
@@ -242,8 +252,14 @@ fn render_observation_groups(observations: &str) -> Option<String> {
     let mut valid = false;
     let rendered = replace_tags(observations, |tag| {
         let attributes = parse_attributes(tag.attributes);
-        let id = attributes.get("id").copied().unwrap_or_default();
-        let range = attributes.get("range").copied().unwrap_or_default();
+        let id = match attributes.get("id").copied() {
+            Some(id) => id,
+            None => "",
+        };
+        let range = match attributes.get("range").copied() {
+            Some(range) => range,
+            None => "",
+        };
         if id.is_empty() || range.is_empty() {
             return js::trim(tag.content).to_owned();
         }
@@ -270,19 +286,33 @@ pub fn observation_context_chunks(observations: &str) -> Vec<String> {
     if trimmed.is_empty() {
         return Vec::new();
     }
-    MESSAGE_BOUNDARY
-        .split(trimmed)
-        .map(js::trim)
-        .filter(|chunk| !chunk.is_empty())
-        .map(str::to_owned)
-        .collect()
+    match MESSAGE_BOUNDARY.as_ref() {
+        Some(boundary) => owned_chunks(
+            boundary
+                .split(trimmed)
+                .map(js::trim)
+                .filter(|chunk| !chunk.is_empty()),
+        ),
+        None => owned_chunks(std::iter::once(trimmed)),
+    }
+}
+
+fn owned_chunks<'a>(chunks: impl Iterator<Item = &'a str>) -> Vec<String> {
+    chunks.map(str::to_owned).collect()
+}
+
+fn replace_all<'a>(regex: &'a Option<Regex>, text: &'a str, replacement: &str) -> Cow<'a, str> {
+    match regex {
+        Some(regex) => regex.replace_all(text, replacement),
+        None => Cow::Borrowed(text),
+    }
 }
 
 fn optimize_observations_for_context(observations: &str) -> String {
     let text = strip_ephemeral_anchor_ids(observations);
-    let text = NONCRITICAL_EMOJI.replace_all(&text, "");
-    let text = ARROW_INDICATOR.replace_all(&text, " ");
-    collapse_blank_lines(&DOUBLE_SPACE.replace_all(&text, " "))
+    let text = replace_all(&NONCRITICAL_EMOJI, &text, "");
+    let text = replace_all(&ARROW_INDICATOR, &text, " ");
+    collapse_blank_lines(&replace_all(&DOUBLE_SPACE, &text, " "))
 }
 
 pub fn wrap_observation_group(

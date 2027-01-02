@@ -28,7 +28,7 @@ pub(super) async fn reserve_batch(
                          WHEN s.run_id IS NULL THEN 0::bigint
                          WHEN s.queue <> 'model' THEN s.reserved_microusd
                          WHEN m.run_id IS NULL THEN 0::bigint
-                         WHEN m.charge_microusd >= 0 THEN m.charge_microusd
+                         WHEN m.cost_microusd >= 0 THEN m.cost_microusd
                          ELSE s.reserved_microusd
                      END), 0))::bigint AS spend
              FROM flow.record t
