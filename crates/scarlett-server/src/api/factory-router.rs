@@ -1019,7 +1019,6 @@ pub(super) fn router_with_provider_registry(
         .merge(factory_vector_routes::router())
         .merge(factory_api_agent_builder_routes::router())
         .merge(factory_api_provider_routes::router(provider_registry))
-        .merge(super::fabro_sandboxes::router())
         .merge(factory_web_source_control_routes::router())
         .layer(Extension(Arc::new(
             factory_scarlett_api_stored_agents::models::Selections::new(projects.pool.clone()),
