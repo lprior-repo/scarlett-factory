@@ -4,7 +4,9 @@ use serde_json::Value;
 use sqlx::{FromRow, Postgres, Transaction, types::chrono::{DateTime, Utc}};
 use uuid::Uuid;
 
-use super::cost_control::{CostBudget, CostError, DispatchCostContext, get_budget, period_bounds};
+use super::cost_control::{
+    CostBudget, CostError, DispatchCostContext, MatchingBudget, Unit, get_budget, period_bounds, usage,
+};
 use super::work_item_funding::AttemptIdentity;
 
 pub use super::cost_dispatch_approval::{DispatchAuthorization, authorize_or_request_dispatch_in};
@@ -261,28 +263,6 @@ pub async fn list_approvals(
     Ok((approvals, next))
 }
 
-#[derive(Clone, Copy)]
-struct Usage {
-    spent: i64,
-    reserved: i64,
-    unknown: i64,
-}
-
-async fn usage(tx: &mut Transaction<'_, Postgres>, budget: Uuid, from: Timestamp, to: Timestamp, money: bool) -> Result<Usage, CostError> {
-    let row = sqlx::query_as::<_, (i64, i64, i64)>(
-        "WITH call_usage AS (SELECT COALESCE(sum(actual) FILTER (WHERE state='settled' AND $4),0)::bigint \
-           + count(*) FILTER (WHERE state='settled' AND NOT $4)::bigint AS spent, \
-           COALESCE(sum(cap) FILTER (WHERE state IN ('reserved','expired')),0)::bigint AS reserved, \
-           count(*) FILTER (WHERE state='expired')::bigint AS unknown \
-         FROM factory_cost_calls WHERE budget_id=$1 AND requested_at>=$2 AND requested_at<$3), \
-         grant_usage AS (SELECT COALESCE(sum(remaining),0)::bigint AS reserved FROM factory_cost_attempt_grants \
-         WHERE budget_id=$1 AND period_from=$2 AND period_to=$3 AND $4) \
-         SELECT call_usage.spent,call_usage.reserved+grant_usage.reserved,call_usage.unknown FROM call_usage CROSS JOIN grant_usage",
-    )
-    .bind(budget).bind(to_db(from)?).bind(to_db(to)?).bind(money).fetch_one(&mut **tx).await?;
-    Ok(Usage { spent: row.0, reserved: row.1, unknown: row.2 })
-}
-
 pub async fn request_increase(
     tx: &mut Transaction<'_, Postgres>,
     identity: &AttemptIdentity,
@@ -312,10 +292,14 @@ pub async fn request_increase(
     )
     .bind(&identity.org_id).bind(project).bind(context.tier).fetch_all(&mut **tx).await?;
     for (budget, unit, period, current_limit) in budgets {
-        let money = match unit.as_str() { "microUsd" => true, "calls" => false, _ => return Err(CostError::EnforcementUnavailable) };
+        let unit = match unit.as_str() {
+            "microUsd" => Unit::Money,
+            "calls" => Unit::Calls,
+            _ => return Err(CostError::EnforcementUnavailable),
+        };
         let (from, to) = period_bounds(&period, context.at)?;
-        let current = usage(tx, budget, from, to, money).await?;
-        let amount = if money { context.grant_microusd } else { 1 };
+        let current = usage(tx, MatchingBudget { id: budget, unit, period_from: from, period_to: to, limit: current_limit }).await?;
+        let amount = if unit == Unit::Money { context.grant_microusd } else { 1 };
         let required = current.spent.saturating_add(current.reserved).saturating_add(amount);
         if required <= current_limit { continue; }
         let requested_limit = requested_limit.max(super::cost_control::approval_target(current_limit, required));

@@ -4,7 +4,7 @@ use jiff::Timestamp;
 use scarlett_runtime::pg::{
     cost_approvals::{
         DispatchAuthorization, approve_approval, dismiss_approval,
-        authorize_or_request_dispatch_in, requeue_approved_start,
+        authorize_or_request_dispatch_in, request_increase, requeue_approved_start,
     },
     cost_control::{BudgetInput, CostError, authorize_dispatch_in, create_budget, get_budget},
     work_item_funding::{
@@ -19,8 +19,8 @@ use uuid::Uuid;
 use super::super::{factory_schema, work_item_funding};
 use super::{
     GRANT, OWNER, TestResult, approval, approve, approved_start, authorize, budget_snapshot,
-    context, create_test_budget, fail_for_approval, funded, id, lease_again, schema, seed_project,
-    start,
+    context, create_test_budget, create_test_budget_unit, fail_for_approval, funded, id,
+    insert_agent_call, lease_again, now_dt, schema, schema_with_agent_calls, seed_project, start,
 };
 
 async fn consume_once(
@@ -865,6 +865,38 @@ async fn an_approved_budget_is_not_consumed_while_another_budget_needs_approval(
         .fetch_one(&pool)
         .await?;
         assert_eq!(consumptions, 0);
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable local PostgreSQL database"]
+async fn approval_sizing_includes_agent_call_spend() -> TestResult {
+    factory_schema::with_factory_pool("costagentapproval", |pool, _| async move {
+        schema_with_agent_calls(&pool).await?;
+        let project = id(1);
+        seed_project(&pool, 1).await?;
+        let budget = create_test_budget_unit(&pool, 2, project, "microUsd", "mid", 100).await?;
+        let identity = start(&pool, 10, project, "agent-approval", 500).await?;
+        insert_agent_call(&pool, budget.id, 20, "mid", "settled", 90, Some(90), now_dt()).await?;
+        let requested = {
+            let mut tx = pool.begin().await?;
+            let requested = request_increase(
+                &mut tx,
+                &identity,
+                context(project, Uuid::nil(), Timestamp::now()),
+                120,
+                "agent calls consumed most of the budget",
+            )
+            .await?;
+            tx.commit().await?;
+            requested
+        };
+        assert_eq!(requested.budget_id, budget.id);
+        assert_eq!(requested.current_limit, 100);
+        assert_eq!(requested.requested_limit, 184);
+        assert_eq!(requested.spent, Some(90));
         Ok(())
     })
     .await

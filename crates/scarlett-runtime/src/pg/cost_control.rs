@@ -367,6 +367,32 @@ pub async fn project_revision(
     .await?)
 }
 
+pub(super) async fn agent_call_usage(
+    tx: &mut Transaction<'_, Postgres>,
+    budget: MatchingBudget,
+) -> Result<Usage, CostError> {
+    let recorded: bool = sqlx::query_scalar("SELECT to_regclass('factory_agent_calls') IS NOT NULL")
+        .fetch_one(&mut **tx)
+        .await?;
+    if !recorded {
+        return Ok(Usage { spent: 0, reserved: 0, unknown: 0 });
+    }
+    let row = sqlx::query_as::<_, (i64, i64, i64)>(
+        "SELECT COALESCE(sum(actual) FILTER (WHERE state='settled' AND $4),0)::bigint + \
+                count(*) FILTER (WHERE state='settled' AND NOT $4)::bigint AS spent, \
+                COALESCE(sum(cap) FILTER (WHERE state IN ('reserved','expired')),0)::bigint AS reserved, \
+                count(*) FILTER (WHERE state='expired')::bigint AS unknown \
+         FROM factory_agent_calls WHERE budget_id=$1 AND requested_at>=$2 AND requested_at<$3",
+    )
+    .bind(budget.id)
+    .bind(to_db(budget.period_from)?)
+    .bind(to_db(budget.period_to)?)
+    .bind(budget.unit == Unit::Money)
+    .fetch_one(&mut **tx)
+    .await?;
+    Ok(Usage { spent: row.0, reserved: row.1, unknown: row.2 })
+}
+
 pub(super) async fn usage(
     tx: &mut Transaction<'_, Postgres>,
     budget: MatchingBudget,
@@ -391,7 +417,12 @@ pub(super) async fn usage(
     .bind(budget.unit == Unit::Money)
     .fetch_one(&mut **tx)
     .await?;
-    Ok(Usage { spent: row.0, reserved: row.1, unknown: row.2 })
+    let agent = agent_call_usage(tx, budget).await?;
+    Ok(Usage {
+        spent: row.0.saturating_add(agent.spent),
+        reserved: row.1.saturating_add(agent.reserved),
+        unknown: row.2.saturating_add(agent.unknown),
+    })
 }
 
 fn budget_dto(row: BudgetRow, usage: Usage, at: Timestamp) -> Result<CostBudget, CostError> {
@@ -553,6 +584,37 @@ pub async fn read_budget_window(
     Ok(result)
 }
 
+pub(super) async fn agent_unknown_calls(
+    tx: &mut Transaction<'_, Postgres>,
+    org_id: &str,
+    project_id: Uuid,
+    goal_id: Option<&str>,
+    tier: &str,
+    from: Timestamp,
+    to: Timestamp,
+) -> Result<i64, CostError> {
+    let recorded: bool = sqlx::query_scalar("SELECT to_regclass('factory_agent_calls') IS NOT NULL")
+        .fetch_one(&mut **tx)
+        .await?;
+    if !recorded {
+        return Ok(0);
+    }
+    Ok(sqlx::query_scalar(
+        "SELECT count(*)::bigint FROM factory_agent_calls c \
+         JOIN factory_cost_budgets b ON b.id=c.budget_id \
+         WHERE b.org_id=$1 AND b.project_id=$2 AND b.goal_id IS NOT DISTINCT FROM $3 AND b.tier=$4 \
+           AND c.state='expired' AND c.requested_at>=$5 AND c.requested_at<$6",
+    )
+    .bind(org_id)
+    .bind(project_id)
+    .bind(goal_id)
+    .bind(tier)
+    .bind(to_db(from)?)
+    .bind(to_db(to)?)
+    .fetch_one(&mut **tx)
+    .await?)
+}
+
 pub async fn read_project_budgets(
     tx: &mut Transaction<'_, Postgres>,
     org_id: &str,
@@ -576,6 +638,18 @@ pub async fn read_project_budgets(
         .bind(to_db(to)?)
         .fetch_one(&mut **tx)
         .await?;
+        let unknown_calls = unknown_calls.saturating_add(
+            agent_unknown_calls(
+                tx,
+                org_id,
+                project_id,
+                budget.goal_id.as_deref(),
+                &budget.tier,
+                from,
+                to,
+            )
+            .await?,
+        );
         result.push(BudgetSnapshot {
             goal_id: budget.goal_id,
             tier: budget.tier,

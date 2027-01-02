@@ -8,8 +8,8 @@ use scarlett_runtime::pg::{
         CostApproval, approve_approval, requeue_approved_start, request_increase,
     },
     cost_control::{
-        BudgetInput, CostBudget, CostError, DispatchCostContext, authorize_dispatch_in,
-        create_budget, get_budget,
+        BudgetInput, BudgetSnapshot, CostBudget, CostError, DispatchCostContext,
+        authorize_dispatch_in, create_budget, get_budget, read_project_budgets,
     },
     cost_provider_calls::release_attempt_grant_in,
     work_item_funding::{
@@ -18,7 +18,7 @@ use scarlett_runtime::pg::{
         reserve_retry_in, settle_call_in, set_work_item_limit,
     },
 };
-use sqlx::PgPool;
+use sqlx::{PgPool, types::chrono::{DateTime, Duration, Utc}};
 use tokio::sync::Barrier;
 use uuid::Uuid;
 
@@ -81,25 +81,7 @@ async fn seed_project(pool: &PgPool, n: u64) -> TestResult {
 }
 
 async fn create_test_budget(pool: &PgPool, n: u64, project: Uuid, limit: i64) -> Result<CostBudget, CostError> {
-    let mut tx = pool.begin().await?;
-    let budget = create_budget(
-        &mut tx,
-        work_item_funding::ORG,
-        project,
-        &BudgetInput {
-            id: id(n),
-            owner_id: OWNER.into(),
-            goal_id: None,
-            tier: "mid".into(),
-            unit: "microUsd".into(),
-            period: "daily".into(),
-            limit_amount: limit,
-        },
-        Timestamp::now(),
-    )
-    .await?;
-    tx.commit().await?;
-    Ok(budget)
+    create_test_budget_unit(pool, n, project, "microUsd", "mid", limit).await
 }
 
 async fn start(
@@ -690,6 +672,226 @@ async fn a_new_period_grant_still_checks_the_budget_wide_limit() -> TestResult {
         .fetch_one(&pool)
         .await?;
         assert_eq!(grants, 1);
+        Ok(())
+    })
+    .await
+}
+async fn schema_with_agent_calls(pool: &PgPool) -> TestResult {
+    schema(pool).await?;
+    sqlx::raw_sql(
+        "CREATE TABLE factory_agent_calls (\
+         id uuid PRIMARY KEY, call_id uuid NOT NULL, budget_id uuid REFERENCES factory_cost_budgets(id), \
+         org_id text NOT NULL, project_id uuid NOT NULL, agent_id text NOT NULL, run_id text NOT NULL, \
+         role text NOT NULL, tier text NOT NULL, provider text NOT NULL, model text NOT NULL, \
+         requested_at timestamptz NOT NULL, cap bigint, state text NOT NULL CHECK (state IN ('reserved','settled','expired')), \
+         actual bigint, actual_at timestamptz, settled_at timestamptz, \
+         CHECK (cap IS NULL OR cap >= 0), \
+         CHECK ((state = 'reserved') = (actual IS NULL AND actual_at IS NULL AND settled_at IS NULL)), \
+         CHECK (state = 'reserved' OR actual >= 0), \
+         CHECK (state = 'reserved' OR actual_at IS NOT NULL), \
+         CHECK (state <> 'settled' OR (actual IS NOT NULL AND settled_at IS NOT NULL)))",
+    )
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+async fn create_test_budget_unit(
+    pool: &PgPool,
+    n: u64,
+    project: Uuid,
+    unit: &str,
+    tier: &str,
+    limit: i64,
+) -> Result<CostBudget, CostError> {
+    let mut tx = pool.begin().await?;
+    let budget = create_budget(
+        &mut tx,
+        work_item_funding::ORG,
+        project,
+        &BudgetInput {
+            id: id(n),
+            owner_id: OWNER.into(),
+            goal_id: None,
+            tier: tier.into(),
+            unit: unit.into(),
+            period: "daily".into(),
+            limit_amount: limit,
+        },
+        Timestamp::now(),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(budget)
+}
+
+fn now_dt() -> DateTime<Utc> {
+    Utc::now()
+}
+
+async fn insert_agent_call(
+    pool: &PgPool,
+    budget: Uuid,
+    n: u64,
+    tier: &str,
+    state: &str,
+    cap: i64,
+    actual: Option<i64>,
+    requested_at: DateTime<Utc>,
+) -> TestResult {
+    let (actual_at, settled_at) = match state {
+        "settled" => (Some(now_dt()), Some(now_dt())),
+        "expired" => (Some(now_dt()), None),
+        _ => (None, None),
+    };
+    sqlx::query(
+        "INSERT INTO factory_agent_calls \
+         (id,call_id,budget_id,org_id,project_id,agent_id,run_id,role,tier,provider,model,requested_at,cap,state,actual,actual_at,settled_at) \
+         VALUES ($1,$2,$3,$4,$5,'agent-1','run-1','agent',$6,'test-provider','test-model',$7,$8,$9,$10,$11,$12)",
+    )
+    .bind(id(n))
+    .bind(id(n + 10000))
+    .bind(budget)
+    .bind(work_item_funding::ORG)
+    .bind(id(1))
+    .bind(tier)
+    .bind(requested_at)
+    .bind(cap)
+    .bind(state)
+    .bind(actual)
+    .bind(actual_at)
+    .bind(settled_at)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+async fn insert_provider_call(
+    pool: &PgPool,
+    budget: Uuid,
+    identity: &AttemptIdentity,
+    cap: i64,
+    actual: i64,
+    reference: &str,
+) -> TestResult {
+    sqlx::query(
+        "INSERT INTO factory_cost_calls \
+         (id,budget_id,pending_start_id,work_item_generation,attempt_ordinal,call_number,org_id,project_id,role,tier,requested_at,expires_at,cap,state,actual,actual_at,external_reference,settled_at) \
+         VALUES ($1,$2,$3::uuid,$4,$5,1,$6,$7,'worker','mid',now(),now()+interval '7 days',$8,'settled',$9,now(),$10,now())",
+    )
+    .bind(Uuid::new_v4())
+    .bind(budget)
+    .bind(&identity.pending_start_id)
+    .bind(identity.work_item_generation)
+    .bind(identity.attempt_ordinal)
+    .bind(work_item_funding::ORG)
+    .bind(id(1))
+    .bind(cap)
+    .bind(actual)
+    .bind(reference)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+async fn project_budget_snapshots(pool: &PgPool, project: Uuid) -> Result<Vec<BudgetSnapshot>, CostError> {
+    let mut tx = pool.begin().await?;
+    let snapshots = read_project_budgets(&mut tx, work_item_funding::ORG, project, Timestamp::now()).await?;
+    tx.rollback().await?;
+    Ok(snapshots)
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable local PostgreSQL database"]
+async fn agent_calls_add_to_cost_call_usage_by_budget_window() -> TestResult {
+    factory_schema::with_factory_pool("costagentusage", |pool, _| async move {
+        schema_with_agent_calls(&pool).await?;
+        let project = id(1);
+        seed_project(&pool, 1).await?;
+        let budget = create_test_budget_unit(&pool, 2, project, "microUsd", "mid", 1000).await?;
+        let identity = start(&pool, 10, project, "agent-usage", 500).await?;
+        insert_provider_call(&pool, budget.id, &identity, 10, 10, "provider-call").await?;
+        insert_agent_call(&pool, budget.id, 20, "mid", "settled", 40, Some(40), now_dt()).await?;
+        insert_agent_call(&pool, budget.id, 21, "mid", "reserved", 30, None, now_dt()).await?;
+        insert_agent_call(&pool, budget.id, 22, "mid", "settled", 5, Some(5), now_dt()).await?;
+        let snapshot = budget_snapshot(&pool, project, budget.id).await?;
+        assert_eq!(snapshot.spent, Some(55));
+        assert_eq!(snapshot.reserved, 30);
+        assert_eq!(snapshot.remaining, Some(915));
+        assert_eq!(snapshot.state, "ok");
+        insert_agent_call(&pool, budget.id, 23, "mid", "expired", 20, None, now_dt()).await?;
+        let expired = budget_snapshot(&pool, project, budget.id).await?;
+        assert_eq!(expired.spent, None);
+        assert_eq!(expired.reserved, 50);
+        assert_eq!(expired.remaining, None);
+        assert_eq!(expired.state, "unknown");
+        let snapshots = project_budget_snapshots(&pool, project).await?;
+        assert_eq!(snapshots.len(), 1);
+        assert_eq!(snapshots[0].unknown_calls, 1);
+        assert_eq!(snapshots[0].spent, None);
+        assert_eq!(snapshots[0].reserved, 50);
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable local PostgreSQL database"]
+async fn agent_calls_count_once_per_call_in_calls_budgets() -> TestResult {
+    factory_schema::with_factory_pool("costagentcalls", |pool, _| async move {
+        schema_with_agent_calls(&pool).await?;
+        let project = id(1);
+        seed_project(&pool, 1).await?;
+        let budget = create_test_budget_unit(&pool, 2, project, "calls", "mid", 10).await?;
+        let other = create_test_budget_unit(&pool, 3, project, "calls", "cheap", 10).await?;
+        insert_agent_call(&pool, budget.id, 20, "mid", "settled", 1, Some(1), now_dt()).await?;
+        insert_agent_call(&pool, budget.id, 21, "mid", "settled", 1, Some(1), now_dt()).await?;
+        insert_agent_call(&pool, budget.id, 22, "mid", "reserved", 1, None, now_dt()).await?;
+        insert_agent_call(&pool, budget.id, 23, "mid", "settled", 1, Some(1), Utc::now() - Duration::days(1)).await?;
+        insert_agent_call(&pool, other.id, 30, "cheap", "settled", 1, Some(1), now_dt()).await?;
+        let snapshot = budget_snapshot(&pool, project, budget.id).await?;
+        assert_eq!(snapshot.spent, Some(2));
+        assert_eq!(snapshot.reserved, 1);
+        assert_eq!(snapshot.remaining, Some(7));
+        assert_eq!(snapshot.state, "ok");
+        insert_agent_call(&pool, budget.id, 24, "mid", "expired", 1, None, now_dt()).await?;
+        insert_agent_call(&pool, other.id, 31, "cheap", "expired", 1, None, now_dt()).await?;
+        let expired = budget_snapshot(&pool, project, budget.id).await?;
+        assert_eq!(expired.spent, None);
+        assert_eq!(expired.reserved, 2);
+        assert_eq!(expired.remaining, None);
+        assert_eq!(expired.state, "unknown");
+        let snapshots = project_budget_snapshots(&pool, project).await?;
+        assert_eq!(snapshots.len(), 2);
+        let first = snapshots.iter().find(|snapshot| snapshot.tier == "mid").expect("mid budget snapshot");
+        assert_eq!(first.unknown_calls, 1);
+        assert_eq!(first.spent, None);
+        assert_eq!(first.reserved, 2);
+        let second = snapshots.iter().find(|snapshot| snapshot.tier == "cheap").expect("cheap budget snapshot");
+        assert_eq!(second.unknown_calls, 1);
+        assert_eq!(second.spent, None);
+        assert_eq!(second.reserved, 1);
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable local PostgreSQL database"]
+async fn budget_reads_work_before_the_agent_call_ledger_exists() -> TestResult {
+    factory_schema::with_factory_pool("costagentmissing", |pool, _| async move {
+        schema(&pool).await?;
+        let project = id(1);
+        seed_project(&pool, 1).await?;
+        let budget = create_test_budget(&pool, 2, project, 100).await?;
+        let snapshot = budget_snapshot(&pool, project, budget.id).await?;
+        assert_eq!(snapshot.spent, Some(0));
+        assert_eq!(snapshot.reserved, 0);
+        assert_eq!(snapshot.remaining, Some(100));
+        assert_eq!(snapshot.state, "ok");
+        let snapshots = project_budget_snapshots(&pool, project).await?;
+        assert_eq!(snapshots.len(), 1);
+        assert_eq!(snapshots[0].unknown_calls, 0);
         Ok(())
     })
     .await
