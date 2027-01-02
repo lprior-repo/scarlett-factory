@@ -86,8 +86,35 @@ async fn retired_endpoints_are_not_mounted() -> TestResult {
         (Method::POST, "/web/config/providers/scarlett/connect"),
         (Method::POST, "/web/github/projects/example/sessions"),
     ] {
-        let (status, _, _) = raw(&router, method.clone(), path, None).await?;
-        assert_eq!(status, StatusCode::NOT_FOUND, "{method} {path}");
+        let (status, _, body) = raw(&router, method.clone(), path, None).await?;
+        if let Some(operation) = crate::units::parity::find(&method, path)
+            .filter(|operation| operation.state == crate::units::parity::State::Typed501)
+        {
+            assert_eq!(status, StatusCode::NOT_IMPLEMENTED, "{method} {path}");
+            let body: Value = serde_json::from_slice(&body)?;
+            let expected = match operation.family {
+                crate::units::parity::Family::Mastra => json!({
+                    "error": "Not implemented",
+                    "operation": operation.operation,
+                    "slice": operation.slice
+                }),
+                crate::units::parity::Family::Fabro => json!({
+                    "errors": [{
+                        "status": StatusCode::NOT_IMPLEMENTED.as_u16(),
+                        "title": "Not Implemented",
+                        "detail": format!("{} is not implemented", operation.operation),
+                        "code": "not_implemented",
+                        "meta": {
+                            "operation": operation.operation,
+                            "slice": operation.slice
+                        }
+                    }]
+                }),
+            };
+            assert_eq!(body, expected, "{method} {path}");
+        } else {
+            assert_eq!(status, StatusCode::NOT_FOUND, "{method} {path}");
+        }
     }
     Ok(())
 }
