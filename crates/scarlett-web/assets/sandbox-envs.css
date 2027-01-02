@@ -1,0 +1,22 @@
+.sandbox-envs { margin-block: 1.5rem; }
+.sandbox-envs-header, .sandbox-env-actions { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; }
+.sandbox-envs-header { justify-content: space-between; }
+.sandbox-envs-header h2 { margin: 0; }
+.sandbox-env-table { overflow-x: auto; }
+.sandbox-env-table table { width: 100%; border-collapse: collapse; }
+.sandbox-env-table :is(td, th) { border-block-end: 1px solid var(--rule); padding: .55rem .4rem; text-align: start; }
+.sandbox-env-table code { overflow-wrap: anywhere; }
+.sandbox-env-dialog {
+  inline-size: min(28rem, calc(100% - 2rem));
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--rule);
+  border-radius: .65rem;
+  padding: 1rem;
+}
+.sandbox-env-dialog::backdrop { background: #0006; }
+.sandbox-env-dialog h3 { margin-block-start: 0; }
+.sandbox-env-dialog form { display: grid; gap: .5rem; }
+.sandbox-env-dialog fieldset { border: 1px solid var(--rule); }
+.sandbox-env-dialog fieldset label + label { margin-inline-start: .5rem; }
+.sandbox-env-dialog footer { display: flex; justify-content: end; gap: .5rem; }
