@@ -440,6 +440,51 @@ fn catalog_rows(catalog: &ModelCatalog) -> Vec<CatalogRow> {
         .collect()
 }
 
+fn model_facts(
+    personal: bool,
+    scope_label: &str,
+    default_name: &str,
+    fallback: Option<&str>,
+) -> Element {
+    rsx! {
+        dl { class: "facts",
+            if !personal {
+                dt { "Model scope" }
+                dd { "{scope_label}" }
+            }
+            dt { "Default pack" }
+            dd { "{default_name}" }
+            if let Some(fallback) = fallback {
+                dt { "Start model fallback" }
+                dd { "{fallback}" }
+            }
+        }
+    }
+}
+
+fn available_models(catalog_view: &[CatalogRow]) -> Element {
+    rsx! {
+        section { aria_label: "Available models",
+            SectionHeader { title: "Available models".to_owned() }
+            if catalog_view.is_empty() {
+                p { class: "muted", role: "status", "No models are available in this scope." }
+            } else {
+                ul { class: "model-list",
+                    for entry in catalog_view.iter() {
+                        li { key: "{entry.id}",
+                            code { "{entry.id}" }
+                            span { class: "muted", " · {entry.detail}" }
+                            if let Some(warning) = &entry.chat_warning {
+                                span { class: "error", " · {warning}" }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 #[component]
 fn ModelForm(
     target: ModelTarget,
@@ -544,18 +589,7 @@ fn ModelForm(
                 p { class: "muted", "Organization administrator access is required to change model settings." }
             }
 
-            dl { class: "facts",
-                if !personal {
-                    dt { "Model scope" }
-                    dd { "{scope_label}" }
-                }
-                dt { "Default pack" }
-                dd { "{default_name}" }
-                if let Some(fallback) = fallback {
-                    dt { "Start model fallback" }
-                    dd { "{fallback}" }
-                }
-            }
+            {model_facts(personal, scope_label, &default_name, fallback)}
 
             SectionHeader { title: if personal { "Your model packs".to_owned() } else { "Model packs".to_owned() },
                 if !read_only {
@@ -690,24 +724,7 @@ fn ModelForm(
             }
 
             if catalog.is_some() {
-                section { aria_label: "Available models",
-                    SectionHeader { title: "Available models".to_owned() }
-                    if catalog_view.is_empty() {
-                        p { class: "muted", role: "status", "No models are available in this scope." }
-                    } else {
-                        ul { class: "model-list",
-                            for entry in catalog_view.iter() {
-                                li { key: "{entry.id}",
-                                    code { "{entry.id}" }
-                                    span { class: "muted", " · {entry.detail}" }
-                                    if let Some(warning) = &entry.chat_warning {
-                                        span { class: "error", " · {warning}" }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+                {available_models(&catalog_view)}
             }
 
             if let Some(message) = failure() {
@@ -733,4 +750,121 @@ async fn commit(
         Err(error) => failure.set(Some(error.to_string())),
     }
     pending.set(false);
+}
+
+#[cfg(test)]
+mod passive_view_tests {
+    use super::{CatalogRow, available_models, model_facts};
+    use dioxus::core::{DynamicNode, NoOpMutations, TemplateNode};
+    use dioxus::prelude::*;
+
+    fn observe(component: fn() -> Element) -> (Vec<&'static str>, String) {
+        let mut dom = VirtualDom::new(component);
+        dom.rebuild(&mut NoOpMutations);
+        let root = dom.base_scope().root_node();
+        let mut nodes = root
+            .template
+            .roots
+            .iter()
+            .rev()
+            .map(|node| (root, node))
+            .collect::<Vec<_>>();
+        let mut tags = Vec::new();
+        let mut text = String::new();
+        while let Some((vnode, node)) = nodes.pop() {
+            match node {
+                TemplateNode::Text { text: value } => text.push_str(value),
+                TemplateNode::Element { tag, children, .. } => {
+                    tags.push(*tag);
+                    nodes.extend(children.iter().rev().map(|child| (vnode, child)));
+                }
+                TemplateNode::Dynamic { id } => match &vnode.dynamic_nodes[*id] {
+                    DynamicNode::Text(value) => text.push_str(&value.value),
+                    DynamicNode::Placeholder(_) => {}
+                    DynamicNode::Fragment(fragment) => {
+                        nodes.extend(fragment.iter().rev().flat_map(|child| {
+                            child
+                                .template
+                                .roots
+                                .iter()
+                                .rev()
+                                .map(move |node| (child, node))
+                        }))
+                    }
+                    DynamicNode::Component(component) => {
+                        if let Some(scope) = component.mounted_scope(*id, vnode, &dom) {
+                            let child = scope.root_node();
+                            nodes.extend(
+                                child.template.roots.iter().rev().map(|node| (child, node)),
+                            );
+                        }
+                    }
+                },
+            }
+        }
+        (tags, text)
+    }
+
+    #[test]
+    fn factory_facts_keep_scope_default_and_fallback_order() {
+        fn view() -> Element {
+            model_facts(
+                false,
+                "Example scope",
+                "Example pack",
+                Some("Example fallback"),
+            )
+        }
+        let (tags, text) = observe(view);
+        assert_eq!(tags, ["dl", "dt", "dd", "dt", "dd", "dt", "dd"]);
+        assert_eq!(
+            text,
+            "Model scopeExample scopeDefault packExample packStart model fallbackExample fallback"
+        );
+    }
+
+    #[test]
+    fn personal_facts_omit_scope_and_absent_fallback() {
+        fn view() -> Element {
+            model_facts(true, "Unused", "Example pack", None)
+        }
+        let (tags, text) = observe(view);
+        assert_eq!(tags, ["dl", "dt", "dd"]);
+        assert_eq!(text, "Default packExample pack");
+    }
+
+    #[test]
+    fn empty_catalog_keeps_message_without_list() {
+        fn view() -> Element {
+            available_models(&[])
+        }
+        let (tags, text) = observe(view);
+        assert!(tags.contains(&"section"));
+        assert!(!tags.contains(&"ul"));
+        assert!(text.contains("No models are available in this scope."));
+    }
+
+    #[test]
+    fn populated_catalog_preserves_rows_detail_and_optional_warning() {
+        fn view() -> Element {
+            available_models(&[
+                CatalogRow {
+                    id: "example-a".into(),
+                    detail: "First detail".into(),
+                    chat_warning: None,
+                },
+                CatalogRow {
+                    id: "example-b".into(),
+                    detail: "Second detail".into(),
+                    chat_warning: Some("Example warning".into()),
+                },
+            ])
+        }
+        let (tags, text) = observe(view);
+        assert_eq!(tags.iter().filter(|&&tag| tag == "li").count(), 2);
+        assert_eq!(tags.iter().filter(|&&tag| tag == "code").count(), 2);
+        assert!(
+            text.ends_with("example-a · First detailexample-b · Second detail · Example warning")
+        );
+    }
 }
