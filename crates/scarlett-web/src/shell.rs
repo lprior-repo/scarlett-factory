@@ -33,7 +33,7 @@ pub(crate) fn AppShell() -> Element {
 
     rsx! {
         Outlet::<Route> {}
-        features::Failure {}
+        features::LoadFailure {}
         command_palette::CommandPalette { is_open }
     }
 }
@@ -41,11 +41,14 @@ pub(crate) fn AppShell() -> Element {
 pub(crate) type FactoryShellData = Resource<Result<(Project, BoardCatalog), api::ApiError>>;
 pub(crate) type ShellCatalog = Signal<Option<FactoryShellData>>;
 
-fn catalog_matches_project(
-    snapshot: &Option<Result<(Project, BoardCatalog), api::ApiError>>,
+pub(crate) fn catalog_for_project<'a>(
+    snapshot: &'a Option<Result<(Project, BoardCatalog), api::ApiError>>,
     project_id: &str,
-) -> bool {
-    matches!(snapshot, Some(Ok((project, _))) if project.id == project_id)
+) -> Option<&'a (Project, BoardCatalog)> {
+    match snapshot {
+        Some(Ok(data)) if data.0.id == project_id => Some(data),
+        _ => None,
+    }
 }
 
 #[component]
@@ -56,11 +59,8 @@ pub(crate) fn FactoryShell(project_id: String, active: String, child: Element) -
     use_context_provider(|| shell);
     let mut shell_data = use_context::<ShellCatalog>();
     use_effect(use_reactive!(|project_id| {
-        shell_data.set(if catalog_matches_project(&shell.read(), &project_id) {
-            Some(shell)
-        } else {
-            None
-        });
+        let snapshot = shell.read();
+        shell_data.set(catalog_for_project(&snapshot, &project_id).map(|_| shell));
     }));
     let mut shell_data_drop = shell_data;
     use_drop(move || shell_data_drop.set(None));
@@ -195,7 +195,7 @@ pub(crate) fn ErrorNotice(message: String) -> Element {
 mod tests {
     use super::*;
 
-    fn loaded_project(
+    fn snapshot(
         id: &str,
     ) -> Result<Option<Result<(Project, BoardCatalog), api::ApiError>>, serde_json::Error> {
         let project: Project = serde_json::from_str(&format!(r#"{{"id":"{id}","name":"{id}"}}"#))?;
@@ -203,24 +203,39 @@ mod tests {
         Ok(Some(Ok((project, catalog))))
     }
 
+    fn published_project<'a>(
+        snapshot: &'a Option<Result<(Project, BoardCatalog), api::ApiError>>,
+        current: &str,
+    ) -> Option<&'a str> {
+        catalog_for_project(snapshot, current).map(|(project, _)| project.id.as_str())
+    }
+
     #[test]
-    fn switching_to_a_loading_project_hides_the_previous_catalog() -> Result<(), serde_json::Error>
-    {
-        let loaded_a = loaded_project("a")?;
-        assert!(catalog_matches_project(&loaded_a, "a"));
-        assert!(!catalog_matches_project(&None, "b"));
-        assert!(!catalog_matches_project(&loaded_a, "b"));
+    fn switching_to_a_loading_project_publishes_no_catalog() -> Result<(), serde_json::Error> {
+        let loaded_a = snapshot("a")?;
+        assert_eq!(published_project(&loaded_a, "a"), Some("a"));
+        assert_eq!(published_project(&None, "b"), None);
+        assert_eq!(published_project(&loaded_a, "b"), None);
         Ok(())
     }
 
     #[test]
     fn a_late_response_from_the_previous_project_is_not_published() -> Result<(), serde_json::Error>
     {
-        let late_a = loaded_project("a")?;
-        assert!(!catalog_matches_project(&late_a, "b"));
-        let loaded_b = loaded_project("b")?;
-        assert!(catalog_matches_project(&loaded_b, "b"));
+        let late_a = snapshot("a")?;
+        assert_eq!(published_project(&late_a, "b"), None);
+        let loaded_b = snapshot("b")?;
+        assert_eq!(published_project(&loaded_b, "b"), Some("b"));
         Ok(())
+    }
+
+    #[test]
+    fn a_failed_catalog_is_not_published() {
+        let failed = Some(Err(api::ApiError::Http {
+            status: 503,
+            message: None,
+        }));
+        assert_eq!(published_project(&failed, "a"), None);
     }
 }
 
