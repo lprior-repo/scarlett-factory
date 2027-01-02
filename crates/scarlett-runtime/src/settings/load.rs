@@ -12,7 +12,10 @@ use crate::settings::save::{save_settings, write_file_atomically};
 pub fn load_settings(app_data_dir: &Path, settings_path: &Path) -> Result<Settings, SettingsError> {
     migrate_from_auth(app_data_dir, settings_path)?;
     let mut settings = if settings_path.exists() {
-        load_existing(settings_path).unwrap_or_else(|_| Settings::defaults())
+        match load_existing(settings_path) {
+            Ok(settings) => settings,
+            Err(_) => Settings::defaults(),
+        }
     } else {
         Settings::defaults()
     };
@@ -93,8 +96,11 @@ fn persist_preview_lines(raw: &Value, settings: &Settings, path: &Path) {
         .doc
         .get("preferences")
         .and_then(|p| p.get("previewLines"))
-        .cloned()
-        .unwrap_or(Value::Null);
+        .cloned();
+    let preview_lines = match preview_lines {
+        Some(value) => value,
+        None => Value::Null,
+    };
     preferences.insert("previewLines".to_string(), preview_lines);
 
     let mut out = js::spread(Some(raw));

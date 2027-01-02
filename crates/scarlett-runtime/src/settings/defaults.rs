@@ -148,5 +148,8 @@ pub fn default_section(section: &str) -> Obj {
 }
 
 pub fn default_value(section: &str, key: &str) -> Value {
-    default_section(section).remove(key).unwrap_or(Value::Null)
+    match default_section(section).remove(key) {
+        Some(value) => value,
+        None => Value::Null,
+    }
 }
