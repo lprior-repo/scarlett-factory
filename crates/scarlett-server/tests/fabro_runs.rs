@@ -972,10 +972,9 @@ async fn run_json_shape_matches_fabro_contract() {
     ] {
         assert!(body.get(key).is_some(), "missing key {key}");
     }
-    assert_eq!(
-        body["created_by"],
-        json!({"kind": "system", "system_kind": "engine"})
-    );
+    assert_eq!(body["created_by"], Value::Null);
+    assert_eq!(body["workflow"]["node_count"], Value::Null);
+    assert_eq!(body["workflow"]["edge_count"], Value::Null);
     assert_eq!(body["origin"], json!({"kind": "api"}));
     assert_eq!(body["usage"], json!({"tokens": {}}));
     assert_eq!(body["size"], json!("XS"));

@@ -51,6 +51,8 @@ impl Fixture {
             .await?;
         owner::install(&pool).await?;
         for migration in [
+            include_str!("../../../../../../migrations/0100-api-runs.sql"),
+            include_str!("../../../../../../migrations/0456-run-admission.sql"),
             include_str!("../../../../../../migrations/0310-api-credentials.sql"),
             include_str!("../../../../../../migrations/0430-agent-run-tools.sql"),
             include_str!("../../../../../../migrations/0440-agent-run-tools-scope.sql"),
@@ -238,6 +240,12 @@ async fn every_run_operation_uses_the_full_mounted_production_router() -> TestRe
     )
     .await?;
     assert_eq!(body["title"], json!("child"));
+    assert_eq!(body["created_by"], Value::Null);
+    assert_eq!(body["workflow"]["node_count"], json!(1));
+    assert_eq!(body["workflow"]["edge_count"], json!(0));
+    assert_eq!(body["workflow"]["graph_name"], Value::Null);
+    assert_eq!(body["automation"], Value::Null);
+    assert!(body["timestamps"]["started_at"].is_string());
     let body = expect(
         &fixture,
         Method::PATCH,
