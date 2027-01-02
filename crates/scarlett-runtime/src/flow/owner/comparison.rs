@@ -87,94 +87,150 @@ fn same_completions(
     Ok(trials.next().is_none())
 }
 
+struct Trial {
+    proposed: State,
+    actual: Out,
+    first: Option<(usize, &'static str)>,
+}
+
+fn replay_original(
+    history: &api::ExecutionLog,
+    mut original: State,
+    mut expected: Out,
+    bytes: &mut Vec<u8>,
+    cursor: usize,
+) -> Result<(State, Out, usize), Error> {
+    let Record::Host(event) = history.records.get(cursor).ok_or_else(invalid)? else {
+        return Err(invalid());
+    };
+    if cursor != 0
+        && matches!(
+            event,
+            scarlett_flow::Event::Started { .. } | scarlett_flow::Event::StartedWithCounts { .. }
+        )
+    {
+        return Err(invalid());
+    }
+    (original, expected) = apply(original, event.to_owned(), expected);
+    let end = cursor + expected.records.len();
+    let recorded = history.records.get(cursor..end).ok_or_else(invalid)?;
+    if recorded.is_empty() {
+        return Err(invalid());
+    }
+    for (saved, replayed) in recorded.iter().zip(&expected.records) {
+        if !same_bytes(saved, replayed, bytes)? {
+            return Err(invalid());
+        }
+    }
+    Ok((original, expected, end))
+}
+
+fn compare_trial(
+    history: &api::ExecutionLog,
+    original: &State,
+    expected: &Out,
+    mut trial: Trial,
+    bytes: &mut Vec<u8>,
+    completed: &mut usize,
+    cursor: usize,
+    end: usize,
+) -> Result<Trial, Error> {
+    if trial.first.is_some() {
+        return Ok(trial);
+    }
+    let Record::Host(event) = history.records.get(cursor).ok_or_else(invalid)? else {
+        return Err(invalid());
+    };
+    (trial.proposed, trial.actual) = apply(trial.proposed, event.to_owned(), trial.actual);
+    let recorded = history.records.get(cursor..end).ok_or_else(invalid)?;
+    for (offset, (saved, saved_trial)) in recorded.iter().zip(&trial.actual.records).enumerate() {
+        if !same_bytes(saved, saved_trial, bytes)? {
+            trial.first = Some((cursor + offset, "record"));
+            return Ok(trial);
+        }
+    }
+    if recorded.len() != trial.actual.records.len() {
+        trial.first = Some((
+            cursor + recorded.len().min(trial.actual.records.len()),
+            "record",
+        ));
+        return Ok(trial);
+    }
+    if expected.commands.len() != trial.actual.commands.len()
+        || !same_bytes(&expected.commands, &trial.actual.commands, bytes)?
+        || expected
+            .commands
+            .iter()
+            .any(|command| effect(original, command) != effect(&trial.proposed, command))
+    {
+        trial.first = Some((cursor, "command"));
+        return Ok(trial);
+    }
+    if !same_completions(original, &trial.proposed, completed, bytes)?
+        || !original.held().eq(trial.proposed.held())
+    {
+        trial.first = Some((cursor, "state"));
+        return Ok(trial);
+    }
+    if original.status() != trial.proposed.status()
+        || original.finished() != trial.proposed.finished()
+    {
+        trial.first = Some((cursor, "status"));
+    }
+    Ok(trial)
+}
+
 fn compare(history: api::ExecutionLog, candidate: CheckedGraph) -> Result<Value, Error> {
     if history.records.is_empty() {
         return Err(invalid());
     }
+    let execution = history.execution;
+    let status = history.status.clone();
     let mut original = start(history.graph);
-    let mut proposed = start(candidate);
     let mut expected = Out::default();
-    let mut actual = Out::default();
+    let mut trial = Trial {
+        proposed: start(candidate),
+        actual: Out::default(),
+        first: None,
+    };
     let mut bytes = Vec::new();
-    let mut first = None;
-    let mut cursor = 0;
     let mut completed = 0;
-    while cursor < history.records.len() {
-        let Record::Host(event) = history.records.get(cursor).ok_or_else(invalid)? else {
-            return Err(invalid());
-        };
-        if cursor != 0
-            && matches!(
-                event,
-                scarlett_flow::Event::Started { .. }
-                    | scarlett_flow::Event::StartedWithCounts { .. }
-            )
-        {
-            return Err(invalid());
+    let mut cursor = 0;
+    for index in 0..history.records.len() {
+        if index < cursor {
+            continue;
         }
-        (original, expected) = apply(original, event.to_owned(), expected);
-        let end = cursor + expected.records.len();
-        let recorded = history.records.get(cursor..end).ok_or_else(invalid)?;
-        if recorded.is_empty() {
-            return Err(invalid());
-        }
-        for (saved, replayed) in recorded.iter().zip(&expected.records) {
-            if !same_bytes(saved, replayed, &mut bytes)? {
-                return Err(invalid());
-            }
-        }
-        if first.is_none() {
-            (proposed, actual) = apply(proposed, event.to_owned(), actual);
-            for (offset, (saved, trial)) in recorded.iter().zip(&actual.records).enumerate() {
-                if !same_bytes(saved, trial, &mut bytes)? {
-                    first = Some((cursor + offset, "record"));
-                    break;
-                }
-            }
-            if first.is_none() && recorded.len() != actual.records.len() {
-                first = Some((cursor + recorded.len().min(actual.records.len()), "record"));
-            }
-            if first.is_none()
-                && (expected.commands.len() != actual.commands.len()
-                    || !same_bytes(&expected.commands, &actual.commands, &mut bytes)?
-                    || expected
-                        .commands
-                        .iter()
-                        .any(|command| effect(&original, command) != effect(&proposed, command)))
-            {
-                first = Some((cursor, "command"));
-            }
-            if first.is_none()
-                && (!same_completions(&original, &proposed, &mut completed, &mut bytes)?
-                    || !original.held().eq(proposed.held()))
-            {
-                first = Some((cursor, "state"));
-            }
-            if first.is_none()
-                && (original.status() != proposed.status()
-                    || original.finished() != proposed.finished())
-            {
-                first = Some((cursor, "status"));
-            }
-        }
+        let end;
+        (original, expected, end) =
+            replay_original(&history, original, expected, &mut bytes, index)?;
+        trial = compare_trial(
+            &history,
+            &original,
+            &expected,
+            trial,
+            &mut bytes,
+            &mut completed,
+            index,
+            end,
+        )?;
         cursor = end;
     }
     if original.record_count() != cursor
-        || original.finished() == (history.status.as_deref() == Some("running"))
+        || original.finished() == (status.as_deref() == Some("running"))
     {
         return Err(invalid());
     }
-    if let Some(status) = history.status
+    if let Some(status) = status
         && original.finished()
         && json!(original.status()) != status
     {
         return Err(invalid());
     }
     Ok(json!({
-        "execution": history.execution,
+        "execution": execution,
         "records": cursor,
         "finished": original.finished(),
-        "matched": first.is_none(),
-        "first_difference": first.map(|(index, kind)| json!({"record": index, "kind":kind}))
+        "matched": trial.first.is_none(),
+        "first_difference": trial.first.map(|(index, kind)| json!({"record": index, "kind":kind}))
     }))
 }
