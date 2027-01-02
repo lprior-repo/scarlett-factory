@@ -1,0 +1,109 @@
+#![forbid(unsafe_code)]
+
+//! Reachability mount for the reviewed FB14 models/completions slice.
+//!
+//! The request/response contract lives in [`super::models`]; this module only
+//! supplies the real server dependencies: the embedded provider registry as the
+//! catalog, project-scoped decrypted credentials, project authentication, and
+//! an HTTP [`LlmPort`](super::models::LlmPort) for OpenAI-compatible chat
+//! completions providers.
+//!
+//! Callers identify the project with the `x-scarlett-project` header. Requests
+//! still pass through the server's normal local-request gate; the header scopes
+//! which project's credentials and model scope apply.
+
+use std::sync::Arc;
+
+use axum::extract::{Request, State};
+use axum::http::{StatusCode, header};
+use axum::middleware::Next;
+use axum::response::{IntoResponse, Response};
+use axum::routing::Router;
+use serde_json::json;
+
+use super::super::{Original, ProjectReads, factory_projects, factory_request_auth};
+use super::fb14_catalog::registry_catalog;
+use super::fb14_credentials::StorageCredentials;
+use super::fb14_llm::HttpLlm;
+use super::models::{self, Caller, ModelsService};
+
+pub const PROJECT_HEADER: &str = "x-scarlett-project";
+
+#[derive(Clone)]
+struct MountState {
+    storage: Arc<ProjectReads>,
+}
+
+/// Models/completions router wired to the real catalog, credential storage and
+/// HTTP LLM port, with project authentication applied to every route.
+pub fn router(storage: ProjectReads) -> Router<Original> {
+    let storage = Arc::new(storage);
+    let catalog = registry_catalog();
+    let service = ModelsService::new(
+        Arc::clone(&catalog),
+        Arc::new(StorageCredentials::new(
+            Arc::clone(&storage),
+            Arc::clone(&catalog),
+        )),
+        Arc::new(HttpLlm::new(Arc::clone(&storage), catalog)),
+    );
+    models::router(service)
+        .layer(axum::middleware::from_fn_with_state(
+            MountState { storage },
+            project_caller,
+        ))
+        .with_state::<Original>(())
+}
+
+async fn project_caller(
+    State(state): State<MountState>,
+    mut request: Request,
+    next: Next,
+) -> Response {
+    let auth = match factory_request_auth::resolve_request_auth(&request) {
+        Ok(auth) => auth,
+        Err(_) => {
+            return error_response(StatusCode::UNAUTHORIZED, "Authentication required.");
+        }
+    };
+    let project_id = request
+        .headers()
+        .get(PROJECT_HEADER)
+        .and_then(|value| value.to_str().ok())
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned);
+    let Some(project_id) = project_id else {
+        return error_response(
+            StatusCode::BAD_REQUEST,
+            "x-scarlett-project header is required",
+        );
+    };
+    match factory_projects::get(&state.storage.pool, &auth.org_id, &project_id).await {
+        Ok(Some(_)) => {}
+        Ok(None) => {
+            return error_response(StatusCode::NOT_FOUND, "Unknown project.");
+        }
+        Err(error) => {
+            return error_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                &format!("Failed to load project: {error}"),
+            );
+        }
+    }
+    request.extensions_mut().insert(Caller {
+        org_id: auth.org_id,
+        user_id: auth.user_id,
+        project_id,
+    });
+    next.run(request).await
+}
+
+fn error_response(status: StatusCode, detail: &str) -> Response {
+    (
+        status,
+        [(header::CONTENT_TYPE, "application/json")],
+        json!({"error": detail}).to_string(),
+    )
+        .into_response()
+}
