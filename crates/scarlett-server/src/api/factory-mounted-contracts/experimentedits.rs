@@ -162,31 +162,32 @@ async fn mounted_experiment_patch_updates_the_owned_experiment() -> TestResult {
     assert_eq!(reread["description"], "Updated by the mounted route");
     assert_eq!(reread["metadata"], json!({"revision":2,"source":"mounted"}));
 
-    let (status, cleared) = send(
+    let (status, rejected) = send(
         &router,
         Method::PATCH,
         path,
         Some(json!({"description":null})),
     )
     .await?;
-    assert_eq!(status, StatusCode::OK, "{cleared}");
-    assert!(cleared.get("description").is_none(), "{cleared}");
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{rejected}");
+    assert_eq!(rejected["error"], "Invalid request body");
+    assert_eq!(rejected["issues"][0]["field"], "description");
     let persisted: Option<String> = sqlx::query_scalar(
         "SELECT description FROM scarlett_experiments WHERE id='experiment-patch'",
     )
     .fetch_one(&fx.pool)
     .await?;
-    assert_eq!(persisted, None);
+    assert_eq!(persisted.as_deref(), Some("Updated by the mounted route"));
 
     let (status, preserved) = send(
         &router,
         Method::PATCH,
         path,
-        Some(json!({"name":"Description remains clear"})),
+        Some(json!({"name":"Description remains intact"})),
     )
     .await?;
     assert_eq!(status, StatusCode::OK, "{preserved}");
-    assert!(preserved.get("description").is_none(), "{preserved}");
+    assert_eq!(preserved["description"], "Updated by the mounted route");
     Ok(())
 }
 

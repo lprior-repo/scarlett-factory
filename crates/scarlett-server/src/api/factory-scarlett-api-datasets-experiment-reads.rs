@@ -52,8 +52,8 @@ pub(in super::super) async fn list_experiment_results(
             WHERE "experimentId"=e.id AND ($3::text IS NULL OR status=$3)
               AND ($4::text[] IS NULL OR tags @> to_jsonb($4::text[])))
            FROM scarlett_experiments e WHERE e.id=$1 AND e."datasetId"=$2
-             AND (e."organizationId" IS NULL OR e."organizationId"=$7)
-             AND (e."projectId" IS NULL OR e."projectId"=$8)"#,
+              AND e."organizationId"=$7
+              AND e."projectId"=$8"#,
     );
     let result = sqlx::query_as::<_, (Value, i64)>(&query)
         .bind(experiment_id)
@@ -89,7 +89,7 @@ pub(in super::super) async fn get_dataset_experiment(
     experiment_id: &str,
 ) -> Response {
     let sql = format!(
-        "SELECT {EXPERIMENT_JSON_PROJECTION} FROM scarlett_experiments e WHERE id=$1 AND \"datasetId\"=$2 AND (\"organizationId\" IS NULL OR \"organizationId\"=$3) AND (\"projectId\" IS NULL OR \"projectId\"=$4)"
+        "SELECT {EXPERIMENT_JSON_PROJECTION} FROM scarlett_experiments e WHERE id=$1 AND \"datasetId\"=$2 AND \"organizationId\"=$3 AND \"projectId\"=$4"
     );
     match sqlx::query_scalar::<_, Value>(&sql)
         .bind(experiment_id)

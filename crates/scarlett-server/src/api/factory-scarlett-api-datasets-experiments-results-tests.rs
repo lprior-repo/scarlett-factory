@@ -847,7 +847,7 @@ async fn purging_waits_for_dataset_parent_before_scrubbing_results() -> Result<(
         .map_err(|error| error.to_string())
     });
     assert!(experiment_row_lock_wait(&pool, blocker).await?);
-    sqlx::query(r#"INSERT INTO scarlett_experiment_results (id, "experimentId", "itemId", input, output, attempt, "retryCount", "startedAt", "completedAt", "createdAt") VALUES ('r-purge', 'e-purge', 'it-purge', '{"private":true}', '{"alsoPrivate":true}', 0, 0, now(), now(), now())"#)
+    sqlx::query(r#"INSERT INTO scarlett_experiment_results (id, "experimentId", "itemId", input, output, attempt, "retryCount", "startedAt", "completedAt", "organizationId", "projectId", "createdAt") VALUES ('r-purge', 'e-purge', 'it-purge', '{"private":true}', '{"alsoPrivate":true}', 0, 0, now(), now(), 'local', 'a1000000-0000-4000-8000-000000000011', now())"#)
         .execute(&mut *guard).await?;
     guard.commit().await?;
     assert_eq!(purge.await??, (StatusCode::OK, json!({"success":true})));

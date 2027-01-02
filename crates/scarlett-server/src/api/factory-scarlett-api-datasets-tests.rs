@@ -1046,7 +1046,7 @@ async fn delete_dataset_scoped_miss_is_404_without_leak_and_managed_is_conflict(
 }
 
 #[tokio::test]
-async fn delete_dataset_preserves_experiment_results_and_detaches_experiment()
+async fn delete_dataset_removes_experiment_results_and_detaches_experiment()
 -> Result<(), Box<dyn Error>> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let (router, pool) = fixture(&db).await?;
@@ -1072,13 +1072,12 @@ async fn delete_dataset_preserves_experiment_results_and_detaches_experiment()
     .await?;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body, json!({"success":true}));
-    let result: (Value, Value) = sqlx::query_as(
-        r#"SELECT input,output FROM scarlett_experiment_results WHERE id='completed-result'"#,
+    let result_count: i64 = sqlx::query_scalar(
+        r#"SELECT count(*) FROM scarlett_experiment_results WHERE id='completed-result'"#,
     )
     .fetch_one(&pool)
     .await?;
-    assert_eq!(result.0, json!({"question":42}));
-    assert_eq!(result.1, json!({"answer":42}));
+    assert_eq!(result_count, 0);
     let attachment: (String, Option<String>, Option<i32>) = sqlx::query_as(
         r#"SELECT status,"datasetId","datasetVersion" FROM scarlett_experiments WHERE id='completed-exp'"#,
     )

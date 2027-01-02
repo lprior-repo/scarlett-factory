@@ -411,7 +411,11 @@ pub(super) async fn delete_dataset(
         .execute(&mut *transaction)
         .await;
     let discard = targeted_scoring::discard(&mut transaction, Some(id), None, None).await;
-    if del_jobs.is_err() || discard.is_err() {
+    let del_results = sqlx::query(r#"DELETE FROM scarlett_experiment_results WHERE "experimentId" IN (SELECT id FROM scarlett_experiments WHERE "datasetId"=$1)"#)
+        .bind(id)
+        .execute(&mut *transaction)
+        .await;
+    if del_jobs.is_err() || discard.is_err() || del_results.is_err() {
         transaction.rollback().await.ok();
         return native_json(
             StatusCode::INTERNAL_SERVER_ERROR,

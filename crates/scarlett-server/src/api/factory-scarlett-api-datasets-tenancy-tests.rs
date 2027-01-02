@@ -198,6 +198,113 @@ async fn experiment_result_writes_require_experiment_project_ownership()
 }
 
 #[tokio::test]
+async fn experiment_scope_requires_exact_org_and_project_including_null_rows()
+-> Result<(), Box<dyn Error>> {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let (router, pool) = fixture(&db).await?;
+    seed_dataset(&pool, "ds-scope", "local").await?;
+    sqlx::query("INSERT INTO scarlett_dataset_items(id,\"datasetId\",\"datasetVersion\",input,\"createdAt\",\"updatedAt\") VALUES('it-scope','ds-scope',0,'{\"q\":1}',now(),now())")
+        .execute(&pool)
+        .await?;
+    for (id, project) in [
+        ("exp-owned", Some(PROJECT_ID)),
+        ("exp-foreign", Some(FOREIGN_PROJECT_ID)),
+        ("exp-null", None),
+    ] {
+        sqlx::query("INSERT INTO scarlett_experiments(id,name,status,\"totalItems\",\"succeededCount\",\"failedCount\",\"skippedCount\",\"datasetId\",\"datasetVersion\",\"organizationId\",\"projectId\",\"createdAt\",\"updatedAt\") VALUES($1,$1,'pending',1,0,0,0,'ds-scope',0,'local',$2,now(),now())")
+            .bind(id)
+            .bind(project)
+            .execute(&pool)
+            .await?;
+        sqlx::query("INSERT INTO scarlett_experiment_results(id,\"experimentId\",\"itemId\",input,output,\"startedAt\",\"completedAt\",\"retryCount\",\"organizationId\",\"projectId\",\"createdAt\") VALUES($1,$2,'it-scope','{}','{}',now(),now(),0,'local',$3,now())")
+            .bind(format!("res-{id}"))
+            .bind(id)
+            .bind(project)
+            .execute(&pool)
+            .await?;
+    }
+    for id in ["exp-foreign", "exp-null"] {
+        assert_eq!(
+            req(
+                &router,
+                Method::GET,
+                &format!("/api/datasets/ds-scope/experiments/{id}"),
+                Value::Null,
+            )
+            .await?,
+            (
+                StatusCode::NOT_FOUND,
+                json!({"error":format!("Experiment not found: {id}")})
+            )
+        );
+        let (status, listed) = req(
+            &router,
+            Method::GET,
+            &format!("/api/datasets/ds-scope/experiments/{id}/results"),
+            Value::Null,
+        )
+        .await?;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{listed}");
+        assert_eq!(
+            req(
+                &router,
+                Method::POST,
+                &format!("/api/datasets/ds-scope/experiments/{id}/results"),
+                json!({"itemId":"it-scope","output":{"answer":1}}),
+            )
+            .await?,
+            (
+                StatusCode::NOT_FOUND,
+                json!({"error":format!("Experiment not found: {id}")})
+            )
+        );
+        assert_eq!(
+            req(
+                &router,
+                Method::PATCH,
+                &format!("/api/datasets/ds-scope/experiments/{id}"),
+                json!({"name":"stolen"}),
+            )
+            .await?,
+            (
+                StatusCode::NOT_FOUND,
+                json!({"error":format!("Experiment not found: {id}")})
+            )
+        );
+        assert_eq!(
+            req(
+                &router,
+                Method::PATCH,
+                &format!("/api/datasets/ds-scope/experiments/{id}/results/res-{id}"),
+                json!({"status":"reviewed"}),
+            )
+            .await?,
+            (
+                StatusCode::NOT_FOUND,
+                json!({"error":format!("Experiment result not found: res-{id}")})
+            )
+        );
+    }
+    let (status, owned) = req(
+        &router,
+        Method::GET,
+        "/api/datasets/ds-scope/experiments/exp-owned/results",
+        Value::Null,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{owned}");
+    assert_eq!(owned["pagination"]["total"], json!(1));
+    assert_eq!(owned["results"][0]["id"], json!("res-exp-owned"));
+    let persisted: (i64, i64) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM scarlett_experiments WHERE name='stolen'),(SELECT count(*) FROM scarlett_experiment_results WHERE status='reviewed')",
+    )
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(persisted, (0, 0));
+    Ok(())
+}
+
+#[tokio::test]
 async fn update_experiment_rejects_unknown_key() -> Result<(), Box<dyn Error>> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let (router, pool) = fixture(&db).await?;

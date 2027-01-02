@@ -547,8 +547,8 @@ pub(super) async fn create_experiment(
     };
     let (locked_version, locked_organization_id, locked_project_id) = pin;
     let version = requested_version.map_or(locked_version, |version| version);
-    let result = sqlx::query_as::<_, (String, String)>(
-        "INSERT INTO scarlett_experiments(id,name,description,metadata,provenance,\"experimentSetId\",\"comparisonId\",\"variantId\",\"trialIndex\",\"datasetId\",\"datasetVersion\",\"targetType\",\"targetId\",\"scorerIds\",status,\"totalItems\",\"succeededCount\",\"failedCount\",\"skippedCount\",\"startedAt\",\"organizationId\",\"projectId\",\"createdAt\",\"updatedAt\",\"scorerVersions\") VALUES(COALESCE($1,gen_random_uuid()::text),$2,$3,$4::jsonb,$5::jsonb,$6,$7,$8,$9::integer,$10,$11::integer,$12,$13,$14::jsonb,'running',$15::integer,0,0,0,now(),$16,$17,now(),now(),$18) RETURNING id,to_char(\"startedAt\" AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')",
+    let result = sqlx::query_as::<_, (String, Option<String>)>(
+        "INSERT INTO scarlett_experiments(id,name,description,metadata,provenance,\"experimentSetId\",\"comparisonId\",\"variantId\",\"trialIndex\",\"datasetId\",\"datasetVersion\",\"targetType\",\"targetId\",\"scorerIds\",status,\"totalItems\",\"succeededCount\",\"failedCount\",\"skippedCount\",\"startedAt\",\"organizationId\",\"projectId\",\"createdAt\",\"updatedAt\",\"scorerVersions\") VALUES(COALESCE($1,gen_random_uuid()::text),$2,$3,$4::jsonb,$5::jsonb,$6,$7,$8,$9::integer,$10,$11::integer,$12,$13,$14::jsonb,'pending',$15::integer,0,0,0,NULL,$16,$17,now(),now(),$18) RETURNING id,to_char(\"startedAt\" AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')",
     )
     .bind(id)
     .bind(value.get("name").and_then(Value::as_str))
@@ -583,7 +583,7 @@ pub(super) async fn create_experiment(
                 StatusCode::OK,
                 json!({
                     "experimentId":experiment_id,
-                    "status":"running",
+                    "status":"pending",
                     "totalItems":item_count,
                     "datasetVersion":version,
                     "succeededCount":0,

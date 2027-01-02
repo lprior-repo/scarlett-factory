@@ -18,8 +18,7 @@ pub(super) async fn persist_result_review(
 ) -> sqlx::Result<ReviewMutation> {
     let mut transaction = pool.begin().await?;
     let owns = |organization: Option<String>, project: Option<String>| {
-        organization.is_none_or(|owner| owner == organization_id)
-            && project.is_none_or(|owner| owner == project_id)
+        organization.as_deref() == Some(organization_id) && project.as_deref() == Some(project_id)
     };
     let dataset_owner = sqlx::query_as::<_, (Option<String>, Option<String>)>(
         r#"SELECT "organizationId","projectId" FROM scarlett_datasets WHERE id=$1 FOR UPDATE"#,
@@ -48,10 +47,10 @@ pub(super) async fn persist_result_review(
           ON result."experimentId"=job."experimentId" AND result."itemId"=job."itemId"
         JOIN scarlett_experiments e ON e.id=result."experimentId"
         WHERE job."datasetId"=$1 AND job."experimentId"=$2 AND result.id=$3
-          AND (result."organizationId" IS NULL OR result."organizationId"=$4)
-          AND (result."projectId" IS NULL OR result."projectId"=$5)
-          AND (e."organizationId" IS NULL OR e."organizationId"=$4)
-          AND (e."projectId" IS NULL OR e."projectId"=$5)
+          AND result."organizationId"=$4
+          AND result."projectId"=$5
+          AND e."organizationId"=$4
+          AND e."projectId"=$5
     )"#,
     )
     .bind(dataset_id)
@@ -77,10 +76,10 @@ pub(super) async fn persist_result_review(
             ) AS purged
             FROM scarlett_experiment_results r JOIN scarlett_experiments e ON e.id=r."experimentId"
             WHERE r.id=$1 AND e.id=$2 AND e."datasetId"=$3
-              AND (r."organizationId" IS NULL OR r."organizationId"=$4)
-              AND (r."projectId" IS NULL OR r."projectId"=$5)
-              AND (e."organizationId" IS NULL OR e."organizationId"=$4)
-              AND (e."projectId" IS NULL OR e."projectId"=$5)
+              AND r."organizationId"=$4
+              AND r."projectId"=$5
+              AND e."organizationId"=$4
+              AND e."projectId"=$5
         )
         UPDATE scarlett_experiment_results r SET
             status=CASE WHEN $11 THEN NULL WHEN $9 THEN $6 ELSE r.status END,

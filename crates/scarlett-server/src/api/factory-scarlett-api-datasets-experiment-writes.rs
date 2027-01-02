@@ -22,7 +22,7 @@ fn experiment_patch_issues(value: &Value) -> Vec<Value> {
         .filter_map(|(field, item)| {
             let expected = match field.as_str() {
                 "name" if item.is_string() => return None,
-                "description" if item.is_string() || item.is_null() => return None,
+                "description" if item.is_string() => return None,
                 "metadata" if item.is_object() => return None,
                 "name" | "description" => "string",
                 "metadata" => "record",
@@ -62,7 +62,7 @@ pub(in super::super) async fn update_experiment(
             return Ok::<_, sqlx::Error>(None);
         }
         let exists = sqlx::query_scalar::<_, i32>(
-            "SELECT 1 FROM scarlett_experiments WHERE id=$1 AND \"datasetId\"=$2 AND (\"organizationId\" IS NULL OR \"organizationId\"=$3) AND (\"projectId\" IS NULL OR \"projectId\"=$4) FOR UPDATE",
+            "SELECT 1 FROM scarlett_experiments WHERE id=$1 AND \"datasetId\"=$2 AND \"organizationId\"=$3 AND \"projectId\"=$4 FOR UPDATE",
         )
         .bind(experiment_id)
         .bind(dataset_id)
@@ -80,7 +80,7 @@ pub(in super::super) async fn update_experiment(
             transaction.rollback().await?;
             return Ok(Some(false));
         }
-        let result = sqlx::query("UPDATE scarlett_experiments SET name=COALESCE($3,name),description=CASE WHEN $8 ? 'description' THEN $8->>'description' ELSE description END,metadata=COALESCE($5::jsonb,metadata),\"updatedAt\"=now(),\"updatedAtZ\"=now() WHERE id=$1 AND \"datasetId\"=$2 AND (\"organizationId\" IS NULL OR \"organizationId\"=$6) AND (\"projectId\" IS NULL OR \"projectId\"=$7)")
+        let result = sqlx::query("UPDATE scarlett_experiments SET name=COALESCE($3,name),description=COALESCE($4,description),metadata=COALESCE($5::jsonb,metadata),\"updatedAt\"=now(),\"updatedAtZ\"=now() WHERE id=$1 AND \"datasetId\"=$2 AND \"organizationId\"=$6 AND \"projectId\"=$7")
             .bind(experiment_id)
             .bind(dataset_id)
             .bind(value.get("name").and_then(Value::as_str))
@@ -88,7 +88,6 @@ pub(in super::super) async fn update_experiment(
             .bind(json_field(&value, "metadata"))
             .bind(&scope.org_id())
             .bind(&scope.project_key())
-            .bind(Json(value))
             .execute(&mut *transaction).await?;
         transaction.commit().await?;
         Ok(Some(result.rows_affected() > 0))
@@ -270,7 +269,7 @@ pub(in super::super) async fn submit_result(
             ));
         }
         let experiment = sqlx::query_as::<_, (Option<String>, Option<String>, String, Option<i32>, i32, Option<String>, Option<String>)>(
-            "SELECT \"targetType\",\"targetId\",status,\"datasetVersion\",\"totalItems\",\"organizationId\",\"projectId\" FROM scarlett_experiments WHERE id=$1 AND \"datasetId\"=$2 AND (\"organizationId\" IS NULL OR \"organizationId\"=$3) AND (\"projectId\" IS NULL OR \"projectId\"=$4) FOR UPDATE",
+            "SELECT \"targetType\",\"targetId\",status,\"datasetVersion\",\"totalItems\",\"organizationId\",\"projectId\" FROM scarlett_experiments WHERE id=$1 AND \"datasetId\"=$2 AND \"organizationId\"=$3 AND \"projectId\"=$4 FOR UPDATE",
         )
         .bind(experiment_id)
         .bind(dataset_id)
@@ -493,7 +492,7 @@ pub(in super::super) async fn finalize_experiment(
             return Ok::<_, sqlx::Error>(Some(native_json(StatusCode::NOT_FOUND, json!({"error":"Dataset not found"}), headers)));
         }
         let owned = sqlx::query_scalar::<_, i32>(
-            "SELECT 1 FROM scarlett_experiments WHERE id=$1 AND \"datasetId\"=$2 AND (\"organizationId\" IS NULL OR \"organizationId\"=$3) AND (\"projectId\" IS NULL OR \"projectId\"=$4) FOR UPDATE",
+            "SELECT 1 FROM scarlett_experiments WHERE id=$1 AND \"datasetId\"=$2 AND \"organizationId\"=$3 AND \"projectId\"=$4 FOR UPDATE",
         )
         .bind(experiment_id)
         .bind(dataset_id)
@@ -514,7 +513,7 @@ pub(in super::super) async fn finalize_experiment(
         if managed {
             return Ok::<_, sqlx::Error>(Some(native_json(StatusCode::CONFLICT, json!({"error":"Managed experiments are finalized by the durable worker"}), headers)));
         }
-        sqlx::query("WITH item_outcomes AS (SELECT \"itemId\",bool_or(error IS NULL) AS succeeded FROM scarlett_experiment_results WHERE \"experimentId\"=$1 GROUP BY \"itemId\"), counts AS (SELECT count(*) FILTER (WHERE succeeded)::integer AS succeeded,count(*) FILTER (WHERE NOT succeeded)::integer AS failed,count(*)::integer AS recorded FROM item_outcomes) UPDATE scarlett_experiments e SET status='completed',\"succeededCount\"=counts.succeeded,\"failedCount\"=counts.failed,\"skippedCount\"=GREATEST(0,e.\"totalItems\"-counts.recorded),\"completedAt\"=now() AT TIME ZONE 'UTC',\"completedAtZ\"=now(),\"updatedAt\"=now() AT TIME ZONE 'UTC',\"updatedAtZ\"=now() FROM counts WHERE e.id=$1 AND e.\"datasetId\"=$2 AND (e.\"organizationId\" IS NULL OR e.\"organizationId\"=$3) AND (e.\"projectId\" IS NULL OR e.\"projectId\"=$4) AND e.status NOT IN ('completed','failed')")
+        sqlx::query("WITH item_outcomes AS (SELECT \"itemId\",bool_or(error IS NULL) AS succeeded FROM scarlett_experiment_results WHERE \"experimentId\"=$1 GROUP BY \"itemId\"), counts AS (SELECT count(*) FILTER (WHERE succeeded)::integer AS succeeded,count(*) FILTER (WHERE NOT succeeded)::integer AS failed,count(*)::integer AS recorded FROM item_outcomes) UPDATE scarlett_experiments e SET status='completed',\"succeededCount\"=counts.succeeded,\"failedCount\"=counts.failed,\"skippedCount\"=GREATEST(0,e.\"totalItems\"-counts.recorded),\"completedAt\"=now() AT TIME ZONE 'UTC',\"completedAtZ\"=now(),\"updatedAt\"=now() AT TIME ZONE 'UTC',\"updatedAtZ\"=now() FROM counts WHERE e.id=$1 AND e.\"datasetId\"=$2 AND e.\"organizationId\"=$3 AND e.\"projectId\"=$4 AND e.status NOT IN ('completed','failed')")
             .bind(experiment_id)
             .bind(dataset_id)
             .bind(&scope.org_id())
@@ -552,10 +551,10 @@ pub(in super::super) async fn update_experiment_result(
     match sqlx::query_scalar::<_, i32>(
         "SELECT 1 FROM scarlett_experiments e JOIN scarlett_datasets d ON d.id=e.\"datasetId\"
          WHERE e.id=$1 AND e.\"datasetId\"=$2
-         AND (e.\"organizationId\" IS NULL OR e.\"organizationId\"=$3)
-         AND (e.\"projectId\" IS NULL OR e.\"projectId\"=$4)
-         AND (d.\"organizationId\" IS NULL OR d.\"organizationId\"=$3)
-         AND (d.\"projectId\" IS NULL OR d.\"projectId\"=$4)",
+         AND e.\"organizationId\"=$3
+         AND e.\"projectId\"=$4
+         AND d.\"organizationId\"=$3
+         AND d.\"projectId\"=$4",
     )
     .bind(experiment_id)
     .bind(dataset_id)

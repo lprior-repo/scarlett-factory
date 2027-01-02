@@ -181,7 +181,7 @@ async fn seed_result(
     attempt: Option<i32>,
 ) -> Result<(), Box<dyn Error>> {
     sqlx::query(
-        "INSERT INTO scarlett_experiment_results(id,\"experimentId\",\"itemId\",input,output,error,\"startedAt\",\"completedAt\",\"retryCount\",attempt,status,\"createdAt\") VALUES($1,$2,$3,$4::jsonb,$5::jsonb,$6::jsonb,$7::text::timestamp,$8::text::timestamp,$9,$10,NULL,$7::text::timestamp)",
+        "INSERT INTO scarlett_experiment_results(id,\"experimentId\",\"itemId\",input,output,error,\"startedAt\",\"completedAt\",\"retryCount\",attempt,status,\"organizationId\",\"projectId\",\"createdAt\") VALUES($1,$2,$3,$4::jsonb,$5::jsonb,$6::jsonb,$7::text::timestamp,$8::text::timestamp,$9,$10,NULL,'local',$11,$7::text::timestamp)",
     )
     .bind(id)
     .bind(experiment_id)
@@ -193,6 +193,7 @@ async fn seed_result(
     .bind(completed_at)
     .bind(retry_count)
     .bind(attempt)
+    .bind(PROJECT_ID)
     .execute(pool)
     .await?;
     Ok(())
@@ -654,7 +655,7 @@ async fn dataset_experiment_api_create_patch_recreate_and_conflict() -> Result<(
     seed_item(pool, "ds", "it-1", 0, r#"{"q":"a"}"#, None).await?;
     seed_dataset(pool, "ds2").await?;
 
-    // create-only experiment reflects dataset item count and running status.
+    // create-only experiment reflects dataset item count and pending status.
     let (_, created) = path_request(
         &router,
         Method::POST,
@@ -662,7 +663,8 @@ async fn dataset_experiment_api_create_patch_recreate_and_conflict() -> Result<(
         json!({"name":"api experiment","start":false}),
     )
     .await?;
-    assert_eq!(created["status"], json!("running"));
+    assert_eq!(created["status"], json!("pending"));
+    assert_eq!(created["startedAt"], Value::Null);
     assert_eq!(created["totalItems"], json!(1));
     assert_eq!(created["datasetVersion"], json!(0));
     assert_eq!(created["succeededCount"], json!(0));
@@ -694,7 +696,8 @@ async fn dataset_experiment_api_create_patch_recreate_and_conflict() -> Result<(
     )
     .await?;
     assert_eq!(detail["name"], json!("api experiment"));
-    assert_eq!(detail["status"], json!("running"));
+    assert_eq!(detail["status"], json!("pending"));
+    assert_eq!(detail["startedAt"], Value::Null);
 
     // patch updates name and metadata, leaves status untouched.
     let (_, patched) = path_request(
@@ -706,7 +709,7 @@ async fn dataset_experiment_api_create_patch_recreate_and_conflict() -> Result<(
     .await?;
     assert_eq!(patched["name"], json!("updated experiment"));
     assert_eq!(patched["metadata"], json!({"reviewed":true}));
-    assert_eq!(patched["status"], json!("running"));
+    assert_eq!(patched["status"], json!("pending"));
 
     // patch on wrong dataset rejected.
     assert_eq!(
