@@ -1035,6 +1035,9 @@ pub(super) fn router_with_provider_registry(
         .merge(super::fabro::fb07::router(projects.pool.clone()))
         .merge(super::fabro::fb08::production_router(projects.pool.clone()))
         .merge(vault)
+        .merge(super::fabro::runs::router(
+            super::fabro::runs::production_state(projects.pool.clone()),
+        ))
         .layer(Extension(Arc::new(
             factory_scarlett_api_stored_agents::models::Selections::new(projects.pool.clone()),
         )))
