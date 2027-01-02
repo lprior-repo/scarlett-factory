@@ -173,9 +173,12 @@ fn models_panel(
     let descending = use_signal(|| false);
     let mut results = use_signal(BTreeMap::<String, ModelTestState>::new);
     let mut sweep = use_signal(|| None::<SweepProgress>);
+    let mut applied_search = use_signal(String::new);
+    let mut search_task = use_signal(|| None::<Task>);
+    let mut search_generation = use_signal(|| 0_u64);
     let load_client = client.clone();
     let load_provider = provider_filter;
-    let load_search = search;
+    let load_search = applied_search;
     let project_id = access.project_id.clone().unwrap_or_default();
     let load_project_id = project_id.clone();
     let models = use_remote(retry, move || {
@@ -190,7 +193,7 @@ fn models_panel(
         .iter()
         .map(|provider| (provider.id.clone(), provider.name().to_owned()))
         .collect::<BTreeMap<_, _>>();
-    let mut rows = filter_models(&remote_models, &provider_filter(), &search());
+    let mut rows = filter_models(&remote_models, &provider_filter(), &applied_search());
     sort_models(&mut rows, sort_key(), descending(), &provider_names);
     let running = sweep.read().as_ref().is_some_and(SweepProgress::running);
     let test_label = if running {
@@ -204,7 +207,7 @@ fn models_panel(
     } else {
         "Test models".to_owned()
     };
-    let empty_label = if !provider_filter().is_empty() || !search().is_empty() {
+    let empty_label = if !provider_filter().is_empty() || !applied_search().is_empty() {
         "No matching models from configured providers."
     } else {
         "No configured providers yet — add a provider above to enable models."
@@ -229,7 +232,28 @@ fn models_panel(
                     aria_label: "Search models",
                     placeholder: "Search models…",
                     value: "{search()}",
-                    oninput: move |event| search.set(event.value()),
+                    oninput: move |event| {
+                        let text = event.value();
+                        search.set(text.clone());
+                        let my_generation = {
+                            let mut generation = search_generation.write();
+                            *generation += 1;
+                            *generation
+                        };
+                        if let Some(task) = search_task.write().take() {
+                            task.cancel();
+                        }
+                        let generation_for_task = search_generation;
+                        let mut applied_for_task = applied_search;
+                        let task = spawn(async move {
+                            gloo_timers::future::TimeoutFuture::new(300).await;
+                            if *generation_for_task.peek() != my_generation {
+                                return;
+                            }
+                            applied_for_task.set(text);
+                        });
+                        search_task.set(Some(task));
+                    },
                 }
                 if let Some(progress) = sweep.read().as_ref().filter(|progress| !progress.running()) {
                     span { role: "status", "{progress.ok} ok · {progress.failed} failed" }
