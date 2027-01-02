@@ -6,7 +6,7 @@ use scarlett_ma18_schedules::ports::*;
 use scarlett_ma18_schedules::service::ScheduleService;
 use scarlett_ma18_schedules::tasks::BackgroundTaskService;
 use scarlett_ma18_schedules::{
-    BackgroundStatus, ScheduleFilter, Status, TriggerFilter, UpdateSchedule,
+    BackgroundStatus, ScheduleFilter, Status, TriggerFilter, TriggerOutcome, UpdateSchedule,
 };
 
 fn schedules(store: &MemoryStore, clock: i64) -> ScheduleService {
@@ -153,6 +153,148 @@ async fn one_tick_records_one_trigger_and_settles_once() {
         .unwrap();
     assert_eq!(triggers.len(), 1);
     assert_eq!(triggers[0].scheduled_fire_at, 9_000);
+}
+
+#[tokio::test]
+async fn concurrent_dispatch_fires_one_occurrence_once() {
+    let store = MemoryStore::default();
+    let first = schedules(&store, 10_000);
+    let second = schedules(&store, 10_000);
+    let mut schedule = workflow_schedule("schedule_a", scope(1).project, 1_000);
+    schedule.next_fire_at = 9_000;
+    store.insert(&scope(1), schedule).await.unwrap();
+    let (left, right) = tokio::join!(
+        first.dispatch_due(&scope(1)),
+        second.dispatch_due(&scope(1))
+    );
+    assert_eq!(left.unwrap() + right.unwrap(), 1);
+    assert_eq!(store.state.lock().unwrap().fires.len(), 1);
+    let triggers = store
+        .list_triggers(&scope(1), "schedule_a", &TriggerFilter::default())
+        .await
+        .unwrap();
+    assert_eq!(triggers.len(), 1);
+    assert_eq!(triggers[0].outcome, TriggerOutcome::Published);
+}
+
+#[tokio::test]
+async fn outage_skips_missed_occurrences_and_fires_once() {
+    let store = MemoryStore::default();
+    let service = schedules(&store, 10_000);
+    let mut schedule = workflow_schedule("schedule_a", scope(1).project, 1_000);
+    schedule.next_fire_at = 1_000;
+    store.insert(&scope(1), schedule).await.unwrap();
+    assert_eq!(service.dispatch_due(&scope(1)).await.unwrap(), 1);
+    let triggers = store
+        .list_triggers(&scope(1), "schedule_a", &TriggerFilter::default())
+        .await
+        .unwrap();
+    assert_eq!(triggers.len(), 1);
+    assert_eq!(triggers[0].scheduled_fire_at, 1_000);
+    let stored = scarlett_ma18_schedules::ScheduleStore::get(&store, &scope(1), "schedule_a")
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(stored.next_fire_at > 10_000);
+    assert_eq!(service.dispatch_due(&scope(1)).await.unwrap(), 0);
+}
+
+#[tokio::test]
+async fn abandoned_occurrence_is_recovered_and_stale_worker_cannot_settle_it() {
+    let store = MemoryStore::default();
+    let mut schedule = workflow_schedule("schedule_a", scope(1).project, 1_000);
+    schedule.next_fire_at = 9_000;
+    store.insert(&scope(1), schedule).await.unwrap();
+    assert_eq!(store.enqueue_due(&scope(1), 10_000, 10).await.unwrap(), 1);
+    let abandoned = store
+        .take_pending(&scope(1), 10_000, None)
+        .await
+        .unwrap()
+        .unwrap();
+    let recovered = store
+        .take_pending(&scope(1), 10_000 + RECOVERY_LEASE_MS, None)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(abandoned.fire.claim_id, recovered.fire.claim_id);
+    let stale = store
+        .finish_pending(
+            &scope(1),
+            &abandoned.trigger,
+            FireOutcome {
+                run_id: Some("stale".to_owned()),
+                outcome: TriggerOutcome::Published,
+                error: None,
+            },
+            10_000 + RECOVERY_LEASE_MS,
+        )
+        .await
+        .unwrap();
+    assert!(!stale);
+    let settled = store
+        .finish_pending(
+            &scope(1),
+            &recovered.trigger,
+            FireOutcome {
+                run_id: Some("recovered".to_owned()),
+                outcome: TriggerOutcome::Published,
+                error: None,
+            },
+            10_000 + RECOVERY_LEASE_MS,
+        )
+        .await
+        .unwrap();
+    assert!(settled);
+    let triggers = store
+        .list_triggers(&scope(1), "schedule_a", &TriggerFilter::default())
+        .await
+        .unwrap();
+    assert_eq!(triggers.len(), 1);
+    assert_eq!(triggers[0].run_id.as_deref(), Some("recovered"));
+}
+
+#[tokio::test]
+async fn stale_update_conflicts_and_pause_preserves_claim() {
+    let store = MemoryStore::default();
+    let service = schedules(&store, 1_000);
+    let mut schedule = workflow_schedule("schedule_a", scope(1).project, 1_000);
+    schedule.claim_id = Some("claim".to_owned());
+    schedule.claimed_at = Some(900);
+    store.insert(&scope(1), schedule).await.unwrap();
+    let current = scarlett_ma18_schedules::ScheduleStore::get(&store, &scope(1), "schedule_a")
+        .await
+        .unwrap()
+        .unwrap();
+    let mut next = current.clone();
+    next.updated_at = 2_000;
+    next.metadata = Some(serde_json::json!({"revision": 1}));
+    store.update(&scope(1), &current, next).await.unwrap();
+    let mut stale = current.clone();
+    stale.metadata = Some(serde_json::json!({"revision": 2}));
+    let error = store.update(&scope(1), &current, stale).await.unwrap_err();
+    assert!(matches!(error, PortError::Conflict(_)));
+    let (paused, _) = service
+        .pause(&principal(), &scope(1), "schedule_a")
+        .await
+        .unwrap();
+    assert_eq!(paused.status, Status::Paused);
+    assert_eq!(paused.claim_id.as_deref(), Some("claim"));
+    assert_eq!(paused.claimed_at, Some(900));
+    let patched = service
+        .update(
+            &principal(),
+            &scope(1),
+            "schedule_a",
+            UpdateSchedule {
+                metadata: Some(serde_json::json!({"revision": 3})),
+                ..UpdateSchedule::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(patched.next_fire_at, current.next_fire_at);
+    assert_eq!(patched.claim_id.as_deref(), Some("claim"));
+    assert_eq!(patched.target, current.target);
 }
 
 #[tokio::test]

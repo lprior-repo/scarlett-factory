@@ -13,7 +13,7 @@ pub const DELETE_SCHEDULES: &str = "schedules:delete";
 pub const READ_BACKGROUND_TASKS: &str = "background-tasks:read";
 pub const EXECUTE_BACKGROUND_TASKS: &str = "background-tasks:execute";
 pub const CLAIM_LIMIT: u32 = 100;
-pub const CLAIM_LEASE_MS: i64 = 60_000;
+pub const RECOVERY_LEASE_MS: i64 = 180_000;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Principal {
@@ -217,6 +217,13 @@ pub struct FireOutcome {
     pub error: Option<String>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PendingFire {
+    pub schedule: Schedule,
+    pub fire: Fire,
+    pub trigger: Trigger,
+}
+
 #[async_trait]
 pub trait ScheduleStore: Send + Sync {
     async fn list(
@@ -227,8 +234,12 @@ pub trait ScheduleStore: Send + Sync {
     async fn get(&self, scope: &ProjectScope, id: &str) -> Result<Option<Schedule>, PortError>;
     async fn insert(&self, scope: &ProjectScope, schedule: Schedule)
     -> Result<Schedule, PortError>;
-    async fn update(&self, scope: &ProjectScope, schedule: Schedule)
-    -> Result<Schedule, PortError>;
+    async fn update(
+        &self,
+        scope: &ProjectScope,
+        expected: &Schedule,
+        schedule: Schedule,
+    ) -> Result<Schedule, PortError>;
     async fn delete(&self, scope: &ProjectScope, id: &str) -> Result<bool, PortError>;
     async fn list_triggers(
         &self,
@@ -236,44 +247,43 @@ pub trait ScheduleStore: Send + Sync {
         schedule_id: &str,
         filter: &TriggerFilter,
     ) -> Result<Vec<Trigger>, PortError>;
-    async fn claim_due(
+    async fn enqueue_due(
         &self,
         scope: &ProjectScope,
         now: i64,
         limit: u32,
-        lease_ms: i64,
-    ) -> Result<Vec<(Schedule, Fire)>, PortError>;
-    async fn claim_manual(
+    ) -> Result<usize, PortError>;
+    async fn enqueue_manual(
         &self,
         scope: &ProjectScope,
         expected: &Schedule,
         fire: &Fire,
+        trigger: &Trigger,
         now: i64,
-        lease_ms: i64,
-    ) -> Result<Schedule, PortError>;
+    ) -> Result<(), PortError>;
+    async fn take_pending(
+        &self,
+        scope: &ProjectScope,
+        now: i64,
+        claim_id: Option<&str>,
+    ) -> Result<Option<PendingFire>, PortError>;
+    async fn finish_pending(
+        &self,
+        scope: &ProjectScope,
+        trigger: &Trigger,
+        outcome: FireOutcome,
+        now: i64,
+    ) -> Result<bool, PortError>;
     async fn resume(
         &self,
         scope: &ProjectScope,
         expected: &Schedule,
         resumed: &Schedule,
     ) -> Result<Schedule, PortError>;
-    /// Inserts the trigger as the durable per-claim settled marker and updates the
-    /// schedule only while the expected claim is still owned. Returns false when
-    /// the claim was already settled or its ownership/guard changed.
-    async fn settle(
-        &self,
-        scope: &ProjectScope,
-        claimed: &Schedule,
-        settled: &Schedule,
-        trigger: &Trigger,
-    ) -> Result<bool, PortError>;
 }
 
-/// External effects must be idempotent keyed by `Fire::claim_id`. Claim and workflow
-/// execution IDs include project scope so equal caller IDs in different projects cannot
-/// collide in global workflow-run tables. Trigger markers prevent a reclaimed,
-/// already-settled claim from being fired again, but cannot make a non-idempotent
-/// external side effect exactly once after an uncertain crash.
+/// External effects are idempotent keyed by `Fire::claim_id`. Scheduled occurrence ids
+/// include organization, project, schedule and due time; manual ids add a fresh id.
 #[async_trait]
 pub trait Scheduler: Send + Sync {
     async fn fire(
@@ -386,6 +396,13 @@ impl Clock for SystemClock {
             .map(|duration| i64::try_from(duration.as_millis()).unwrap_or(i64::MAX))
             .unwrap_or(0)
     }
+}
+
+pub fn occurrence_id(scope: &ProjectScope, schedule_id: &str, due: i64) -> String {
+    format!(
+        "sched_{}_{}_{}_{}",
+        scope.org, scope.project, schedule_id, due
+    )
 }
 
 pub trait Ids: Send + Sync {

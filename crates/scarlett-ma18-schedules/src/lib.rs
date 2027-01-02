@@ -6,6 +6,7 @@ pub mod memory;
 pub mod metadata;
 pub mod ports;
 pub mod postgres;
+mod postgres_queue;
 pub mod service;
 pub mod tasks;
 
