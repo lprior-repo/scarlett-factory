@@ -779,6 +779,9 @@ pub(crate) mod fabro_sandboxes_remote;
 #[cfg(test)]
 #[path = "fabro/sandboxes-tests.rs"]
 mod fabro_sandboxes_tests;
+#[cfg(test)]
+#[path = "fabro/sandboxes-provision-migration-tests.rs"]
+mod fabro_sandboxes_provision_migration_tests;
 
 #[derive(Clone)]
 pub struct ProjectReads {
