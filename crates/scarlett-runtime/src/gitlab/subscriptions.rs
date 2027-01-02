@@ -108,7 +108,10 @@ pub trait SubscriptionStore {
 
 pub fn normalize_subscription_host(host: &str) -> String {
     let lowered = host.trim().to_lowercase();
-    lowered.strip_suffix('.').unwrap_or(&lowered).to_owned()
+    match lowered.strip_suffix('.') {
+        Some(host) => host.to_owned(),
+        None => lowered,
+    }
 }
 
 pub fn merge_request_target_key(mr: &MergeRequestRef) -> String {

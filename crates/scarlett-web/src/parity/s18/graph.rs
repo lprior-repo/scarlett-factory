@@ -48,13 +48,8 @@ pub fn visible_links(
             });
         }
     }
-    let edge_key = |edge: &VisibleLink| {
-        (
-            edge.kind.clone(),
-            edge.source.clone(),
-            edge.target.clone(),
-        )
-    };
+    let edge_key =
+        |edge: &VisibleLink| (edge.kind.clone(), edge.source.clone(), edge.target.clone());
     let mut shown = std::collections::BTreeSet::new();
     let mut more = LinkCount::default();
     if all {

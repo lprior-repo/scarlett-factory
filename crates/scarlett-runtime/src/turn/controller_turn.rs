@@ -57,6 +57,39 @@ fn estimated_request_tokens(serialized_bytes: usize) -> usize {
     serialized_bytes.div_ceil(REQUEST_BYTES_PER_ESTIMATED_TOKEN)
 }
 
+fn merge_completion_usage(total: &mut Value, usage: &Value) {
+    let Some(fields) = total.as_object_mut() else {
+        return;
+    };
+    let Some(increment) = usage.as_object() else {
+        return;
+    };
+    for (key, value) in increment {
+        let merged = fields.get_mut(key).is_some_and(|existing| {
+            if let (Some(before), Some(amount)) = (existing.as_u64(), value.as_u64())
+                && let Some(sum) = before.checked_add(amount)
+            {
+                *existing = json!(sum);
+                return true;
+            }
+            if let (Some(before), Some(amount)) = (existing.as_i64(), value.as_i64())
+                && let Some(sum) = before.checked_add(amount)
+            {
+                *existing = json!(sum);
+                return true;
+            }
+            if let (Some(before), Some(amount)) = (existing.as_f64(), value.as_f64()) {
+                *existing = json!(before + amount);
+                return true;
+            }
+            false
+        });
+        if !merged && !fields.contains_key(key) {
+            fields.insert(key.clone(), value.clone());
+        }
+    }
+}
+
 pub trait IdSource: Send {
     fn next_id(&mut self) -> String;
 }
@@ -305,6 +338,8 @@ pub async fn send_async_streaming<'a>(
         call_ids: BTreeSet::new(),
         permitted_tools: None,
         usage_anchor: None,
+        completion_usage: None,
+        carried_usage: None,
         compaction: compaction::Compaction::default(),
     }
     .run(text, None, None)
@@ -331,6 +366,8 @@ pub async fn send_role_async_streaming<'a>(
         call_ids: BTreeSet::new(),
         permitted_tools: Some(allowed_tools),
         usage_anchor: None,
+        completion_usage: None,
+        carried_usage: None,
         compaction: compaction::Compaction::default(),
     }
     .run(text, None, None)
@@ -370,6 +407,8 @@ pub async fn send_signal_async_streaming<'a>(
         call_ids: BTreeSet::new(),
         permitted_tools,
         usage_anchor: None,
+        completion_usage: None,
+        carried_usage: None,
         compaction: compaction::Compaction::default(),
     }
     .run(text, None, Some(signal))
@@ -410,6 +449,8 @@ pub async fn resume_async_streaming<'a>(
         call_ids: state.call_ids,
         permitted_tools: state.allowed_tools.as_ref(),
         usage_anchor: None,
+        completion_usage: None,
+        carried_usage: None,
         compaction: compaction::Compaction::default(),
     };
     turn.emit(json!({"type":"agent_start"})).await?;
@@ -464,6 +505,8 @@ struct AsyncTurn<'config, 'a, 'sink> {
     call_ids: BTreeSet<String>,
     permitted_tools: Option<&'config BTreeSet<String>>,
     usage_anchor: Option<RigUsageAnchor>,
+    completion_usage: Option<Value>,
+    carried_usage: Option<Value>,
     compaction: compaction::Compaction,
 }
 
@@ -566,8 +609,8 @@ impl AsyncTurn<'_, '_, '_> {
                     if turn.live.as_deref() == Some(open.mid.as_str()) {
                         turn.live = None;
                     }
-                    turn.emit(json!({"type":"message_end","id":open.mid}))
-                        .await?;
+                    let event = turn.end_assistant_message(&open.mid);
+                    turn.emit(event).await?;
                     turn.rows.push(stored_assistant(
                         &open.mid,
                         &turn.config.thread_id,
@@ -582,7 +625,8 @@ impl AsyncTurn<'_, '_, '_> {
                     ));
                 }
                 if let Some(id) = turn.live.take() {
-                    turn.emit(json!({"type":"message_end","id":id})).await?;
+                    let event = turn.end_assistant_message(&id);
+                    turn.emit(event).await?;
                 }
                 let id = turn.deps.ids.next_id();
                 turn.rows.push(stored_assistant(
@@ -600,7 +644,10 @@ impl AsyncTurn<'_, '_, '_> {
                 turn.persist_rows(authenticated).await?;
                 return Err(failure.error);
             }
-            Err(ControllerRoundError::Direct(error)) => return Err(error),
+            Err(ControllerRoundError::Direct(error)) => {
+                rounds.turn.close_open().await?;
+                return Err(error);
+            }
             Ok(round_driver::DriveOutcome::Stopped(ControllerEnd::Finish("complete"))) => {
                 TurnTerminalReason::Complete
             }
@@ -721,6 +768,7 @@ impl AsyncTurn<'_, '_, '_> {
                 Ok(RoundControl::Break(ControllerEnd::Finish("error")))
             }
             Ok(AsyncChatReply::Stream(mut chunks)) => {
+                self.begin_completion();
                 let mut response = String::new();
                 let mut calls: BTreeMap<u64, CallAcc> = BTreeMap::new();
                 let mut message: Option<String> = self.open.as_ref().map(|open| open.mid.clone());
@@ -754,6 +802,7 @@ impl AsyncTurn<'_, '_, '_> {
                     };
                     if let Some(usage) = usage_report(&chunk) {
                         self.record_usage_anchor(usage, chat.len());
+                        self.record_completion_usage(usage);
                         self.emit(json!({"type":"usage","usage":usage}))
                             .await
                             .map_err(ControllerRoundError::Direct)?;
@@ -854,7 +903,8 @@ impl AsyncTurn<'_, '_, '_> {
                     let now = self.deps.clock.now();
                     if let Some(partial) = message {
                         if let Some(id) = self.live.take() {
-                            self.emit(json!({"type":"message_end","id":id}))
+                            let event = self.end_assistant_message(&id);
+                            self.emit(event)
                                 .await
                                 .map_err(ControllerRoundError::Direct)?;
                         }
@@ -890,7 +940,8 @@ impl AsyncTurn<'_, '_, '_> {
                         if !response.is_empty() {
                             if let Some(id) = message {
                                 let now = self.deps.clock.now();
-                                self.emit(json!({"type":"message_end","id":id}))
+                                let event = self.end_assistant_message(&id);
+                                self.emit(event)
                                     .await
                                     .map_err(ControllerRoundError::Direct)?;
                                 self.live = None;
@@ -954,7 +1005,8 @@ impl AsyncTurn<'_, '_, '_> {
                     }
                     if let Some(id) = message {
                         let now = self.deps.clock.now();
-                        self.emit(json!({"type":"message_end","id":id}))
+                        let event = self.end_assistant_message(&id);
+                        self.emit(event)
                             .await
                             .map_err(ControllerRoundError::Direct)?;
                         self.live = None;
@@ -1032,6 +1084,38 @@ impl AsyncTurn<'_, '_, '_> {
         }
     }
 
+    fn begin_completion(&mut self) {
+        if self.open.is_none() {
+            return;
+        }
+        let current = self.completion_usage.take();
+        match (self.carried_usage.as_mut(), current) {
+            (Some(total), Some(usage)) => merge_completion_usage(total, &usage),
+            (None, Some(usage)) => self.carried_usage = Some(usage),
+            (_, None) => {}
+        }
+    }
+
+    fn record_completion_usage(&mut self, usage: &Value) {
+        self.completion_usage = Some(usage.clone());
+    }
+
+    fn end_assistant_message(&mut self, id: &str) -> Value {
+        let mut event = json!({"type":"message_end","id":id});
+        let mut usage = self.carried_usage.take();
+        if let Some(current) = self.completion_usage.take() {
+            if let Some(total) = usage.as_mut() {
+                merge_completion_usage(total, &current);
+            } else {
+                usage = Some(current);
+            }
+        }
+        if let Some(usage) = usage {
+            event["usage"] = usage;
+        }
+        event
+    }
+
     fn record_usage_anchor(&mut self, usage: &Value, message_count: usize) {
         let Some(parsed) = parse_wire_usage(usage) else {
             return;
@@ -1082,27 +1166,30 @@ impl AsyncTurn<'_, '_, '_> {
     }
 
     async fn close_open(&mut self) -> Result<(), FactoryError> {
-        let Some(open) = self.open.take() else {
-            return Ok(());
-        };
-        self.emit(json!({"type":"message_end","id":open.mid}))
-            .await?;
-        if self.live.as_deref() == Some(open.mid.as_str()) {
-            self.live = None;
+        if let Some(open) = self.open.take() {
+            let event = self.end_assistant_message(&open.mid);
+            self.emit(event).await?;
+            if self.live.as_deref() == Some(open.mid.as_str()) {
+                self.live = None;
+            }
+            let now = self.deps.clock.now();
+            self.rows.push(stored_assistant(
+                &open.mid,
+                &self.config.thread_id,
+                &self.config.resource_id,
+                &now,
+                open.parts,
+                None,
+                Some(assistant_metadata(
+                    &self.config.model,
+                    &self.config.provider,
+                )),
+            ));
         }
-        let now = self.deps.clock.now();
-        self.rows.push(stored_assistant(
-            &open.mid,
-            &self.config.thread_id,
-            &self.config.resource_id,
-            &now,
-            open.parts,
-            None,
-            Some(assistant_metadata(
-                &self.config.model,
-                &self.config.provider,
-            )),
-        ));
+        if let Some(id) = self.live.take() {
+            let event = self.end_assistant_message(&id);
+            self.emit(event).await?;
+        }
         Ok(())
     }
 

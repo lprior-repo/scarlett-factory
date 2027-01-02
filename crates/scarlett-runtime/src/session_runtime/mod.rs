@@ -12,6 +12,8 @@ mod workspace_materialization;
 #[cfg(target_os = "linux")]
 pub mod workspace_registration;
 #[cfg(target_os = "linux")]
+pub mod workspace_scope;
+#[cfg(target_os = "linux")]
 mod workspace_snapshot_disk;
 
 pub use live::LiveSession;

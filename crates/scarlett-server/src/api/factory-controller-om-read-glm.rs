@@ -12,7 +12,10 @@ use super::{
 };
 use crate::units::{
     factory_session_model_policy as model_context,
-    factory_session_reads::{bound_thread, guarded_session_resource_with_live},
+    factory_session_reads::{
+        ProjectScope, bound_thread_for_request, guarded_session_resource_for_request,
+        own_thread_for_request,
+    },
     hono_decode_component, hono_query_pairs,
 };
 
@@ -41,6 +44,16 @@ const VALID_MODE_IDS: [&str; 2] = ["build", "plan"];
 const META_SQL: &str =
     "SELECT metadata FROM scarlett_threads WHERE id = $1 AND \"resourceId\" = $2";
 
+const META_SCOPED_SQL: &str = r#"SELECT t.metadata FROM scarlett_threads t
+    WHERE t.id = $1 AND t."resourceId" = $2
+      AND ($3::text IS NULL OR (t.org_id = $3 AND t.project_id = $4) OR (t.org_id IS NULL AND EXISTS (
+        SELECT 1 FROM source_control_sessions s
+        LEFT JOIN factory_project_repositories pr ON pr.id = s.project_repository_id::uuid
+        LEFT JOIN factory_project_source_control_connections c
+            ON c.id = pr.connection_id::uuid
+        WHERE s.session_id = t.id AND s.org_id = $3
+            AND COALESCE(s.factory_project_id, c.factory_project_id)::uuid = $4)))"#;
+
 const TASK_STATE_SQL: &str =
     "SELECT value FROM scarlett_thread_state WHERE \"threadId\" = $1 AND \"type\" = $2";
 
@@ -59,6 +72,7 @@ pub(super) async fn handle(
     controller_id: &str,
     session_id: &str,
     request: Request,
+    scope: Option<&ProjectScope>,
 ) -> Response {
     let headers = request.headers().clone();
     if !plain_loopback_request(&request) {
@@ -79,11 +93,12 @@ pub(super) async fn handle(
     let session_id = hono_decode_component(session_id);
     let live_resource = registry.resource_for(&session_id).await;
     let integrations = storage.integrations;
-    let resource = match guarded_session_resource_with_live(
+    let resource = match guarded_session_resource_for_request(
         &storage.pool,
         &session_id,
         integrations,
         live_resource.as_deref(),
+        scope,
     )
     .await
     {
@@ -100,17 +115,20 @@ pub(super) async fn handle(
         }
         Err(error) => return failed(error.into(), &headers),
     };
-    let thread = match bound_thread(&storage.pool, &session_id, &resource, live_thread).await {
-        Ok(Some(thread)) => thread,
-        Ok(None) => {
-            return native_json(
-                StatusCode::NOT_FOUND,
-                session_not_started(&session_id),
-                &headers,
-            );
-        }
-        Err(error) => return failed(error.into(), &headers),
-    };
+    let thread =
+        match bound_thread_for_request(&storage.pool, &session_id, &resource, live_thread, scope)
+            .await
+        {
+            Ok(Some(thread)) => thread,
+            Ok(None) => {
+                return native_json(
+                    StatusCode::NOT_FOUND,
+                    session_not_started(&session_id),
+                    &headers,
+                );
+            }
+            Err(error) => return failed(error.into(), &headers),
+        };
     authorised_read(
         &storage.pool,
         integrations,
@@ -137,6 +155,7 @@ pub(super) async fn handle_overview(
     controller_id: &str,
     session_id: &str,
     request: Request,
+    scope: Option<&ProjectScope>,
 ) -> Response {
     let headers = request.headers().clone();
     if !plain_loopback_request(&request) {
@@ -183,15 +202,16 @@ pub(super) async fn handle_overview(
             &headers,
         );
     }
-    let _ = registry.resume(storage, &session_id).await;
+    let _ = registry.resume_in(storage, &session_id, scope).await;
 
     let live_resource = registry.resource_for(&session_id).await;
     let integrations = storage.integrations;
-    let resource = match guarded_session_resource_with_live(
+    let resource = match guarded_session_resource_for_request(
         &storage.pool,
         &session_id,
         integrations,
         live_resource.as_deref(),
+        scope,
     )
     .await
     {
@@ -209,28 +229,25 @@ pub(super) async fn handle_overview(
         Err(error) => return failed(error.into(), &headers),
     };
     let live_thread = registry.thread_for(&session_id).await;
-    let thread = match bound_thread(&storage.pool, &session_id, &resource, live_thread).await {
-        Ok(Some(thread)) => thread,
-        Ok(None) => {
-            return native_json(
-                StatusCode::NOT_FOUND,
-                session_not_started(&session_id),
-                &headers,
-            );
-        }
-        Err(error) => return failed(error.into(), &headers),
-    };
+    let thread =
+        match bound_thread_for_request(&storage.pool, &session_id, &resource, live_thread, scope)
+            .await
+        {
+            Ok(Some(thread)) => thread,
+            Ok(None) => {
+                return native_json(
+                    StatusCode::NOT_FOUND,
+                    session_not_started(&session_id),
+                    &headers,
+                );
+            }
+            Err(error) => return failed(error.into(), &headers),
+        };
     let thread_id = requested_thread.clone().unwrap_or_else(|| thread.clone());
     if let Some(requested) = requested_thread.as_deref()
         && !requested.is_empty()
     {
-        let known = match crate::units::factory_session_reads::own_thread(
-            &storage.pool,
-            requested,
-            &resource,
-        )
-        .await
-        {
+        let known = match own_thread_for_request(&storage.pool, requested, &resource, scope).await {
             Ok(row) => row,
             Err(error) => return storage_failure(error, &headers),
         };
@@ -242,9 +259,16 @@ pub(super) async fn handle_overview(
             );
         }
     }
-    let stored_metadata: Result<Option<Option<Value>>, sqlx::Error> = sqlx::query_scalar(META_SQL)
+    let stored_metadata: Result<Option<Option<Value>>, sqlx::Error> =
+        sqlx::query_scalar(if scope.is_some() {
+            META_SCOPED_SQL
+        } else {
+            META_SQL
+        })
         .bind(&thread_id)
         .bind(&resource)
+        .bind(scope.map(ProjectScope::org_id))
+        .bind(scope.map(ProjectScope::project_id))
         .fetch_optional(&storage.pool)
         .await;
     let metadata = match stored_metadata {

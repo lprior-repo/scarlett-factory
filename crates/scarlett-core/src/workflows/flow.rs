@@ -21,7 +21,10 @@ impl Schema {
         match self.as_ref() {
             Self::Json(schema) => schema_at_path(schema, path).cloned().map(Self::json),
             Self::Object(properties) => {
-                let (field, rest) = path.split_once('.').unwrap_or((path, ""));
+                let (field, rest) = match path.split_once('.') {
+                    Some(parts) => parts,
+                    None => (path, ""),
+                };
                 properties.get(field)?.at_path(rest)
             }
         }
@@ -57,6 +60,276 @@ impl Schema {
     }
 }
 
+struct MappingContext<'p, 'i> {
+    path: &'p str,
+    previous: &'p HashMap<&'p str, Rc<Schema>>,
+    input_schema: &'p Rc<Schema>,
+    request_context_schema: Option<&'p Value>,
+    issues: &'i mut Vec<Issue>,
+}
+
+impl MappingContext<'_, '_> {
+    fn report(&mut self, path: &str, message: &str) {
+        self.issues.push(issue("invalid-map-config", path, message));
+    }
+
+    fn report_reference(&mut self, path: &str, message: &str) {
+        self.issues
+            .push(issue("invalid-map-reference", path, message));
+    }
+}
+
+fn parse_map_config(
+    entry: &Value,
+    path: &str,
+    issues: &mut Vec<Issue>,
+) -> Option<Map<String, Value>> {
+    let parsed = match entry.get("mapConfig").and_then(Value::as_str) {
+        Some(raw) => match serde_json::from_str::<Map<String, Value>>(raw) {
+            Ok(config) => Some(config),
+            Err(_) => None,
+        },
+        None => None,
+    };
+    if parsed.is_none() {
+        issues.push(issue(
+            "invalid-map-config",
+            &format!("{path}.mapConfig"),
+            "Mapping configuration must encode a JSON object.",
+        ));
+    }
+    parsed
+}
+
+fn mapping_forms(descriptor: &Map<String, Value>) -> usize {
+    usize::from(descriptor.contains_key("value"))
+        + usize::from(descriptor.get("template").is_some_and(Value::is_string))
+        + usize::from(
+            descriptor
+                .get("requestContextPath")
+                .is_some_and(Value::is_string),
+        )
+        + usize::from(descriptor.contains_key("path"))
+}
+
+fn validate_template_descriptor(
+    template: &str,
+    descriptor_path: &str,
+    context: &mut MappingContext<'_, '_>,
+) {
+    let syntax_error =
+        match crate::contracts::workflow_mapping_template::validate_template(template) {
+            Ok(()) => None,
+            Err(error) => Some(error),
+        };
+    if let Some(error) = syntax_error {
+        context.report_reference(&format!("{descriptor_path}.template"), &error.to_string());
+    } else if template.contains("{{") {
+        context.report_reference(
+            &format!("{descriptor_path}.template"),
+            "Templates use ${...} placeholders, not {{...}}.",
+        );
+    } else {
+        for referenced in
+            crate::contracts::workflow_mapping_template::collect_template_step_ids(template)
+        {
+            if !context.previous.contains_key(referenced) {
+                context.report_reference(
+                    &format!("{descriptor_path}.template"),
+                    "Template references must use an available workflow-local source.",
+                );
+            }
+        }
+    }
+}
+
+fn step_ids(descriptor: &Map<String, Value>) -> Vec<&str> {
+    let value = match descriptor.get("step") {
+        Some(value) => value,
+        None => return Vec::new(),
+    };
+    if let Some(step) = value.as_str() {
+        return vec![step];
+    }
+    match value.as_array() {
+        Some(steps) => steps.iter().filter_map(Value::as_str).collect(),
+        None => Vec::new(),
+    }
+}
+
+fn invalid_step_value(value: &Value) -> bool {
+    value.as_str().is_some_and(str::is_empty)
+        || value.as_array().is_some_and(|steps| {
+            steps.is_empty()
+                || steps
+                    .iter()
+                    .any(|step| step.as_str().is_none_or(str::is_empty))
+        })
+        || (!value.is_string() && !value.is_array())
+}
+
+fn invalid_path_fields(descriptor: &Map<String, Value>) -> bool {
+    if descriptor.get("step").is_some_and(invalid_step_value) {
+        return true;
+    }
+    if descriptor
+        .get("initData")
+        .is_some_and(|value| !value.is_boolean())
+    {
+        return true;
+    }
+    descriptor.get("step").is_some_and(|value| {
+        value.is_array()
+            && value
+                .as_array()
+                .is_some_and(|steps| steps.iter().any(|step| !step.is_string()))
+    })
+}
+
+fn path_source_schema<'p>(
+    previous: &'p HashMap<&'p str, Rc<Schema>>,
+    input_schema: &'p Rc<Schema>,
+    descriptor_path: &str,
+    has_init: bool,
+    step_ids: &[&str],
+    issues: &mut Vec<Issue>,
+) -> Result<Option<&'p Rc<Schema>>, ()> {
+    if has_init {
+        return Ok(Some(input_schema));
+    }
+    let missing = step_ids.iter().find(|id| !previous.contains_key(**id));
+    if let Some(missing) = missing {
+        issues.push(issue(
+            "invalid-map-reference",
+            &format!("{descriptor_path}.step"),
+            &format!("Mapping source \"{missing}\" must be a preceding workflow-local step."),
+        ));
+        return Err(());
+    }
+    let mut schemas = step_ids.iter().filter_map(|id| previous.get(*id));
+    Ok(schemas
+        .next()
+        .filter(|first| schemas.all(|schema| schema == *first)))
+}
+
+fn validate_path_descriptor(
+    key: String,
+    descriptor: &Map<String, Value>,
+    descriptor_path: &str,
+    context: &mut MappingContext<'_, '_>,
+    properties: &mut HashMap<String, Rc<Schema>>,
+) {
+    let path_value = match descriptor.get("path").and_then(Value::as_str) {
+        Some(path) => path,
+        None => {
+            context.report(
+                &format!("{descriptor_path}.path"),
+                "Mapping paths must use plain dotted segments.",
+            );
+            return;
+        }
+    };
+    let has_init = descriptor.get("initData").and_then(Value::as_bool) == Some(true);
+    let step_ids = step_ids(descriptor);
+    if invalid_path_fields(descriptor) {
+        context.report(
+            descriptor_path,
+            "Path mapping step/initData fields have invalid types.",
+        );
+        return;
+    }
+    if !path_value.is_empty() && !canonical_path(path_value) {
+        context.report(
+            &format!("{descriptor_path}.path"),
+            "Mapping paths must use plain dotted segments.",
+        );
+        return;
+    }
+    if has_init == !step_ids.is_empty() {
+        context.report(
+            descriptor_path,
+            "Path mappings must reference exactly one of initData or step.",
+        );
+        return;
+    }
+    let source_schema = match path_source_schema(
+        context.previous,
+        context.input_schema,
+        descriptor_path,
+        has_init,
+        &step_ids,
+        context.issues,
+    ) {
+        Ok(schema) => schema,
+        Err(()) => return,
+    };
+    let selected = source_schema.and_then(|schema| schema.at_path(path_value));
+    if source_schema.is_some() && selected.is_none() {
+        context.report(
+            &format!("{descriptor_path}.path"),
+            &format!("Path \"{path_value}\" does not exist in the source schema."),
+        );
+    }
+    let schema = match selected {
+        Some(schema) => schema,
+        None => Schema::json(json!({})),
+    };
+    properties.insert(key, schema);
+}
+
+fn validate_descriptor(
+    key: String,
+    descriptor: &Value,
+    context: &mut MappingContext<'_, '_>,
+    properties: &mut HashMap<String, Rc<Schema>>,
+) {
+    let descriptor_path = format!("{}.mapConfig.{key}", context.path);
+    let descriptor = match descriptor.as_object() {
+        Some(descriptor) => descriptor,
+        None => {
+            context.report(&descriptor_path, "Mapping descriptor must be an object.");
+            return;
+        }
+    };
+    if mapping_forms(descriptor) != 1 {
+        context.report(
+            &descriptor_path,
+            "Mapping descriptor must define exactly one source.",
+        );
+        return;
+    }
+    if let Some(value) = descriptor.get("value") {
+        properties.insert(key, Schema::json(schema_for_value(value)));
+        return;
+    }
+    if let Some(template) = descriptor.get("template").and_then(Value::as_str) {
+        validate_template_descriptor(template, &descriptor_path, context);
+        properties.insert(key, Schema::json(json!({"type":"string"})));
+        return;
+    }
+    if let Some(request_path) = descriptor.get("requestContextPath").and_then(Value::as_str) {
+        if !canonical_path(request_path) || request_path.is_empty() {
+            context.report(
+                &format!("{descriptor_path}.requestContextPath"),
+                "Mapping paths must use plain dotted segments.",
+            );
+            return;
+        }
+        let schema = match context
+            .request_context_schema
+            .and_then(|schema| schema_at_path(schema, request_path))
+        {
+            Some(schema) => schema.clone(),
+            None => json!({}),
+        };
+        properties.insert(key, Schema::json(schema));
+        return;
+    }
+    if descriptor.contains_key("path") {
+        validate_path_descriptor(key, descriptor, &descriptor_path, context, properties);
+    }
+}
+
 fn validate_mapping(
     entry: &Value,
     path: &str,
@@ -65,189 +338,19 @@ fn validate_mapping(
     request_context_schema: Option<&Value>,
     issues: &mut Vec<Issue>,
 ) -> Rc<Schema> {
-    let Some(config) = entry["mapConfig"]
-        .as_str()
-        .and_then(|raw| serde_json::from_str::<Map<String, Value>>(raw).ok())
-    else {
-        issues.push(issue(
-            "invalid-map-config",
-            &format!("{path}.mapConfig"),
-            "Mapping configuration must encode a JSON object.",
-        ));
+    let Some(config) = parse_map_config(entry, path, issues) else {
         return Schema::json(json!({}));
     };
+    let mut context = MappingContext {
+        path,
+        previous,
+        input_schema,
+        request_context_schema,
+        issues,
+    };
     let mut properties = HashMap::with_capacity(config.len());
-    for (key, descriptor) in config {
-        let descriptor_path = format!("{path}.mapConfig.{key}");
-        let Some(descriptor) = descriptor.as_object() else {
-            issues.push(issue(
-                "invalid-map-config",
-                &descriptor_path,
-                "Mapping descriptor must be an object.",
-            ));
-            continue;
-        };
-        let forms = usize::from(descriptor.contains_key("value"))
-            + usize::from(descriptor.get("template").is_some_and(Value::is_string))
-            + usize::from(
-                descriptor
-                    .get("requestContextPath")
-                    .is_some_and(Value::is_string),
-            )
-            + usize::from(descriptor.contains_key("path"));
-        if forms != 1 {
-            issues.push(issue(
-                "invalid-map-config",
-                &descriptor_path,
-                "Mapping descriptor must define exactly one source.",
-            ));
-            continue;
-        }
-        if let Some(value) = descriptor.get("value") {
-            properties.insert(key, Schema::json(schema_for_value(value)));
-            continue;
-        }
-        if let Some(template) = descriptor.get("template").and_then(Value::as_str) {
-            let syntax_error =
-                crate::contracts::workflow_mapping_template::validate_template(template).err();
-            if let Some(error) = syntax_error {
-                issues.push(issue(
-                    "invalid-map-reference",
-                    &format!("{descriptor_path}.template"),
-                    &error.to_string(),
-                ));
-            } else if template.contains("{{") {
-                issues.push(issue(
-                    "invalid-map-reference",
-                    &format!("{descriptor_path}.template"),
-                    "Templates use ${...} placeholders, not {{...}}.",
-                ));
-            } else {
-                for referenced in
-                    crate::contracts::workflow_mapping_template::collect_template_step_ids(template)
-                {
-                    if !previous.contains_key(referenced) {
-                        issues.push(issue(
-                            "invalid-map-reference",
-                            &format!("{descriptor_path}.template"),
-                            "Template references must use an available workflow-local source.",
-                        ));
-                    }
-                }
-            }
-            properties.insert(key, Schema::json(json!({"type":"string"})));
-            continue;
-        }
-        if let Some(request_path) = descriptor.get("requestContextPath").and_then(Value::as_str) {
-            if !canonical_path(request_path) || request_path.is_empty() {
-                issues.push(issue(
-                    "invalid-map-config",
-                    &format!("{descriptor_path}.requestContextPath"),
-                    "Mapping paths must use plain dotted segments.",
-                ));
-            } else {
-                let schema = request_context_schema
-                    .and_then(|schema| schema_at_path(schema, request_path))
-                    .cloned()
-                    .unwrap_or_else(|| json!({}));
-                properties.insert(key, Schema::json(schema));
-            }
-            continue;
-        }
-        if descriptor.contains_key("path") {
-            let Some(path_value) = descriptor.get("path").and_then(Value::as_str) else {
-                issues.push(issue(
-                    "invalid-map-config",
-                    &format!("{descriptor_path}.path"),
-                    "Mapping paths must use plain dotted segments.",
-                ));
-                continue;
-            };
-            let has_init = descriptor.get("initData").and_then(Value::as_bool) == Some(true);
-            let step_ids = descriptor.get("step").map_or_else(Vec::new, |value| {
-                value
-                    .as_str()
-                    .map(|step| vec![step])
-                    .or_else(|| {
-                        value
-                            .as_array()
-                            .map(|steps| steps.iter().filter_map(Value::as_str).collect())
-                    })
-                    .unwrap_or_default()
-            });
-            let invalid_step = descriptor.get("step").is_some_and(|value| {
-                value.as_str().is_some_and(str::is_empty)
-                    || value.as_array().is_some_and(|steps| {
-                        steps.is_empty()
-                            || steps
-                                .iter()
-                                .any(|step| step.as_str().is_none_or(str::is_empty))
-                    })
-                    || (!value.is_string() && !value.is_array())
-            });
-            if invalid_step
-                || descriptor
-                    .get("initData")
-                    .is_some_and(|value| !value.is_boolean())
-                || descriptor.get("step").is_some_and(|value| {
-                    value.is_array()
-                        && value
-                            .as_array()
-                            .is_some_and(|steps| steps.iter().any(|step| !step.is_string()))
-                })
-            {
-                issues.push(issue(
-                    "invalid-map-config",
-                    &descriptor_path,
-                    "Path mapping step/initData fields have invalid types.",
-                ));
-                continue;
-            }
-            if !path_value.is_empty() && !canonical_path(path_value) {
-                issues.push(issue(
-                    "invalid-map-config",
-                    &format!("{descriptor_path}.path"),
-                    "Mapping paths must use plain dotted segments.",
-                ));
-                continue;
-            }
-            if has_init == !step_ids.is_empty() {
-                issues.push(issue(
-                    "invalid-map-config",
-                    &descriptor_path,
-                    "Path mappings must reference exactly one of initData or step.",
-                ));
-                continue;
-            }
-            let source_schema = if has_init {
-                Some(input_schema)
-            } else {
-                let missing = step_ids.iter().find(|id| !previous.contains_key(**id));
-                if let Some(missing) = missing {
-                    issues.push(issue(
-                        "invalid-map-reference",
-                        &format!("{descriptor_path}.step"),
-                        &format!(
-                            "Mapping source \"{missing}\" must be a preceding workflow-local step."
-                        ),
-                    ));
-                    continue;
-                }
-                let mut schemas = step_ids.iter().filter_map(|id| previous.get(*id));
-                schemas
-                    .next()
-                    .filter(|first| schemas.all(|schema| schema == *first))
-            };
-            let selected = source_schema.and_then(|schema| schema.at_path(path_value));
-            if source_schema.is_some() && selected.is_none() {
-                issues.push(issue(
-                    "invalid-map-config",
-                    &format!("{descriptor_path}.path"),
-                    &format!("Path \"{path_value}\" does not exist in the source schema."),
-                ));
-            }
-            properties.insert(key, selected.unwrap_or_else(|| Schema::json(json!({}))));
-        }
+    for (key, descriptor) in &config {
+        validate_descriptor(key.clone(), descriptor, &mut context, &mut properties);
     }
     Rc::new(Schema::Object(properties))
 }
@@ -267,8 +370,9 @@ fn schema_for_value(value: &Value) -> Value {
                 if rest
                     .iter()
                     .all(|value| schema_for_value(value) == item_schema)
+                    && let Some(object) = schema.as_object_mut()
                 {
-                    schema["items"] = item_schema;
+                    object.insert("items".to_owned(), item_schema);
                 }
             }
             schema
@@ -289,13 +393,16 @@ fn schema_at_path<'a>(schema: &'a Value, path: &str) -> Option<&'a Value> {
         return Some(schema);
     }
     path.split('.').try_fold(schema, |current, segment| {
-        if current["type"] == "array" {
+        if matches!(current.get("type"), Some(Value::String(kind)) if kind == "array") {
             static LENGTH: std::sync::LazyLock<Value> =
                 std::sync::LazyLock::new(|| json!({"type":"integer","minimum":0}));
             if segment == "length" {
                 return Some(&*LENGTH);
             }
-            segment.parse::<usize>().ok()?;
+            match segment.parse::<usize>() {
+                Ok(_) => {}
+                Err(_) => return None,
+            }
             return current.get("items");
         }
         current.get("properties")?.get(segment)
@@ -318,7 +425,7 @@ pub(super) fn infer_graph_schemas(member: &Definition<'_>, issues: &mut Vec<Issu
     let mut current = Rc::clone(&input);
     let mut step_outputs = HashMap::new();
     for (index, entry) in member.graph.iter().enumerate() {
-        match entry["type"].as_str() {
+        match entry.get("type").and_then(Value::as_str) {
             Some("mapping") => {
                 current = validate_mapping(
                     entry,
@@ -330,7 +437,7 @@ pub(super) fn infer_graph_schemas(member: &Definition<'_>, issues: &mut Vec<Issu
                 );
             }
             Some("parallel") => {
-                let Some(children) = entry["steps"].as_array() else {
+                let Some(children) = entry.get("steps").and_then(Value::as_array) else {
                     issues.push(issue(
                         "invalid-graph",
                         &format!("graph.{index}.steps"),
@@ -340,7 +447,7 @@ pub(super) fn infer_graph_schemas(member: &Definition<'_>, issues: &mut Vec<Issu
                 };
                 let mut properties = HashMap::with_capacity(children.len());
                 for (position, child) in children.iter().enumerate() {
-                    let Some(id) = child["id"].as_str() else {
+                    let Some(id) = child.get("id").and_then(Value::as_str) else {
                         issues.push(issue(
                             "invalid-graph",
                             &format!("graph.{index}.steps.{position}.id"),

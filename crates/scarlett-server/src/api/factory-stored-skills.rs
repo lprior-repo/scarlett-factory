@@ -9,7 +9,7 @@ mod publish;
 
 #[path = "factory-editor-skill-import.rs"]
 mod registry_import;
-pub(in crate::units) use registry_import::import_registry_skill;
+pub(in crate::units) use registry_import::{import_registry_skill, import_skills_sh};
 
 const SKILL_FIELDS: [&str; 11] = [
     "name",

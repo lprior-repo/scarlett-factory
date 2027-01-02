@@ -151,6 +151,37 @@ pub struct PullRequestCreation {
     pub error: Option<String>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MergeStatus {
+    Pending,
+    Merged,
+    Failed,
+}
+
+impl MergeStatus {
+    fn parse(value: &str) -> Result<Self, StoreError> {
+        match value {
+            "pending" => Ok(Self::Pending),
+            "merged" => Ok(Self::Merged),
+            "failed" => Ok(Self::Failed),
+            _ => Err(StoreError::InvalidData(format!(
+                "unknown merge status {value}"
+            ))),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MergeRequest {
+    pub method: String,
+    pub status: MergeStatus,
+    pub requested_at: Timestamp,
+    pub updated_at: Timestamp,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
 #[derive(Clone, Debug)]
 pub struct RunPullRequestInputs {
     pub goal: String,
@@ -207,6 +238,8 @@ pub enum StoreError {
     Database(#[from] sqlx::Error),
     #[error("invalid stored data: {0}")]
     InvalidData(String),
+    #[error("invalid input: {0}")]
+    InvalidInput(String),
 }
 
 #[derive(Debug)]
@@ -249,6 +282,11 @@ impl PullRequestStore {
             .await?;
         sqlx::raw_sql(include_str!(
             "../../../../migrations/0140-fabro-pull-requests.sql"
+        ))
+        .execute(&mut *transaction)
+        .await?;
+        sqlx::raw_sql(include_str!(
+            "../../../../migrations/0476-fb09-run-pull-request-merges.sql"
         ))
         .execute(&mut *transaction)
         .await?;
@@ -494,6 +532,88 @@ impl PullRequestStore {
         Ok(true)
     }
 
+    pub async fn request_merge(
+        &self,
+        scope: &RunScope,
+        method: &str,
+        now: Timestamp,
+    ) -> Result<MergeRequest, StoreError> {
+        validate_merge_method(method)?;
+        let mut transaction = self.pool.begin().await?;
+        lock_run_row(&mut transaction, scope).await?;
+        if let Some(existing) = read_merge(&mut transaction, scope).await? {
+            transaction.commit().await?;
+            return Ok(existing);
+        }
+        sqlx::query(
+            "INSERT INTO scarlett_api_run_pull_request_merges \
+             (org_id,project_id,run_id,method,status,requested_at,updated_at) \
+             VALUES ($1,$2,$3,$4,'pending',to_timestamp($5/1000.0),to_timestamp($5/1000.0))",
+        )
+        .bind(&scope.org_id)
+        .bind(&scope.project_id)
+        .bind(scope.run_id)
+        .bind(method)
+        .bind(now.as_millisecond())
+        .execute(&mut *transaction)
+        .await?;
+        transaction.commit().await?;
+        Ok(MergeRequest {
+            method: method.to_owned(),
+            status: MergeStatus::Pending,
+            requested_at: now,
+            updated_at: now,
+            error: None,
+        })
+    }
+
+    pub async fn complete_merge(&self, scope: &RunScope, now: Timestamp) -> Result<(), StoreError> {
+        sqlx::query(
+            "UPDATE scarlett_api_run_pull_request_merges SET status='merged',error=NULL,\
+             updated_at=to_timestamp($4/1000.0) \
+             WHERE org_id=$1 AND project_id=$2 AND run_id=$3",
+        )
+        .bind(&scope.org_id)
+        .bind(&scope.project_id)
+        .bind(scope.run_id)
+        .bind(now.as_millisecond())
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    pub async fn fail_merge(
+        &self,
+        scope: &RunScope,
+        error: &str,
+        now: Timestamp,
+    ) -> Result<(), StoreError> {
+        sqlx::query(
+            "UPDATE scarlett_api_run_pull_request_merges SET status='failed',error=$4,\
+             updated_at=to_timestamp($5/1000.0) \
+             WHERE org_id=$1 AND project_id=$2 AND run_id=$3",
+        )
+        .bind(&scope.org_id)
+        .bind(&scope.project_id)
+        .bind(scope.run_id)
+        .bind(error)
+        .bind(now.as_millisecond())
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    pub async fn read_merge(&self, scope: &RunScope) -> Result<Option<MergeRequest>, StoreError> {
+        sqlx::query_as::<_, MergeRow>(MERGE_SELECT)
+            .bind(&scope.org_id)
+            .bind(&scope.project_id)
+            .bind(scope.run_id)
+            .fetch_optional(&self.pool)
+            .await?
+            .map(MergeRow::try_into_merge)
+            .transpose()
+    }
+
     pub async fn pending_creations(&self, limit: i64) -> Result<Vec<PendingCreation>, StoreError> {
         let rows = sqlx::query_as::<_, PendingRow>(
             "SELECT org_id,project_id,run_id,creation_id,\
@@ -580,6 +700,36 @@ async fn read_link(
     .await?
     .map(LinkRow::try_into_link)
     .transpose()
+}
+
+fn validate_merge_method(method: &str) -> Result<(), StoreError> {
+    if matches!(method, "merge" | "squash" | "rebase") {
+        Ok(())
+    } else {
+        Err(StoreError::InvalidInput(format!(
+            "unsupported merge method {method}"
+        )))
+    }
+}
+
+const MERGE_SELECT: &str = "SELECT method,status,\
+     floor(extract(epoch FROM requested_at)*1000)::bigint AS requested_at,\
+     floor(extract(epoch FROM updated_at)*1000)::bigint AS updated_at,\
+     error FROM scarlett_api_run_pull_request_merges \
+     WHERE org_id=$1 AND project_id=$2 AND run_id=$3";
+
+async fn read_merge(
+    transaction: &mut Transaction<'_, Postgres>,
+    scope: &RunScope,
+) -> Result<Option<MergeRequest>, StoreError> {
+    sqlx::query_as::<_, MergeRow>(MERGE_SELECT)
+        .bind(&scope.org_id)
+        .bind(&scope.project_id)
+        .bind(scope.run_id)
+        .fetch_optional(&mut **transaction)
+        .await?
+        .map(MergeRow::try_into_merge)
+        .transpose()
 }
 
 async fn read_creation(
@@ -684,6 +834,29 @@ impl CreationRow {
             updated_at: Timestamp::from_millisecond(self.updated_at)
                 .map_err(|error| StoreError::InvalidData(error.to_string()))?,
             pull_request: link,
+            error: self.error,
+        })
+    }
+}
+
+#[derive(sqlx::FromRow)]
+struct MergeRow {
+    method: String,
+    status: String,
+    requested_at: i64,
+    updated_at: i64,
+    error: Option<String>,
+}
+
+impl MergeRow {
+    fn try_into_merge(self) -> Result<MergeRequest, StoreError> {
+        Ok(MergeRequest {
+            method: self.method,
+            status: MergeStatus::parse(&self.status)?,
+            requested_at: Timestamp::from_millisecond(self.requested_at)
+                .map_err(|error| StoreError::InvalidData(error.to_string()))?,
+            updated_at: Timestamp::from_millisecond(self.updated_at)
+                .map_err(|error| StoreError::InvalidData(error.to_string()))?,
             error: self.error,
         })
     }

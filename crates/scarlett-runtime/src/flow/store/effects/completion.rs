@@ -108,7 +108,8 @@ async fn update_rows(
              AS e(run_id,execution,firing,attempt,claim_no,lease_no)
          ), updated AS (
              UPDATE flow.step s
-             SET state='done', local_lease=NULL, claimed_by=NULL, claim_until=NULL
+             SET state='done', local_lease=NULL, claimed_by=NULL, claim_until=NULL,
+                 finished_at=clock_timestamp()
              FROM expected e
              WHERE s.run_id=e.run_id AND s.execution=e.execution
                AND s.firing=e.firing AND s.attempt=e.attempt

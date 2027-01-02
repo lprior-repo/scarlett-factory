@@ -201,3 +201,146 @@ async fn workspace_registry_installs_updates_and_protects_local_skills() -> Test
     server.abort();
     Ok(())
 }
+
+#[tokio::test]
+async fn workspace_registry_install_rejects_oversized_and_traversing_bundles() -> TestResult {
+    let native = mapped(true, Some("yes"), true).await?;
+    let service = Router::new().route(
+        "/api/download/{owner}/{repo}/{skill}",
+        get(move |uri: axum::http::Uri| async move {
+            let files = match uri.path() {
+                "/api/download/demo/tools/large" => vec![json!({
+                    "path":"SKILL.md",
+                    "contents":"x".repeat(3 * 1024 * 1024 + 1)
+                })],
+                "/api/download/demo/tools/traversal" => vec![
+                    json!({"path":"SKILL.md","contents":"Review."}),
+                    json!({"path":"../escape","contents":"secret"}),
+                ],
+                "/api/download/demo/tools/absolute" => vec![
+                    json!({"path":"SKILL.md","contents":"Review."}),
+                    json!({"path":"/tmp/escape","contents":"secret"}),
+                ],
+                "/api/download/demo/tools/many" => (0..257)
+                    .map(|index| {
+                        json!({"path":format!("references/file-{index}.txt"),"contents":"notes"})
+                    })
+                    .chain(std::iter::once(json!({"path":"SKILL.md","contents":"Review."})))
+                    .collect(),
+                _ => return (StatusCode::NOT_FOUND, Json(Value::Null)),
+            };
+            (StatusCode::OK, Json(json!({"files":files})))
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let base = format!("http://{}", listener.local_addr()?);
+    let server = tokio::spawn(async move { axum::serve(listener, service).await });
+    let router = native
+        .router()
+        .layer(axum::Extension(SkillsRegistry(base)));
+    assert_eq!(start(&router).await?.0, StatusCode::OK);
+    let install = format!("{PREFIX}/{KEY}/skills-sh/install");
+    for (name, expected) in [
+        ("large", StatusCode::PAYLOAD_TOO_LARGE),
+        ("many", StatusCode::PAYLOAD_TOO_LARGE),
+        ("traversal", StatusCode::BAD_REQUEST),
+        ("absolute", StatusCode::BAD_REQUEST),
+    ] {
+        let (status, body) = request(
+            &router,
+            Method::POST,
+            &install,
+            Some(json!({"owner":"demo","repo":"tools","skillName":name})),
+        )
+        .await?;
+        assert_eq!(status, expected, "{name}: {body}");
+        assert!(!native.checkout().join(format!(".agents/skills/{name}")).exists());
+    }
+    assert!(!native.checkout().join(".agents/escape").exists());
+    assert!(!std::path::Path::new("/tmp/escape").exists());
+    assert!(!native.checkout().join(".agents/skills/traversal").exists());
+    server.abort();
+    Ok(())
+}
+
+#[tokio::test]
+async fn workspace_registry_install_rejects_symlinked_skill_directories() -> TestResult {
+    let native = mapped(true, Some("yes"), true).await?;
+    let service = Router::new().route(
+        "/api/download/{owner}/{repo}/{skill}",
+        get(|| async {
+            (
+                StatusCode::OK,
+                Json(json!({"files":[
+                    {"path":"SKILL.md","contents":"---\nname: audit\ndescription: Check\n---\nReview."},
+                    {"path":"references/notes.txt","contents":"notes"}
+                ]})),
+            )
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let base = format!("http://{}", listener.local_addr()?);
+    let server = tokio::spawn(async move { axum::serve(listener, service).await });
+    let router = native
+        .router()
+        .layer(axum::Extension(SkillsRegistry(base)));
+    assert_eq!(start(&router).await?.0, StatusCode::OK);
+    let install = format!("{PREFIX}/{KEY}/skills-sh/install");
+    let input = json!({"owner":"demo","repo":"tools","skillName":"audit"});
+    let dir = native.checkout().join(".agents/skills/audit");
+    fs::create_dir_all(dir.join("references"))?;
+    fs::write(
+        dir.join(".meta.json"),
+        json!({"skillName":"audit","owner":"demo","repo":"tools"}).to_string(),
+    )?;
+    fs::write(dir.join("SKILL.md"), "local")?;
+    let outside = native.temp.path().join("outside-secret");
+    fs::write(&outside, "secret")?;
+    std::os::unix::fs::symlink(&outside, dir.join("references/notes.txt"))?;
+    let (status, body) = request(&router, Method::POST, &install, Some(input.clone())).await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(fs::read_to_string(&outside)?, "secret");
+    assert_eq!(fs::read_to_string(dir.join("SKILL.md"))?, "local");
+    fs::remove_file(dir.join("references/notes.txt"))?;
+    std::os::unix::fs::symlink(&outside, dir.join("references/escape"))?;
+    let (status, body) = request(&router, Method::POST, &install, Some(input)).await?;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(fs::read_to_string(&outside)?, "secret");
+    assert_eq!(fs::read_to_string(dir.join("SKILL.md"))?, "local");
+    server.abort();
+    Ok(())
+}
+
+#[tokio::test]
+async fn workspace_registry_install_reports_upstream_timeout() -> TestResult {
+    let native = mapped(true, Some("yes"), true).await?;
+    let service = Router::new().route(
+        "/api/download/{owner}/{repo}/{skill}",
+        get(|| async {
+            std::future::pending::<()>().await;
+            (StatusCode::OK, Json(Value::Null))
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let base = format!("http://{}", listener.local_addr()?);
+    let server = tokio::spawn(async move { axum::serve(listener, service).await });
+    let router = native
+        .router()
+        .layer(axum::Extension(SkillsRegistry(base)));
+    assert_eq!(start(&router).await?.0, StatusCode::OK);
+    let install = format!("{PREFIX}/{KEY}/skills-sh/install");
+    tokio::time::pause();
+    let task = tokio::spawn(request(
+        &router,
+        Method::POST,
+        &install,
+        Some(json!({"owner":"demo","repo":"tools","skillName":"audit"})),
+    ));
+    tokio::time::advance(std::time::Duration::from_secs(30)).await;
+    let (status, body) = task.await??;
+    assert_eq!(status, StatusCode::GATEWAY_TIMEOUT, "{body}");
+    assert_eq!(body, json!({"error":"Skills API timed out after 30s"}));
+    assert!(!native.checkout().join(".agents/skills/audit").exists());
+    server.abort();
+    Ok(())
+}

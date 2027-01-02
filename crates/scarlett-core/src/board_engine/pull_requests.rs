@@ -26,10 +26,14 @@ pub struct WorkItemSources {
 
 impl PullRequestItem {
     fn sources(&self) -> &[PullRequestSource] {
-        self.work_item
+        match self
+            .work_item
             .as_ref()
             .and_then(|work_item| work_item.sources.as_deref())
-            .unwrap_or_default()
+        {
+            Some(sources) => sources,
+            None => &[],
+        }
     }
 
     fn metadata_map(&self) -> Option<&Map<String, Value>> {
@@ -51,7 +55,10 @@ pub fn pull_request_source_number(source: &PullRequestSource) -> Option<u32> {
         .iter()
         .find_map(|key| non_null(metadata.and_then(|m| m.get(*key))))
         .and_then(Value::as_u64)
-        .and_then(|n| u32::try_from(n).ok())
+        .and_then(|n| match u32::try_from(n) {
+            Ok(number) => Some(number),
+            Err(_) => None,
+        })
         .filter(|number| *number > 0)
 }
 
@@ -110,15 +117,14 @@ pub fn working_pull_request(item: &PullRequestItem, except: Option<f64>) -> Opti
             !closed_unmerged(source)
                 && match except {
                     None => true,
-                    Some(number) => source_metadata(source)
-                        .map(|meta| {
-                            PULL_REQUEST_NUMBER_KEYS.iter().all(|key| {
-                                meta.get(*key)
-                                    .and_then(Value::as_f64)
-                                    .is_none_or(|n| n != number)
-                            })
-                        })
-                        .unwrap_or(true),
+                    Some(number) => match source_metadata(source) {
+                        Some(meta) => PULL_REQUEST_NUMBER_KEYS.iter().all(|key| {
+                            meta.get(*key)
+                                .and_then(Value::as_f64)
+                                .is_none_or(|n| n != number)
+                        }),
+                        None => true,
+                    },
                 }
         })
         .collect();

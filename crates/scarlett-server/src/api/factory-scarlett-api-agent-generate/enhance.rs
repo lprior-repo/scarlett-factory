@@ -144,6 +144,8 @@ pub(in crate::units) async fn execute(
     comment: &str,
     headers: &HeaderMap,
     tenant: &str,
+    scope: Option<&super::super::parity::ProjectScope>,
+    agent_id: &str,
 ) -> Result<Value, Response> {
     for model in models {
         let Some((provider_id, model_id)) = model.split_once('/').filter(|(_, id)| !id.is_empty())
@@ -156,7 +158,16 @@ pub(in crate::units) async fn execute(
         let provider = route.provider();
         let mut wire = build_request(provider, model_id, instructions, comment, None)
             .map_err(|error| provider_transport_error(&error, headers))?;
-        let Some(http) = route.http(&mut wire, tenant, &format!("agent-enhance:{model}")) else {
+        let funding = super::call_funding::for_provider(
+            &storage.pool,
+            scope,
+            provider_id,
+            model_id,
+            agent_id,
+            &format!("enhance:{agent_id}"),
+        );
+        let policy = format!("agent-enhance:{model}");
+        let Some(http) = route.http(&mut wire, tenant, &policy, funding) else {
             continue;
         };
         let http = http.map_err(|error| provider_transport_error(&error, headers))?;

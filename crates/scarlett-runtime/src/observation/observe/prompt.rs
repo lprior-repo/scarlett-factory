@@ -37,12 +37,11 @@ pub fn built_in_extractors() -> [PromptExtractor<'static>; 3] {
 }
 
 fn build_extractor_output_sections(extractors: &[PromptExtractor<'_>]) -> String {
-    let inline: Vec<&PromptExtractor<'_>> = extractors.iter().filter(|e| e.inline).collect();
-    if inline.is_empty() {
+    let mut inline = extractors.iter().filter(|e| e.inline).peekable();
+    if inline.peek().is_none() {
         return String::new();
     }
     let sections = inline
-        .iter()
         .map(|e| {
             let requirement = if e.required {
                 format!(
@@ -63,7 +62,7 @@ fn build_extractor_output_sections(extractors: &[PromptExtractor<'_>]) -> String
         })
         .collect::<Vec<_>>()
         .join("\n\n");
-    let header = if inline.iter().any(|e| e.required) {
+    let header = if extractors.iter().any(|e| e.inline && e.required) {
         "Additional XML sections:\nOutput these tags after <observations>, following the instructions in each tag."
     } else {
         "Additional optional XML sections:\nIf the observations include information relevant to any of these tags, output that tag after <observations> and include the relevant information."
@@ -72,10 +71,15 @@ fn build_extractor_output_sections(extractors: &[PromptExtractor<'_>]) -> String
 }
 
 fn build_observer_output_format(extractors: Option<&[PromptExtractor<'_>]>) -> String {
-    let sections = build_extractor_output_sections(extractors.unwrap_or(&[]));
+    let use_defaults = extractors.is_none();
+    let extractors = match extractors {
+        Some(extractors) => extractors,
+        None => &[],
+    };
+    let sections = build_extractor_output_sections(extractors);
     let tail = if !sections.is_empty() {
         sections
-    } else if extractors.is_none() {
+    } else if use_defaults {
         DEFAULT_SECTIONS.to_owned()
     } else {
         String::new()
@@ -128,6 +132,125 @@ Hint for the agent's immediate next message. Examples:
 
 const OPENING: &str = "You are the memory consciousness of an AI assistant. Your observations will be the ONLY information the assistant has about past interactions with this user.\n\nExtract observations that will help the assistant remember:\n\n";
 
+#[derive(Clone, Copy)]
+struct PromptFlags {
+    current_task: bool,
+    suggested_response: bool,
+    include_thread_title: bool,
+}
+
+fn prompt_flags(
+    extractors: Option<&[PromptExtractor<'_>]>,
+    include_thread_title: bool,
+) -> PromptFlags {
+    let active = |slug: &str| extractors.is_none_or(|list| list.iter().any(|e| e.slug == slug));
+    PromptFlags {
+        current_task: active("current-task"),
+        suggested_response: active("suggested-response"),
+        include_thread_title,
+    }
+}
+
+fn push_current_task_example(out: &mut String, flags: PromptFlags, first: bool) {
+    if flags.current_task {
+        let text = if first {
+            "What the agent is currently working on in this thread"
+        } else {
+            "Current task for this thread"
+        };
+        out.push_str(&format!("\n\n<current-task>\n{text}\n</current-task>"));
+    }
+}
+
+fn push_suggested_response_example(out: &mut String, flags: PromptFlags, first: bool) {
+    if flags.suggested_response {
+        let text = if first {
+            "Hint for the agent's next message in this thread"
+        } else {
+            "Suggested response for this thread"
+        };
+        out.push_str(&format!(
+            "\n\n<suggested-response>\n{text}\n</suggested-response>"
+        ));
+    }
+}
+
+fn push_thread_title_example(out: &mut String, flags: PromptFlags, first: bool) {
+    if flags.include_thread_title {
+        let title = if first {
+            "Feature X implementation"
+        } else {
+            "Deployment setup"
+        };
+        out.push_str(&format!("\n<thread-title>{title}</thread-title>"));
+    }
+}
+
+fn build_multi_thread_prompt(
+    out: &mut String,
+    output_format: &str,
+    flags: PromptFlags,
+    current_task_note: &str,
+    custom: &str,
+) {
+    let mut sections = vec!["observations"];
+    if flags.current_task {
+        sections.push("current-task");
+    }
+    if flags.suggested_response {
+        sections.push("suggested-response");
+    }
+    if flags.include_thread_title {
+        sections.push("thread-title");
+    }
+    out.push_str("\n\n=== MULTI-THREAD INPUT ===\n\n");
+    out.push_str("You will receive messages from MULTIPLE conversation threads, each wrapped in <thread id=\"...\"> tags.\n");
+    out.push_str("Process each thread separately and output observations for each thread.\n\n");
+    out.push_str(
+        "=== OUTPUT FORMAT ===\n\nYour output MUST use XML tags to structure the response.",
+    );
+    out.push_str(&format!(
+        " Each thread's {} should be nested inside a <thread id=\"...\"> block within <observations>.",
+        join_sections(&sections),
+    ));
+    out.push_str("\n\nUse this observation format inside each thread block:\n\n");
+    out.push_str(output_format);
+    out.push_str("\n\nFor multi-thread output, wrap each thread's observations like this:\n\n");
+    out.push_str("<observations>\n<thread id=\"thread_id_1\">\nDate: Dec 4, 2025\n* 🔴 (14:30) User prefers direct answers\n* 🔴 (14:31) Working on feature X");
+    push_current_task_example(out, flags, true);
+    push_suggested_response_example(out, flags, true);
+    push_thread_title_example(out, flags, true);
+    out.push_str("\n</thread>\n\n<thread id=\"thread_id_2\">\nDate: Dec 5, 2025\n* 🔴 (09:15) User asked about deployment");
+    push_current_task_example(out, flags, false);
+    push_suggested_response_example(out, flags, false);
+    push_thread_title_example(out, flags, false);
+    out.push_str("\n</thread>\n</observations>\n\n=== GUIDELINES ===\n\n");
+    out.push_str(OBSERVER_GUIDELINES);
+    out.push_str("\n\nRemember: These observations are the assistant's ONLY memory. Make them count.\n\nUser messages are extremely important.");
+    out.push_str(current_task_note);
+    out.push_str(custom);
+}
+
+fn build_single_thread_prompt(
+    out: &mut String,
+    output_format: &str,
+    flags: PromptFlags,
+    current_task_note: &str,
+    custom: &str,
+) {
+    out.push_str("\n\n=== OUTPUT FORMAT ===\n\nYour output MUST use XML tags to structure the response. This allows the system to properly parse and manage memory over time.\n\n");
+    out.push_str(output_format);
+    out.push_str("\n\n=== GUIDELINES ===\n\n");
+    out.push_str(OBSERVER_GUIDELINES);
+    out.push_str("\n\n=== IMPORTANT: THREAD ATTRIBUTION ===\n\nDo NOT add thread identifiers, thread IDs, or <thread> tags to your observations.\nThread attribution is handled externally by the system.\nSimply output your observations without any thread-related markup.");
+    out.push_str("\n\nRemember: These observations are the assistant's ONLY memory. Make them count.\n\nUser messages are extremely important.");
+    out.push_str(current_task_note);
+    if flags.suggested_response {
+        out.push_str(" If the assistant needs to respond to the user, indicate in <suggested-response> that it should pause for user reply before continuing other tasks.");
+    }
+    out.push_str(custom);
+}
+
 pub fn build_observer_system_prompt(
     multi_thread: bool,
     instruction: Option<&str>,
@@ -139,78 +262,18 @@ pub fn build_observer_system_prompt(
         Some(text) if !text.is_empty() => format!("\n\n=== CUSTOM INSTRUCTIONS ===\n\n{text}"),
         _ => String::new(),
     };
-    let active = |slug: &str| extractors.is_none_or(|list| list.iter().any(|e| e.slug == slug));
-    let current_task = active("current-task");
-    let suggested_response = active("suggested-response");
-    let current_task_note = if current_task {
+    let flags = prompt_flags(extractors, include_thread_title);
+    let current_task_note = if flags.current_task {
         " If the user asks a question or gives a new task, make it clear in <current-task> that this is the priority."
     } else {
         ""
     };
-
     let mut out = String::from(OPENING);
     out.push_str(OBSERVER_EXTRACTION_INSTRUCTIONS);
     if multi_thread {
-        let mut sections = vec!["observations"];
-        if current_task {
-            sections.push("current-task");
-        }
-        if suggested_response {
-            sections.push("suggested-response");
-        }
-        if include_thread_title {
-            sections.push("thread-title");
-        }
-        out.push_str("\n\n=== MULTI-THREAD INPUT ===\n\n");
-        out.push_str("You will receive messages from MULTIPLE conversation threads, each wrapped in <thread id=\"...\"> tags.\n");
-        out.push_str("Process each thread separately and output observations for each thread.\n\n");
-        out.push_str(
-            "=== OUTPUT FORMAT ===\n\nYour output MUST use XML tags to structure the response.",
-        );
-        out.push_str(&format!(
-            " Each thread's {} should be nested inside a <thread id=\"...\"> block within <observations>.",
-            join_sections(&sections),
-        ));
-        out.push_str("\n\nUse this observation format inside each thread block:\n\n");
-        out.push_str(&output_format);
-        out.push_str("\n\nFor multi-thread output, wrap each thread's observations like this:\n\n");
-        out.push_str("<observations>\n<thread id=\"thread_id_1\">\nDate: Dec 4, 2025\n* 🔴 (14:30) User prefers direct answers\n* 🔴 (14:31) Working on feature X");
-        if current_task {
-            out.push_str("\n\n<current-task>\nWhat the agent is currently working on in this thread\n</current-task>");
-        }
-        if suggested_response {
-            out.push_str("\n\n<suggested-response>\nHint for the agent's next message in this thread\n</suggested-response>");
-        }
-        if include_thread_title {
-            out.push_str("\n<thread-title>Feature X implementation</thread-title>");
-        }
-        out.push_str("\n</thread>\n\n<thread id=\"thread_id_2\">\nDate: Dec 5, 2025\n* 🔴 (09:15) User asked about deployment");
-        if current_task {
-            out.push_str("\n\n<current-task>\nCurrent task for this thread\n</current-task>");
-        }
-        if suggested_response {
-            out.push_str("\n\n<suggested-response>\nSuggested response for this thread\n</suggested-response>");
-        }
-        if include_thread_title {
-            out.push_str("\n<thread-title>Deployment setup</thread-title>");
-        }
-        out.push_str("\n</thread>\n</observations>\n\n=== GUIDELINES ===\n\n");
-        out.push_str(OBSERVER_GUIDELINES);
-        out.push_str("\n\nRemember: These observations are the assistant's ONLY memory. Make them count.\n\nUser messages are extremely important.");
-        out.push_str(current_task_note);
-        out.push_str(&custom);
+        build_multi_thread_prompt(&mut out, &output_format, flags, current_task_note, &custom);
     } else {
-        out.push_str("\n\n=== OUTPUT FORMAT ===\n\nYour output MUST use XML tags to structure the response. This allows the system to properly parse and manage memory over time.\n\n");
-        out.push_str(&output_format);
-        out.push_str("\n\n=== GUIDELINES ===\n\n");
-        out.push_str(OBSERVER_GUIDELINES);
-        out.push_str("\n\n=== IMPORTANT: THREAD ATTRIBUTION ===\n\nDo NOT add thread identifiers, thread IDs, or <thread> tags to your observations.\nThread attribution is handled externally by the system.\nSimply output your observations without any thread-related markup.");
-        out.push_str("\n\nRemember: These observations are the assistant's ONLY memory. Make them count.\n\nUser messages are extremely important.");
-        out.push_str(current_task_note);
-        if suggested_response {
-            out.push_str(" If the assistant needs to respond to the user, indicate in <suggested-response> that it should pause for user reply before continuing other tasks.");
-        }
-        out.push_str(&custom);
+        build_single_thread_prompt(&mut out, &output_format, flags, current_task_note, &custom);
     }
     out
 }

@@ -37,7 +37,7 @@ struct FakeCredentials(Result<AccessPrincipal, AuthError>);
 impl CredentialResolver for FakeCredentials {
     fn resolve<'a>(
         &'a self,
-        _request: &'a Request,
+        _request: &'a Request<Body>,
     ) -> AccessFuture<'a, Result<AccessPrincipal, AuthError>> {
         Box::pin(async move { self.0.clone() })
     }

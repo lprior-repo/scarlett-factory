@@ -92,7 +92,10 @@ impl Steps {
     }
 
     pub fn terminal(&self) -> &Step {
-        self.rest.last().unwrap_or(&self.head)
+        match self.rest.last() {
+            Some(step) => step,
+            None => &self.head,
+        }
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &Step> {
@@ -277,12 +280,12 @@ async fn advance(
     count: usize,
 ) -> Result<(Step, Option<Value>), Error> {
     if function_calls(&response).any(|item| {
+        let field = |key: &str| match item.get(key).and_then(Value::as_str) {
+            Some(value) => value,
+            None => "",
+        };
         matches!(
-            resolve.decision(
-                count,
-                item["call_id"].as_str().unwrap_or_default(),
-                item["name"].as_str().unwrap_or_default()
-            ),
+            resolve.decision(count, field("call_id"), field("name")),
             Decision::Suspend
         )
     }) {
@@ -333,14 +336,19 @@ async fn answer_calls(
         let arguments = field("arguments")?;
         let result = match resolve.decision(round, &call_id, &name) {
             Decision::Deny(reason) => Err(reason.to_owned()),
-            Decision::Execute => resolve
-                .resolve_for_call(round, &call_id, &name, &arguments)
-                .await
-                .map_err(|error| Error::Resolve {
-                    error,
-                    completed: None,
-                })?
-                .unwrap_or_else(|| Err(unknown_tool_message(&name, available))),
+            Decision::Execute => {
+                let resolved = resolve
+                    .resolve_for_call(round, &call_id, &name, &arguments)
+                    .await
+                    .map_err(|error| Error::Resolve {
+                        error,
+                        completed: None,
+                    })?;
+                match resolved {
+                    Some(result) => result,
+                    None => Err(unknown_tool_message(&name, available)),
+                }
+            }
             Decision::Suspend => {
                 return Err(FactoryError::new("Tool decision changed during dispatch").into());
             }

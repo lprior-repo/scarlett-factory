@@ -151,15 +151,72 @@ pub(super) async fn check_authority(
     check_authority_on(&mut conn, principal, address, integrations).await
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum BindingOwnership {
+    WorkItem,
+    FabroInteractive,
+}
+
+pub(super) async fn check_authority_for(
+    pool: &PgPool,
+    org: &str,
+    principal: &str,
+    address: Address<'_>,
+    integrations: &[&str],
+) -> Result<Result<(), PolicyDenial>, sqlx::Error> {
+    check_fabro_authority_for(
+        pool,
+        org,
+        principal,
+        address,
+        integrations,
+        BindingOwnership::WorkItem,
+    )
+    .await
+}
+
+pub(super) async fn check_fabro_authority_for(
+    pool: &PgPool,
+    org: &str,
+    principal: &str,
+    address: Address<'_>,
+    integrations: &[&str],
+    ownership: BindingOwnership,
+) -> Result<Result<(), PolicyDenial>, sqlx::Error> {
+    let mut conn = pool.acquire().await?;
+    Ok(
+        authority(&mut conn, org, principal, address, integrations, ownership)
+            .await?
+            .map(|_| ()),
+    )
+}
+
 pub(super) async fn check_authority_on(
     conn: &mut PgConnection,
     principal: &str,
     address: Address<'_>,
     integrations: &[&str],
 ) -> Result<Result<(), PolicyDenial>, sqlx::Error> {
-    Ok(authority(conn, principal, principal, address, integrations)
-        .await?
-        .map(|_| ()))
+    check_authority_for_on(conn, principal, principal, address, integrations).await
+}
+
+pub(super) async fn check_authority_for_on(
+    conn: &mut PgConnection,
+    org: &str,
+    principal: &str,
+    address: Address<'_>,
+    integrations: &[&str],
+) -> Result<Result<(), PolicyDenial>, sqlx::Error> {
+    Ok(authority(
+        conn,
+        org,
+        principal,
+        address,
+        integrations,
+        BindingOwnership::WorkItem,
+    )
+    .await?
+    .map(|_| ()))
 }
 
 pub(super) async fn resolve<'a>(
@@ -178,9 +235,28 @@ pub(super) async fn resolve_for<'a>(
     address: Address<'_>,
     integrations: &[&str],
 ) -> Result<Option<Policy<'a>>, sqlx::Error> {
+    resolve_fabro_for(
+        pool,
+        org,
+        principal,
+        address,
+        integrations,
+        BindingOwnership::WorkItem,
+    )
+    .await
+}
+
+pub(super) async fn resolve_fabro_for<'a>(
+    pool: &PgPool,
+    org: &'a str,
+    principal: &'a str,
+    address: Address<'_>,
+    integrations: &[&str],
+    ownership: BindingOwnership,
+) -> Result<Option<Policy<'a>>, sqlx::Error> {
     let resolved = {
         let mut conn = pool.acquire().await?;
-        authority(&mut conn, org, principal, address, integrations).await?
+        authority(&mut conn, org, principal, address, integrations, ownership).await?
     };
     let Ok(authority) = resolved else {
         return Ok(None);
@@ -220,6 +296,7 @@ async fn authority<'a>(
     principal: &'a str,
     address: Address<'_>,
     integrations: &[&str],
+    ownership: BindingOwnership,
 ) -> Result<Result<Authority<'a>, PolicyDenial>, sqlx::Error> {
     let source: Option<SourceSession> = sqlx::query_as(
         "SELECT s.org_id, s.user_id, s.visibility, s.factory_project_id \
@@ -260,7 +337,21 @@ async fn authority<'a>(
             binding.unwrap_or(project_id)
         }
         (None, Some(project)) => {
-            if address.session != address.thread
+            let interactive = ownership == BindingOwnership::FabroInteractive
+                && address.session == address.thread
+                && address.resource == project
+                && sqlx::query_scalar::<_, bool>(
+                    "SELECT EXISTS(SELECT 1 FROM factory_run_bindings \
+                     WHERE org_id=$1 AND factory_project_id=$2 AND session_id=$3 \
+                     AND thread_id=$3 AND resource_id=$2 AND role='fabro' AND status='active')",
+                )
+                .bind(org)
+                .bind(project)
+                .bind(address.session)
+                .fetch_one(&mut *conn)
+                .await?;
+            if !interactive
+                && (address.session != address.thread
                 || (address.resource != project && address.resource != address.session)
                 || !sqlx::query_scalar::<_, bool>(
                     "SELECT EXISTS (
@@ -281,6 +372,7 @@ async fn authority<'a>(
                 .bind(address.resource)
                 .fetch_one(&mut *conn)
                 .await?
+            )
             {
                 return Ok(Err(PolicyDenial::OwnershipUnavailable));
             }
@@ -313,7 +405,7 @@ async fn authority<'a>(
         }));
     };
     Ok(Ok({
-        let context = if binding.is_some() {
+        let context = if binding.is_some() && ownership != BindingOwnership::FabroInteractive {
             ModelContext::WorkItemRun
         } else {
             ModelContext::InteractiveSession

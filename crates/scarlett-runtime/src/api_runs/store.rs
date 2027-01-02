@@ -9,7 +9,7 @@ use super::definitions::Principal;
 use super::{
     ApiRunError, Cursor, Identity, MAX_ALIAS_BYTES, MAX_KEY_BYTES, MAX_LABELS, MAX_SETTINGS,
     MAX_SOURCE_BYTES, MAX_TITLE_BYTES, PAGE_MAX, Page, PageRequest, Parent, Run, RunSource, Scope,
-    Start, alias, check_identity, check_object, status, ulid_to_uuid,
+    Start, alias, check_identity, check_object, status, ulid_to_uuid, uuid_to_ulid,
 };
 use crate::flow::owner;
 use crate::flow::store::runs::{Accepted, Requested, StartError};
@@ -274,7 +274,7 @@ pub async fn accept_in(
         scope.project(),
         &key,
         &start.source,
-        std::mem::take(&mut start.context),
+        start.context.clone(),
         Some(requested),
     )
     .await
@@ -379,6 +379,159 @@ async fn insert_accepted(
     if let Some(name) = &start.alias {
         alias::attach_in(&mut **tx, scope, name, accepted.run_id).await?;
     }
+    if accepted.fresh {
+        match owner::hold(
+            tx,
+            scope.project(),
+            accepted.run_id,
+            owner::HoldReason::Submitted,
+        )
+        .await?
+        {
+            owner::HoldChange::Changed | owner::HoldChange::Unchanged => {}
+            owner::HoldChange::Missing | owner::HoldChange::Ended => {
+                return Err(ApiRunError::Conflict);
+            }
+        }
+    }
+    Ok(())
+}
+
+#[derive(Debug)]
+pub struct ControlRun {
+    pub run: Run,
+    pub retried_from: Option<Uuid>,
+    pub superseded_by: Option<Uuid>,
+}
+
+pub async fn get_control_in(
+    conn: &mut PgConnection,
+    scope: &Scope,
+    run: Uuid,
+) -> Result<ControlRun, ApiRunError> {
+    let row = sqlx::query(
+        "SELECT m.run_id, m.title, m.parent_run, m.archived_at, m.labels,
+                m.settings, m.created_at, f.status, m.workflow, m.source, m.context,
+                m.engine_version, m.retried_from, m.superseded_by,
+                (SELECT a.alias FROM public.scarlett_api_run_alias a
+                  WHERE a.org = m.org AND a.project_id = m.project_id AND a.run_id = m.run_id
+                  ORDER BY a.alias LIMIT 1) AS alias
+         FROM public.scarlett_api_runs m
+         JOIN flow.run f ON f.run_id = m.run_id AND f.project_id = m.project_id
+         WHERE m.org = $1 AND m.project_id = $2 AND m.run_id = $3",
+    )
+    .bind(scope.org())
+    .bind(scope.project())
+    .bind(run)
+    .fetch_optional(conn)
+    .await?
+    .ok_or(ApiRunError::NotFound)?;
+    Ok(ControlRun {
+        run: decode(&row)?,
+        retried_from: row.try_get("retried_from")?,
+        superseded_by: row.try_get("superseded_by")?,
+    })
+}
+
+pub async fn retry_in(
+    tx: &mut Transaction<'_, Postgres>,
+    scope: &Scope,
+    source_id: Uuid,
+    new_id: Uuid,
+) -> Result<(), ApiRunError> {
+    if source_id == new_id {
+        return Err(ApiRunError::Conflict);
+    }
+    let source = sqlx::query(
+        "SELECT f.status, m.archived_at, m.title, m.parent_run, m.labels, m.settings,
+                m.source, m.context, m.started_by
+         FROM public.scarlett_api_runs m
+         JOIN flow.run f ON f.run_id = m.run_id AND f.project_id = m.project_id
+         WHERE m.org = $1 AND m.project_id = $2 AND m.run_id = $3
+         FOR SHARE OF m, f",
+    )
+    .bind(scope.org())
+    .bind(scope.project())
+    .bind(source_id)
+    .fetch_optional(&mut **tx)
+    .await?
+    .ok_or(ApiRunError::NotFound)?;
+    let status: String = source.try_get("status")?;
+    if !matches!(
+        status.as_str(),
+        "success" | "failed" | "cancelled" | "halted"
+    ) {
+        return Err(ApiRunError::Active);
+    }
+    if source
+        .try_get::<Option<DateTime<Utc>>, _>("archived_at")?
+        .is_some()
+    {
+        return Err(ApiRunError::Conflict);
+    }
+    let new_ulid = uuid_to_ulid(new_id);
+    check_ulid(&mut **tx, new_ulid).await?;
+    let parent = source.try_get::<Option<Uuid>, _>("parent_run")?;
+    let mut start = Start {
+        identity: Identity::Ulid(new_ulid),
+        source: source
+            .try_get::<Option<String>, _>("source")?
+            .ok_or(ApiRunError::NotFound)?,
+        context: source.try_get("context")?,
+        title: source.try_get("title")?,
+        parent: parent.map(|run| Parent::Ulid(uuid_to_ulid(run))),
+        labels: source.try_get("labels")?,
+        settings: source.try_get("settings")?,
+        alias: None,
+    };
+    start.title = start.title.trim().to_owned();
+    validate(&start)?;
+    let workflow = workflow_name(&start.source)?;
+    let identity = new_ulid.to_string();
+    let key = flow_key(scope, "ulid", &identity)?;
+    let digest = request_digest(&start, "ulid", &identity);
+    let requested = Requested {
+        run_id: new_id,
+        created_at: DateTime::<Utc>::from(new_ulid.datetime()),
+    };
+    let accepted = owner::begin_yaml_in(
+        tx,
+        scope.project(),
+        &key,
+        &start.source,
+        start.context.clone(),
+        Some(requested),
+    )
+    .await
+    .map_err(start_error)?;
+    if !accepted.fresh || accepted.run_id != new_id {
+        return Err(ApiRunError::Conflict);
+    }
+    sqlx::query(
+        "INSERT INTO public.scarlett_api_runs
+             (org, project_id, run_id, request_digest, title, parent_run, labels, settings,
+              created_at, workflow, source, context, engine_version, flow_graph_digest,
+              started_by, retried_from)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)",
+    )
+    .bind(scope.org())
+    .bind(scope.project())
+    .bind(new_id)
+    .bind(digest.as_slice())
+    .bind(&start.title)
+    .bind(parent)
+    .bind(&start.labels)
+    .bind(&start.settings)
+    .bind(accepted.created_at)
+    .bind(&workflow)
+    .bind(&start.source)
+    .bind(&start.context)
+    .bind(crate::flow::owner::ENGINE_VERSION)
+    .bind(accepted.graph_digest.as_slice())
+    .bind(source.try_get::<Value, _>("started_by")?)
+    .bind(source_id)
+    .execute(&mut **tx)
+    .await?;
     Ok(())
 }
 

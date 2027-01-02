@@ -1,0 +1,275 @@
+use axum::Router;
+use axum::body::{Body, to_bytes};
+use axum::http::{Request, StatusCode};
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use tower::ServiceExt;
+use uuid::Uuid;
+
+use super::test_db::{connect, create, options};
+use super::{InsightsState, routes};
+
+const QUERIES: &str = "/api/v1/insights/queries";
+const EXECUTE: &str = "/api/v1/insights/execute";
+const HISTORY: &str = "/api/v1/insights/history";
+
+async fn add_project(pool: &PgPool, org: &str) -> Uuid {
+    let id = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO public.factory_projects (id, org_id, created_by, name, created_at, updated_at)
+         VALUES ($1, $2, 'test', 'test', now(), now())",
+    )
+    .bind(id)
+    .bind(org)
+    .execute(pool)
+    .await
+    .unwrap();
+    id
+}
+
+async fn mounted() -> (Router, Uuid, Uuid) {
+    let name = create(None).await;
+    let pool = connect(options().database(&name), 4).await;
+    crate::fresh_schema::ensure_public_schema(&mut pool.acquire().await.unwrap())
+        .await
+        .unwrap();
+    let first = add_project(&pool, "org-1").await;
+    let second = add_project(&pool, "org-2").await;
+    let app = routes(InsightsState::postgres(pool))
+        .layer(axum::middleware::from_fn(crate::units::parity::dispatch));
+    (app, first, second)
+}
+
+async fn send(
+    app: &Router,
+    method: &str,
+    uri: &str,
+    project: Option<&str>,
+    body: Option<Value>,
+) -> (StatusCode, Value) {
+    let mut request = Request::builder().method(method).uri(uri);
+    if let Some(project) = project {
+        request = request.header("x-scarlett-project", project);
+    }
+    let body = body.map_or_else(Body::empty, |value| Body::from(value.to_string()));
+    let response = app
+        .clone()
+        .oneshot(request.body(body).unwrap())
+        .await
+        .unwrap();
+    let status = response.status();
+    let bytes = to_bytes(response.into_body(), 1 << 20).await.unwrap();
+    let body = if bytes.is_empty() {
+        Value::Null
+    } else {
+        serde_json::from_slice(&bytes).unwrap()
+    };
+    (status, body)
+}
+
+async fn assert_error(
+    app: &Router,
+    (method, uri, project, body): (&str, &str, Option<&str>, Option<Value>),
+    expected: (StatusCode, &str),
+) {
+    let (status, answer) = send(app, method, uri, project, body).await;
+    let error = &answer["errors"][0];
+    assert_eq!(
+        (status, error["code"].as_str().unwrap_or_default()),
+        expected,
+        "{method} {uri}: {answer}"
+    );
+    assert_eq!(error["status"], expected.0.as_u16().to_string());
+    assert!(answer["request_id"].is_string());
+}
+
+async fn assert_project_rules(app: &Router, method: &str, uri: &str) {
+    let unknown = Uuid::new_v4().to_string();
+    for (project, status, code) in [
+        (None, StatusCode::BAD_REQUEST, "project_required"),
+        (
+            Some("not-a-uuid"),
+            StatusCode::NOT_FOUND,
+            "project_not_found",
+        ),
+        (
+            Some(unknown.as_str()),
+            StatusCode::NOT_FOUND,
+            "project_not_found",
+        ),
+    ] {
+        assert_error(app, (method, uri, project, None), (status, code)).await;
+    }
+}
+
+async fn saved(app: &Router, project: &str) -> String {
+    let body = json!({"name": "Runs", "sql": "SELECT 1"});
+    let (status, answer) = send(app, "POST", QUERIES, Some(project), Some(body)).await;
+    assert_eq!(status, StatusCode::CREATED, "{answer}");
+    answer["id"].as_str().unwrap().to_owned()
+}
+
+#[tokio::test]
+async fn create_saved_query_over_http() {
+    let (app, first, _) = mounted().await;
+    let first = first.to_string();
+    let body = json!({"name": "Runs", "sql": "SELECT 1"});
+    let (status, answer) = send(&app, "POST", QUERIES, Some(&first), Some(body)).await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(
+        (&answer["name"], &answer["sql"]),
+        (&json!("Runs"), &json!("SELECT 1"))
+    );
+    assert!(answer["created_at"].as_str().unwrap().ends_with('Z'));
+    assert_eq!(answer["created_at"], answer["updated_at"]);
+    assert_project_rules(&app, "POST", QUERIES).await;
+    for body in [
+        None,
+        Some(json!({"name": "x"})),
+        Some(json!({"name": " ", "sql": "SELECT 1"})),
+        Some(json!({"name": "x", "sql": ""})),
+    ] {
+        let request = ("POST", QUERIES, Some(first.as_str()), body);
+        assert_error(&app, request, (StatusCode::BAD_REQUEST, "bad_request")).await;
+    }
+}
+
+#[tokio::test]
+async fn list_saved_queries_over_http() {
+    let (app, first, second) = mounted().await;
+    let (first, second) = (first.to_string(), second.to_string());
+    let id = saved(&app, &first).await;
+    saved(&app, &first).await;
+    let uri = format!("{QUERIES}?page[limit]=1");
+    let (status, answer) = send(&app, "GET", &uri, Some(&first), None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(answer["data"].as_array().unwrap().len(), 1);
+    assert_eq!(answer["data"][0]["id"], json!(id));
+    assert_eq!(answer["meta"]["has_more"], true);
+    let (status, other) = send(&app, "GET", QUERIES, Some(&second), None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(other, json!({"data": [], "meta": {"has_more": false}}));
+    assert_project_rules(&app, "GET", QUERIES).await;
+}
+
+#[tokio::test]
+async fn get_saved_query_over_http() {
+    let (app, first, second) = mounted().await;
+    let (first, second) = (first.to_string(), second.to_string());
+    let uri = format!("{QUERIES}/{}", saved(&app, &first).await);
+    let (status, answer) = send(&app, "GET", &uri, Some(&first), None).await;
+    assert_eq!((status, &answer["name"]), (StatusCode::OK, &json!("Runs")));
+    let foreign = ("GET", uri.as_str(), Some(second.as_str()), None);
+    assert_error(&app, foreign, (StatusCode::NOT_FOUND, "not_found")).await;
+    assert_project_rules(&app, "GET", &uri).await;
+}
+
+#[tokio::test]
+async fn update_saved_query_over_http() {
+    let (app, first, second) = mounted().await;
+    let (first, second) = (first.to_string(), second.to_string());
+    let uri = format!("{QUERIES}/{}", saved(&app, &first).await);
+    let body = json!({"name": "New", "sql": "SELECT 2"});
+    let foreign = (
+        "PUT",
+        uri.as_str(),
+        Some(second.as_str()),
+        Some(body.clone()),
+    );
+    assert_error(&app, foreign, (StatusCode::NOT_FOUND, "not_found")).await;
+    let (status, answer) = send(&app, "PUT", &uri, Some(&first), Some(body)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        (&answer["name"], &answer["sql"]),
+        (&json!("New"), &json!("SELECT 2"))
+    );
+    let invalid = ("PUT", uri.as_str(), Some(first.as_str()), Some(json!({})));
+    assert_error(&app, invalid, (StatusCode::BAD_REQUEST, "bad_request")).await;
+    assert_project_rules(&app, "PUT", &uri).await;
+}
+
+#[tokio::test]
+async fn delete_saved_query_over_http() {
+    let (app, first, second) = mounted().await;
+    let (first, second) = (first.to_string(), second.to_string());
+    let uri = format!("{QUERIES}/{}", saved(&app, &first).await);
+    let foreign = ("DELETE", uri.as_str(), Some(second.as_str()), None);
+    assert_error(&app, foreign, (StatusCode::NOT_FOUND, "not_found")).await;
+    let (status, answer) = send(&app, "DELETE", &uri, Some(&first), None).await;
+    assert_eq!((status, answer), (StatusCode::NO_CONTENT, Value::Null));
+    let gone = ("DELETE", uri.as_str(), Some(first.as_str()), None);
+    assert_error(&app, gone, (StatusCode::NOT_FOUND, "not_found")).await;
+    assert_project_rules(&app, "DELETE", &uri).await;
+}
+
+#[tokio::test]
+async fn execute_query_over_http() {
+    let (app, first, _) = mounted().await;
+    let first = first.to_string();
+    let body = json!({"sql": "SELECT 1 AS n, 'x' AS s"});
+    let (status, answer) = send(&app, "POST", EXECUTE, Some(&first), Some(body)).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(answer["columns"], json!(["n", "s"]));
+    assert_eq!(answer["rows"], json!([[1, "x"]]));
+    assert_eq!(answer["row_count"], 1);
+    assert!(answer["elapsed"].is_number());
+    assert!(answer.get("truncated").is_none());
+    for sql in [
+        "SELECT pg_sleep(1)",
+        "SELECT 1; SELECT 2",
+        "SELECT 1 / 0",
+        "",
+    ] {
+        let request = (
+            "POST",
+            EXECUTE,
+            Some(first.as_str()),
+            Some(json!({"sql": sql})),
+        );
+        assert_error(&app, request, (StatusCode::BAD_REQUEST, "bad_request")).await;
+    }
+    assert_project_rules(&app, "POST", EXECUTE).await;
+}
+
+#[tokio::test]
+async fn list_query_history_over_http() {
+    let (app, first, second) = mounted().await;
+    let (first, second) = (first.to_string(), second.to_string());
+    for sql in ["SELECT 1", "SELECT 2"] {
+        send(
+            &app,
+            "POST",
+            EXECUTE,
+            Some(&first),
+            Some(json!({"sql": sql})),
+        )
+        .await;
+    }
+    let (status, answer) = send(&app, "GET", HISTORY, Some(&first), None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(answer["data"][0]["sql"], "SELECT 2");
+    assert_eq!(answer["data"][1]["row_count"], 1);
+    assert!(
+        answer["data"][0]["timestamp"]
+            .as_str()
+            .unwrap()
+            .ends_with('Z')
+    );
+    let (_, other) = send(&app, "GET", HISTORY, Some(&second), None).await;
+    assert_eq!(other["data"], json!([]));
+    assert_project_rules(&app, "GET", HISTORY).await;
+}
+
+#[tokio::test]
+async fn usage_operations_answer_not_implemented() {
+    let (app, first, _) = mounted().await;
+    for uri in [
+        "/api/v1/usage",
+        "/api/v1/runs/01JFB150000000000000000000/usage",
+    ] {
+        let (status, answer) = send(&app, "GET", uri, Some(&first.to_string()), None).await;
+        assert_eq!(status, StatusCode::NOT_IMPLEMENTED);
+        assert_eq!(answer["errors"][0]["code"], "not_implemented");
+        assert_eq!(answer["errors"][0]["meta"]["slice"], "FB15");
+    }
+}

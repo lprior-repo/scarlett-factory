@@ -81,6 +81,7 @@ pub(super) async fn dispatch(request: Request, path: &str) -> Response {
 
 async fn create(request: Request, project_id: Uuid) -> Response {
     let (parts, body) = request.into_parts();
+    let project_scope = parts.extensions.get::<super::parity::ProjectScope>().cloned();
     let headers = &parts.headers;
     let bytes = match axum::body::to_bytes(body, BODY_LIMIT).await {
         Ok(bytes) => bytes,
@@ -119,6 +120,7 @@ async fn create(request: Request, project_id: Uuid) -> Response {
         project_id,
         headers,
         parts.uri.query(),
+        project_scope.as_ref(),
     )
     .await;
     match result {
@@ -137,6 +139,7 @@ async fn execute(
     project_id: Uuid,
     headers: &HeaderMap,
     query: Option<&str>,
+    scope: Option<&super::parity::ProjectScope>,
 ) -> Result<Record, Response> {
     let pool = &project.pool;
     let (ancestors, history) = if let Some(id) = input.previous_response_id {
@@ -191,6 +194,16 @@ async fn execute(
     }
     let created_at = jiff::Timestamp::now().as_second();
     let execution = input.execution(history);
+    let funding = agent.model.split_once('/').and_then(|(provider, model_id)| {
+        super::factory_scarlett_api_agent_generate::call_funding::for_provider(
+            &project.pool,
+            scope,
+            provider,
+            model_id,
+            agent_id,
+            &format!("response:{}", Uuid::new_v4()),
+        )
+    });
     let result = execute_response_text(
         project,
         caller,
@@ -200,6 +213,7 @@ async fn execute(
         agent.tool_policy,
         input.text_format.as_ref(),
         headers,
+        funding,
     )
     .await?;
     let record = Record::new(
@@ -255,9 +269,20 @@ pub(super) async fn text_turn(
     model: &str,
     messages: &[Value],
     headers: &HeaderMap,
+    scope: Option<&super::parity::ProjectScope>,
 ) -> Result<Value, Response> {
     let agent =
         agent::registered(&project.pool, None, None, agent_id, Some(model), headers).await?;
+    let funding = agent.model.split_once('/').and_then(|(provider, model_id)| {
+        super::factory_scarlett_api_agent_generate::call_funding::for_provider(
+            &project.pool,
+            scope,
+            provider,
+            model_id,
+            agent_id,
+            &format!("text-turn:{}", Uuid::new_v4()),
+        )
+    });
     let result = execute_response_text(
         project,
         compose::LOCAL_SCOPE,
@@ -267,6 +292,7 @@ pub(super) async fn text_turn(
         agent.tool_policy,
         None,
         headers,
+        funding,
     )
     .await?;
     record::answer(&result, &agent.model).ok_or_else(|| invalid_answer(headers))

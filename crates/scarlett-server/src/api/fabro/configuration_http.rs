@@ -8,7 +8,6 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Extension, Json, Router};
 use serde::Serialize;
-use serde_json::json;
 use sqlx::PgPool;
 
 use super::{
@@ -17,6 +16,7 @@ use super::{
     McpServerReplace, PgConfigurationStore, Scope, SettingsHostProcessPolicy,
 };
 use crate::units::factory_request_auth::resolve_request_auth;
+use crate::units::parity::ApiError;
 
 const BODY_LIMIT: usize = 4_718_592;
 const PROJECT_HEADER: &str = "x-scarlett-project";
@@ -25,9 +25,6 @@ const PROJECT_HEADER: &str = "x-scarlett-project";
 pub struct ConfigurationHttp {
     service: Arc<ConfigurationService>,
 }
-
-#[derive(Clone, Copy)]
-struct RequestId(uuid::Uuid);
 
 #[derive(Debug)]
 pub struct RouteError {
@@ -96,24 +93,13 @@ impl From<ConfigurationError> for RouteError {
 
 impl IntoResponse for RouteError {
     fn into_response(self) -> Response {
-        let request_id = RequestId(uuid::Uuid::new_v4());
-        let rendered = request_id.0.to_string();
-        let title = self.status.canonical_reason().unwrap_or("Unknown");
-        let mut error = json!({
-            "status": self.status.as_u16().to_string(),
-            "title": title,
-            "detail": self.detail,
-            "request_id": rendered,
-        });
-        if let Some(code) = self.code
-            && let Some(object) = error.as_object_mut()
+        let mut error = ApiError::new(self.status, self.detail);
+        if let ApiError::Http(http) = &mut error
+            && let Some(code) = self.code
         {
-            object.insert("code".to_owned(), json!(code));
+            http.code = Some(code.to_owned());
         }
-        let body = json!({"errors": [error], "request_id": rendered});
-        let mut response = (self.status, Json(body)).into_response();
-        response.extensions_mut().insert(request_id);
-        response
+        error.encode_fabro(None)
     }
 }
 
@@ -144,7 +130,9 @@ impl ConfigurationHttp {
             .layer(DefaultBodyLimit::max(BODY_LIMIT))
             .with_state(self)
             .layer(middleware::from_fn_with_state(pool, authorize))
-            .layer(middleware::from_fn(request_id))
+            .layer(middleware::from_fn(
+                crate::units::parity::request_id::layer,
+            ))
     }
 }
 
@@ -158,21 +146,6 @@ pub fn router(pool: PgPool) -> Router {
     ConfigurationHttp::new(service).routes(pool)
 }
 
-async fn request_id(mut request: Request, next: Next) -> Response {
-    let id = RequestId(uuid::Uuid::new_v4());
-    request.extensions_mut().insert(id);
-    let mut response = next.run(request).await;
-    let id = response
-        .extensions()
-        .get::<RequestId>()
-        .copied()
-        .unwrap_or(id);
-    if let Ok(value) = HeaderValue::from_str(&id.0.to_string()) {
-        response.headers_mut().insert("x-request-id", value);
-    }
-    response
-}
-
 async fn authorize(State(pool): State<PgPool>, mut request: Request, next: Next) -> Response {
     let auth = match resolve_request_auth(&request) {
         Ok(auth) => auth,
@@ -183,9 +156,9 @@ async fn authorize(State(pool): State<PgPool>, mut request: Request, next: Next)
     };
     let scope = match request
         .extensions()
-        .get::<crate::parity::principal::ApiPrincipal>()
+        .get::<crate::units::parity::principal::ApiPrincipal>()
     {
-        Some(principal) => match crate::parity::project::ProjectScope::from_headers(
+        Some(principal) => match crate::units::parity::project::ProjectScope::from_headers(
             &pool,
             principal,
             request.headers(),
@@ -193,7 +166,7 @@ async fn authorize(State(pool): State<PgPool>, mut request: Request, next: Next)
         .await
         {
             Ok(scope) => Scope::new(scope.org_id().to_owned(), scope.project_id()),
-            Err(error) => return error.into_response(),
+            Err(error) => return error.encode_fabro(None),
         },
         None => match local_project_scope(&pool, &auth.org_id, request.headers()).await {
             Ok(scope) => scope,

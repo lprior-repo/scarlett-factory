@@ -34,6 +34,8 @@ pub enum DefinitionError {
     UnusableVersion(WorkflowVersionId, String),
     #[error("run creation is unavailable: {0}")]
     RunPort(String),
+    #[error("run integration is unavailable: {0}")]
+    IntegrationUnavailable(String),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]

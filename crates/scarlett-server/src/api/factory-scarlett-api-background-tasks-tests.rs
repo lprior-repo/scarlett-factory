@@ -60,8 +60,14 @@ async fn fixture(sql: &str) -> TestResult<(ReplayDb, Url, MutexGuard<'static, ()
     let writer = PgPool::connect(&db.url()).await?;
     crate::fresh_schema::ensure_public_schema(&mut *writer.acquire().await?).await?;
     sqlx::raw_sql(sql).execute(&writer).await?;
-    sqlx::raw_sql("CREATE ROLE task_http_reader LOGIN; GRANT USAGE ON SCHEMA public TO task_http_reader; GRANT SELECT ON public.scarlett_background_tasks TO task_http_reader;")
-        .execute(&writer).await?;
+    sqlx::raw_sql("CREATE ROLE task_http_reader LOGIN; GRANT USAGE ON SCHEMA public TO task_http_reader; GRANT SELECT ON public.scarlett_background_tasks TO task_http_reader; GRANT SELECT ON public.factory_projects TO task_http_reader;")
+        .execute(&writer)
+        .await?;
+    sqlx::query(
+        "INSERT INTO factory_projects (id, org_id, created_by, name) VALUES ('11111111-1111-1111-1111-111111111111'::uuid, 'org', 'test', 'test') ON CONFLICT (id) DO NOTHING",
+    )
+    .execute(&writer)
+    .await?;
     writer.close().await;
     let mut reader = Url::parse(&db.url())?;
     reader
@@ -90,7 +96,8 @@ async fn routed(
         .method(method)
         .uri(path)
         .header(header::HOST, host)
-        .header(header::ORIGIN, origin);
+        .header(header::ORIGIN, origin)
+        .header("x-scarlett-project", "11111111-1111-1111-1111-111111111111");
     if body.is_some() {
         builder = builder.header(header::CONTENT_TYPE, "application/json");
     }
@@ -374,15 +381,15 @@ const TERMINAL_WORKFLOW_ROWS: &str = r#"
     VALUES ('code-agent-input-processor', 'run-a', 'legacy-resource', '{"status":"running"}',
             '2026-01-01', '2026-01-02');
     INSERT INTO public.scarlett_workflow_runs
-        (workflow_name, run_id, "resourceId", "threadId", status, header, "lastSeq",
+        (workflow_name, run_id, "resourceId", project_id, "threadId", status, header, "lastSeq",
          "startStateSeq", "stateShared", "stateSeq", "statePatchCount", "statePatchBytes",
          "runToken", "createdAt", "updatedAt", "createdAtZ", "updatedAtZ")
     VALUES
-        ('code-agent-input-processor', 'run-a', 'resource-b', 'thread-a', 'success',
+        ('code-agent-input-processor', 'run-a', 'resource-b', '11111111-1111-1111-1111-111111111111', 'thread-a', 'success',
          '{"status":"success","result":{"revision":"workflow-output"}}',
          2, 0, false, 0, 0, 0, 'token-a', '2026-01-01', '2026-01-05',
          '2026-01-01T00:00:00Z', '2026-01-05T00:00:00Z'),
-        ('code-agent-output-processor', 'run-a', 'resource-a', 'thread-b', 'failed',
+        ('code-agent-output-processor', 'run-a', 'resource-a', '11111111-1111-1111-1111-111111111111', 'thread-b', 'failed',
          '{"status":"failed","error":{"message":"workflow failed"}}',
          0, 0, false, 0, 0, 0, 'token-b', '2026-01-02', '2026-01-04',
          '2026-01-02T00:00:00Z', '2026-01-04T00:00:00Z');

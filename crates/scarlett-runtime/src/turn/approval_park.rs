@@ -250,7 +250,7 @@ impl ApprovalRegistry {
             .filter(|(_, g)| g.owner.matches(&scope))
             .map(|(i, _)| i)
             .collect();
-        let [index] = matched[..] else {
+        let [index] = matched.as_slice() else {
             let reason = if self.gates.is_empty() {
                 "not_pending"
             } else {
@@ -258,7 +258,7 @@ impl ApprovalRegistry {
             };
             return json!({ "accepted": false, "reason": reason });
         };
-        let gate = self.gates.remove(index);
+        let gate = self.gates.remove(*index);
         if response.decision == Some("always_allow_category") {
             self.always_allow
                 .push((gate.tool.clone(), gate.owner.thread.clone()));
@@ -402,7 +402,9 @@ impl ApprovalRegistry {
         let Some(index) = self.resolve_suspension(call, thread, run) else {
             return json!({ "accepted": false, "reason": "no_pending_suspension" });
         };
-        let suspension = &mut self.suspensions[index];
+        let Some(suspension) = self.suspensions.get_mut(index) else {
+            return json!({ "accepted": false, "reason": "not_pending" });
+        };
         if suspension.claimed {
             return json!({ "accepted": false, "reason": "not_pending" });
         }
@@ -426,9 +428,13 @@ impl ApprovalRegistry {
         }
         let index = self.resolve_suspension(call, thread, run)?;
         let suspension = self.suspensions.remove(index);
+        let run = match suspension.owner.run {
+            Some(run) => run,
+            None => String::new(),
+        };
         let resume = Resume {
             call: suspension.owner.call,
-            run: suspension.owner.run.unwrap_or_default(),
+            run,
             data,
         };
         self.resumes.push(resume.clone());
@@ -451,7 +457,7 @@ impl ApprovalRegistry {
         run: Option<&str>,
     ) -> Option<String> {
         let index = self.resolve_suspension(call, thread, run)?;
-        Some(self.suspensions[index].tool_name.clone())
+        Some(self.suspensions.get(index)?.tool_name.clone())
     }
 
     pub fn resumes(&self) -> &[Resume] {

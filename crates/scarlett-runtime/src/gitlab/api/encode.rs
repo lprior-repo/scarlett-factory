@@ -55,15 +55,18 @@ pub(super) fn query_suffix(query: Query<'_>) -> String {
 }
 
 pub(super) fn project_path(project_id: &str) -> String {
-    let target = numeric_project_prefix(project_id).unwrap_or(project_id);
+    let target = match numeric_project_prefix(project_id) {
+        Some(target) => target,
+        None => project_id,
+    };
     format!("/api/v4/projects/{}", encode_uri_component(target))
 }
 
 fn numeric_project_prefix(project_id: &str) -> Option<&str> {
-    let digits_end = project_id
-        .bytes()
-        .position(|byte| !byte.is_ascii_digit())
-        .unwrap_or(project_id.len());
+    let digits_end = match project_id.bytes().position(|byte| !byte.is_ascii_digit()) {
+        Some(end) => end,
+        None => project_id.len(),
+    };
     if digits_end == 0 {
         return None;
     }
@@ -74,7 +77,7 @@ fn numeric_project_prefix(project_id: &str) -> Option<&str> {
     if rest.is_empty() || has_terminator {
         return None;
     }
-    Some(&project_id[..digits_end])
+    project_id.get(..digits_end)
 }
 
 #[cfg(test)]
