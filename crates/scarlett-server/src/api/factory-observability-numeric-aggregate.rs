@@ -1,9 +1,3 @@
-//! Native POST aggregate over local metric and feedback rows.
-//!
-//! Validate metric and feedback aggregate requests against the pinned Scarlett schemas.
-//! Body validation precedes raw query fallback for optional parameters. Feedback uses
-//! the native numeric JSON `value` rather than Scarlett's promoted `valueNumber` column.
-
 use std::time::Duration;
 
 use chrono::{DateTime, Datelike as _, Utc};
@@ -19,11 +13,9 @@ pub(super) const TABLE: &str = "scarlett_observability_events";
 pub(super) const DOMAIN_UNAVAILABLE: &str = "Observability storage domain is not available";
 pub(super) const QUERY_DEADLINE: Duration = Duration::from_secs(5);
 pub(super) const STATEMENT_TIMEOUT_SQL: &str = "SELECT set_config('statement_timeout', LEAST(COALESCE(NULLIF(setting::int, 0), 4000), 4000)::text, true) FROM pg_settings WHERE name = 'statement_timeout'";
-pub(super) const BASELINE_CONDITION: &str = "COALESCE(payload->>'organizationId','local')='local' AND COALESCE(payload->>'userId','local')='local'";
 pub(super) const MEASURE_GATE_VALUE: &str = "jsonb_typeof(payload->'value')='number'";
 pub(super) const MEASURE_GATE_FEEDBACK: &str = "jsonb_typeof(payload->'value')='number'";
 pub(super) const COST_SUM_EXPRESSION: &str = "SUM((payload->>'estimatedCost')::double precision) FILTER (WHERE jsonb_typeof(payload->'estimatedCost')='number')";
-// Match Rust str::trim's Unicode White_Space set; PostgreSQL btrim defaults to spaces.
 pub(super) const COST_UNIT_EXPRESSION: &str = r"CASE WHEN COUNT(*) FILTER (WHERE jsonb_typeof(payload->'estimatedCost')='number') = COUNT(*) FILTER (WHERE jsonb_typeof(payload->'estimatedCost')='number' AND jsonb_typeof(payload->'costUnit')='string' AND length(btrim(payload->>'costUnit', U&'\0009\000a\000b\000c\000d\0020\0085\00a0\1680\2000\2001\2002\2003\2004\2005\2006\2007\2008\2009\200a\2028\2029\202f\205f\3000'))>0) AND COUNT(DISTINCT payload->>'costUnit') FILTER (WHERE jsonb_typeof(payload->'estimatedCost')='number')=1 THEN MIN(payload->>'costUnit') FILTER (WHERE jsonb_typeof(payload->'estimatedCost')='number') ELSE NULL END";
 
 const AGGREGATIONS: [&str; 7] = [
@@ -37,8 +29,6 @@ const AGGREGATIONS: [&str; 7] = [
 ];
 const COMPARE_PERIODS: [&str; 3] = ["previous_period", "previous_day", "previous_week"];
 pub(super) const REVIEW_STATUSES: [&str; 2] = ["needs-review", "reviewed"];
-/// Entity types accepted by the pinned nativeEnum, in schema order (landed
-/// scores aggregate behavior).
 const ENTITY_TYPES: [&str; 15] = [
     "agent",
     "scorer",
@@ -219,13 +209,9 @@ impl Signal {
     }
 }
 
-/// comparePeriod provenance: body values are enum-validated; query values reach
-/// the pinned shiftRange raw (unknown strings take its default duration arm).
 pub(super) enum PeriodSource {
     Body(&'static str),
     QueryStr(String),
-    /// Repeated query keys are truthy arrays; the pinned duration arm never
-    /// reads their contents.
     QueryArr,
 }
 
@@ -234,7 +220,6 @@ impl PeriodSource {
         match self {
             Self::Body(_) => true,
             Self::QueryStr(text) => !text.is_empty(),
-            // JavaScript arrays are always truthy, even empty ones.
             Self::QueryArr => true,
         }
     }
@@ -933,9 +918,6 @@ pub(super) fn time_bound(
     bound: TimeBound,
     epoch_ms: i64,
 ) -> Result<String, AggregateError> {
-    // Apply the pinned text input's accepted range to the original bound, not
-    // to the generated threshold. A last-millisecond upper bound in year 9999
-    // has a valid binary threshold at the start of year 10000.
     let original = original_timestamp(epoch_ms)?;
     let threshold = match bound {
         TimeBound::ExclusiveStart | TimeBound::InclusiveEnd => original
@@ -947,8 +929,6 @@ pub(super) fn time_bound(
         TimeBound::InclusiveStart | TimeBound::ExclusiveStart => ">=",
         TimeBound::InclusiveEnd | TimeBound::ExclusiveEnd => "<",
     };
-    // Half-open thresholds match millisecond membership without changing
-    // the stored instant (and remain usable with the raw timestamp index).
     binds.push(Bind::Timestamp(threshold));
     Ok(format!(
         "timestamp {operator} ${}::timestamptz",
@@ -975,7 +955,6 @@ pub(super) fn original_timestamp(epoch_ms: i64) -> Result<DateTime<Utc>, Aggrega
     }
 }
 
-/// Keep the double intact for the JavaScript JSON encoder at the HTTP boundary.
 pub(super) fn finite_or_null(value: Option<f64>) -> Value {
     value
         .and_then(serde_json::Number::from_f64)
@@ -1009,42 +988,5 @@ pub(super) fn shift(start_ms: i64, end_ms: i64, period: Option<&str>) -> (i64, i
 }
 
 #[cfg(test)]
-mod change_percent_tests {
-    use super::change_percent;
-    use serde_json::{Value, json};
-
-    #[test]
-    fn avoids_intermediate_overflow_for_representable_changes() {
-        assert_eq!(
-            change_percent(Some(f64::MAX), Some(-f64::MAX)),
-            json!(200.0)
-        );
-        assert_eq!(
-            change_percent(Some(-f64::MAX), Some(f64::MAX)),
-            json!(-200.0)
-        );
-    }
-
-    #[test]
-    fn keeps_undefined_and_unrepresentable_changes_null() {
-        assert_eq!(change_percent(None, Some(1.0)), Value::Null);
-        assert_eq!(change_percent(Some(1.0), None), Value::Null);
-        assert_eq!(change_percent(Some(1.0), Some(0.0)), Value::Null);
-        assert_eq!(change_percent(Some(f64::INFINITY), Some(1.0)), Value::Null);
-        assert_eq!(change_percent(Some(1.0), Some(f64::NAN)), Value::Null);
-        assert_eq!(change_percent(Some(f64::MAX), Some(1.0)), Value::Null);
-    }
-
-    #[test]
-    fn preserves_ordinary_and_near_equal_changes() {
-        assert_eq!(change_percent(Some(110.0), Some(100.0)), json!(10.0));
-        assert_eq!(change_percent(Some(-90.0), Some(-100.0)), json!(10.0));
-        assert_eq!(change_percent(Some(0.0), Some(100.0)), json!(-100.0));
-        assert_eq!(change_percent(Some(1.0), Some(1.0)), json!(0.0));
-        let near = f64::from_bits(f64::MAX.to_bits() - 1);
-        assert_eq!(
-            change_percent(Some(f64::MAX), Some(near)),
-            json!((f64::MAX - near) / near.abs() * 100.0)
-        );
-    }
-}
+#[path = "factory-observability-numeric-aggregate-change-tests.rs"]
+mod change_percent_tests;

@@ -9,8 +9,9 @@ publish.workspace = true
 base64 = "0.22"
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 dioxus = { version = "0.7.10", default-features = false, features = ["asset", "document", "hooks", "html", "launch", "macro", "mounted", "router", "signals", "web"] }
-futures = { version = "0.3", default-features = false, features = ["async-await"] }
+futures = { version = "0.3", default-features = false, features = ["async-await", "alloc"] }
 gloo-net = { version = "0.6", default-features = false, features = ["http", "json"] }
+gloo-timers = { version = "0.4", features = ["futures"] }
 js-sys = "0.3"
 percent-encoding = "2"
 scarlett-core = { path = "../scarlett-core" }
@@ -20,11 +21,12 @@ serde_json = "1"
 tracing = "0.1"
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
-web-sys = { version = "0.3", features = ["Clipboard", "console", "Crypto", "Document", "DomTokenList", "Element", "EventSource", "HtmlDialogElement", "HtmlElement", "Location", "MediaQueryList", "MessageEvent", "Navigator", "ReadableStream", "ReadableStreamDefaultReader", "Storage", "TextDecodeOptions", "TextDecoder", "Window"] }
+web-sys = { version = "0.3", features = ["AbortController", "AbortSignal", "Blob", "Clipboard", "console", "Crypto", "Document", "DomTokenList", "Element", "EventSource", "EventTarget", "Headers", "History", "HtmlAnchorElement", "HtmlDialogElement", "HtmlElement", "KeyboardEvent", "Location", "MediaQueryList", "MessageEvent", "Navigator", "ReadableStream", "ReadableStreamDefaultReader", "Request", "RequestInit", "Response", "Storage", "TextDecodeOptions", "TextDecoder", "Url", "VisibilityState", "Window"] }
 
 [dev-dependencies]
 dioxus-ssr = "0.7.10"
 futures = { version = "0.3", features = ["executor"] }
+tokio = { version = "1", features = ["macros", "rt"] }
 
 [lints]
 workspace = true

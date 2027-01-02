@@ -39,6 +39,18 @@ pub(super) fn router() -> Router<Original> {
             "/api/agents/{agent_id}/suspended-runs",
             get(agent_reads::suspended_runs),
         )
+        .route(
+            "/api/agents/{agent_id}/runs/{run_id}/abort",
+            post(agent_mutations::abort_run),
+        )
+        .route(
+            "/api/agents/{agent_id}/threads/abort",
+            post(agent_mutations::abort_thread),
+        )
+        .route(
+            "/api/agents/{agent_id}/threads/signals/cancel",
+            post(agent_mutations::cancel_signals),
+        )
         .route("/browser/{agent_id}/stream", get(browser::stream))
         .route(
             "/api/agents/{agent_id}/browser/session",
@@ -78,27 +90,23 @@ pub(super) fn router() -> Router<Original> {
             any(factory_scarlett_api_agents::execute_agent_tool),
         )
         .route(
-            "/api/agents/{agent_id}/voice/listener",
-            any(factory_scarlett_api_agent_voice::get_listener),
-        )
-        .route(
-            "/api/agents/{agent_id}/voice/speakers",
-            any(factory_scarlett_api_agent_voice::get_speakers),
-        )
-        .route(
-            "/api/agents/{agent_id}/voice/speak",
-            any(factory_scarlett_api_agent_voice::speak),
-        )
-        .route(
-            "/api/agents/{agent_id}/voice/listen",
-            any(factory_scarlett_api_agent_voice::listen),
-        )
-        .route(
             "/api/agents/{agent_id}/generate",
             any(factory_scarlett_api_agent_generate::handle),
         )
         .route(
             "/api/agents/{agent_id}/signals",
+            post(factory_scarlett_api_agent_generate::handle),
+        )
+        .route(
+            "/api/agents/{agent_id}/send-message",
+            post(factory_scarlett_api_agent_generate::handle),
+        )
+        .route(
+            "/api/agents/{agent_id}/queue-message",
+            post(factory_scarlett_api_agent_generate::handle),
+        )
+        .route(
+            "/api/agents/{agent_id}/queue-signal",
             post(factory_scarlett_api_agent_generate::handle),
         )
         .route(
@@ -139,6 +147,14 @@ pub(super) fn router() -> Router<Original> {
         )
         .route(
             "/api/agents/{agent_id}/network/approval",
+            post(factory_scarlett_api_agent_generate::network::decide),
+        )
+        .route(
+            "/api/agents/{agent_id}/approve-network-tool-call",
+            post(factory_scarlett_api_agent_generate::network::decide),
+        )
+        .route(
+            "/api/agents/{agent_id}/decline-network-tool-call",
             post(factory_scarlett_api_agent_generate::network::decide),
         )
 }

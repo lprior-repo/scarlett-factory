@@ -466,6 +466,12 @@ impl Relay {
             } else if let Some(Err(reason)) = verdict {
                 Err(reason)
             } else {
+                if let Some(gate) = gate {
+                    gate.start_tool().await.map_err(|error| {
+                        tracing::warn!(%error, "Could not start a tool of a resumed run");
+                        StreamFailure::Storage
+                    })?;
+                }
                 let result = if let Some(tool) = TaskTool::parse(call.name()) {
                     resolve_task(self.memory.as_ref(), tool, call.args())
                         .await?

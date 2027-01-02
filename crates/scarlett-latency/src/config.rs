@@ -6,6 +6,15 @@ use crate::error::{BenchError, Result};
 pub const DEFAULT_LIMIT_US: u64 = 1_000;
 pub const DEFAULT_SEED: u64 = 20_270_101;
 const MAX_SCALE_PERCENT: usize = 1_000;
+const MIN_SAMPLES: usize = 1_000;
+const OPERATIONS: [&str; 6] = [
+    "engine_step",
+    "yaml_load",
+    "api_read",
+    "enqueue",
+    "owner_save",
+    "full_run",
+];
 
 #[derive(Debug)]
 pub struct Config {
@@ -22,15 +31,25 @@ pub struct Config {
 
 impl Config {
     pub fn limit_us(&self, name: &str) -> u64 {
-        self.limits.get(name).map_or(self.default_limit_us, |limit| *limit)
+        self.limits
+            .get(name)
+            .map_or(self.default_limit_us, |limit| *limit)
     }
 
     pub fn selected(&self, name: &str) -> bool {
         self.only.as_ref().is_none_or(|only| only == name)
     }
 
-    pub fn scaled(&self, count: usize) -> usize {
+    pub fn has_own_limit(&self, name: &str) -> bool {
+        self.limits.contains_key(name)
+    }
+
+    pub fn warmup(&self, count: usize) -> usize {
         (count * self.scale_percent / 100).max(1)
+    }
+
+    pub fn samples(&self, count: usize) -> usize {
+        (count * self.scale_percent / 100).max(MIN_SAMPLES)
     }
 }
 
@@ -46,8 +65,20 @@ fn number<T: std::str::FromStr>(flag: &str, value: &str) -> Result<T> {
 
 fn default_server_bin() -> Result<PathBuf> {
     let exe = std::env::current_exe()?;
-    let dir = exe.parent().ok_or_else(|| usage("executable has no directory"))?;
+    let dir = exe
+        .parent()
+        .ok_or_else(|| usage("executable has no directory"))?;
     Ok(dir.join("dev"))
+}
+
+fn operation(name: &str) -> Result<String> {
+    if OPERATIONS.contains(&name) {
+        return Ok(String::from(name));
+    }
+    Err(BenchError::Usage(format!(
+        "unknown operation {name}; expected one of {}",
+        OPERATIONS.join(", ")
+    )))
 }
 
 struct Builder {
@@ -72,7 +103,7 @@ impl Builder {
             "--seed" => self.seed = number(flag, &value)?,
             "--scale-percent" => self.scale_percent = number(flag, &value)?,
             "--limit-us" => self.default_limit_us = number(flag, &value)?,
-            "--only" => self.only = Some(value),
+            "--only" => self.only = Some(operation(&value)?),
             "--limit" => self.add_limit(flag, &value)?,
             other => return Err(BenchError::Usage(format!("unknown flag {other}"))),
         }
@@ -83,7 +114,7 @@ impl Builder {
         let (name, micros) = value
             .split_once('=')
             .ok_or_else(|| usage("--limit needs name=microseconds"))?;
-        self.limits.insert(String::from(name), number(flag, micros)?);
+        self.limits.insert(operation(name)?, number(flag, micros)?);
         Ok(())
     }
 
@@ -103,7 +134,9 @@ impl Builder {
             sync_dir: self
                 .sync_dir
                 .ok_or_else(|| usage("--sync-dir must name a directory on the database's disk"))?,
-            storage: self.storage.ok_or_else(|| usage("--storage label is required"))?,
+            storage: self
+                .storage
+                .ok_or_else(|| usage("--storage label is required"))?,
             seed: self.seed,
             scale_percent: self.scale_percent,
             default_limit_us: self.default_limit_us,
@@ -140,17 +173,55 @@ mod tests {
     use super::*;
 
     fn args(items: &[&str]) -> std::vec::IntoIter<String> {
-        items.iter().map(|item| String::from(*item)).collect::<Vec<_>>().into_iter()
+        items
+            .iter()
+            .map(|item| String::from(*item))
+            .collect::<Vec<_>>()
+            .into_iter()
     }
 
     #[test]
     fn per_operation_limit_overrides_the_default() {
         let config = parse(
-            args(&["--sync-dir", "/x", "--storage", "t", "--limit", "api_read=2500", "--limit-us", "900"]),
+            args(&[
+                "--sync-dir",
+                "/x",
+                "--storage",
+                "t",
+                "--limit",
+                "api_read=2500",
+                "--limit-us",
+                "900",
+            ]),
             Some(String::from("postgres://u@h/d")),
         );
-        assert_eq!(config.as_ref().map(|c| c.limit_us("api_read")).ok(), Some(2_500));
-        assert_eq!(config.as_ref().map(|c| c.limit_us("enqueue")).ok(), Some(900));
+        assert_eq!(
+            config.as_ref().map(|c| c.limit_us("api_read")).ok(),
+            Some(2_500)
+        );
+        assert_eq!(
+            config.as_ref().map(|c| c.limit_us("enqueue")).ok(),
+            Some(900)
+        );
+    }
+
+    #[test]
+    fn a_misspelled_operation_cannot_pass_by_measuring_nothing() {
+        for flags in [["--only", "api_reed"], ["--limit", "api_reed=5"]] {
+            let result = parse(args(&flags), Some(String::from("u")));
+            assert!(matches!(result, Err(BenchError::Usage(text)) if text.contains("api_reed")));
+        }
+    }
+
+    #[test]
+    fn scaling_down_never_leaves_too_few_samples_for_a_p99() {
+        let flags = ["--sync-dir", "/x", "--storage", "t", "--scale-percent", "1"];
+        let config = parse(args(&flags), Some(String::from("u")));
+        assert_eq!(config.as_ref().map(|c| c.samples(5_000)).ok(), Some(1_000));
+        assert_eq!(
+            config.as_ref().map(|c| c.samples(200_000)).ok(),
+            Some(2_000)
+        );
     }
 
     #[test]

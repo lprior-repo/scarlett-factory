@@ -102,6 +102,45 @@ const fn gated(mut entry: NavEntry, gate: Gate) -> NavEntry {
 }
 
 pub(crate) static NAV: &[NavEntry] = &[
+    entry(
+        Group::Work,
+        "Home",
+        Some(Icon::Factory),
+        |project_id| Route::FactoryHomePage { project_id },
+        |route| {
+            matches!(
+                route,
+                Route::FactoryHome { .. } | Route::FactoryHomePage { .. } | Route::RunDetail { .. }
+            )
+        },
+    ),
+    entry(
+        Group::Work,
+        "Start",
+        Some(Icon::Build),
+        |project_id| Route::Start {
+            project_id,
+            workflow_id: None,
+        },
+        |route| matches!(route, Route::Start { .. } | Route::StartPrototype { .. }),
+    ),
+    entry(
+        Group::Work,
+        "Chats",
+        Some(Icon::Sessions),
+        |project_id| Route::ChatsNew { project_id },
+        |route| matches!(route, Route::ChatsNew { .. } | Route::ChatsDetail { .. }),
+    ),
+    entry(
+        Group::Work,
+        "Ask Fabro",
+        Some(Icon::Agent),
+        |project_id| Route::AskFabro {
+            project_id,
+            run_id: None,
+        },
+        |route| matches!(route, Route::AskFabro { .. } | Route::RunAskFabro { .. }),
+    ),
     palette(
         gated(
             entry(
@@ -255,7 +294,12 @@ pub(crate) static NAV: &[NavEntry] = &[
                 project_id,
                 section: "preferences".into(),
             },
-            |route| matches!(route, Route::Settings { .. }),
+            |route| matches!(
+                route,
+                Route::Settings { .. }
+                    | Route::PlatformSettings { .. }
+                    | Route::PlatformSettingsSection { .. }
+            ),
         ),
         "Go to Settings",
         |project_id| Route::SettingsIndex { project_id },
