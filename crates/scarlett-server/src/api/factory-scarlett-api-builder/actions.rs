@@ -431,7 +431,7 @@ fn live(
     id: String,
     older_data: bool,
     headers: &HeaderMap,
-    completion: impl std::future::Future<Output = Result<Value, Failure>> + Send + 'static,
+    completion: impl Future<Output = Result<Value, Failure>> + Send + 'static,
 ) -> Response {
     use futures_util::{StreamExt, stream as futures};
     let start = stream::events(workflow, &id, &json!({"status":"running"}), older_data);
@@ -442,6 +442,30 @@ fn live(
             .map_err(|error| std::io::Error::other(error.1))?;
         let events = stream::events(workflow, &id, &run, older_data);
         Ok(stream::frame(&events[1..]))
+    });
+    stream::respond(Body::from_stream(first.chain(rest)), headers)
+}
+
+fn observe_live(
+    workflow: &'static str,
+    id: String,
+    run: Value,
+    older_data: bool,
+    offset: usize,
+    headers: &HeaderMap,
+    completion: impl Future<Output = Result<Value, Failure>> + Send + 'static,
+) -> Response {
+    use futures_util::{StreamExt, stream as futures};
+    let cached = stream::events(workflow, &id, &run, older_data);
+    let emitted = cached.len();
+    let suffix = &cached[offset.min(emitted)..];
+    let first = futures::iter([Ok::<_, std::io::Error>(stream::frame(suffix))]);
+    let rest = futures::once(async move {
+        let run = completion
+            .await
+            .map_err(|error| std::io::Error::other(error.1))?;
+        let events = stream::events(workflow, &id, &run, older_data);
+        Ok(stream::frame(&events[emitted.min(events.len())..]))
     });
     stream::respond(Body::from_stream(first.chain(rest)), headers)
 }
@@ -544,6 +568,7 @@ async fn fail_template_import(
 
 async fn handle_template(
     storage: ProjectReads,
+    request: &Request,
     bytes: &[u8],
     id: &str,
     route: &str,
@@ -568,20 +593,33 @@ async fn handle_template(
         );
     }
     if route.starts_with("observe") {
+        let offset = match observe_offset(request, headers) {
+            Ok(offset) => offset,
+            Err(response) => return response,
+        };
         let run = match template_run(&storage.pool, id, owner).await {
             Ok(Some(run)) => run,
             Ok(None) => return MISSING.response(headers),
             Err(error) => return error.response(headers),
         };
         if run["status"] != "running" {
-            return stream::respond_run("agent-builder-template", id, &run, older_data, headers);
+            return stream::respond_observed(
+                "agent-builder-template",
+                id,
+                &run,
+                older_data,
+                offset,
+                headers,
+            );
         }
         let id = id.to_owned();
         let owner = owner.to_owned();
-        return live(
+        return observe_live(
             "agent-builder-template",
             id.clone(),
+            run,
             older_data,
+            offset,
             headers,
             async move {
                 tokio::time::timeout(Duration::from_secs(160), async {
@@ -644,6 +682,24 @@ async fn handle_template(
     }
 }
 
+fn observe_offset(request: &Request, headers: &HeaderMap) -> Result<usize, Response> {
+    let offset = form_urlencoded::parse(request.uri().query().unwrap_or_default().as_bytes())
+        .filter(|(key, _)| key == "offset")
+        .map(|(_, value)| value.into_owned())
+        .collect::<Vec<_>>();
+    match offset.as_slice() {
+        [] => Ok(0),
+        [value] => value
+            .parse::<usize>()
+            .map_err(|_| native_json(StatusCode::BAD_REQUEST, invalid_query("offset"), headers)),
+        _ => Err(native_json(
+            StatusCode::BAD_REQUEST,
+            invalid_query("offset"),
+            headers,
+        )),
+    }
+}
+
 async fn observe(
     pool: PgPool,
     id: String,
@@ -657,16 +713,16 @@ async fn observe(
         return Err(MISSING);
     }
     if run["status"] != "running" {
-        return Ok(if older_data || offset == 0 {
-            stream::respond_run(WORKFLOW, &id, &run, older_data, headers)
-        } else {
-            stream::respond_suffix(WORKFLOW, &id, &run, offset, headers)
-        });
+        return Ok(stream::respond_observed(
+            WORKFLOW, &id, &run, older_data, offset, headers,
+        ));
     }
-    Ok(live(
+    Ok(observe_live(
         WORKFLOW,
         id.clone(),
+        run,
         older_data,
+        offset,
         headers,
         async move {
             tokio::time::timeout(Duration::from_secs(160),async {
@@ -705,19 +761,21 @@ pub(super) async fn handle(
         return native_json(StatusCode::BAD_REQUEST, duplicate_run_id_issue(), &headers);
     }
     if action == "merge-template" {
-        return handle_template(storage, bytes, &id, route, &auth.user_id, &headers).await;
+        return handle_template(
+            storage,
+            &request,
+            bytes,
+            &id,
+            route,
+            &auth.user_id,
+            &headers,
+        )
+        .await;
     }
     if route.starts_with("observe") {
-        let offset = form_urlencoded::parse(request.uri().query().unwrap_or_default().as_bytes())
-            .find(|(key, _)| key == "offset");
-        let offset = match offset {
-            Some((_, value)) => match value.parse::<usize>() {
-                Ok(offset) => offset,
-                Err(_) => {
-                    return native_json(StatusCode::BAD_REQUEST, invalid_query("offset"), &headers);
-                }
-            },
-            None => 0,
+        let offset = match observe_offset(&request, &headers) {
+            Ok(offset) => offset,
+            Err(response) => return response,
         };
         return observe(
             storage.pool,
