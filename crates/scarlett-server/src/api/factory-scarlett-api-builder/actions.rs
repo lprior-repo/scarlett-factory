@@ -479,9 +479,9 @@ async fn fail_template_import(
     let (mut header, stored_resource, expected_status) = match existing {
         Some(row) => {
             let header = row.header;
-            if route == "resume" || header["status"] != "pending" {
+            if route.starts_with("resume") || header["status"] != "pending" {
                 return Err(
-                    if (route == "resume" && header["status"] == "suspended")
+                    if (route.starts_with("resume") && header["status"] == "suspended")
                         || (header["status"] == "failed"
                             && header["error"] == TEMPLATE_UNAVAILABLE.1)
                     {
@@ -493,7 +493,7 @@ async fn fail_template_import(
             }
             (header, row.resource_id, Some(vec!["pending".to_owned()]))
         }
-        None if route == "stream" => (
+        None if matches!(route, "stream" | "stream-legacy" | "start-async") => (
             json!({
                 "runId": id,
                 "activePaths": [],
@@ -550,6 +550,23 @@ async fn handle_template(
     owner: &str,
     headers: &HeaderMap,
 ) -> Response {
+    let older_data = route.ends_with("stream-legacy");
+    if matches!(route, "stream" | "stream-legacy")
+        && let Ok(Some(run)) = template_run(&storage.pool, id, owner).await
+        && matches!(
+            run["status"].as_str(),
+            Some("success" | "failed" | "canceled" | "tripwire")
+        )
+    {
+        return native_json(
+            StatusCode::CONFLICT,
+            json!({"error":format!(
+                "Workflow run {id} already finished with status \"{}\". Use /observe to read its stream back, or stream a new runId."
+                run["status"].as_str().unwrap_or_default()
+            )}),
+            headers,
+        );
+    }
     if route.starts_with("observe") {
         let run = match template_run(&storage.pool, id, owner).await {
             Ok(Some(run)) => run,
@@ -557,14 +574,14 @@ async fn handle_template(
             Err(error) => return error.response(headers),
         };
         if run["status"] != "running" {
-            return stream::respond_run("agent-builder-template", id, &run, false, headers);
+            return stream::respond_run("agent-builder-template", id, &run, older_data, headers);
         }
         let id = id.to_owned();
         let owner = owner.to_owned();
         return live(
             "agent-builder-template",
             id.clone(),
-            false,
+            older_data,
             headers,
             async move {
                 tokio::time::timeout(Duration::from_secs(160), async {
@@ -619,8 +636,8 @@ async fn handle_template(
     )
     .await
     {
-        Ok(run) if route == "stream" => {
-            stream::respond_run("agent-builder-template", id, &run, false, headers)
+        Ok(run) if matches!(route, "stream" | "stream-legacy") => {
+            stream::respond_run("agent-builder-template", id, &run, older_data, headers)
         }
         Ok(_) => TEMPLATE_UNAVAILABLE.response(headers),
         Err(error) => error.response(headers),
@@ -632,6 +649,7 @@ async fn observe(
     id: String,
     owner: String,
     older_data: bool,
+    offset: usize,
     headers: &HeaderMap,
 ) -> Result<Response, Failure> {
     let run = read(&pool, &id, &owner).await?.ok_or(MISSING)?;
@@ -639,9 +657,11 @@ async fn observe(
         return Err(MISSING);
     }
     if run["status"] != "running" {
-        return Ok(stream::respond_run(
-            WORKFLOW, &id, &run, older_data, headers,
-        ));
+        return Ok(if older_data || offset == 0 {
+            stream::respond_run(WORKFLOW, &id, &run, older_data, headers)
+        } else {
+            stream::respond_suffix(WORKFLOW, &id, &run, offset, headers)
+        });
     }
     Ok(live(
         WORKFLOW,
@@ -675,8 +695,10 @@ pub(super) async fn handle(
     let mut ids = form_urlencoded::parse(request.uri().query().unwrap_or_default().as_bytes())
         .filter(|(key, _)| key == "runId")
         .map(|(_, id)| id.into_owned());
-    let id = match ids.next() {
+    let supplied_id = ids.next();
+    let id = match supplied_id {
         Some(id) if !id.is_empty() && id.len() <= 200 => id,
+        None if route == "start-async" => uuid::Uuid::new_v4().to_string(),
         _ => return native_json(StatusCode::BAD_REQUEST, invalid_query("runId"), &headers),
     };
     if ids.next().is_some() {
@@ -686,9 +708,43 @@ pub(super) async fn handle(
         return handle_template(storage, bytes, &id, route, &auth.user_id, &headers).await;
     }
     if route.starts_with("observe") {
-        return observe(storage.pool, id, auth.user_id, false, &headers)
-            .await
-            .unwrap_or_else(|e| e.response(&headers));
+        let offset = form_urlencoded::parse(request.uri().query().unwrap_or_default().as_bytes())
+            .find(|(key, _)| key == "offset");
+        let offset = match offset {
+            Some((_, value)) => match value.parse::<usize>() {
+                Ok(offset) => offset,
+                Err(_) => {
+                    return native_json(StatusCode::BAD_REQUEST, invalid_query("offset"), &headers);
+                }
+            },
+            None => 0,
+        };
+        return observe(
+            storage.pool,
+            id,
+            auth.user_id,
+            route.ends_with("stream-legacy"),
+            offset,
+            &headers,
+        )
+        .await
+        .unwrap_or_else(|e| e.response(&headers));
+    }
+    if matches!(route, "stream" | "stream-legacy")
+        && let Ok(Some(run)) = read(&storage.pool, &id, &auth.user_id).await
+        && matches!(
+            run["status"].as_str(),
+            Some("success" | "failed" | "canceled" | "tripwire")
+        )
+    {
+        return native_json(
+            StatusCode::CONFLICT,
+            json!({"error":format!(
+                "Workflow run {id} already finished with status \"{}\". Use /observe to read its stream back, or stream a new runId."
+                run["status"].as_str().unwrap_or_default()
+            )}),
+            &headers,
+        );
     }
     let Ok(Value::Object(mut body)) = serde_json::from_slice::<Value>(bytes) else {
         return Failure(StatusCode::BAD_REQUEST, "Invalid request body").response(&headers);
@@ -770,8 +826,17 @@ pub(super) async fn handle(
                     &headers,
                 );
             }
-            "stream" => {
-                return live(WORKFLOW, id, false, &headers, finish(worker));
+            "resume-no-wait" => {
+                return native_json(StatusCode::OK, json!({"runId":id}), &headers);
+            }
+            "stream" | "stream-legacy" | "resume-stream" => {
+                return live(
+                    WORKFLOW,
+                    id,
+                    route.ends_with("stream-legacy"),
+                    &headers,
+                    finish(worker),
+                );
             }
             _ => {}
         }

@@ -41,6 +41,30 @@ pub(super) fn router() -> Router<Original> {
             any(factory_scarlett_api_builder::handle),
         )
         .route(
+            "/api/agent-builder/{action_id}/start-async",
+            any(factory_scarlett_api_builder::handle),
+        )
+        .route(
+            "/api/agent-builder/{action_id}/resume-async",
+            any(factory_scarlett_api_builder::handle),
+        )
+        .route(
+            "/api/agent-builder/{action_id}/resume-no-wait",
+            any(factory_scarlett_api_builder::handle),
+        )
+        .route(
+            "/api/agent-builder/{action_id}/resume-stream",
+            any(factory_scarlett_api_builder::handle),
+        )
+        .route(
+            "/api/agent-builder/{action_id}/stream-legacy",
+            any(factory_scarlett_api_builder::handle),
+        )
+        .route(
+            "/api/agent-builder/{action_id}/observe-stream-legacy",
+            any(factory_scarlett_api_builder::handle),
+        )
+        .route(
             "/api/agent-builder/{action_id}/runs/{run_id}/cancel",
             any(factory_scarlett_api_builder::handle),
         )

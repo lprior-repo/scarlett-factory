@@ -1373,7 +1373,23 @@ const ROUTES: &[Route] = &[
     },
     Route {
         method: "POST",
+        path: "/api/agent-builder/:actionId/observe-stream-legacy",
+    },
+    Route {
+        method: "POST",
         path: "/api/agent-builder/:actionId/resume",
+    },
+    Route {
+        method: "POST",
+        path: "/api/agent-builder/:actionId/resume-async",
+    },
+    Route {
+        method: "POST",
+        path: "/api/agent-builder/:actionId/resume-no-wait",
+    },
+    Route {
+        method: "POST",
+        path: "/api/agent-builder/:actionId/resume-stream",
     },
     Route {
         method: "POST",
@@ -1385,7 +1401,15 @@ const ROUTES: &[Route] = &[
     },
     Route {
         method: "POST",
+        path: "/api/agent-builder/:actionId/start-async",
+    },
+    Route {
+        method: "POST",
         path: "/api/agent-builder/:actionId/stream",
+    },
+    Route {
+        method: "POST",
+        path: "/api/agent-builder/:actionId/stream-legacy",
     },
     Route {
         method: "POST",
