@@ -45,7 +45,7 @@ pub struct Recommendation {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct RouteTarget {
-    pub tier: String,
+    pub tier: Option<String>,
     pub model: Option<String>,
 }
 
@@ -110,7 +110,7 @@ struct RecommendationDto {
 
 #[derive(Clone, Debug, Default, Deserialize)]
 struct RouteTargetDto {
-    tier: String,
+    tier: Option<String>,
     model: Option<String>,
 }
 
@@ -240,6 +240,9 @@ mod tests {
         assert_eq!(recommendation.evidence.spend_micro_usd, None);
         assert_eq!(recommendation.current.model, None);
         assert_eq!(report.next_cursor, None);
+        let nullable_tier = decode_recommendations(br#"{"recommendations":[{"recommendationId":"00000000-0000-0000-0000-000000000001","revision":3,"status":"pending","taskType":"review","repoArea":null,"current":{"tier":null,"model":"runtime-model"},"proposed":{"tier":null,"model":null},"reasonCodes":[],"evidence":{"from":"2027-01-01T00:00:00Z","to":"2027-01-02T00:00:00Z","samples":0,"escalationRate":null,"spend":null,"costPerOutcomePoint":null},"createdAt":"2027-01-02T00:00:00Z"}],"nextCursor":null}"#).unwrap();
+        assert_eq!(nullable_tier.recommendations[0].current.tier, None);
+        assert_eq!(nullable_tier.recommendations[0].current.model.as_deref(), Some("runtime-model"));
     }
 
     #[test]

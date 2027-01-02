@@ -783,6 +783,8 @@ fn format_recommendations(pages: &RecommendationPages) -> String {
         let cost = evidence.cost_per_outcome_micro_usd.as_deref().unwrap_or("unavailable");
         let points = evidence.outcome_points.as_deref().unwrap_or("unavailable");
         let escalation = evidence.escalation_rate.map_or_else(|| "unavailable".into(), |value| value.to_string());
+        let current_tier = recommendation.current.tier.as_deref().unwrap_or("tier unavailable");
+        let proposed_tier = recommendation.proposed.tier.as_deref().unwrap_or("tier unavailable");
         format!(
             "{} rev {} {} | {} {} | {} {} -> {} {} | reasons {} | {}..{} samples {} escalation {} spend {} cost/outcome {} points {}\n{}",
             recommendation.recommendation_id,
@@ -790,9 +792,9 @@ fn format_recommendations(pages: &RecommendationPages) -> String {
             recommendation.status,
             recommendation.task_type,
             recommendation.repo_area.as_deref().unwrap_or("all areas"),
-            recommendation.current.tier,
+            current_tier,
             recommendation.current.model.as_deref().unwrap_or("model unavailable"),
-            recommendation.proposed.tier,
+            proposed_tier,
             recommendation.proposed.model.as_deref().unwrap_or("model unavailable"),
             recommendation.reason_codes.join(","),
             evidence.from,
