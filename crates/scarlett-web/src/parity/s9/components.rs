@@ -46,6 +46,9 @@ pub fn use_remote<T: Clone + 'static>(
             retained.set(Some(value.clone()));
         }
     });
+    if *resource.state().read() == UseResourceState::Pending {
+        return Remote::Loading;
+    }
     match &*resource.read() {
         Some(Ok(value)) => Remote::Ready(value.clone()),
         Some(Err(error)) => Remote::Failed {
