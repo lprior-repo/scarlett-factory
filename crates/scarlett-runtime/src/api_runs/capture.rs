@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
@@ -37,6 +37,7 @@ enum GitFailure {
     Output,
     Status,
     Sha,
+    NotWorkspace,
 }
 
 impl GitFailure {
@@ -47,6 +48,7 @@ impl GitFailure {
             Self::Output => "Git capture output was unreadable or too large.",
             Self::Status => "Git capture command failed.",
             Self::Sha => "Git returned an invalid commit id.",
+            Self::NotWorkspace => "The workspace is not a repository of its own.",
         }
     }
 }
@@ -66,6 +68,10 @@ fn command(workspace: &Path) -> Command {
     command
         .arg("-C")
         .arg(workspace)
+        .env(
+            "GIT_CEILING_DIRECTORIES",
+            workspace.parent().unwrap_or(workspace),
+        )
         .arg("-c")
         .arg("core.hooksPath=/dev/null")
         .arg("-c")
@@ -114,6 +120,31 @@ async fn output(workspace: &Path, arguments: &[&str], limit: usize) -> Result<Ve
     captured
 }
 
+async fn workspace_root(workspace: &Path) -> Result<PathBuf, GitFailure> {
+    let root = tokio::fs::canonicalize(workspace)
+        .await
+        .map_err(|_| GitFailure::NotWorkspace)?;
+    let bytes = output(&root, &["rev-parse", "--show-toplevel"], 4096).await?;
+    let top = PathBuf::from(
+        String::from_utf8(bytes)
+            .map_err(|_| GitFailure::Output)?
+            .trim(),
+    );
+    let top = tokio::fs::canonicalize(&top)
+        .await
+        .map_err(|_| GitFailure::NotWorkspace)?;
+    if top != root {
+        return Err(GitFailure::NotWorkspace);
+    }
+    Ok(root)
+}
+
+async fn capture_diff(workspace: &Path, base: &str) -> Result<(String, Vec<u8>), GitFailure> {
+    let sha = head(workspace).await?;
+    let patch = diff(workspace, base).await?;
+    Ok((sha, patch))
+}
+
 async fn head(workspace: &Path) -> Result<String, GitFailure> {
     let bytes = output(workspace, &["rev-parse", "--verify", "HEAD^{commit}"], 128).await?;
     let sha = std::str::from_utf8(&bytes)
@@ -157,9 +188,12 @@ pub async fn capture_base(pool: &PgPool, run_id: Uuid, workspace: &Path) -> Resu
     {
         return Ok(());
     }
-    let capture = match head(workspace).await {
-        Ok(sha) => BaseCapture::Captured(sha),
+    let capture = match workspace_root(workspace).await {
         Err(failure) => BaseCapture::Unavailable(failure.detail().to_owned()),
+        Ok(root) => match head(&root).await {
+            Ok(sha) => BaseCapture::Captured(sha),
+            Err(failure) => BaseCapture::Unavailable(failure.detail().to_owned()),
+        },
     };
     run_changes::record_base(pool, run_id, &capture).await
 }
@@ -206,11 +240,11 @@ pub async fn capture_final(pool: &PgPool, run_id: Uuid, workspace: &Path) -> Res
             return Ok(true);
         }
     };
-    let capture = match head(workspace).await {
+    let capture = match workspace_root(workspace).await {
         Err(failure) => FinalCapture::Unavailable(failure.detail().to_owned()),
-        Ok(sha) => match diff(workspace, &base).await {
+        Ok(root) => match capture_diff(&root, &base).await {
             Err(failure) => FinalCapture::Unavailable(failure.detail().to_owned()),
-            Ok(patch) => match patch_output(&patch) {
+            Ok((sha, patch)) => match patch_output(&patch) {
                 Err(failure) => FinalCapture::Unavailable(failure.detail().to_owned()),
                 Ok(patch) => {
                     let hash = BlobStore::new(pool.clone())

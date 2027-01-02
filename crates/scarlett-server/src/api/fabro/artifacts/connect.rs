@@ -220,7 +220,7 @@ impl BaseCommitPort for PgStore {
         run_id: RunId,
     ) -> Result<Option<BaseCommit>, ArtifactError> {
         let Some(change) = self.changes(caller, run_id).await? else {
-            return Ok(None);
+            return Ok(Some(BaseCommit::Unavailable));
         };
         match change.base_state {
             ChangeState::Pending => Ok(None),
@@ -241,7 +241,7 @@ impl FinalDiffPort for PgStore {
         run_id: RunId,
     ) -> Result<Option<FinalDiffResult>, ArtifactError> {
         let Some(change) = self.changes(caller, run_id).await? else {
-            return Ok(None);
+            return Ok(Some(FinalDiffResult::Unavailable));
         };
         match change.final_state {
             ChangeState::Pending => Ok(None),

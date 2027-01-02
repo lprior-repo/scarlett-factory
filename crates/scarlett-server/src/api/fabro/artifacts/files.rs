@@ -260,17 +260,6 @@ impl Origin {
     }
 }
 
-fn empty() -> RunFileList {
-    Origin {
-        source: Source::FinalPatch,
-        scope: Scope::Committed,
-        to_sha: None,
-        to_sha_committed_at: None,
-        degraded_reason: None,
-    }
-    .respond(Vec::new(), 0, 0, DiffStats::default())
-}
-
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 struct FlightKey {
     project: ProjectId,
@@ -388,7 +377,11 @@ async fn materialize(
     scope: QueryScope,
 ) -> Result<RunFileList, ArtifactError> {
     let base = match state.bases.base_commit(&caller, run_id).await? {
-        None => return Ok(empty()),
+        None => {
+            return Err(ArtifactError::not_available(
+                "Run base commit is not captured.",
+            ));
+        }
         Some(BaseCommit::Unavailable) => {
             return Err(ArtifactError::not_available(
                 "Run base commit is not available.",
@@ -417,8 +410,9 @@ async fn materialize(
     };
     tracing::warn!(%run_id, status = error.status.as_u16(), "Run workspace was not readable");
     match state.final_diffs.final_diff(&caller, run_id).await? {
-        None if error.status == StatusCode::CONFLICT => Ok(empty()),
-        None => Err(error),
+        None => Err(ArtifactError::not_available(
+            "Run final diff is not captured yet.",
+        )),
         Some(FinalDiffResult::Unavailable) => Err(ArtifactError::not_available(
             "Run final diff is not available.",
         )),

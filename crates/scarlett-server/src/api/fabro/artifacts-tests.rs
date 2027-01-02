@@ -928,6 +928,59 @@ async fn unavailable_base_and_final_changes_are_typed_conflicts() {
     }
 }
 
+#[tokio::test]
+async fn pending_capture_and_gone_workspace_answer_not_available() {
+    let fixture = Fixture::new();
+    let response = fixture
+        .request(
+            Method::GET,
+            &format!("/runs/{RUN}/files"),
+            Some("user"),
+            Body::empty(),
+        )
+        .await;
+    let (status, body) = body_json(response).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(body["errors"][0]["code"], "not_available");
+    assert_eq!(
+        body["errors"][0]["message"],
+        "Run base commit is not captured."
+    );
+    *fixture.ports.base.lock().unwrap() = Some(BaseCommit::Captured("a".repeat(40)));
+    for scope in ["?scope=all", "?scope=committed"] {
+        let response = fixture
+            .request(
+                Method::GET,
+                &format!("/runs/{RUN}/files{scope}"),
+                Some("user"),
+                Body::empty(),
+            )
+            .await;
+        let (status, body) = body_json(response).await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(body["errors"][0]["code"], "not_available");
+        assert_eq!(
+            body["errors"][0]["message"],
+            "Run final diff is not captured yet."
+        );
+    }
+    *fixture.ports.final_diff.lock().unwrap() = Some(FinalDiffResult::Unavailable);
+    let response = fixture
+        .request(
+            Method::GET,
+            &format!("/runs/{RUN}/files"),
+            Some("user"),
+            Body::empty(),
+        )
+        .await;
+    let (status, body) = body_json(response).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(
+        body["errors"][0]["message"],
+        "Run final diff is not available."
+    );
+}
+
 #[test]
 fn ids_and_paths_are_validated_at_the_boundary() {
     assert!(RunId::parse("bad").is_err());

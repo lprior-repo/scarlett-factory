@@ -99,3 +99,70 @@ async fn final_capture_accepts_an_unchanged_workspace() -> TestResult {
     assert!(captured(&pool, &project, run).await?.is_empty());
     Ok(())
 }
+
+async fn state(
+    pool: &sqlx::PgPool,
+    project: &Scope,
+    run: uuid::Uuid,
+) -> Result<run_changes::RunChange, Box<dyn std::error::Error>> {
+    Ok(
+        run_changes::get(pool, project.org(), project.project(), run)
+            .await?
+            .ok_or("missing run change state")?,
+    )
+}
+
+#[tokio::test]
+async fn capture_refuses_a_workspace_inside_an_ancestor_repository() -> TestResult {
+    let pool = pool().await?;
+    let project = scope("ancestor-capture")?;
+    let run = start(&pool, &project, request("ancestor", "Ancestor"))
+        .await?
+        .id;
+    let outer = repository()?;
+    let nested = outer.path().join("nested");
+    fs::create_dir(&nested)?;
+    fs::write(outer.path().join("first.txt"), b"outer change\n")?;
+    capture::capture_base(&pool, run, &nested).await?;
+    let change = state(&pool, &project, run).await?;
+    assert_eq!(change.base_state, ChangeState::Unavailable);
+    assert!(capture::capture_final(&pool, run, &nested).await?);
+    let change = state(&pool, &project, run).await?;
+    assert_eq!(change.base_state, ChangeState::Unavailable);
+    assert_eq!(change.final_state, ChangeState::Unavailable);
+    assert!(change.final_diff_hash.is_none());
+    Ok(())
+}
+
+#[tokio::test]
+async fn capture_reports_renames_deletions_and_unusual_paths() -> TestResult {
+    let pool = pool().await?;
+    let project = scope("paths-capture")?;
+    let run = start(&pool, &project, request("paths", "Paths")).await?.id;
+    let root = repository()?;
+    let spaced = root.path().join("dir with spaces");
+    fs::create_dir(&spaced)?;
+    fs::write(spaced.join("café.txt"), b"unicode\n")?;
+    fs::write(root.path().join("remove.txt"), b"gone\n")?;
+    git(root.path(), &["add", "-A"])?;
+    git(root.path(), &["commit", "-qm", "paths"])?;
+    capture::capture_base(&pool, run, root.path()).await?;
+    assert_eq!(
+        state(&pool, &project, run).await?.base_state,
+        ChangeState::Captured
+    );
+    git(root.path(), &["mv", "first.txt", "renamed.txt"])?;
+    git(root.path(), &["rm", "-q", "remove.txt"])?;
+    fs::write(root.path().join("image.bin"), [0u8, 159, 146, 150])?;
+    git(root.path(), &["add", "-A"])?;
+    git(root.path(), &["commit", "-qm", "changes"])?;
+    assert!(capture::capture_final(&pool, run, root.path()).await?);
+    let patch = captured(&pool, &project, run).await?;
+    let text = String::from_utf8_lossy(&patch);
+    assert!(text.contains("renamed.txt"), "{text}");
+    assert!(text.contains("remove.txt"), "{text}");
+    assert!(text.contains("image.bin"), "{text}");
+    assert!(!text.contains("café.txt"), "{text}");
+    assert!(text.contains("similarity index"), "{text}");
+    Ok(())
+}
