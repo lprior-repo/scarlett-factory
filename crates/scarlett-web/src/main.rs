@@ -42,6 +42,7 @@ mod settings;
 mod shell;
 mod stored_agents;
 mod ui;
+mod view;
 mod workflow_runs;
 
 fn main() {
