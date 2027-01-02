@@ -14,22 +14,30 @@ const TRUNCATED_MARKER: &str = " \u{2026} [truncated]";
 
 const JS_SPACE_NO_NL: &str = r"\t\x{0B}\x{0C}\r \x{A0}\x{1680}\x{2000}-\x{200A}\x{2028}\x{2029}\x{202F}\x{205F}\x{3000}\x{FEFF}";
 
-static TAG_LINE: LazyLock<Regex> = LazyLock::new(|| {
+static TAG_LINE: LazyLock<Result<Regex, regex::Error>> = LazyLock::new(|| {
     let pattern = format!(r"^</?[A-Za-z][A-Za-z0-9_-]*(?:[{JS_SPACE_NO_NL}][^<>]*)?>$");
-    match Regex::new(&pattern) {
-        Ok(regex) => regex,
-        Err(err) => unreachable!("invalid constant tag-line pattern: {err}"),
-    }
+    Regex::new(&pattern)
 });
 
-static EPHEMERAL_ANCHOR: LazyLock<Regex> = LazyLock::new(|| {
+static EPHEMERAL_ANCHOR: LazyLock<Result<Regex, regex::Error>> = LazyLock::new(|| {
     let pattern =
         format!(r"(^|\n)([{JS_SPACE_NO_NL}]*)\[(O[0-9]+(?:-N[0-9]+)?)\][{JS_SPACE_NO_NL}]*");
-    match Regex::new(&pattern) {
-        Ok(regex) => regex,
-        Err(err) => unreachable!("invalid constant anchor pattern: {err}"),
-    }
+    Regex::new(&pattern)
 });
+
+fn tag_line_matches(text: &str) -> bool {
+    match TAG_LINE.as_ref() {
+        Ok(regex) => regex.is_match(text),
+        Err(_) => false,
+    }
+}
+
+pub fn strip_ephemeral_anchor_ids(observations: &str) -> Cow<'_, str> {
+    match EPHEMERAL_ANCHOR.as_ref() {
+        Ok(regex) => regex.replace_all(observations, "${1}${2}"),
+        Err(_) => Cow::Borrowed(observations),
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Analysis {
@@ -70,51 +78,64 @@ fn collapse_bounded_line_runs<'a>(lines: &[&'a str]) -> Vec<&'a str> {
     result
 }
 
-pub fn analyze_degenerate_repetition(text: &str) -> Analysis {
-    let raw: Vec<&str> = text.split('\n').collect();
-    let lines = collapse_bounded_line_runs(&raw);
+struct WindowScan<'a> {
+    total_windows: usize,
+    duplicate_windows: usize,
+    top_window: &'a [u16],
+    top_window_count: usize,
+}
 
-    let window_lines: Vec<&str> = lines
-        .iter()
-        .copied()
-        .filter(|line| {
-            js::utf16_len(js::trim(line)) >= MIN_DUPLICATE_LINE_CHARS
-                && js::utf16_len(line) <= MAX_OBSERVATION_LINE_CHARS
-        })
-        .collect();
-    let window_text = window_lines.join("\n");
-    let units: Vec<u16> = window_text.encode_utf16().collect();
-
+fn scan_windows(units: &[u16]) -> WindowScan<'_> {
     let step = (units.len() / 50).max(1);
+    let starts = (0..units.len()).step_by(step);
     let mut seen: HashMap<&[u16], usize> = HashMap::new();
-    let mut duplicate_windows = 0_usize;
-    let mut total_windows = 0_usize;
-    let mut top_window: &[u16] = &[];
-    let mut top_window_count = 0_usize;
-    let mut start = 0_usize;
-    while start + WINDOW_SIZE <= units.len() {
-        let window = &units[start..start + WINDOW_SIZE];
-        total_windows += 1;
+    let mut scan = WindowScan {
+        total_windows: 0,
+        duplicate_windows: 0,
+        top_window: &[],
+        top_window_count: 0,
+    };
+    for start in starts {
+        let Some(end) = start.checked_add(WINDOW_SIZE) else {
+            break;
+        };
+        let Some(window) = units.get(start..end) else {
+            break;
+        };
+        scan.total_windows += 1;
         let count = seen.entry(window).or_insert(0);
         *count += 1;
         let count = *count;
         if count > 1 {
-            duplicate_windows += 1;
+            scan.duplicate_windows += 1;
         }
-        if count > top_window_count {
-            top_window_count = count;
-            top_window = window;
+        if count > scan.top_window_count {
+            scan.top_window_count = count;
+            scan.top_window = window;
         }
-        start += step;
     }
-    let window_fired = units.len() >= ELIGIBLE_LEN
-        && total_windows > 5
-        && (duplicate_windows as f64) / (total_windows as f64) > 0.4;
+    scan
+}
 
+fn count_as_f64(value: usize) -> Option<f64> {
+    match u32::try_from(value) {
+        Ok(value) => Some(f64::from(value)),
+        Err(_) => None,
+    }
+}
+
+fn ratio_exceeds(part: usize, whole: usize, threshold: f64) -> bool {
+    let (Some(part), Some(whole)) = (count_as_f64(part), count_as_f64(whole)) else {
+        return true;
+    };
+    whole > 0.0 && part / whole > threshold
+}
+
+fn count_lines(lines: &[&str]) -> (usize, usize) {
     let mut seen_lines: HashMap<&str, usize> = HashMap::new();
     let mut duplicate_lines = 0_usize;
     let mut total_counted_lines = 0_usize;
-    for line in &lines {
+    for line in lines {
         let trimmed = js::trim(line);
         if js::utf16_len(trimmed) < MIN_DUPLICATE_LINE_CHARS {
             continue;
@@ -126,41 +147,68 @@ pub fn analyze_degenerate_repetition(text: &str) -> Analysis {
             duplicate_lines += 1;
         }
     }
-    let line_fired =
-        total_counted_lines >= 20 && (duplicate_lines as f64) / (total_counted_lines as f64) > 0.5;
+    (total_counted_lines, duplicate_lines)
+}
 
-    let mut short_line_fired = false;
+fn short_line_run_fired(lines: &[&str]) -> bool {
+    let mut fired = false;
     let mut short_counts: HashMap<&str, (usize, i64)> = HashMap::new();
-    for line in &lines {
+    for line in lines {
         let trimmed = js::trim(line);
         if trimmed.is_empty() {
             continue;
         }
         if js::utf16_len(trimmed) >= MIN_DUPLICATE_LINE_CHARS {
             if run_exceeds_budget(&short_counts) {
-                short_line_fired = true;
+                fired = true;
             }
             short_counts.clear();
             continue;
         }
-        if TAG_LINE.is_match(trimmed) || trimmed.starts_with("Date:") {
+        if tag_line_matches(trimmed) || trimmed.starts_with("Date:") {
             continue;
         }
         let entry = short_counts.entry(trimmed).or_insert((0, 0));
         entry.0 += 1;
-        entry.1 += js::utf16_len(line) as i64 + 1;
+        match i64::try_from(js::utf16_len(line)) {
+            Ok(width) => entry.1 += width + 1,
+            Err(_) => {
+                fired = true;
+                short_counts.clear();
+            }
+        }
     }
-    if run_exceeds_budget(&short_counts) {
-        short_line_fired = true;
-    }
+    fired || run_exceeds_budget(&short_counts)
+}
 
+pub fn analyze_degenerate_repetition(text: &str) -> Analysis {
+    let raw: Vec<&str> = text.split('\n').collect();
+    let lines = collapse_bounded_line_runs(&raw);
+    let window_lines: Vec<&str> = lines
+        .iter()
+        .copied()
+        .filter(|line| {
+            js::utf16_len(js::trim(line)) >= MIN_DUPLICATE_LINE_CHARS
+                && js::utf16_len(line) <= MAX_OBSERVATION_LINE_CHARS
+        })
+        .collect();
+    let window_text = window_lines.join("\n");
+    let units: Vec<u16> = window_text.encode_utf16().collect();
+    let scan = scan_windows(&units);
+    let window_fired = units.len() >= ELIGIBLE_LEN
+        && scan.total_windows > 5
+        && ratio_exceeds(scan.duplicate_windows, scan.total_windows, 0.4);
+    let (total_counted_lines, duplicate_lines) = count_lines(&lines);
+    let line_fired =
+        total_counted_lines >= 20 && ratio_exceeds(duplicate_lines, total_counted_lines, 0.5);
+    let short_line_fired = short_line_run_fired(&lines);
     let eligible = js::utf16_len(text) >= ELIGIBLE_LEN;
     Analysis {
         window_text,
-        total_windows,
-        duplicate_windows,
-        top_window: top_window.to_vec(),
-        top_window_count,
+        total_windows: scan.total_windows,
+        duplicate_windows: scan.duplicate_windows,
+        top_window: scan.top_window.to_vec(),
+        top_window_count: scan.top_window_count,
         total_counted_lines,
         duplicate_lines,
         window_fired: eligible && window_fired,
@@ -175,7 +223,10 @@ fn run_exceeds_budget(counts: &HashMap<&str, (usize, i64)>) -> bool {
         .filter(|(count, _)| *count > 1)
         .map(|(_, chars)| *chars)
         .sum();
-    repeated_chars - 1 > MAX_OBSERVATION_LINE_CHARS as i64
+    match i64::try_from(MAX_OBSERVATION_LINE_CHARS) {
+        Ok(budget) => repeated_chars - 1 > budget,
+        Err(_) => true,
+    }
 }
 
 pub fn detect_degenerate_repetition(text: &str) -> bool {
@@ -191,7 +242,10 @@ fn prefix_within_utf16(text: &str, max: usize) -> &str {
     for (index, ch) in text.char_indices() {
         let width = ch.len_utf16();
         if units + width > max {
-            return &text[..index];
+            let Some(prefix) = text.get(..index) else {
+                return text;
+            };
+            return prefix;
         }
         units += width;
     }
@@ -218,8 +272,4 @@ pub fn sanitize_observation_lines(observations: &str) -> Cow<'_, str> {
         }
     }
     Cow::Owned(out)
-}
-
-pub fn strip_ephemeral_anchor_ids(observations: &str) -> Cow<'_, str> {
-    EPHEMERAL_ANCHOR.replace_all(observations, "${1}${2}")
 }
