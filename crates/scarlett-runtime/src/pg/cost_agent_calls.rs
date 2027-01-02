@@ -284,7 +284,7 @@ async fn settle_agent_call_in(
 }
 
 impl AgentCallCostContext<'_> {
-    fn validate(&self) -> Result<(), FundingError> {
+    pub(crate) fn validate(&self) -> Result<(), FundingError> {
         if self.project_id.is_nil()
             || !valid_text(self.org_id, 256)
             || !valid_text(self.agent_id, 256)

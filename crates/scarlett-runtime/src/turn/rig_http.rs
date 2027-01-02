@@ -49,6 +49,7 @@ pub struct RigHttp {
     stream_headers_timeout: Duration,
     buffered_headers_timeout: Duration,
     body_timeout: Duration,
+    funding: Option<super::funded_http::CallFunding>,
 }
 
 fn base_client_builder() -> reqwest::ClientBuilder {
@@ -215,6 +216,7 @@ impl RigHttp {
             stream_headers_timeout: DEFAULT_STREAM_HEADERS_TIMEOUT,
             buffered_headers_timeout: DEFAULT_BUFFERED_HEADERS_TIMEOUT,
             body_timeout: DEFAULT_BODY_TIMEOUT,
+            funding: None,
         })
     }
 
@@ -271,6 +273,7 @@ impl RigHttp {
             stream_headers_timeout: headers_timeout,
             buffered_headers_timeout: headers_timeout,
             body_timeout,
+            funding: None,
         })
     }
 
@@ -293,6 +296,7 @@ impl RigHttp {
             stream_headers_timeout,
             buffered_headers_timeout,
             body_timeout,
+            funding: None,
         })
     }
 
@@ -327,10 +331,41 @@ impl RigHttp {
             stream_headers_timeout,
             buffered_headers_timeout,
             body_timeout,
+            funding: None,
         })
     }
 
+    /// Attaches the budget identity this client sends under. Every later send
+    /// is admitted before dispatch and settled from the reply it produced. A
+    /// client without funding is unchanged: unscoped callers stay unbilled
+    /// rather than being charged to a project nobody authenticated.
+    pub fn with_funding(
+        mut self,
+        funding: super::funded_http::CallFunding,
+    ) -> Self {
+        self.funding = Some(funding);
+        self
+    }
+
     pub async fn send_raw(&self, request: &WireRequest) -> Result<RawReply, FactoryError> {
+        let Some(funding) = self.funding.clone() else {
+            return self.send_raw_unfunded(request).await;
+        };
+        let call_id = funding.admit(request).await?;
+        let reply = self.send_raw_unfunded(request).await;
+        let (status, parsed) = match reply.as_ref() {
+            Ok(reply) => (
+                reply.status,
+                serde_json::from_slice::<serde_json::Value>(&reply.body).ok(),
+            ),
+            Err(_) => (0, None),
+        };
+        let actual = funding.buffered_actual(status, parsed.as_ref());
+        funding.settle(call_id, actual).await;
+        reply
+    }
+
+    async fn send_raw_unfunded(&self, request: &WireRequest) -> Result<RawReply, FactoryError> {
         let response = self.execute(request, self.buffered_headers_timeout).await?;
         let status = response.status().as_u16();
         let headers = response.headers().clone();
@@ -343,6 +378,40 @@ impl RigHttp {
     }
 
     pub async fn send_stream(&self, request: &WireRequest) -> Result<StreamReply, FactoryError> {
+        let funding = self.funding.clone();
+        let call_id = match &funding {
+            Some(funding) => Some(funding.admit(request).await?),
+            None => None,
+        };
+        let reply = self.send_stream_unfunded(request).await;
+        let (status, headers, body) = match reply {
+            Ok(reply) => (reply.status, reply.headers, reply.body),
+            Err(error) => {
+                if let (Some(funding), Some(call_id)) = (funding, call_id) {
+                    funding.settle(call_id, None).await;
+                }
+                return Err(error);
+            }
+        };
+        let body = match (funding, call_id) {
+            (Some(funding), Some(call_id)) => {
+                Box::pin(super::funded_http::FundedBody::new(
+                    funding, call_id, status, body,
+                )) as BodyStream
+            }
+            _ => body,
+        };
+        Ok(StreamReply {
+            status,
+            headers,
+            body,
+        })
+    }
+
+    async fn send_stream_unfunded(
+        &self,
+        request: &WireRequest,
+    ) -> Result<StreamReply, FactoryError> {
         let response = self.execute(request, self.stream_headers_timeout).await?;
         let status = response.status().as_u16();
         let headers = response.headers().clone();
