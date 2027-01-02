@@ -988,6 +988,7 @@ pub(super) fn router_with_provider_registry(
     let integration_readiness = Arc::clone(&projects.integrations_readiness);
     let routes = Router::new()
         .merge(verification::routes())
+        .merge(super::fabro::terminal::router())
         .merge(api_root_routes::router())
         .merge(api_discovery_routes::router())
         .merge(agent_api_routes::router())
