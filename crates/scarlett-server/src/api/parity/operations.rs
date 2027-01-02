@@ -1667,7 +1667,7 @@ pub(crate) const OPERATIONS: &[Operation] = &[
         method: "GET",
         path: "/api/agents/list/light",
         slice: "MA01",
-        state: State::Typed501,
+        state: State::ExistingSurface,
         public: false,
         body_limit: 4718592,
     },
