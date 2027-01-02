@@ -54,7 +54,7 @@ impl ValidatedToolPaths {
 fn validate_tool(name: &'static str, path: &Path) -> Result<OsString, ReplayDbError> {
     let missing = || ReplayDbError::ToolMissing {
         tool: name,
-        path: path.to_path_buf(),
+        path: path.to_owned(),
     };
     if !path.is_absolute() || path.file_name() != Some(name.as_ref()) {
         return Err(missing());
