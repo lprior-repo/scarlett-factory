@@ -85,7 +85,6 @@ fn use_project_switch(project: String, mut session: Signal<Session>, mut request
 #[derive(Clone, Copy)]
 struct VersionLoading {
     editor: Editor,
-    agent: Option<String>,
     session: Signal<Session>,
     phase: Signal<Phase>,
     failure: Signal<Option<Failure>>,
@@ -95,10 +94,9 @@ struct VersionLoading {
     agent_attempt: Signal<u32>,
 }
 
-fn use_version_loading(loading: VersionLoading, wanted: Option<String>) {
+fn use_version_loading(loading: VersionLoading, agent: Option<String>, wanted: Option<String>) {
     let VersionLoading {
         editor,
-        agent,
         mut session,
         phase,
         mut failure,
@@ -202,7 +200,6 @@ fn Workbench(place: Place) -> Element {
     use_version_loading(
         VersionLoading {
             editor,
-            agent: agent.clone(),
             session,
             phase,
             failure: version_failure,
@@ -211,6 +208,7 @@ fn Workbench(place: Place) -> Element {
             wanted_version,
             agent_attempt: attempt,
         },
+        agent.clone(),
         place.version.clone(),
     );
     let body = phase_body(

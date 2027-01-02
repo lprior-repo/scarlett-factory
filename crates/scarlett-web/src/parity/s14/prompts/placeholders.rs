@@ -104,27 +104,16 @@ fn is_variable(name: &str) -> bool {
 pub(super) fn pieces(text: &str) -> Vec<Piece<'_>> {
     let mut found = Vec::new();
     let (mut shown, mut cursor) = (0, 0);
-    while let Some(offset) = text.get(cursor..).and_then(|rest| rest.find("{{")) {
+    while let Some(offset) = text[cursor..].find("{{") {
         let start = cursor + offset;
         let name = start + 2;
-        let length = text.get(name..).and_then(|rest| rest.find("}}"));
-        match length {
-            Some(length)
-                if text
-                    .get(name..name + length)
-                    .is_some_and(|name| is_variable(name)) =>
-            {
+        match text[name..].find("}}") {
+            Some(length) if is_variable(&text[name..name + length]) => {
                 let end = name + length + 2;
                 if shown < start {
-                    let Some(text) = text.get(shown..start) else {
-                        break;
-                    };
-                    found.push(Piece::Text(text));
+                    found.push(Piece::Text(&text[shown..start]));
                 }
-                let Some(variable) = text.get(start..end) else {
-                    break;
-                };
-                found.push(Piece::Variable(variable));
+                found.push(Piece::Variable(&text[start..end]));
                 (shown, cursor) = (end, end);
             }
             Some(_) => cursor = start + 1,
@@ -132,10 +121,7 @@ pub(super) fn pieces(text: &str) -> Vec<Piece<'_>> {
         }
     }
     if shown < text.len() {
-        let Some(text) = text.get(shown..) else {
-            return found;
-        };
-        found.push(Piece::Text(text));
+        found.push(Piece::Text(&text[shown..]));
     }
     found
 }
@@ -152,8 +138,5 @@ pub(super) fn utf8_offset(text: &str, utf16: usize) -> usize {
 }
 
 pub(super) fn utf16_offset(text: &str, utf8: usize) -> usize {
-    match text.get(..utf8) {
-        Some(prefix) => prefix.encode_utf16().count(),
-        None => text.encode_utf16().count(),
-    }
+    text[..utf8].encode_utf16().count()
 }
