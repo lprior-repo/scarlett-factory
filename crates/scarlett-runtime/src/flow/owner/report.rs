@@ -123,7 +123,7 @@ async fn fetch_summaries(
 ) -> Result<Vec<(i32, i64, i64, i64)>, sqlx::Error> {
     let summaries = sqlx::query_as::<_, (i32, i64, i64, i64)>(
         "SELECT t.execution, sum(t.count)::bigint, sum(octet_length(t.body))::bigint,
-                sum(t.reserved_microusd)::bigint
+                sum(COALESCE(t.settled_microusd, t.reserved_microusd))::bigint
          FROM flow.record t JOIN flow.run r USING (run_id)
          WHERE r.project_id=$1 AND r.run_id=$2 AND t.execution BETWEEN 0 AND r.execution
          GROUP BY t.execution ORDER BY t.execution LIMIT 32",
@@ -149,7 +149,8 @@ async fn fetch_frames(
     let bound = bytes.min(cap);
     assert!(bound <= cap);
     let frames = sqlx::query(
-        "SELECT t.first_seq, t.count, t.recorded_at::text AS at, t.reserved_microusd,
+        "SELECT t.first_seq, t.count, t.recorded_at::text AS at,
+                COALESCE(t.settled_microusd, t.reserved_microusd) AS reserved_microusd,
                 CASE WHEN sum(octet_length(t.body)) OVER (ORDER BY t.first_seq) <= $4
                      THEN t.body END AS body
          FROM flow.record t JOIN flow.run r USING (run_id)

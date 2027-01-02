@@ -20,10 +20,18 @@ pub async fn install(pool: &PgPool) -> Result<(), Error> {
             attempt integer NOT NULL,
             request_id text CHECK (request_id ~ '^[a-zA-Z0-9_-]{1,128}$'),
             outcome bytea CHECK (octet_length(outcome) <= 262144),
+            charge_microusd bigint NOT NULL DEFAULT -1 CHECK (charge_microusd >= -1),
             PRIMARY KEY (run_id,execution,firing,attempt),
             FOREIGN KEY (run_id,execution,firing,attempt)
                 REFERENCES flow.step (run_id,execution,firing,attempt) ON DELETE CASCADE
         )",
+    )
+    .execute(pool)
+    .await?;
+    sqlx::query(
+        "ALTER TABLE flow.model_receipt
+         ADD COLUMN IF NOT EXISTS charge_microusd bigint NOT NULL DEFAULT -1
+             CHECK (charge_microusd >= -1)",
     )
     .execute(pool)
     .await?;
@@ -166,6 +174,27 @@ async fn read_body(mut response: Response) -> Result<Value, &'static str> {
     serde_json::from_slice(&body).map_err(|_| "model_response")
 }
 
+fn nonnegative(body: &Value, pointer: &str) -> Option<i64> {
+    body.pointer(pointer)
+        .and_then(Value::as_i64)
+        .filter(|charge| *charge >= 0)
+}
+
+fn charge_in_completion(body: &Value) -> Option<i64> {
+    nonnegative(body, "/usage/buyer_cost_micro")
+}
+
+fn charge_in_detail(body: &Value) -> Option<i64> {
+    match body.get("settlement_group").and_then(Value::as_str) {
+        Some("settled") => nonnegative(body, "/buyer_cost_micro"),
+        Some("not_charged") => match nonnegative(body, "/buyer_cost_micro") {
+            None | Some(0) => Some(0),
+            Some(_) => None,
+        },
+        _ => None,
+    }
+}
+
 fn completion(mut body: Value, request_id: Option<&str>) -> Result<String, &'static str> {
     assert!(body.is_object(), "completion payload must be a JSON object");
     let invalid = if request_id.is_some() {
@@ -296,6 +325,7 @@ impl Model {
         input: &StepInput,
         id: Option<&str>,
         bytes: Option<&[u8]>,
+        charge: Option<i64>,
     ) -> Result<bool, &'static str> {
         let key = input.key;
         let result = sqlx::query(
@@ -305,13 +335,17 @@ impl Model {
                    AND queue='model' AND repeat='check_first' AND state='running' AND signal IS NULL
                  FOR UPDATE
              )
-             INSERT INTO flow.model_receipt AS r (run_id,execution,firing,attempt,request_id,outcome)
-             SELECT run_id,execution,firing,attempt,$6::text,$7::bytea FROM claimed
+             INSERT INTO flow.model_receipt AS r (run_id,execution,firing,attempt,request_id,outcome,charge_microusd)
+             SELECT run_id,execution,firing,attempt,$6::text,$7::bytea,
+                 COALESCE($8::bigint, -1) FROM claimed
              WHERE claim_until > clock_timestamp()
              ON CONFLICT (run_id,execution,firing,attempt) DO UPDATE
-               SET request_id=coalesce(r.request_id,excluded.request_id), outcome=excluded.outcome
+               SET request_id=coalesce(r.request_id,excluded.request_id), outcome=excluded.outcome,
+                   charge_microusd=CASE WHEN r.charge_microusd >= 0
+                       THEN r.charge_microusd ELSE excluded.charge_microusd END
              WHERE r.outcome IS NULL AND (excluded.outcome IS NOT NULL OR
-                 (r.request_id IS NULL AND excluded.request_id IS NOT NULL))
+                 (r.request_id IS NULL AND excluded.request_id IS NOT NULL) OR
+                 (r.charge_microusd < 0 AND excluded.charge_microusd >= 0))
                AND (SELECT claim_until FROM claimed) > clock_timestamp()",
         )
         .bind(key.run_id)
@@ -321,6 +355,7 @@ impl Model {
         .bind(input.claim_no)
         .bind(id)
         .bind(bytes)
+        .bind(charge)
         .execute(&self.pool)
         .await
         .map_err(|_| UNCERTAIN)?;
@@ -332,15 +367,20 @@ impl Model {
         Ok(updated)
     }
 
-    async fn save(&self, input: &StepInput, bytes: Vec<u8>) -> Result<Vec<u8>, &'static str> {
+    async fn save(
+        &self,
+        input: &StepInput,
+        bytes: Vec<u8>,
+        charge: Option<i64>,
+    ) -> Result<Vec<u8>, &'static str> {
         assert!(!bytes.is_empty(), "saved outcomes must not be empty");
-        if self.update(input, None, Some(&bytes)).await? {
+        if self.update(input, None, Some(&bytes), charge).await? {
             return Ok(bytes);
         }
         Err(UNCERTAIN)
     }
 
-    async fn lookup(&self, id: &str) -> Result<String, &'static str> {
+    async fn lookup(&self, id: &str) -> Result<(String, Option<i64>), &'static str> {
         assert!(!id.is_empty(), "lookup requires a request id");
         if !self.valid_id(id) {
             return Err(UNCERTAIN);
@@ -355,21 +395,28 @@ impl Model {
         if !response.status().is_success() {
             return Err(UNCERTAIN);
         }
-        completion(read_body(response).await.map_err(|_| UNCERTAIN)?, Some(id))
+        let body = read_body(response).await.map_err(|_| UNCERTAIN)?;
+        let charge = charge_in_detail(&body);
+        let text = completion(body, Some(id))?;
+        Ok((text, charge))
     }
 
     async fn recover(&self, input: &StepInput, receipt: Receipt) -> Result<Vec<u8>, &'static str> {
         match receipt.recover()? {
             Recovery::Saved(bytes) => Ok(bytes),
             Recovery::Lookup(id) => {
-                let text = self.lookup(&id).await?;
-                self.save(input, encode(Ok(text), self.loopback_credential())?)
+                let (text, charge) = self.lookup(&id).await?;
+                self.save(input, encode(Ok(text), self.loopback_credential())?, charge)
                     .await
             }
         }
     }
 
-    async fn dispatch(&self, input: &StepInput, body: Vec<u8>) -> Result<String, &'static str> {
+    async fn dispatch(
+        &self,
+        input: &StepInput,
+        body: Vec<u8>,
+    ) -> Result<(String, Option<i64>), &'static str> {
         let response = self
             .client
             .post(format!("{}/chat/completions", self.base))
@@ -382,14 +429,24 @@ impl Model {
             .map_err(|_| UNCERTAIN)?;
         if let Some(header) = response.headers().get("x-request-id") {
             let id = header.to_str().map_err(|_| UNCERTAIN)?;
-            if !self.valid_id(id) || !self.update(input, Some(id), None).await? {
+            if !self.valid_id(id) || !self.update(input, Some(id), None, None).await? {
                 return Err(UNCERTAIN);
             }
         }
         if !response.status().is_success() {
+            let charge = read_body(response)
+                .await
+                .ok()
+                .and_then(|body| charge_in_completion(&body));
+            if let Some(charge) = charge {
+                self.update(input, None, None, Some(charge)).await?;
+            }
             return Err("model_failed");
         }
-        completion(read_body(response).await?, None)
+        let value = read_body(response).await?;
+        let charge = charge_in_completion(&value);
+        let text = completion(value, None)?;
+        Ok((text, charge))
     }
 
     async fn execute(&self, input: StepInput) -> Result<Vec<u8>, &'static str> {
@@ -404,14 +461,15 @@ impl Model {
             return Err("model_config");
         }
         let body = request(&input.job.config)?;
-        if !self.update(&input, None, None).await? {
+        if !self.update(&input, None, None, None).await? {
             let receipt = self.receipt(key).await?.ok_or(UNCERTAIN)?;
             return self.recover(&input, receipt).await;
         }
         let result = self.dispatch(&input, body).await;
-        let encoded = encode(result, self.loopback_credential())?;
+        let charge = result.as_ref().ok().and_then(|(_, charge)| *charge);
+        let encoded = encode(result.map(|(text, _)| text), self.loopback_credential())?;
         assert!(!encoded.is_empty(), "recovered outcome must not be empty");
-        self.save(&input, encoded).await
+        self.save(&input, encoded, charge).await
     }
 }
 
@@ -506,6 +564,26 @@ mod tests {
         let settled =
             json!({"request_id":"req-1","settlement_group":"settled","buyer_cost_micro":7});
         assert_eq!(completion(settled, Some("req-1")), Err(UNCERTAIN));
+        assert_eq!(charge_in_detail(&settled), Some(7));
+        assert_eq!(
+            charge_in_detail(&json!({"settlement_group":"pending","buyer_cost_micro":7})),
+            None
+        );
+        assert_eq!(charge_in_detail(&json!({"settlement_group":"not_charged"})), Some(0));
+        assert_eq!(
+            charge_in_detail(&json!({"settlement_group":"not_charged","buyer_cost_micro":1})),
+            None
+        );
+        assert_eq!(charge_in_detail(&json!({"settlement_group":"settled"})), None);
+        assert_eq!(charge_in_detail(&json!({})), None);
+        let streamed =
+            json!({"choices":[{"message":{"content":"answer"}}],"usage":{"buyer_cost_micro":9}});
+        assert_eq!(charge_in_completion(&streamed), Some(9));
+        assert_eq!(charge_in_completion(&json!({"choices":[]})), None);
+        assert_eq!(
+            charge_in_completion(&json!({"usage":{"buyer_cost_micro":-1}})),
+            None
+        );
     }
 
     #[tokio::test]
