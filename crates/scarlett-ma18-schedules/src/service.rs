@@ -341,13 +341,68 @@ impl ScheduleService {
     }
 
     pub async fn dispatch_due(&self, scope: &ProjectScope) -> Result<usize, PortError> {
-        let now = self.clock.now_ms();
-        self.store.enqueue_due(scope, now, CLAIM_LIMIT).await?;
         let mut dispatched = 0;
-        while self.execute_one(scope, None, now).await? {
-            dispatched += 1;
+        while let Some(pending) = self.claim_next(scope, None).await? {
+            dispatched += usize::from(self.execute_pending(scope, pending).await?);
         }
         Ok(dispatched)
+    }
+
+    pub async fn claim_next(
+        &self,
+        scope: &ProjectScope,
+        claim_id: Option<&str>,
+    ) -> Result<Option<PendingFire>, PortError> {
+        let now = self.clock.now_ms();
+        if claim_id.is_none() {
+            self.store.enqueue_due(scope, now, CLAIM_LIMIT).await?;
+        }
+        self.store.take_pending(scope, now, claim_id).await
+    }
+
+    pub async fn execute_pending(
+        &self,
+        scope: &ProjectScope,
+        pending: PendingFire,
+    ) -> Result<bool, PortError> {
+        let PendingFire {
+            schedule,
+            fire,
+            mut trigger,
+        } = pending;
+        let work = self.scheduler.fire(scope, &schedule, &fire);
+        tokio::pin!(work);
+        let mut renewal = tokio::time::interval(std::time::Duration::from_millis(
+            u64::try_from(RECOVERY_LEASE_MS / 3)
+                .map_err(|error| PortError::Internal(error.to_string()))?,
+        ));
+        renewal.tick().await;
+        let outcome = loop {
+            tokio::select! {
+                outcome = &mut work => {
+                    break outcome.unwrap_or_else(|error| FireOutcome {
+                        run_id: None,
+                        outcome: TriggerOutcome::Failed,
+                        error: Some(error.to_string()),
+                    });
+                }
+                _ = renewal.tick() => {
+                    let now = self.clock.now_ms();
+                    match self.store.renew_pending(scope, &trigger, now).await {
+                        Ok(Some(renewed)) => {
+                            trigger.actual_fire_at = renewed.actual_fire_at;
+                        }
+                        Ok(None) => {}
+                        Err(error) => {
+                            tracing::warn!(%error, "Could not renew schedule fire lease");
+                        }
+                    }
+                }
+            }
+        };
+        self.store
+            .finish_pending(scope, &trigger, outcome, self.clock.now_ms())
+            .await
     }
 
     async fn execute_one(
@@ -359,20 +414,7 @@ impl ScheduleService {
         let Some(pending) = self.store.take_pending(scope, now, claim_id).await? else {
             return Ok(false);
         };
-        let outcome = self
-            .scheduler
-            .fire(scope, &pending.schedule, &pending.fire)
-            .await
-            .unwrap_or_else(|error| FireOutcome {
-                run_id: None,
-                outcome: TriggerOutcome::Failed,
-                error: Some(error.to_string()),
-            });
-        let trigger = pending.trigger;
-        self.store
-            .finish_pending(scope, &trigger, outcome, self.clock.now_ms())
-            .await?;
-        Ok(true)
+        self.execute_pending(scope, pending).await
     }
 
     fn trigger(&self, schedule: &Schedule, fire: &Fire, outcome: FireOutcome, now: i64) -> Trigger {

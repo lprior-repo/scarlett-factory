@@ -7,7 +7,8 @@ use crate::events::{TaskNotification, apply_notification_time};
 use crate::memory::{snapshot_event, task_event};
 use crate::ports::*;
 use crate::postgres_queue::{
-    enqueue_due_postgres, enqueue_manual_postgres, finish_pending_postgres, take_pending_postgres,
+    enqueue_due_postgres, enqueue_manual_postgres, finish_pending_postgres, renew_pending_postgres,
+    take_pending_postgres,
 };
 
 pub(crate) const SCHEDULE_COLUMNS: &str = "id, org_id, project_id, target, cron, timezone, status, next_fire_at, last_fire_at, last_run_id, metadata, created_at, updated_at, run_at, end_at, claim_id, claimed_at";
@@ -677,6 +678,15 @@ impl ScheduleStore for PostgresStore {
         claim_id: Option<&str>,
     ) -> Result<Option<PendingFire>, PortError> {
         take_pending_postgres(self, scope, now, claim_id).await
+    }
+
+    async fn renew_pending(
+        &self,
+        scope: &ProjectScope,
+        trigger: &Trigger,
+        now: i64,
+    ) -> Result<Option<Trigger>, PortError> {
+        renew_pending_postgres(self, scope, trigger, now).await
     }
 
     async fn finish_pending(

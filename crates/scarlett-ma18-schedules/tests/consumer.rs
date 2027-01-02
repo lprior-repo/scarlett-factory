@@ -155,6 +155,152 @@ async fn one_tick_records_one_trigger_and_settles_once() {
     assert_eq!(triggers[0].scheduled_fire_at, 9_000);
 }
 
+struct SlowScheduler {
+    started: std::sync::Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
+    release: Arc<tokio::sync::Notify>,
+}
+
+#[async_trait::async_trait]
+impl Scheduler for SlowScheduler {
+    async fn fire(
+        &self,
+        _scope: &ProjectScope,
+        _schedule: &Schedule,
+        fire: &Fire,
+    ) -> Result<FireOutcome, PortError> {
+        if let Some(started) = self.started.lock().unwrap().take() {
+            let _ = started.send(());
+        }
+        self.release.notified().await;
+        Ok(FireOutcome {
+            run_id: Some(fire.claim_id.clone()),
+            outcome: TriggerOutcome::Published,
+            error: None,
+        })
+    }
+}
+
+#[derive(Clone)]
+struct TestClock(Arc<std::sync::Mutex<i64>>);
+
+impl Clock for TestClock {
+    fn now_ms(&self) -> i64 {
+        *self.0.lock().unwrap()
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn slow_fire_renews_its_lease_and_settles_after_recovery_deadline() {
+    let store = MemoryStore::default();
+    let (started, running) = tokio::sync::oneshot::channel();
+    let release = Arc::new(tokio::sync::Notify::new());
+    let clock = TestClock(Arc::new(std::sync::Mutex::new(10_000)));
+    let service = Arc::new(ScheduleService::new(
+        Arc::new(store.clone()),
+        Arc::new(SlowScheduler {
+            started: std::sync::Mutex::new(Some(started)),
+            release: Arc::clone(&release),
+        }),
+        Arc::new(AllowCatalog),
+        Arc::new(NoRuns),
+        Arc::new(clock.clone()),
+        Arc::new(SequentialIds::default()),
+    ));
+    let mut schedule = workflow_schedule("schedule_a", scope(1).project, 1_000);
+    schedule.next_fire_at = 9_000;
+    store.insert(&scope(1), schedule).await.unwrap();
+    let pending = service.claim_next(&scope(1), None).await.unwrap().unwrap();
+    let fire = tokio::spawn({
+        let service = Arc::clone(&service);
+        let scope = scope(1);
+        async move { service.execute_pending(&scope, pending).await }
+    });
+    running.await.unwrap();
+    let step = RECOVERY_LEASE_MS / 3;
+    for renewal in 1..=4_i64 {
+        let now = 10_000 + renewal * step;
+        *clock.0.lock().unwrap() = now;
+        tokio::time::advance(std::time::Duration::from_millis(
+            u64::try_from(step).unwrap(),
+        ))
+        .await;
+        lease_reached(&store, now).await;
+    }
+    assert!(!fire.is_finished());
+    let stolen = store.take_pending(&scope(1), 250_000, None).await.unwrap();
+    assert!(stolen.is_none(), "renewed fire must not be recoverable");
+    release.notify_one();
+    assert!(fire.await.unwrap().unwrap());
+    let triggers = store
+        .list_triggers(&scope(1), "schedule_a", &TriggerFilter::default())
+        .await
+        .unwrap();
+    assert_eq!(triggers.len(), 1);
+    assert_eq!(triggers[0].outcome, TriggerOutcome::Published);
+}
+
+async fn lease_reached(store: &MemoryStore, expected: i64) {
+    for _ in 0..16 {
+        let triggers = store
+            .list_triggers(&scope(1), "schedule_a", &TriggerFilter::default())
+            .await
+            .unwrap();
+        if triggers
+            .first()
+            .is_some_and(|trigger| trigger.actual_fire_at == expected)
+        {
+            return;
+        }
+        tokio::task::yield_now().await;
+    }
+    panic!("running fire did not renew its lease to {expected}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn stolen_fire_cannot_settle_over_its_new_owner() {
+    let store = MemoryStore::default();
+    let (started, running) = tokio::sync::oneshot::channel();
+    let release = Arc::new(tokio::sync::Notify::new());
+    let clock = TestClock(Arc::new(std::sync::Mutex::new(10_000)));
+    let service = Arc::new(ScheduleService::new(
+        Arc::new(store.clone()),
+        Arc::new(SlowScheduler {
+            started: std::sync::Mutex::new(Some(started)),
+            release: Arc::clone(&release),
+        }),
+        Arc::new(AllowCatalog),
+        Arc::new(NoRuns),
+        Arc::new(clock.clone()),
+        Arc::new(SequentialIds::default()),
+    ));
+    let mut schedule = workflow_schedule("schedule_a", scope(1).project, 1_000);
+    schedule.next_fire_at = 9_000;
+    store.insert(&scope(1), schedule).await.unwrap();
+    let pending = service.claim_next(&scope(1), None).await.unwrap().unwrap();
+    let fire = tokio::spawn({
+        let service = Arc::clone(&service);
+        let scope = scope(1);
+        async move { service.execute_pending(&scope, pending).await }
+    });
+    running.await.unwrap();
+    let stolen_at = 10_000 + RECOVERY_LEASE_MS + 1;
+    *clock.0.lock().unwrap() = stolen_at;
+    let stolen = store
+        .take_pending(&scope(1), stolen_at, None)
+        .await
+        .unwrap();
+    assert!(stolen.is_some(), "expired fire should be recoverable");
+    release.notify_one();
+    assert!(!fire.await.unwrap().unwrap());
+    let triggers = store
+        .list_triggers(&scope(1), "schedule_a", &TriggerFilter::default())
+        .await
+        .unwrap();
+    assert_eq!(triggers.len(), 1);
+    assert_eq!(triggers[0].outcome, TriggerOutcome::Running);
+    assert_eq!(triggers[0].actual_fire_at, stolen_at);
+}
+
 #[tokio::test]
 async fn concurrent_dispatch_fires_one_occurrence_once() {
     let store = MemoryStore::default();

@@ -313,6 +313,33 @@ impl ScheduleStore for MemoryStore {
         Ok(None)
     }
 
+    async fn renew_pending(
+        &self,
+        scope: &ProjectScope,
+        trigger: &Trigger,
+        now: i64,
+    ) -> Result<Option<Trigger>, PortError> {
+        let mut state = lock(&self.state)?;
+        let key = key(scope, &trigger.schedule_id);
+        let stored = state
+            .triggers
+            .get_mut(&key)
+            .and_then(|triggers| {
+                triggers
+                    .iter_mut()
+                    .find(|item| item.claim_id == trigger.claim_id)
+            })
+            .filter(|stored| {
+                stored.outcome == TriggerOutcome::Running
+                    && stored.actual_fire_at == trigger.actual_fire_at
+            });
+        let Some(stored) = stored else {
+            return Ok(None);
+        };
+        stored.actual_fire_at = now;
+        Ok(Some(stored.clone()))
+    }
+
     async fn finish_pending(
         &self,
         scope: &ProjectScope,

@@ -2,7 +2,8 @@ use crate::cadence::following_fire;
 use crate::domain::*;
 use crate::ports::*;
 use crate::postgres::{
-    PostgresStore, SCHEDULE_COLUMNS, internal, physical_id, schedule_row, trigger_row,
+    PostgresStore, SCHEDULE_COLUMNS, TRIGGER_COLUMNS, internal, physical_id, schedule_row,
+    trigger_row,
 };
 
 pub(crate) async fn enqueue_due_postgres(
@@ -171,6 +172,27 @@ pub(crate) async fn take_pending_postgres(
         fire,
         trigger,
     }))
+}
+
+pub(crate) async fn renew_pending_postgres(
+    store: &PostgresStore,
+    scope: &ProjectScope,
+    trigger: &Trigger,
+    now: i64,
+) -> Result<Option<Trigger>, PortError> {
+    let row = sqlx::query(&format!(
+        "UPDATE public.scarlett_schedule_triggers SET actual_fire_at = $6 WHERE org_id = $1 AND project_id = $2 AND schedule_id = $3 AND claim_id = $4 AND outcome = 'running' AND actual_fire_at = $5 RETURNING {TRIGGER_COLUMNS}"
+    ))
+    .bind(&scope.org)
+    .bind(scope.project)
+    .bind(physical_id(scope, &trigger.schedule_id))
+    .bind(&trigger.claim_id)
+    .bind(trigger.actual_fire_at)
+    .bind(now)
+    .fetch_optional(&store.pool)
+    .await
+    .map_err(internal)?;
+    row.as_ref().map(trigger_row).transpose()
 }
 
 pub(crate) async fn finish_pending_postgres(

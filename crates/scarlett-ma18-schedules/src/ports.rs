@@ -267,6 +267,12 @@ pub trait ScheduleStore: Send + Sync {
         now: i64,
         claim_id: Option<&str>,
     ) -> Result<Option<PendingFire>, PortError>;
+    async fn renew_pending(
+        &self,
+        scope: &ProjectScope,
+        trigger: &Trigger,
+        now: i64,
+    ) -> Result<Option<Trigger>, PortError>;
     async fn finish_pending(
         &self,
         scope: &ProjectScope,
