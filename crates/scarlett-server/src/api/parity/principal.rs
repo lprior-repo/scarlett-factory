@@ -72,7 +72,7 @@ impl ApiPrincipal {
     }
 
     pub fn allows_project(&self, project_id: Uuid) -> bool {
-        matches!(self.kind, PrincipalKind::Local) || self.projects.contains(&project_id)
+        self.projects.contains(&project_id)
     }
 
     pub fn require_worker_run(&self, run_id: Uuid) -> Result<(), ApiError> {
@@ -389,6 +389,14 @@ mod tests {
         );
         assert!(principal.require_worker_run(run_a).is_ok());
         assert_eq!(principal.require_worker_run(Uuid::new_v4()).unwrap_err().status(), axum::http::StatusCode::FORBIDDEN);
+    }
+
+    #[test]
+    fn local_principal_cannot_bypass_project_membership() {
+        let project = Uuid::new_v4();
+        let principal = ApiPrincipal::local(vec![project], None);
+        assert!(principal.allows_project(project));
+        assert!(!principal.allows_project(Uuid::new_v4()));
     }
 
     #[test]
