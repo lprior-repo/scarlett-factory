@@ -286,7 +286,7 @@ impl PullRequestStore {
         .execute(&mut *transaction)
         .await?;
         sqlx::raw_sql(include_str!(
-            "../../../../migrations/0463-fb09-run-pull-request-merges.sql"
+            "../../../../migrations/0476-fb09-run-pull-request-merges.sql"
         ))
         .execute(&mut *transaction)
         .await?;
