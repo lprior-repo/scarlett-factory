@@ -55,21 +55,12 @@ fn notification_summary(metadata: &Metadata, target: &Target, label: &str) -> St
     )
 }
 
-pub fn classify(parsed: &ParsedWebhook) -> Option<Notification<'_>> {
-    let payload = &parsed.payload;
-    let metadata = normalize(&parsed.event, &parsed.delivery_id, payload);
-    let action = metadata.action.clone()?;
-    let target = Target {
-        repository: metadata.repository.clone()?,
-        repository_id: nonzero(metadata.repository_id)?,
-        installation_id: nonzero(metadata.installation_id)?,
-        pull_request_number: nonzero(metadata.pull_request_number)?,
-    };
-    let event = parsed.event.as_str();
-
-    let (priority, kind, label, terminal) = if event == "pull_request_review"
-        && action == "submitted"
-    {
+fn classify_event(
+    event: &str,
+    action: &str,
+    payload: &Map<String, Value>,
+) -> Option<(Priority, String, String, bool)> {
+    let outcome = if event == "pull_request_review" && action == "submitted" {
         let state =
             get_string(get_object(payload.get("review")).and_then(|review| review.get("state")))
                 .map(|state| state.to_lowercase().replace('_', "-"));
@@ -98,67 +89,74 @@ pub fn classify(parsed: &ParsedWebhook) -> Option<Notification<'_>> {
         };
         let label = label.to_owned();
         (Priority::Urgent, kind.to_owned(), label, true)
-    } else if event == "issue_comment" && action == "created" {
-        (
-            Priority::High,
-            "issue-comment-created".to_owned(),
-            "commented".to_owned(),
-            false,
-        )
-    } else if event == "pull_request_review_comment" && action == "created" {
-        (
-            Priority::High,
-            "review-comment-created".to_owned(),
-            "left a review comment".to_owned(),
-            false,
-        )
-    } else if event == "pull_request" && action == "reopened" {
-        (
-            Priority::High,
-            "pull-request-reopened".to_owned(),
-            "reopened the pull request".to_owned(),
-            false,
-        )
-    } else if event == "pull_request_review" && action == "dismissed" {
-        (
-            Priority::High,
-            "review-dismissed".to_owned(),
-            "dismissed a review".to_owned(),
-            false,
-        )
-    } else if event == "pull_request"
-        && matches!(
-            action.as_str(),
-            "synchronize"
-                | "ready_for_review"
-                | "converted_to_draft"
-                | "assigned"
-                | "unassigned"
-                | "review_requested"
-                | "review_request_removed"
-        )
-    {
-        (
-            Priority::Medium,
-            format!("pull-request-{}", action.replace('_', "-")),
-            action.replace('_', " "),
-            false,
-        )
-    } else if event == "pull_request"
-        && matches!(
-            action.as_str(),
-            "edited" | "labeled" | "unlabeled" | "milestoned" | "demilestoned"
-        )
-    {
-        (
-            Priority::Low,
-            format!("pull-request-{}", action.replace('_', "-")),
-            action.replace('_', " "),
-            false,
-        )
     } else {
-        return None;
+        return classify_simple_event(event, action);
     };
+    Some(outcome)
+}
+
+fn classify_simple_event(event: &str, action: &str) -> Option<(Priority, String, String, bool)> {
+    let simple = match (event, action) {
+        ("issue_comment", "created") => (Priority::High, "issue-comment-created", "commented"),
+        ("pull_request_review_comment", "created") => (
+            Priority::High,
+            "review-comment-created",
+            "left a review comment",
+        ),
+        ("pull_request", "reopened") => (
+            Priority::High,
+            "pull-request-reopened",
+            "reopened the pull request",
+        ),
+        ("pull_request_review", "dismissed") => {
+            (Priority::High, "review-dismissed", "dismissed a review")
+        }
+        _ => {
+            let priority = if event == "pull_request"
+                && matches!(
+                    action,
+                    "synchronize"
+                        | "ready_for_review"
+                        | "converted_to_draft"
+                        | "assigned"
+                        | "unassigned"
+                        | "review_requested"
+                        | "review_request_removed"
+                ) {
+                Priority::Medium
+            } else if event == "pull_request"
+                && matches!(
+                    action,
+                    "edited" | "labeled" | "unlabeled" | "milestoned" | "demilestoned"
+                )
+            {
+                Priority::Low
+            } else {
+                return None;
+            };
+            return Some((
+                priority,
+                format!("pull-request-{}", action.replace('_', "-")),
+                action.replace('_', " "),
+                false,
+            ));
+        }
+    };
+    Some((simple.0, simple.1.to_owned(), simple.2.to_owned(), false))
+}
+
+pub fn classify(parsed: &ParsedWebhook) -> Option<Notification<'_>> {
+    let payload = &parsed.payload;
+    let metadata = normalize(&parsed.event, &parsed.delivery_id, payload);
+    let action = metadata.action.clone()?;
+    let target = Target {
+        repository: metadata.repository.clone()?,
+        repository_id: nonzero(metadata.repository_id)?,
+        installation_id: nonzero(metadata.installation_id)?,
+        pull_request_number: nonzero(metadata.pull_request_number)?,
+    };
+    let (priority, kind, label, terminal) =
+        classify_event(parsed.event.as_str(), &action, payload)?;
 
     let summary = notification_summary(&metadata, &target, &label);
     Some(Notification {
