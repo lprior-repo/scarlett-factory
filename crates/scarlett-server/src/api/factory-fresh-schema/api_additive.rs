@@ -38,6 +38,8 @@ pub async fn install(transaction: &mut Transaction<'_, Postgres>) -> Result<i64,
         include_str!("../../../../../migrations/0456-run-admission.sql"),
         include_str!("../../../../../migrations/0457-fb11-automation-provenance.sql"),
         include_str!("../../../../../migrations/0461-session-turn-leases.sql"),
+        include_str!("../../../../../migrations/0462-cost-dispatch-approval.sql"),
+        include_str!("../../../../../migrations/0463-agent-call-costs.sql"),
         include_str!("../../../../../migrations/0466-fb17-petri.sql"),
         include_str!("../../../../../migrations/0471-flow-step-attempt-times.sql"),
         include_str!("../../../../../migrations/0472-run-configuration-revisions.sql"),
@@ -47,8 +49,6 @@ pub async fn install(transaction: &mut Transaction<'_, Postgres>) -> Result<i64,
         include_str!("../../../../../migrations/0484-session-turn-event-outbox.sql"),
         include_str!("../../../../../migrations/0487-ma16-vault-grants.sql"),
         include_str!("../../../../../migrations/0491-run-environment-local-policy.sql"),
-        include_str!("../../../../../migrations/0462-cost-dispatch-approval.sql"),
-        include_str!("../../../../../migrations/0463-agent-call-costs.sql"),
     ] {
         if migration.contains("scarlett_legacy_project_id") {
             let timeout: String = sqlx::query_scalar("SHOW statement_timeout")

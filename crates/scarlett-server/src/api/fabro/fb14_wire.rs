@@ -641,6 +641,18 @@ pub fn token_counts(usage: &Usage) -> TokenCounts {
     }
 }
 
+pub fn token_counts_from_value(usage: &Value) -> TokenCounts {
+    let counts = scarlett_runtime::providers::chat_usage::chat_token_counts(usage);
+    TokenCounts {
+        input: counts.input.unwrap_or(0),
+        output: counts.output.unwrap_or(0),
+        reasoning: counts.reasoning.unwrap_or(0),
+        cache_read: counts.cache_read.unwrap_or(0),
+        cache_write: counts.cache_write.unwrap_or(0),
+        long_cache_write: counts.long_cache_write.unwrap_or(0),
+    }
+}
+
 pub fn provider_failure(provider: &str, error: &rig_core::ProviderError) -> LlmFailure {
     report_failure(provider, &error.report())
 }

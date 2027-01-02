@@ -1065,7 +1065,7 @@ pub(super) fn router_with_provider_registry(
         .merge(factory_web_source_control_routes::router())
         .merge(super::fabro::insights::routes(
             super::fabro::insights::InsightsState::postgres(projects.pool.clone()),
-        ))
+        ).with_state(()))
         .merge(super::fabro::fb14_mount::router(projects.clone()))
         .merge(super::fabro::production::router(
             projects.clone(),

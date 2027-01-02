@@ -133,8 +133,8 @@ async fn restrict(
     scope: &Scope,
     timeout: Duration,
 ) -> Result<(), FabroError> {
-    sqlx::raw_sql("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY")
-        .execute(&mut *connection)
+    (&mut *connection)
+        .execute("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY")
         .await?;
     sqlx::query(
         "SELECT set_config('search_path', 'pg_catalog, pg_temp', true),
@@ -157,8 +157,8 @@ async fn restrict(
     .bind(timeout.as_millis().max(1).to_string())
     .execute(&mut *connection)
     .await?;
-    sqlx::raw_sql("SET LOCAL ROLE scarlett_insights_reader")
-        .execute(&mut *connection)
+    (&mut *connection)
+        .execute("SET LOCAL ROLE scarlett_insights_reader")
         .await
         .map_err(|error| match &error {
             sqlx::Error::Database(_) => FabroError::Unavailable(UNAVAILABLE.into()),

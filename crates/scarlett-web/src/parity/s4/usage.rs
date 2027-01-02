@@ -1,6 +1,8 @@
 use dioxus::prelude::*;
 
-use super::model::{ModelUsage, RunUsage, UsageStage, cost, timing_duration, tokens, usage_empty};
+use super::model::{
+    ModelUsage, RunUsage, UsageStage, cost, timing_duration, tokens, usage_empty,
+};
 
 #[component]
 pub fn UsageView(usage: RunUsage) -> Element {

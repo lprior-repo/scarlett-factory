@@ -453,7 +453,7 @@ mod registry_tests {
                 .iter()
                 .filter(|operation| operation.state == State::ExplicitDispatch)
                 .count(),
-            22
+            15
         );
         assert_eq!(
             OPERATIONS
@@ -463,7 +463,7 @@ mod registry_tests {
                     State::Legacy | State::ExplicitDispatch
                 ))
                 .count(),
-            443
+            451
         );
         assert_eq!(
             OPERATIONS
@@ -479,14 +479,14 @@ mod registry_tests {
                 .filter(|operation| operation.state == State::Typed501
                     && operation.family == Family::Fabro)
                 .count(),
-            84
+            19
         );
         assert_eq!(
             OPERATIONS
                 .iter()
                 .filter(|operation| operation.state == State::ExistingSurface)
                 .count(),
-            95
+            139
         );
         let keys = OPERATIONS
             .iter()
@@ -570,6 +570,40 @@ mod registry_tests {
             .oneshot(local_request(Method::GET, "/api/v1/runs"))
             .await?;
         assert_eq!(fabro.status(), StatusCode::IM_A_TEAPOT);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn fb15_routes_reach_their_existing_handlers() -> Result<(), Box<dyn std::error::Error>> {
+        let app = fallback_router().layer(axum::middleware::from_fn(dispatch));
+        let operations = OPERATIONS
+            .iter()
+            .filter(|operation| operation.slice == "FB15")
+            .collect::<Vec<_>>();
+        assert_eq!(operations.len(), 9);
+        for operation in operations {
+            assert_eq!(
+                operation.state,
+                State::ExistingSurface,
+                "{} {}",
+                operation.method,
+                operation.path
+            );
+            let response = app
+                .clone()
+                .oneshot(local_request(
+                    axum::http::Method::from_bytes(operation.method.as_bytes()).unwrap(),
+                    &sample_path(operation.path),
+                ))
+                .await?;
+            assert_eq!(
+                response.status(),
+                StatusCode::IM_A_TEAPOT,
+                "{} {}",
+                operation.method,
+                operation.path
+            );
+        }
         Ok(())
     }
 

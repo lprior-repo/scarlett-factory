@@ -589,6 +589,7 @@ use rig_core::completion::message::{
 use rig_core::streaming::{CompletionStream, Item, StreamEvent};
 
 mod call_costs;
+pub mod chat_usage;
 pub(crate) use call_costs::CallReceipt;
 use call_costs::CapturedReceipt;
 pub use call_costs::RequestCosts;

@@ -1,19 +1,17 @@
 use super::*;
+use crate::units::parity::principal::{ApiPrincipal, PrincipalKind};
 use axum::body::Body;
-use axum::http::{HeaderMap, HeaderValue, Request};
+use axum::http::Request;
 use std::sync::Mutex;
 
 struct Projects(Vec<Uuid>);
 
 impl ProjectProvider for Projects {
-    fn resolve(&self, project_id: Uuid) -> BoxFuture<Result<Scope, FabroError>> {
+    fn resolve(&self, project_id: Uuid, org_id: String) -> BoxFuture<Result<Scope, FabroError>> {
         let known = self.0.contains(&project_id);
         Box::pin(async move {
-            if known {
-                Ok(Scope {
-                    org_id: "org".into(),
-                    project_id,
-                })
+            if known && org_id == "org" {
+                Ok(Scope { org_id, project_id })
             } else {
                 Err(FabroError::ProjectNotFound)
             }
@@ -32,7 +30,7 @@ impl RunRecords for FixedRuns {
         Box::pin(async move { Ok(run) })
     }
 
-    fn aggregate_usage(&self, _: Scope) -> BoxFuture<Result<Value, FabroError>> {
+    fn aggregate_usage(&self, _: Scope, _: UsageWindow) -> BoxFuture<Result<Value, FabroError>> {
         let value = self.aggregate.clone();
         Box::pin(async move { Ok(value) })
     }
@@ -195,7 +193,7 @@ impl InsightsStore for MemoryStore {
     }
 }
 
-fn state(store: Arc<MemoryStore>, projects: &[Uuid]) -> InsightsState {
+fn fixture_state(store: Arc<MemoryStore>, projects: &[Uuid]) -> InsightsState {
     InsightsState {
         projects: Arc::new(Projects(projects.to_vec())),
         runs: Arc::new(FixedRuns {
@@ -211,9 +209,34 @@ fn request(method: &str, uri: &str, body: Option<Value>, project: Option<Uuid>) 
     if let Some(project) = project {
         builder = builder.header("x-scarlett-project", project.to_string());
     }
-    builder
+    let mut request = builder
         .body(body.map_or_else(Body::empty, |value| Body::from(value.to_string())))
-        .unwrap()
+        .unwrap();
+    if let Some(project) = project {
+        request.extensions_mut().insert(ApiPrincipal::new(
+            "org",
+            "user",
+            vec![project],
+            Some(project),
+            PrincipalKind::Token {
+                credential_id: Uuid::new_v4(),
+            },
+        ));
+    }
+    request
+}
+
+fn worker_request(request: &mut Request<Body>, project: Uuid) {
+    request.extensions_mut().insert(ApiPrincipal::new(
+        "org",
+        "worker",
+        vec![project],
+        Some(project),
+        PrincipalKind::Worker {
+            credential_id: Uuid::new_v4(),
+            run_id: Uuid::new_v4(),
+        },
+    ));
 }
 
 async fn body(response: Response) -> Value {
@@ -227,7 +250,7 @@ async fn body(response: Response) -> Value {
 async fn saved_query_crud_and_missing_id() {
     let project = Uuid::new_v4();
     let store = Arc::new(MemoryStore::default());
-    let state = state(store, &[project]);
+    let state = fixture_state(store, &[project]);
     let created = create_query(
         State(state.clone()),
         request(
@@ -243,14 +266,11 @@ async fn saved_query_crud_and_missing_id() {
     let created = body(created).await;
     let id = created["id"].as_str().unwrap().to_owned();
     assert_eq!(created["name"], "N");
-    let fetched = get_query(State(state.clone()), Path(id.clone()), {
-        let mut headers = HeaderMap::new();
-        headers.insert(
-            "x-scarlett-project",
-            HeaderValue::from_str(&project.to_string()).unwrap(),
-        );
-        headers
-    })
+    let fetched = get_query(
+        State(state.clone()),
+        Path(id.clone()),
+        request("GET", "/api/v1/insights/queries/id", None, Some(project)),
+    )
     .await
     .unwrap();
     assert_eq!(fetched.status(), StatusCode::OK);
@@ -269,22 +289,22 @@ async fn saved_query_crud_and_missing_id() {
     let updated = body(updated).await;
     assert_eq!(updated["name"], "Updated");
     assert_eq!(updated["created_at"], created["created_at"]);
-    let headers = || {
-        let mut headers = HeaderMap::new();
-        headers.insert(
-            "x-scarlett-project",
-            HeaderValue::from_str(&project.to_string()).unwrap(),
-        );
-        headers
-    };
-    let deleted = delete_query(State(state.clone()), Path(id.clone()), headers())
-        .await
-        .unwrap();
+    let deleted = delete_query(
+        State(state.clone()),
+        Path(id.clone()),
+        request("DELETE", "/api/v1/insights/queries/id", None, Some(project)),
+    )
+    .await
+    .unwrap();
     assert_eq!(deleted.status(), StatusCode::NO_CONTENT);
-    let missing = delete_query(State(state.clone()), Path(id.clone()), headers())
-        .await
-        .unwrap_err()
-        .into_response();
+    let missing = delete_query(
+        State(state.clone()),
+        Path(id.clone()),
+        request("DELETE", "/api/v1/insights/queries/id", None, Some(project)),
+    )
+    .await
+    .unwrap_err()
+    .into_response();
     assert_eq!(missing.status(), StatusCode::NOT_FOUND);
     let payload = body(missing).await;
     assert_eq!(payload["errors"][0]["detail"], "Saved query not found.");
@@ -295,7 +315,7 @@ async fn saved_query_crud_and_missing_id() {
 async fn oversized_body_answers_413() {
     let project = Uuid::new_v4();
     let store = Arc::new(MemoryStore::default());
-    let state = state(store, &[project]);
+    let state = fixture_state(store, &[project]);
     let oversized = "x".repeat(MAX_BODY_BYTES + 1);
     let response = create_query(
         State(state),
@@ -326,7 +346,7 @@ fn missing_request_id(payload: &Value) -> bool {
 async fn pagination_is_read_from_query_string_and_clamped() {
     let project = Uuid::new_v4();
     let store = Arc::new(MemoryStore::seeded());
-    let state = state(store.clone(), &[project]);
+    let state = fixture_state(store.clone(), &[project]);
     let response = list_queries(
         State(state.clone()),
         request(
@@ -371,10 +391,41 @@ async fn pagination_is_read_from_query_string_and_clamped() {
 
 #[tokio::test]
 async fn project_scope_rules_and_errors() {
+    let project = Uuid::new_v4();
+    let other = Uuid::new_v4();
+    let state = fixture_state(Arc::new(MemoryStore::default()), &[project, other]);
+    let mut foreign = request("GET", "/api/v1/usage", None, Some(other));
+    foreign.extensions_mut().insert(ApiPrincipal::new(
+        "org",
+        "user",
+        vec![project],
+        Some(project),
+        PrincipalKind::Token {
+            credential_id: Uuid::new_v4(),
+        },
+    ));
+    assert_eq!(
+        usage(State(state.clone()), foreign)
+            .await
+            .unwrap_err()
+            .into_response()
+            .status(),
+        StatusCode::NOT_FOUND
+    );
+    let mut worker = request("GET", "/api/v1/usage", None, Some(project));
+    worker_request(&mut worker, project);
+    assert_eq!(
+        usage(State(state), worker)
+            .await
+            .unwrap_err()
+            .into_response()
+            .status(),
+        StatusCode::FORBIDDEN
+    );
     let first = Uuid::new_v4();
     let second = Uuid::new_v4();
     let store = Arc::new(MemoryStore::default());
-    let ambiguous = state(store.clone(), &[first, second]);
+    let ambiguous = fixture_state(store.clone(), &[first, second]);
     let error = list_queries(
         State(ambiguous),
         request("GET", "/api/v1/insights/queries", None, None),
@@ -385,7 +436,7 @@ async fn project_scope_rules_and_errors() {
     assert_eq!(error.status(), StatusCode::BAD_REQUEST);
     let payload = body(error).await;
     assert_eq!(payload["errors"][0]["code"], "project_required");
-    let single = state(store.clone(), &[first]);
+    let single = fixture_state(store.clone(), &[first]);
     let error = list_queries(
         State(single),
         request("GET", "/api/v1/insights/queries", None, None),
@@ -395,7 +446,7 @@ async fn project_scope_rules_and_errors() {
     .into_response();
     assert_eq!(error.status(), StatusCode::BAD_REQUEST);
     assert_eq!(body(error).await["errors"][0]["code"], "project_required");
-    let foreign = state(store.clone(), &[first]);
+    let foreign = fixture_state(store.clone(), &[first]);
     let error = list_queries(
         State(foreign),
         request("GET", "/api/v1/insights/queries", None, Some(second)),
@@ -405,11 +456,12 @@ async fn project_scope_rules_and_errors() {
     .into_response();
     assert_eq!(error.status(), StatusCode::NOT_FOUND);
     assert_eq!(body(error).await["errors"][0]["code"], "project_not_found");
-    let malformed = state(store, &[first]);
+    let malformed = fixture_state(store, &[first]);
     let mut request = request("GET", "/api/v1/insights/queries", None, None);
-    request
-        .headers_mut()
-        .insert("x-scarlett-project", HeaderValue::from_static("not-a-uuid"));
+    request.headers_mut().insert(
+        "x-scarlett-project",
+        axum::http::HeaderValue::from_static("not-a-uuid"),
+    );
     let error = list_queries(State(malformed), request)
         .await
         .unwrap_err()
@@ -421,7 +473,7 @@ async fn project_scope_rules_and_errors() {
 async fn execute_records_history_newest_first() {
     let project = Uuid::new_v4();
     let store = Arc::new(MemoryStore::default());
-    let state = state(store, &[project]);
+    let state = fixture_state(store, &[project]);
     let response = execute_query(
         State(state.clone()),
         request(
@@ -465,47 +517,85 @@ async fn execute_records_history_newest_first() {
 async fn usage_endpoints_delegate_and_validate_ids() {
     let project = Uuid::new_v4();
     let store = Arc::new(MemoryStore::default());
-    let state = state(store, &[project]);
-    let headers = || {
-        let mut headers = HeaderMap::new();
-        headers.insert(
-            "x-scarlett-project",
-            HeaderValue::from_str(&project.to_string()).unwrap(),
-        );
-        headers
-    };
+    let state = fixture_state(store, &[project]);
     let run = run_usage(
         State(state.clone()),
-        Path(Uuid::new_v4().to_string()),
-        headers(),
+        Path(scarlett_runtime::api_runs::uuid_to_ulid(Uuid::new_v4()).to_string()),
+        request("GET", "/api/v1/runs/id/usage", None, Some(project)),
     )
     .await
     .unwrap();
     assert_eq!(run.status(), StatusCode::OK);
     assert_eq!(body(run).await["by_model"], json!([]));
-    let aggregate = usage(State(state.clone()), headers()).await.unwrap();
+    let aggregate = usage(
+        State(state.clone()),
+        request("GET", "/api/v1/usage", None, Some(project)),
+    )
+    .await
+    .unwrap();
     assert_eq!(body(aggregate).await["totals"]["runs"], 2);
-    let error = run_usage(State(state), Path("not-a-ulid".into()), headers())
+    let error = run_usage(
+        State(state),
+        Path("not-a-ulid".into()),
+        request("GET", "/api/v1/runs/id/usage", None, Some(project)),
+    )
+    .await
+    .unwrap_err()
+    .into_response();
+    assert_eq!(error.status(), StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn aggregate_usage_validates_time_windows() {
+    let project = Uuid::new_v4();
+    let state = fixture_state(Arc::new(MemoryStore::default()), &[project]);
+    for uri in [
+        "/api/v1/usage?startDate=bad",
+        "/api/v1/usage?endDate=bad",
+        "/api/v1/usage?startDate=2026-01-02T00%3A00%3A00Z&endDate=2026-01-01T00%3A00%3A00Z",
+        "/api/v1/usage?startDate=2026-01-01T00%3A00%3A00Z&startDate=2026-01-02T00%3A00%3A00Z",
+    ] {
+        let response = usage(
+            State(state.clone()),
+            request("GET", uri, None, Some(project)),
+        )
         .await
         .unwrap_err()
         .into_response();
-    assert_eq!(error.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{uri}");
+    }
+    let response = usage(
+        State(state),
+        request(
+            "GET",
+            "/api/v1/usage?startDate=2026-01-01T00%3A00%3A00Z&endDate=2026-01-02T00%3A00%3A00Z",
+            None,
+            Some(project),
+        ),
+    )
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
 }
 
 #[tokio::test]
 async fn error_responses_carry_fabro_shape_and_request_id() {
     let project = Uuid::new_v4();
     let store = Arc::new(MemoryStore::default());
-    let state = state(store, &[project]);
-    let mut headers = HeaderMap::new();
-    headers.insert(
-        "x-scarlett-project",
-        HeaderValue::from_str(&project.to_string()).unwrap(),
-    );
-    let response = get_query(State(state), Path("missing".into()), headers)
-        .await
-        .unwrap_err()
-        .into_response();
+    let state = fixture_state(store, &[project]);
+    let response = get_query(
+        State(state),
+        Path("missing".into()),
+        request(
+            "GET",
+            "/api/v1/insights/queries/missing",
+            None,
+            Some(project),
+        ),
+    )
+    .await
+    .unwrap_err()
+    .into_response();
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
     let header = response
         .headers()

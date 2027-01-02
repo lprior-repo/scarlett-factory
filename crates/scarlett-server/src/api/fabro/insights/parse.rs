@@ -13,6 +13,7 @@ const MAX_TOKENS: usize = 4_000;
 const MAX_NESTING: usize = 24;
 const MAX_PARSE_STEPS: usize = 40_000;
 const RECURSION_LIMIT: usize = 48;
+const PARSE_STACK_BYTES: usize = 16 * 1024 * 1024;
 
 #[derive(Debug)]
 struct InsightDialect {
@@ -81,6 +82,18 @@ impl Dialect for InsightDialect {
 }
 
 pub(super) fn parse(sql: &str) -> Result<Box<Query>, Refusal> {
+    std::thread::scope(|scope| {
+        let parsing = std::thread::Builder::new()
+            .stack_size(PARSE_STACK_BYTES)
+            .spawn_scoped(scope, || parse_bounded(sql))
+            .map_err(|_| Refusal::syntax("the query could not be checked"))?;
+        parsing
+            .join()
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+    })
+}
+
+fn parse_bounded(sql: &str) -> Result<Box<Query>, Refusal> {
     let dialect = InsightDialect {
         postgres: PostgreSqlDialect {},
         steps: Cell::new(MAX_PARSE_STEPS),
@@ -90,6 +103,7 @@ pub(super) fn parse(sql: &str) -> Result<Box<Query>, Refusal> {
         .map_err(|error| Refusal::syntax(error.to_string()))?;
     let mut nesting = 0_usize;
     let mut count = 0_usize;
+    let mut after_interval = false;
     for token in &tokens {
         match &token.token {
             Token::Whitespace(_) => continue,
@@ -108,6 +122,12 @@ pub(super) fn parse(sql: &str) -> Result<Box<Query>, Refusal> {
             _ => {}
         }
         count += 1;
+        let interval =
+            matches!(&token.token, Token::Word(word) if word.keyword == Keyword::INTERVAL);
+        if interval && after_interval {
+            return Err(Refusal::syntax("INTERVAL cannot be repeated"));
+        }
+        after_interval = interval;
         if nesting > MAX_NESTING {
             return Err(Refusal::syntax("the query is nested too deeply"));
         }

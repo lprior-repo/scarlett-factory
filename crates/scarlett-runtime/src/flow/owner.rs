@@ -24,6 +24,7 @@ mod children;
 mod comparison;
 pub mod concurrency;
 pub mod policy;
+mod receipt_schema;
 mod recovery;
 mod report;
 mod service;
@@ -34,9 +35,12 @@ mod visualization;
 pub use api::*;
 pub use comparison::compare_run;
 pub use policy::*;
+pub use receipt_schema::{post_receipt_migrations, upgrade_receipts};
 pub use report::{inspect, inspect_execution};
 pub use visualization::{preview, visualize};
 
+#[cfg(test)]
+mod receipt_schema_tests;
 pub const ENGINE_VERSION: i32 = 1;
 const BATCH: usize = 512;
 const BATCH_I64: i64 = 512;

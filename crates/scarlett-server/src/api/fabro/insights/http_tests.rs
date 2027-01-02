@@ -1,13 +1,17 @@
+use crate::units::parity::principal::{ApiPrincipal, PrincipalKind};
 use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode};
+use axum::middleware::Next;
+use axum::response::Response;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use tower::ServiceExt;
 use uuid::Uuid;
 
+use super::runs_tests::{add_receipt, add_run, add_step, install_api_runs, seed_run_parents};
 use super::test_db::{connect, create, options};
-use super::{InsightsState, routes};
+use super::{InsightsState, Scope, routes};
 
 const QUERIES: &str = "/api/v1/insights/queries";
 const EXECUTE: &str = "/api/v1/insights/execute";
@@ -28,16 +32,53 @@ async fn add_project(pool: &PgPool, org: &str) -> Uuid {
 }
 
 async fn mounted() -> (Router, Uuid, Uuid) {
+    let (app, first, second, _) = mounted_with_pool().await;
+    (app, first, second)
+}
+
+async fn mounted_with_pool() -> (Router, Uuid, Uuid, PgPool) {
     let name = create(None).await;
     let pool = connect(options().database(&name), 4).await;
     crate::fresh_schema::ensure_public_schema(&mut pool.acquire().await.unwrap())
         .await
         .unwrap();
+    scarlett_runtime::flow::owner::install(&pool).await.unwrap();
     let first = add_project(&pool, "org-1").await;
     let second = add_project(&pool, "org-2").await;
-    let app = routes(InsightsState::postgres(pool))
-        .layer(axum::middleware::from_fn(crate::units::parity::dispatch));
-    (app, first, second)
+    let app = routes(InsightsState::postgres(pool.clone()))
+        .layer(axum::middleware::from_fn(crate::units::parity::dispatch))
+        .layer(axum::middleware::from_fn(
+            move |mut request: Request<Body>, next: Next| async move {
+                let selected = request
+                    .headers()
+                    .get("x-scarlett-project")
+                    .and_then(|value| value.to_str().ok())
+                    .and_then(|value| Uuid::parse_str(value).ok());
+                let org = if selected == Some(second) {
+                    "org-2"
+                } else {
+                    "org-1"
+                };
+                let allowed = if selected == Some(first) {
+                    vec![first]
+                } else if selected == Some(second) {
+                    vec![second]
+                } else {
+                    Vec::new()
+                };
+                request.extensions_mut().insert(ApiPrincipal::new(
+                    org,
+                    "user",
+                    allowed,
+                    selected,
+                    PrincipalKind::Token {
+                        credential_id: Uuid::new_v4(),
+                    },
+                ));
+                Ok::<Response, std::convert::Infallible>(next.run(request).await)
+            },
+        ));
+    (app, first, second, pool)
 }
 
 async fn send(
@@ -261,15 +302,135 @@ async fn list_query_history_over_http() {
 }
 
 #[tokio::test]
-async fn usage_operations_answer_not_implemented() {
+async fn usage_operations_answer_from_existing_surface() {
     let (app, first, _) = mounted().await;
-    for uri in [
-        "/api/v1/usage",
+    let project = first.to_string();
+    let (status, answer) = send(&app, "GET", "/api/v1/usage", Some(&project), None).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(answer["totals"]["runs"], 0);
+    let (status, answer) = send(
+        &app,
+        "GET",
         "/api/v1/runs/01JFB150000000000000000000/usage",
-    ] {
-        let (status, answer) = send(&app, "GET", uri, Some(&first.to_string()), None).await;
-        assert_eq!(status, StatusCode::NOT_IMPLEMENTED);
-        assert_eq!(answer["errors"][0]["code"], "not_implemented");
-        assert_eq!(answer["errors"][0]["meta"]["slice"], "FB15");
-    }
+        Some(&project),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{answer}");
+}
+
+#[tokio::test]
+async fn saved_query_pagination_over_http() {
+    let (app, first, _) = mounted().await;
+    let project = first.to_string();
+    let first_id = saved(&app, &project).await;
+    let second_id = saved(&app, &project).await;
+    let uri = format!("{QUERIES}?page[limit]=1&page[offset]=1");
+    let (status, answer) = send(&app, "GET", &uri, Some(&project), None).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(answer["data"].as_array().unwrap().len(), 1);
+    assert_eq!(answer["data"][0]["id"], json!(second_id));
+    assert_ne!(answer["data"][0]["id"], json!(first_id));
+    assert_eq!(answer["meta"]["has_more"], false);
+    let uri = format!("{QUERIES}?page%5Blimit%5D=1&page%5Boffset%5D=0");
+    let (status, answer) = send(&app, "GET", &uri, Some(&project), None).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(answer["data"][0]["id"], json!(first_id));
+    assert_eq!(answer["meta"]["has_more"], true);
+}
+
+#[tokio::test]
+async fn usage_hides_runs_of_a_project_in_the_same_org() {
+    let (app, first, _, pool) = mounted_with_pool().await;
+    let other = add_project(&pool, "org-1").await;
+    seed_run_parents(&pool).await;
+    install_api_runs(&pool).await;
+    let allowed = Scope {
+        org_id: "org-1".into(),
+        project_id: first,
+    };
+    let foreign = Scope {
+        org_id: "org-1".into(),
+        project_id: other,
+    };
+    let own_run = add_run(
+        &pool,
+        &allowed,
+        "build",
+        "success",
+        "2026-12-01T00:00:00Z",
+        Some(60),
+    )
+    .await;
+    add_step(&pool, &allowed, own_run, 1, 0, "propose", "done").await;
+    add_receipt(
+        &pool,
+        own_run,
+        1,
+        0,
+        Some("embedded"),
+        Some("model-a"),
+        Some((8, 5, 0, 0, 0, 0)),
+        Some("2026-12-01T00:00:00Z"),
+        Some(2),
+        None,
+    )
+    .await;
+    let foreign_run = add_run(
+        &pool,
+        &foreign,
+        "secret",
+        "success",
+        "2026-12-01T00:00:00Z",
+        Some(60),
+    )
+    .await;
+    add_step(&pool, &foreign, foreign_run, 1, 0, "secret", "done").await;
+    add_receipt(
+        &pool,
+        foreign_run,
+        1,
+        0,
+        Some("embedded"),
+        Some("model-secret"),
+        Some((1000, 1000, 0, 0, 0, 0)),
+        Some("2026-12-01T00:00:00Z"),
+        Some(1),
+        None,
+    )
+    .await;
+    let project = first.to_string();
+    let (status, answer) = send(&app, "GET", "/api/v1/usage", Some(&project), None).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(answer["totals"]["runs"], 1);
+    assert_eq!(answer["totals"]["usage"]["tokens"]["input"], 8);
+    assert_eq!(answer["by_model"].as_array().unwrap().len(), 1, "{answer}");
+    assert_eq!(answer["by_model"][0]["model"]["model_id"], json!("model-a"));
+    let foreign_project = other.to_string();
+    assert_error(
+        &app,
+        ("GET", "/api/v1/usage", Some(&foreign_project), None),
+        (StatusCode::NOT_FOUND, "project_not_found"),
+    )
+    .await;
+    let id = scarlett_runtime::api_runs::uuid_to_ulid(foreign_run).to_string();
+    let uri = format!("/api/v1/runs/{id}/usage");
+    assert_error(
+        &app,
+        ("GET", uri.as_str(), Some(&project), None),
+        (StatusCode::NOT_FOUND, "not_found"),
+    )
+    .await;
+    let missing = "/api/v1/runs/01JFB150000000000000000000/usage";
+    assert_error(
+        &app,
+        ("GET", missing, Some(&project), None),
+        (StatusCode::NOT_FOUND, "not_found"),
+    )
+    .await;
+    let own = scarlett_runtime::api_runs::uuid_to_ulid(own_run).to_string();
+    let uri = format!("/api/v1/runs/{own}/usage");
+    let (status, answer) = send(&app, "GET", &uri, Some(&project), None).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(answer["totals"]["usage"]["tokens"]["input"], 8);
 }

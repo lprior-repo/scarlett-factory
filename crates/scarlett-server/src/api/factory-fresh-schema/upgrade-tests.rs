@@ -265,6 +265,7 @@ async fn assert_same_schema_as_fresh(
     let actual = catalog(upgraded).await?;
     assert_agent_run_tools_column(upgraded).await?;
     assert_provenance_schema(upgraded).await?;
+    super::tests::assert_step_attempt_times(upgraded).await?;
     let missing: Vec<_> = wanted.difference(&actual).collect();
     assert!(
         missing.is_empty(),
@@ -275,6 +276,51 @@ async fn assert_same_schema_as_fresh(
         .filter(|fact| fact.contains("mastra"))
         .collect();
     assert!(old.is_empty(), "old names left after the upgrade: {old:#?}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn step_attempt_times_survive_the_production_upgrade_and_restart() -> TestResult {
+    let mut server = Server::start().await?;
+    let mut db = server.database("step_attempt_times").await?;
+    assert_eq!(
+        ensure_public_schema(&mut db).await?,
+        StartupSchemaOutcome::Created { altered: 0 }
+    );
+    super::tests::assert_step_attempt_times(&mut db).await?;
+    run(
+        &mut db,
+        "DROP INDEX flow.step_active_times;
+         ALTER TABLE flow.step DROP COLUMN started_at, DROP COLUMN finished_at;
+         INSERT INTO flow.graph (digest, source, body) VALUES (decode(repeat('ab', 32), 'hex'), 'source', 'body');
+         INSERT INTO flow.shard (shard, slot, engine_version) VALUES (0, 0, 1);
+         INSERT INTO flow.run (run_id, shard, project_id, start_key, graph_digest, engine_version, status, finished_at)
+         VALUES ('00000000-0000-4000-8000-000000000471', 0, 'project', 'run',
+                 decode(repeat('ab', 32), 'hex'), 1, 'success', now());
+         INSERT INTO flow.step (run_id, execution, firing, attempt, shard, queue, repeat, body, state)
+         VALUES ('00000000-0000-4000-8000-000000000471', 0, 0, 0, 0, 'default', 'safe', 'body', 'done')",
+    )
+    .await?;
+
+    assert_eq!(
+        ensure_public_schema(&mut db).await?,
+        StartupSchemaOutcome::AlreadyPresent { altered: 0 }
+    );
+    super::tests::assert_step_attempt_times(&mut db).await?;
+    let preserved: bool = sqlx::query_scalar(
+        "SELECT started_at IS NULL AND finished_at IS NULL FROM flow.step \
+         WHERE run_id = '00000000-0000-4000-8000-000000000471'",
+    )
+    .fetch_one(&mut db)
+    .await?;
+    assert!(preserved);
+    assert_eq!(
+        ensure_public_schema(&mut db).await?,
+        StartupSchemaOutcome::AlreadyPresent { altered: 0 }
+    );
+    super::tests::assert_step_attempt_times(&mut db).await?;
+    db.close().await?;
+    server.db.stop().await?;
     Ok(())
 }
 

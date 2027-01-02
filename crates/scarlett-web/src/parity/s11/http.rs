@@ -123,7 +123,9 @@ pub fn insights_url(root: &str, path: &str, project_id: &str, page: Option<(u32,
         urlencode(project_id)
     );
     if let Some((limit, offset)) = page {
-        url.push_str(&format!("&page[limit]={limit}&page[offset]={offset}"));
+        url.push_str(&format!(
+            "&page%5Blimit%5D={limit}&page%5Boffset%5D={offset}"
+        ));
     }
     url
 }
