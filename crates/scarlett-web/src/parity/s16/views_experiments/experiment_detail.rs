@@ -400,7 +400,6 @@ fn ExperimentDetail(context: ScreenContext) -> Element {
                                 label { r#for: "result-status-filter", "Review status" }
                                 select {
                                     id: "result-status-filter",
-                                    value: status_filter.clone(),
                                     onchange: {
                                         let context = context.clone();
                                         let navigator = navigator.clone();
@@ -410,10 +409,10 @@ fn ExperimentDetail(context: ScreenContext) -> Element {
                                             navigator.push(experiments_path(&context.project_id, &format!("/{}", encode(&experiment_id)), query));
                                         }
                                     },
-                                    option { value: "", "All statuses" }
-                                    option { value: "needs-review", "Needs review" }
-                                    option { value: "reviewed", "Reviewed" }
-                                    option { value: "complete", "Complete" }
+                                    option { value: "", selected: status_filter.is_empty(), "All statuses" }
+                                    option { value: "needs-review", selected: status_filter == "needs-review", "Needs review" }
+                                    option { value: "reviewed", selected: status_filter == "reviewed", "Reviewed" }
+                                    option { value: "complete", selected: status_filter == "complete", "Complete" }
                                 }
                             }
                             match &results_snapshot {
