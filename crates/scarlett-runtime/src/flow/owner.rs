@@ -84,6 +84,7 @@ struct Partition {
     renewed: Instant,
     timers: TimerQueue<Instant>,
     timer_poll: Instant,
+    timer_refresh: bool,
     cold: BTreeMap<Uuid, Lease>,
     active: BTreeMap<Uuid, Active>,
     local: BTreeMap<Uuid, Vec<(StepKey, Event)>>,
@@ -195,11 +196,14 @@ impl<P: Policy> Owner<P> {
             renewed,
             timers: TimerQueue::with_capacity(TIMER_QUEUE_CAPACITY),
             timer_poll: Instant::now(),
+            timer_refresh: false,
             cold,
             active: BTreeMap::new(),
             local: BTreeMap::new(),
         };
-        self.refill_timers(&mut part).await?;
+        if !self.refill_timers(&mut part).await? {
+            return Ok(false);
+        }
         self.shards.insert(id, part);
         assert!(self.shards.contains_key(&id));
         Ok(true)
@@ -247,7 +251,10 @@ impl<P: Policy> Owner<P> {
     ) -> Result<(usize, bool), sqlx::Error> {
         assert!(*remaining <= BATCH);
         let check_timers = if scheduled {
-            self.prepare_timers(part).await?
+            let Some(check) = self.prepare_timers(part).await? else {
+                return Ok((0, false));
+            };
+            check
         } else {
             true
         };
@@ -282,21 +289,19 @@ impl<P: Policy> Owner<P> {
             };
             self.settle(part, run, active, ready, &mut views, &mut pending).await?;
         }
-        let refresh_timers = scheduled
-            && pending.iter().any(|item| {
-                !item.save.timers.is_empty()
-                    || item.save.finish.is_some()
-                    || item.save.restart.is_some()
-            });
+        let refresh_timers = pending.iter().any(|item| {
+            !item.save.timers.is_empty()
+                || item.save.finish.is_some()
+                || item.save.restart.is_some()
+        });
         let (saved, owned) = self.commit_pending(part, pending).await?;
         if !owned {
             return Ok((saved, false));
         }
-        if scheduled && saved > 0 && (refresh_timers || check_timers) {
-            self.refill_timers(part).await?;
-        } else if scheduled && check_timers {
-            part.timers.clear();
-            part.timer_poll = Instant::now() + TIMER_FALLBACK;
+        if scheduled && (check_timers || (saved > 0 && refresh_timers)) {
+            if !self.refill_timers(part).await? {
+                return Ok((saved, false));
+            }
         }
         if part.cold.is_empty() {
             children::pump(&self.pool, &part.lease).await?;
@@ -347,33 +352,40 @@ impl<P: Policy> Owner<P> {
         Ok(inputs)
     }
 
-    async fn prepare_timers(&self, part: &mut Partition) -> Result<bool, sqlx::Error> {
+    async fn prepare_timers(&self, part: &mut Partition) -> Result<Option<bool>, sqlx::Error> {
         let now = Instant::now();
-        if now >= part.timer_poll {
-            self.refill_timers(part).await?;
-            return Ok(true);
-        }
-        Ok(part
+        let due = part
             .timers
             .next_payload()
-            .is_some_and(|deadline| *deadline <= now))
-    }
-
-    async fn refill_timers(&self, part: &mut Partition) -> Result<(), sqlx::Error> {
-        let delays = timers::delays(&self.pool, &part.lease, TIMER_QUEUE_CAPACITY).await?;
-        let now = Instant::now();
-        part.timers.clear();
-        for delay in delays {
-            let millis = u64::try_from(delay.max(0)).unwrap_or(u64::MAX);
-            let delay = Duration::from_millis(millis).saturating_add(Duration::from_millis(1));
-            let deadline = now.checked_add(delay).unwrap_or(now);
-            let key = SystemTime::UNIX_EPOCH + deadline.duration_since(now);
-            if !part.timers.try_sleep_until(key, deadline) {
-                break;
+            .is_some_and(|deadline| *deadline <= now);
+        let refresh = part.timer_refresh
+            || due
+            || (part.timers.is_empty() && now >= part.timer_poll);
+        if refresh {
+            if !self.refill_timers(part).await? {
+                return Ok(None);
             }
         }
-        part.timer_poll = now + TIMER_FALLBACK;
-        Ok(())
+        let now = Instant::now();
+        Ok(Some(
+            part.timers
+                .next_payload()
+                .is_some_and(|deadline| *deadline <= now),
+        ))
+    }
+
+    async fn refill_timers(&self, part: &mut Partition) -> Result<bool, sqlx::Error> {
+        let Some(delays) = timers::delays(&self.pool, &part.lease, TIMER_QUEUE_CAPACITY).await?
+        else {
+            return Ok(false);
+        };
+        let now = Instant::now();
+        let wall_now = SystemTime::now();
+        let hints = timer_hints(delays, now, wall_now);
+        part.timer_poll = next_timer_poll(&hints, now);
+        part.timers = hints;
+        part.timer_refresh = false;
+        Ok(true)
     }
 
     async fn settle(
@@ -701,6 +713,31 @@ fn run_token(run_id: Uuid) -> u64 {
     u64::from_be_bytes(tail)
 }
 
+fn next_timer_poll(timers: &TimerQueue<Instant>, now: Instant) -> Instant {
+    timers
+        .next_payload()
+        .copied()
+        .unwrap_or(now + TIMER_FALLBACK)
+}
+
+fn timer_hints(delays: Vec<i64>, now: Instant, wall_now: SystemTime) -> TimerQueue<Instant> {
+    let mut hints = TimerQueue::with_capacity(TIMER_QUEUE_CAPACITY);
+    for delay in delays {
+        let millis = u64::try_from(delay.max(0)).unwrap_or(u64::MAX);
+        let delay = Duration::from_millis(millis);
+        let Some(deadline) = now.checked_add(delay) else {
+            break;
+        };
+        let Some(key) = wall_now.checked_add(delay) else {
+            break;
+        };
+        if !hints.try_sleep_until(key, deadline) {
+            break;
+        }
+    }
+    hints
+}
+
 fn current(active: &Active, key: StepKey) -> bool {
     key.run_id == active.lease.run_id
         && key.execution == active.lease.execution
@@ -830,6 +867,35 @@ mod tests {
 
     use super::*;
     use crate::flow::owner::concurrency::ConcurrencyStrategy;
+
+    #[test]
+    fn populated_queue_poll_uses_earliest_hint_and_empty_queue_is_bounded() {
+        let now = Instant::now();
+        let mut timers = TimerQueue::new();
+        assert_eq!(next_timer_poll(&timers, now), now + TIMER_FALLBACK);
+        let earliest = now + Duration::from_secs(30);
+        assert!(timers.try_sleep_until(SystemTime::UNIX_EPOCH, earliest));
+        assert!(timers.try_sleep_until(
+            SystemTime::UNIX_EPOCH + Duration::from_secs(1),
+            now + Duration::from_secs(60)
+        ));
+        assert_eq!(next_timer_poll(&timers, now), earliest);
+    }
+
+    #[test]
+    fn hints_use_the_post_fetch_clocks_and_wall_clock_keys() {
+        let now = Instant::now();
+        let wall_now = SystemTime::UNIX_EPOCH + Duration::from_secs(100);
+        let delay = Duration::from_millis(1500);
+        let mut timers = timer_hints(vec![1500], now, wall_now);
+        assert_eq!(timers.next_payload(), Some(&(now + delay)));
+        assert_eq!(next_timer_poll(&timers, now), now + delay);
+        assert!(timers.pop_ready(wall_now + delay - Duration::from_millis(1)).is_none());
+        let entry = timers
+            .pop_ready(wall_now + delay)
+            .expect("hint is ready at its wall-clock deadline");
+        assert_eq!(entry.into_inner(), now + delay);
+    }
 
     struct TestPolicy;
 

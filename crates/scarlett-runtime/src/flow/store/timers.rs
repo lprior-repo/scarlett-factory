@@ -8,18 +8,18 @@ pub async fn delays(
     pool: &PgPool,
     lease: &ShardLease,
     limit: usize,
-) -> Result<Vec<i64>, sqlx::Error> {
+) -> Result<Option<Vec<i64>>, sqlx::Error> {
     if limit == 0 {
-        return Ok(Vec::new());
+        return Ok(Some(Vec::new()));
     }
     let limit = i64::try_from(limit).unwrap_or(i64::MAX);
     let mut tx = pool.begin().await?;
     if !shard::fence(&mut tx, lease).await? {
         tx.rollback().await?;
-        return Ok(Vec::new());
+        return Ok(None);
     }
     let rows = sqlx::query_scalar(
-        "SELECT GREATEST(0.0, EXTRACT(EPOCH FROM (t.due_at - statement_timestamp())) * 1000.0)::bigint
+        "SELECT GREATEST(0.0, CEIL(EXTRACT(EPOCH FROM (t.due_at - statement_timestamp())) * 1000.0))::bigint
          FROM flow.timer t
          JOIN flow.run r ON r.run_id = t.run_id
          WHERE r.shard = t.shard
@@ -34,7 +34,7 @@ pub async fn delays(
     .fetch_all(&mut *tx)
     .await?;
     tx.commit().await?;
-    Ok(rows)
+    Ok(Some(rows))
 }
 
 pub async fn due(

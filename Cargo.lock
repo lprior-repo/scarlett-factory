@@ -4874,6 +4874,7 @@ dependencies = [
  "ryu-js",
  "saphyr",
  "scarlett-core",
+ "scarlett-durable",
  "scarlett-flow",
  "scarlett-types",
  "serde",

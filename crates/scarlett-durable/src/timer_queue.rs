@@ -127,16 +127,17 @@ impl<T> TimerQueue<T> {
     where
         F: FnMut() -> SystemTime,
     {
-        let earliest = self.entries.peek().map(|Reverse(entry)| entry.sleep_until);
-        let expected = earliest?;
-        let clock_now = now();
-        if let Ok(delay) = expected.duration_since(clock_now) {
-            tokio::time::sleep(delay).await;
+        loop {
+            let clock_now = now();
+            let Some(expected) = self.entries.peek().map(|Reverse(entry)| entry.sleep_until)
+            else {
+                return None;
+            };
+            match expected.duration_since(clock_now) {
+                Ok(delay) if !delay.is_zero() => tokio::time::sleep(delay).await,
+                _ => return self.pop_ready(clock_now),
+            }
         }
-        let Some(Reverse(entry)) = self.entries.pop() else {
-            unreachable!("peeked timer entry vanished before pop");
-        };
-        Some(entry)
     }
 }
 

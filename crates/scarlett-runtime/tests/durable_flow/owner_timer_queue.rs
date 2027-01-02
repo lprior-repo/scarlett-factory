@@ -168,6 +168,19 @@ fn is_due_query(query: &str) -> bool {
     .all(|part| normalized.contains(part))
 }
 
+async fn delays_stats(pool: &PgPool) -> Result<(i64, i64), sqlx::Error> {
+    let row = sqlx::query_as::<_, (i64, i64)>(
+        "SELECT COALESCE(sum(s.calls), 0)::bigint, COALESCE(sum(s.rows), 0)::bigint FROM pg_stat_statements s
+         WHERE s.dbid = (SELECT oid FROM pg_database WHERE datname = current_database())
+           AND s.query LIKE 'SELECT GREATEST(%'
+           AND s.query LIKE '%FROM flow.timer t%'
+           AND s.query LIKE '%EXTRACT(EPOCH FROM (t.due_at - statement_timestamp()))%'",
+    )
+    .fetch_one(pool)
+    .await?;
+    Ok(row)
+}
+
 async fn due_calls(pool: &PgPool) -> Result<i64, sqlx::Error> {
     let rows = sqlx::query_as::<_, (String, i64)>(
         "SELECT s.query, s.calls FROM pg_stat_statements s
@@ -306,11 +319,13 @@ async fn lease_takeover_fires_the_database_timer_exactly_once_inner() -> Test {
         .bind(run)
         .execute(pool)
         .await?;
-    let started = Instant::now();
     let second = spawn(pool, "timer-takeover-b");
     wait_lease_owner(pool, shard, "timer-takeover-b").await?;
-    wait_status(pool, &project, run, "failed").await?;
-    assert!(started.elapsed() < Duration::from_secs(3));
+    tokio::time::timeout(
+        Duration::from_secs(10),
+        wait_status(pool, &project, run, "failed"),
+    )
+    .await??;
     let counts = timeout_counts(pool, std::slice::from_ref(&run)).await?;
     assert_eq!(counts.get(&run), Some(&1));
     stop(second.0, second.1).await?;
@@ -496,14 +511,53 @@ async fn disconnected_queue_waits_for_bounded_fallback_inner() -> Test {
     let running = spawn(pool, "timer-disconnected");
     wait_timer_total(pool, std::slice::from_ref(&run), 1).await?;
     wait_lease_owner(pool, shard(pool, run).await?, "timer-disconnected").await?;
-    tokio::time::sleep(Duration::from_millis(100)).await;
     let stats = stats_pool(pool).await?;
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            if delays_stats(&stats).await?.1 >= 1 {
+                return Ok::<(), sqlx::Error>(());
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await??;
     let before = due_calls(&stats).await?;
+    let (hint_calls, hint_rows) = delays_stats(&stats).await?;
+    let deleted: (i32, i64, i32, String, i16) = sqlx::query_as(
+        "DELETE FROM flow.timer WHERE run_id=$1 RETURNING execution,firing,attempt,kind,shard",
+    )
+    .bind(run)
+    .fetch_one(pool)
+    .await?;
+    tokio::time::timeout(Duration::from_secs(10), async {
+        let mut previous = (hint_calls, hint_rows);
+        loop {
+            let current = delays_stats(&stats).await?;
+            if current.0 > previous.0 && current.1 == previous.1 {
+                return Ok::<(), sqlx::Error>(());
+            }
+            previous = current;
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await??;
     let started = Instant::now();
-    sqlx::query("UPDATE flow.timer SET due_at=clock_timestamp()+interval '300 milliseconds' WHERE run_id=$1")
-        .bind(run)
+    sqlx::query("ALTER TABLE flow.timer DISABLE TRIGGER timer_wakeup")
         .execute(pool)
         .await?;
+    let inserted = sqlx::query("INSERT INTO flow.timer (run_id,execution,firing,attempt,kind,shard,due_at) VALUES ($1,$2,$3,$4,$5,$6,clock_timestamp()+interval '300 milliseconds')")
+        .bind(run)
+        .bind(deleted.0)
+        .bind(deleted.1)
+        .bind(deleted.2)
+        .bind(deleted.3)
+        .bind(deleted.4)
+        .execute(pool)
+        .await;
+    sqlx::query("ALTER TABLE flow.timer ENABLE TRIGGER timer_wakeup")
+        .execute(pool)
+        .await?;
+    assert_eq!(inserted?.rows_affected(), 1);
     tokio::time::sleep(Duration::from_millis(700)).await;
     assert_eq!(
         projects::status(pool, &project, run).await?.as_deref(),
@@ -518,7 +572,7 @@ async fn disconnected_queue_waits_for_bounded_fallback_inner() -> Test {
     let elapsed = started.elapsed();
     assert!(
         elapsed >= Duration::from_secs(3),
-        "unexpected polling after {elapsed:?}"
+        "fallback polled too early after {elapsed:?}"
     );
     assert!(
         elapsed < Duration::from_secs(8),

@@ -129,6 +129,9 @@ impl<P: Policy> Owner<P> {
                 notified = inbox::wait(&mut listener, deadline.saturating_duration_since(Instant::now())) => {
                     if notified? {
                         discover = Instant::now();
+                        for part in self.shards.values_mut() {
+                            part.timer_refresh = true;
+                        }
                     }
                 }
             }
