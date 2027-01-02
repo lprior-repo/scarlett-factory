@@ -123,20 +123,17 @@ pub(super) async fn handle(
     {
         Ok(()) => {
             if kind == "category"
-                && parsed
-                    .as_ref()
-                    .and_then(|body| body["policy"].as_str())
-                    != Some("allow")
+                && parsed.as_ref().and_then(|body| body["policy"].as_str()) != Some("allow")
                 && let Some(category) = parsed.as_ref().and_then(|body| body["category"].as_str())
             {
-                if let Some(hub) = registry.session_hub(storage, &session_id).await.ok().flatten() {
-                    if let Err(error) = super::turn::tool_grants::remove_live(&hub, &thread, category) {
-                        tracing::error!(%error, "controller live tool grant revocation failed");
-                        return storage_error(error, kind, headers);
-                    }
-                }
-                if let Err(error) = super::turn::tool_grants::revoke(
+                let hub = registry
+                    .session_hub(storage, &session_id)
+                    .await
+                    .ok()
+                    .flatten();
+                if let Err(error) = super::turn::tool_grants::revoke_live(
                     &storage.pool,
+                    hub.as_deref(),
                     &resource,
                     &thread,
                     category,
@@ -327,11 +324,7 @@ pub(super) async fn revoke_grant(
     {
         Ok(Some(thread)) => thread,
         Ok(None) => {
-            return native_json(
-                StatusCode::OK,
-                json!({"ok":true,"revoked":false}),
-                headers,
-            );
+            return native_json(StatusCode::OK, json!({"ok":true,"revoked":false}), headers);
         }
         Err(error) => return storage_error(error, "revoke", headers),
     };
@@ -355,17 +348,18 @@ pub(super) async fn revoke_grant(
         Ok(hub) => hub,
         Err(error) => return storage_error(error, "revoke", headers),
     };
-    let live_revoked = match hub.as_ref() {
-        Some(hub) => match super::turn::tool_grants::remove_live(hub, &thread, category) {
-            Ok(revoked) => revoked,
-            Err(error) => return storage_error(error, "revoke", headers),
-        },
-        None => false,
-    };
-    match super::turn::tool_grants::revoke(&storage.pool, &resource, &thread, category).await {
-        Ok(saved) => native_json(
+    match super::turn::tool_grants::revoke_live(
+        &storage.pool,
+        hub.as_deref(),
+        &resource,
+        &thread,
+        category,
+    )
+    .await
+    {
+        Ok(revoked) => native_json(
             StatusCode::OK,
-            json!({"ok":true,"revoked":live_revoked || saved.is_some()}),
+            json!({"ok":true,"revoked":revoked}),
             headers,
         ),
         Err(error) => storage_error(error, "revoke", headers),

@@ -104,6 +104,7 @@ pub(super) mod approval;
 pub(super) mod pending;
 #[path = "factory-controller-turn.rs"]
 mod turn;
+pub(in crate::units) use turn::tool_grants;
 
 use super::factory_scarlett_api_agent_generate::RESERVED_QUEUE_THREAD_ERROR;
 pub(in crate::units) use turn::TurnReadinessError;
