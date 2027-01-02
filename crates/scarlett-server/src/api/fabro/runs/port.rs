@@ -15,6 +15,7 @@ pub enum StoreError {
     Active(RunStatus),
     HasChildren,
     Releasing,
+    CleanupPending,
     Budget,
     Contended,
     Database,

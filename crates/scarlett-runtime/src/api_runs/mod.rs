@@ -28,8 +28,8 @@ pub use follow::{
 };
 pub use legacy::{Action, apply};
 pub use manage::{
-    ArchiveTransition, Deletion, archive, delete, link_parent, set_title, settings, unarchive,
-    unlink_parent,
+    ArchiveTransition, DeleteHook, Deletion, archive, delete, delete_with_hooks, link_parent,
+    set_title, settings, unarchive, unlink_parent,
 };
 pub use pg_source::PgEventSource;
 pub use status::{FailureReason, RunStatus};

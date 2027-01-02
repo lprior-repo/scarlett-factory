@@ -241,9 +241,10 @@ async fn create_ssh_access(
 async fn list_sandboxes(
     State(state): State<Arc<SandboxPorts>>,
     Extension(scope): Extension<ProjectScope>,
+    request: Request,
 ) -> Response {
     match state.inventory.list_managed(&scope).await {
-        Ok(response) => Json(response).into_response(),
+        Ok(response) => Json(scrub_response(response, request.headers())).into_response(),
         Err(PortError::NotConnected(detail)) => {
             ApiError::new(StatusCode::NOT_IMPLEMENTED, detail).into_response()
         }
@@ -257,6 +258,7 @@ async fn retrieve_sandbox(
     State(state): State<Arc<SandboxPorts>>,
     Path(id): Path<String>,
     Extension(scope): Extension<ProjectScope>,
+    request: Request,
 ) -> Response {
     match state.inventory.get_managed_by_native_id(&scope, &id).await {
         Ok(info) => Json(info).into_response(),
@@ -281,16 +283,45 @@ async fn retrieve_sandbox(
         Err(InventoryError::Lookup(InventoryLookupError::ProviderUnavailable { id, errors })) => ApiError::new(
             StatusCode::BAD_GATEWAY,
             format!(
-                "Provider lookup for sandbox id '{id}' failed before a definitive result could be determined: {}.",
+                "Provider lookup for sandbox id '{}' failed before a definitive result could be determined: {}.",
+                scrub_text(&id, request.headers()),
                 errors
                     .iter()
-                    .map(|e| format!("{}: {}", e.provider, e.message))
+                    .map(|error| format!("{}: {}", scrub_text(&error.provider, request.headers()), scrub_text(&error.message, request.headers())))
                     .collect::<Vec<_>>()
                     .join("; ")
             ),
         )
         .into_response(),
     }
+}
+
+fn scrub_response(
+    mut response: SandboxListResponse,
+    headers: &axum::http::HeaderMap,
+) -> SandboxListResponse {
+    for error in &mut response.meta.provider_errors {
+        error.provider = scrub_text(&error.provider, headers);
+        error.message = scrub_text(&error.message, headers);
+    }
+    response
+}
+
+fn scrub_text(text: &str, headers: &axum::http::HeaderMap) -> String {
+    use scarlett_router::scrub::{Policy, Redactor};
+    use std::sync::{Mutex, OnceLock};
+    static REDACTOR: OnceLock<Mutex<Option<Redactor>>> = OnceLock::new();
+    let cell = REDACTOR.get_or_init(|| Mutex::new(Redactor::from_env(Policy::Secrets).ok()));
+    let Ok(guard) = cell.lock() else {
+        return "**redacted**".to_string();
+    };
+    let Some(redactor) = guard.as_ref() else {
+        return "**redacted**".to_string();
+    };
+    redactor
+        .for_client(headers)
+        .text(text)
+        .unwrap_or_else(|| text.to_string())
 }
 
 async fn retrieve_run_sandbox(
