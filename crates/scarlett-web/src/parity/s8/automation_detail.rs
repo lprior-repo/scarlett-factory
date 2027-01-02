@@ -357,21 +357,23 @@ fn use_run_results(
         }
     });
     let mut state = use_signal(RunResultsState::default);
-    let _resource = use_resource(move || async move {
-        refresh();
-        let request = request();
-        let key = request.key.clone();
-        let snapshot = request.snapshot;
-        let (generation, sequence) = state.write().begin_request(key.clone());
-        let offset = snapshot
-            .page
-            .saturating_sub(1)
-            .saturating_mul(snapshot.page_size);
-        let result =
-            api::automation_runs(&project_id, &key.automation_id, snapshot.page_size, offset).await;
-        state
-            .write()
-            .finish_request(key, generation, sequence, result);
+    let results_project_id = project_id.clone();
+    let _resource = use_resource(move || {
+        let project_id = results_project_id.clone();
+        async move {
+            refresh();
+            let request = request();
+            let key = request.key.clone();
+            let snapshot = request.snapshot;
+            let (generation, sequence) = state.write().begin_request(key.clone());
+            let offset = snapshot
+                .page
+                .saturating_sub(1)
+                .saturating_mul(snapshot.page_size);
+            let result = api::automation_runs(&project_id, &key.automation_id, snapshot.page_size, offset)
+                .await;
+            state.write().finish_request(key, generation, sequence, result);
+        }
     });
     RunResults {
         refresh,
@@ -397,9 +399,10 @@ pub fn AutomationDetailScreen(project_id: String, id: String) -> Element {
     let run_project_id = project_id.clone();
     let automation = use_resource(move || {
         let id = automation_id.clone();
+        let project_id = automation_project_id.clone();
         async move {
             refresh();
-            api::automation(&automation_project_id, &id).await
+            api::automation(&project_id, &id).await
         }
     });
     let run_results = use_run_results(project_id.clone(), id.clone(), router);
@@ -442,11 +445,12 @@ pub fn AutomationDetailScreen(project_id: String, id: String) -> Element {
                     on_run: move |automation: Automation| {
                         running.set(true);
                         let name = automation.name.clone();
+                        let run_project = run_project_id.clone();
                         spawn(async move {
-                            match api::create_automation_run(&run_project_id, &automation.id).await {
+                            match api::create_automation_run(&run_project, &automation.id).await {
                                 Ok(run_id) => {
                                     toast.set(Some((format!("Started run for “{name}”."), false)));
-                                    navigate(super::common_ui::run_path(&run_project_id, &run_id));
+                                    navigate(super::common_ui::run_path(&run_project, &run_id));
                                 }
                                 Err(cause) => toast.set(Some((request_error(&cause, "Couldn't start a run. Please try again."), true))),
                             }
@@ -461,18 +465,18 @@ pub fn AutomationDetailScreen(project_id: String, id: String) -> Element {
                         input { id: "run-search", r#type: "search", placeholder: "Search runs…", value: "{search}",
                             oninput: move |event| replace_query(search_path.clone(), &search_params, &[("search", Some(event.value())), ("page", None)]) }
                         label { r#for: "run-status", "Status" }
-                        select { id: "run-status", onchange: move |event| replace_query(status_path.clone(), &status_params, &[("status", Some(event.value())), ("page", None)]),
+                        select { id: "run-status", value: "{status}", onchange: move |event| replace_query(status_path.clone(), &status_params, &[("status", Some(event.value())), ("page", None)]),
                             option { value: "", selected: status.is_empty(), "All statuses" }
                             for value in ["pending", "runnable", "starting", "running", "succeeded", "failed", "terminated", "archived"] {
                                 option { value: "{value}", selected: status == value, "{value}" }
                             }
                         }
                         label { r#for: "run-repo", "Repo" }
-                        select { id: "run-repo", onchange: move |event| replace_query(repo_path.clone(), &repo_params, &[("repo", Some(event.value())), ("page", None)]),
+                        select { id: "run-repo", value: "{repo}", onchange: move |event| replace_query(repo_path.clone(), &repo_params, &[("repo", Some(event.value())), ("page", None)]),
                             option { value: "", selected: repo.is_empty(), "All repos" }
                         }
                         label { r#for: "run-created", "Time" }
-                        select { id: "run-created", onchange: move |event| replace_query(created_path.clone(), &created_params, &[("created", Some(event.value())), ("page", None)]),
+                        select { id: "run-created", value: "{created}", onchange: move |event| replace_query(created_path.clone(), &created_params, &[("created", Some(event.value())), ("page", None)]),
                             option { value: "", selected: created.is_empty(), "All time" }
                             option { value: "today", selected: created == "today", "Today" }
                             option { value: "1h", selected: created == "1h", "Last hour" }

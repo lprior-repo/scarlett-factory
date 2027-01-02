@@ -226,9 +226,10 @@ pub fn SchedulesListScreen(project_id: String, workflow_id: Option<String>) -> E
     let request_project_id = project_id.clone();
     let schedules = use_resource(move || {
         let scoped_id = scoped_id.clone();
+        let project_id = request_project_id.clone();
         async move {
             refresh();
-            api::schedules(&request_project_id, scoped_id.as_deref()).await
+            api::schedules(&project_id, scoped_id.as_deref()).await
         }
     });
     let loaded = schedules.read();
@@ -357,19 +358,21 @@ pub fn ScheduleDetailScreen(project_id: String, schedule_id: String) -> Element 
     let schedule_project_id = project_id.clone();
     let schedule = use_resource(move || {
         let id = id.clone();
+        let project_id = schedule_project_id.clone();
         async move {
             refresh();
-            api::schedule(&schedule_project_id, &id).await
+            api::schedule(&project_id, &id).await
         }
     });
     let history_project_id = project_id.clone();
     let history_schedule_id = schedule_id.clone();
     let _triggers = use_resource(move || {
         let id = history_schedule_id.clone();
+        let project_id = history_project_id.clone();
         async move {
             trigger_refresh();
             let (generation, request) = history.write().begin_reload();
-            let result = api::schedule_triggers(&history_project_id, &id, TRIGGER_PAGE_SIZE).await;
+            let result = api::schedule_triggers(&project_id, &id, TRIGGER_PAGE_SIZE).await;
             history.write().finish_reload(generation, request, result);
         }
     });
@@ -456,8 +459,9 @@ fn ScheduleDetail(
                                 local_pending.set(true);
                                 let action = if action_status == "active" { "pause" } else { "resume" };
                                 let action_id = action_id.clone();
+                                let action_project = action_project_id.clone();
                                 spawn(async move {
-                                    match api::schedule_action(&action_project_id, &action_id, action).await {
+                                    match api::schedule_action(&action_project, &action_id, action).await {
                                         Ok(_) => {
                                             toast.set(Some((if action == "pause" { "Schedule paused" } else { "Schedule resumed" }.to_owned(), false)));
                                             *refresh.write() = refresh().wrapping_add(1);

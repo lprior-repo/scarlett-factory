@@ -481,6 +481,7 @@ fn repository_path(value: &str) -> Option<String> {
 pub struct AutomationFormProps {
     pub project_id: String,
     pub values: AutomationFormValues,
+    pub reset_key: String,
     pub environments: Vec<Environment>,
     pub environments_loading: bool,
     pub environments_error: Option<String>,
@@ -497,8 +498,19 @@ pub struct AutomationFormProps {
 pub fn AutomationForm(props: AutomationFormProps) -> Element {
     let initial = props.values.clone();
     let mut values = use_signal(|| initial);
+    let mut applied_key = use_signal(|| props.reset_key.clone());
+    let received_key = props.reset_key.clone();
     let received = props.values.clone();
-    use_effect(use_reactive!(|received| values.set(received.clone())));
+    use_effect(use_reactive!(|(received_key, received)| {
+        let replacement = {
+            let applied = applied_key.peek();
+            reset_values(applied.as_str(), &received_key, &received)
+        };
+        if let Some(replacement) = replacement {
+            applied_key.set(received_key);
+            values.set(replacement);
+        }
+    }));
     let snapshot = values();
     let project_id = props.project_id.clone();
     let environments_ready = !props.environments_loading && props.environments_error.is_none();
@@ -575,6 +587,7 @@ pub fn AutomationForm(props: AutomationFormProps) -> Element {
                 label { r#for: "automation-environment", "Automation environment " span { aria_label: "required", "*" } }
                 select {
                     id: "automation-environment",
+                    value: "{snapshot.environment_id}",
                     disabled: props.environments_loading,
                     onchange: move |event| {
                         let mut next = values();
@@ -598,7 +611,7 @@ pub fn AutomationForm(props: AutomationFormProps) -> Element {
                     p { role: "alert", "{error}" }
                 } else if !props.environments_loading && props.environments.iter().all(|environment| !environment.compatible()) {
                     p { "No Docker or Daytona environments are available. Create an environment before saving this automation." }
-                    Link { to: crate::routes::Route::Settings { project_id: project_id.clone(), section: "environments".to_owned() }, "Create an environment" }
+                    Link { to: crate::routes::Route::SettingsEnvironmentsNew { project_id: project_id.clone(), provider: None }, "Create an environment" }
                 } else if !snapshot.environment_id.is_empty() && !selected_available {
                     p { role: "alert", "This environment is no longer available. Choose another environment before saving." }
                 }
@@ -690,6 +703,14 @@ pub fn AutomationForm(props: AutomationFormProps) -> Element {
             }
         }
     }
+}
+
+pub fn reset_values(
+    applied_key: &str,
+    received_key: &str,
+    received: &AutomationFormValues,
+) -> Option<AutomationFormValues> {
+    (applied_key != received_key).then(|| received.clone())
 }
 
 pub fn compatible_environments(environments: &[Environment]) -> Vec<Environment> {
@@ -891,5 +912,65 @@ mod tests {
         assert_eq!(prefilled.id, "fix-build");
         assert_eq!(prefilled.target_branch, "release");
         assert_eq!(prefilled.workflow, "patch-cves");
+    }
+
+    #[test]
+    fn unrelated_refresh_preserves_same_source_edits() {
+        let mut draft = AutomationFormValues { name: "User edit".into(), ..Default::default() };
+        let refreshed = AutomationFormValues { name: "Server refresh".into(), ..Default::default() };
+        if let Some(replacement) = reset_values("run-a", "run-a", &refreshed) {
+            draft = replacement;
+        }
+        assert_eq!(draft.name, "User edit");
+    }
+
+    #[test]
+    fn changed_source_replaces_edits_with_only_that_source() {
+        let mut draft = AutomationFormValues { name: "User edit".into(), ..Default::default() };
+        let source_b = AutomationFormValues { name: "Source B".into(), target_branch: "release".into(), ..Default::default() };
+        if let Some(replacement) = reset_values("run-a", "run-b", &source_b) {
+            draft = replacement;
+        }
+        assert_eq!(draft, source_b);
+    }
+
+    #[test]
+    fn removing_source_clears_the_previous_prefill() {
+        let mut draft = AutomationFormValues { name: "Source A".into(), ..Default::default() };
+        if let Some(replacement) = reset_values("run-a", "", &AutomationFormValues::default()) {
+            draft = replacement;
+        }
+        assert_eq!(draft, AutomationFormValues::default());
+    }
+
+    #[test]
+    fn environment_options_keep_only_compatible_and_sorted() {
+        let environments = vec![
+            Environment { id: "zeta".into(), provider: "docker".into() },
+            Environment { id: "local".into(), provider: "local".into() },
+            Environment { id: "alpha".into(), provider: "daytona".into() },
+        ];
+        let options = compatible_environments(&environments);
+        assert_eq!(
+            options.iter().map(|environment| environment.id.as_str()).collect::<Vec<_>>(),
+            ["alpha", "zeta"]
+        );
+        assert!(environments.iter().any(|environment| !environment.compatible()));
+    }
+
+    #[test]
+    fn prefill_environment_is_selected_only_when_available() {
+        let run: api::AutomationRun = serde_json::from_value(json!({
+            "id": "run-2", "title": "Fix Build", "lifecycle": {"status": {"kind": "succeeded"}},
+            "timestamps": {"created_at": "2027-01-01T00:00:00Z"}, "workflow": {"slug": "patch-cves"}
+        }))
+        .unwrap();
+        let settings = json!({"run": {"environment": {"id": "docker"}}});
+        let available = Environment { id: "docker".into(), provider: "docker".into() };
+        let local = Environment { id: "local".into(), provider: "local".into() };
+        let with_available = values_from_run(&run, Some(&settings), None, std::slice::from_ref(&available));
+        assert_eq!(with_available.environment_id, "docker");
+        let without_available = values_from_run(&run, Some(&settings), None, std::slice::from_ref(&local));
+        assert_eq!(without_available.environment_id, "");
     }
 }
