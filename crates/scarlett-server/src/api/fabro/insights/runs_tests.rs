@@ -80,17 +80,6 @@ pub(super) async fn add_step(
     node: &str,
     state: &str,
 ) {
-    let job = scarlett_runtime::flow::steps::Job {
-        kind: "model".into(),
-        node: node.into(),
-        config: json!({}),
-        inputs: vec![],
-        generation: 0,
-        scope: 0,
-        workspace: None,
-    };
-    let body =
-        scarlett_runtime::flow::store::codec::pack(&serde_json::to_string(&job).unwrap()).unwrap();
     add_step_kind(
         pool, project, run, firing, attempt, node, "model", state, None, None,
     )
