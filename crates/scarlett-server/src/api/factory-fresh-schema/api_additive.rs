@@ -1,3 +1,6 @@
+pub const ADDITIVE_MIGRATIONS: &[&str] = &[
+    include_str!("../../../../../migrations/0190-scarlett-api-insights.sql"),
+];
 use sqlx::{Postgres, Transaction};
 
 pub async fn install(transaction: &mut Transaction<'_, Postgres>) -> Result<(), sqlx::Error> {

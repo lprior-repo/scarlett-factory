@@ -1,6 +1,6 @@
 use super::types::{Lease, Save};
-use sqlx::{PgPool, Postgres, Row, Transaction};
 use sqlx::postgres::PgRow;
+use sqlx::{PgPool, Postgres, Row, Transaction};
 use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 
@@ -48,7 +48,10 @@ fn validate_save(save: &Save) -> Result<(), sqlx::Error> {
         super::types::validate_json(body, super::types::MAX_PAYLOAD)?;
     }
     if let Some((status, result)) = &save.finish {
-        if !matches!(status.as_str(), "success" | "failed" | "cancelled" | "halted") {
+        if !matches!(
+            status.as_str(),
+            "success" | "failed" | "cancelled" | "halted"
+        ) {
             return Err(invalid("invalid terminal status".into()));
         }
         super::types::validate_json(result, super::types::MAX_PAYLOAD)?;
@@ -155,7 +158,9 @@ fn row_opt_string(row: &PgRow, key: &str) -> Result<Option<String>, sqlx::Error>
 }
 
 fn locked_rows_ok(locked: &[PgRow], expected: &BTreeMap<i16, (i64, String)>) -> bool {
-    if locked.len() != expected.len() { return false; }
+    if locked.len() != expected.len() {
+        return false;
+    }
     for row in locked {
         let shard = row_i16(row, "shard");
         let no = row_i64(row, "lease_no");
@@ -530,6 +535,21 @@ pub async fn save_batch(pool: &PgPool, batch: &[(&Lease, &Save)]) -> Result<bool
     if !apply_updates(&mut tx, batch, &vectors, &payloads).await? {
         tx.rollback().await?;
         return Ok(false);
+    }
+    let mut stream_items: Vec<super::stream::StreamAppend> = Vec::with_capacity(batch.len());
+    for ((lease, _), count) in batch.iter().zip(payloads.rec_counts.iter()) {
+        if *count <= 0 {
+            continue;
+        }
+        stream_items.push(super::stream::StreamAppend {
+            run_id: lease.run_id,
+            execution: lease.execution,
+            first_seq: lease.next_seq,
+            record_count: *count,
+        });
+    }
+    if !stream_items.is_empty() {
+        super::stream::append_flow_records(&mut tx, &stream_items).await?;
     }
     super::snapshots::save_batch(&mut tx, batch, &payloads.total_bytes).await?;
     super::inbox::apply_batch(&mut tx, batch).await?;
