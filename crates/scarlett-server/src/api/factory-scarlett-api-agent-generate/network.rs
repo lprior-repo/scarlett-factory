@@ -28,6 +28,7 @@ pub(in crate::units) struct PendingTool {
 struct Network {
     storage: ProjectReads,
     auth: RequestAuth,
+    scope: scarlett_runtime::pg::memory_api::MemoryScope,
     parts: Parts,
     input: Value,
     agent_id: String,
@@ -233,6 +234,20 @@ async fn run(
             return $response;
         }};
     }
+    let Some(scope) = parts
+        .extensions
+        .get::<super::super::ProjectScope>()
+        .cloned()
+        .map(|scope| {
+            scarlett_runtime::pg::memory_api::MemoryScope::new(scope.org_id(), scope.project_id())
+        })
+    else {
+        return_after_recovery!(native_json(
+            StatusCode::NOT_FOUND,
+            json!({"error":"Session not found"}),
+            headers
+        ));
+    };
     if input.get("memory").is_some()
         && input["memory"]["resource"]
             .as_str()
@@ -398,6 +413,7 @@ async fn run(
     let write_memory = !read_only;
     let context = match memory::network_context(
         &storage.pool,
+        &scope,
         &thread,
         &resource,
         history_limit as i64,
@@ -503,6 +519,7 @@ async fn run(
     let mut network = Network {
         storage,
         auth,
+        scope,
         parts,
         input,
         agent_id,
@@ -535,6 +552,7 @@ async fn run(
         && resume.is_none()
         && let Err(error) = memory::append_network(
             &network.storage.pool,
+            &network.scope,
             &network.thread,
             &network.resource,
             "user",
@@ -794,6 +812,7 @@ async fn persist_frame(
     if !truncated && let Some(text) = network.terminal_memory.as_deref() {
         memory::append_network_in(
             &mut tx,
+            &network.scope,
             &network.thread,
             &network.resource,
             "assistant",
@@ -980,6 +999,7 @@ impl Network {
             storage: self.storage.clone(),
             browser: None,
             auth: self.auth.clone(),
+            scope: self.scope.clone(),
             judge: self.parts.extensions.get().cloned().unwrap_or_default(),
             #[cfg(test)]
             endpoint_override: self.parts.extensions.get().cloned().map(Extension),

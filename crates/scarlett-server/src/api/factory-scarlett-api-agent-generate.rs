@@ -332,6 +332,20 @@ pub(super) async fn dispatch(
         return plain_not_found(&headers);
     }
     let (parts, body) = request.into_parts();
+    let Some(scope) = parts
+        .extensions
+        .get::<super::ProjectScope>()
+        .cloned()
+        .map(|scope| {
+            scarlett_runtime::pg::memory_api::MemoryScope::new(scope.org_id(), scope.project_id())
+        })
+    else {
+        return native_json(
+            StatusCode::NOT_FOUND,
+            json!({"error":"Session not found"}),
+            &headers,
+        );
+    };
     let invalid_body = || {
         native_json(
             StatusCode::PAYLOAD_TOO_LARGE,
@@ -480,6 +494,7 @@ pub(super) async fn dispatch(
         storage,
         browser: browser::runtime(&parts.extensions, agent_id).cloned(),
         auth,
+        scope,
         judge,
         #[cfg(test)]
         endpoint_override,
@@ -511,6 +526,7 @@ async fn execute(
         storage,
         browser,
         auth,
+        scope,
         judge,
         #[cfg(test)]
         endpoint_override,
@@ -760,10 +776,13 @@ async fn execute(
             Ok((guard, signal)) => (guard, Some(signal)),
             Err(response) => return response,
         },
-        (None, None) => match queue::direct(&storage, agent_id, &input, &run_id, model, &headers) {
-            Ok(guard) => (guard, None),
-            Err(response) => return response,
-        },
+        (None, None) => {
+            match queue::direct(&storage, &scope, agent_id, &input, &run_id, model, &headers).await
+            {
+                Ok(guard) => (guard, None),
+                Err(response) => return response,
+            }
+        }
     };
     let cancelled = thread_guard.cancelled();
     let work: Pin<Box<dyn Future<Output = Response> + Send + '_>> = Box::pin(async {
@@ -782,6 +801,7 @@ async fn execute(
             match memory::prepare(
                 &storage.pool,
                 &auth,
+                &scope,
                 &input,
                 thread_target,
                 &call,

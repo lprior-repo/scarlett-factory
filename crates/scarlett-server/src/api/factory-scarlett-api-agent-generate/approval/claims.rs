@@ -42,7 +42,12 @@ pub(super) async fn claim_for(
     agent: &str,
     body: &Value,
     approved: bool,
-    native: Option<(bool, &ProjectReads, &HeaderMap)>,
+    native: Option<(
+        bool,
+        &ProjectReads,
+        &scarlett_runtime::pg::memory_api::MemoryScope,
+        &HeaderMap,
+    )>,
 ) -> Result<(Cursor, Option<ThreadRunGuard>), ClaimError> {
     let run_id = body["runId"].as_str();
     let thread = body["threadId"]
@@ -73,7 +78,7 @@ pub(super) async fn claim_for(
  ORDER BY run_id LIMIT 2 FOR UPDATE"#).bind(WORKFLOW).bind(owner).bind(agent).bind(run_id).bind(thread).bind(resource).bind(call_id).fetch_all(&mut *tx).await?;
     let mut state = rows.pop().ok_or(ClaimError::Missing)?.0;
     let mode_matches = match native {
-        Some((stream, _, _)) => state.network.is_none() && state.stream == stream,
+        Some((stream, _, _, _)) => state.network.is_none() && state.stream == stream,
         None => state.stream && state.network.is_some(),
     };
     if !rows.is_empty() || !mode_matches {
@@ -113,17 +118,19 @@ pub(super) async fn claim_for(
     }
     let mut reservation = None;
     if state.pending().next().is_none() {
-        if let Some((_, storage, headers)) = native {
+        if let Some((_, storage, scope, headers)) = native {
             let model = state.input["model"].as_str().ok_or(ClaimError::Conflict)?;
             reservation = Some(
                 super::super::queue::direct(
                     storage,
+                    scope,
                     agent,
                     &state.input,
                     &state.run_id,
                     model,
                     headers,
                 )
+                .await
                 .map_err(|response| ClaimError::Admission(Box::new(response)))?,
             );
         }
