@@ -23,7 +23,10 @@ pub fn gitlab_webhook_host(parsed: &Value) -> Option<String> {
     let Some(project_url) = project_url else {
         return declared_host;
     };
-    let parsed_url = Url::parse(project_url).ok()?;
+    let parsed_url = match Url::parse(project_url) {
+        Ok(parsed_url) => parsed_url,
+        Err(_) => return None,
+    };
     let payload_host = normalize_subscription_host(host(&parsed_url));
     if declared_host
         .as_deref()

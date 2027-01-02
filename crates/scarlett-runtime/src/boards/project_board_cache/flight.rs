@@ -4,7 +4,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::rc::{Rc, Weak};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LockResult, Mutex, MutexGuard};
 use std::task::{Context, Poll, Wake, Waker};
 
 use super::types::{BoardDescription, Fut};
@@ -12,6 +12,13 @@ use super::types::{BoardDescription, Fut};
 pub type LoadResult = Result<Rc<BoardDescription>, String>;
 
 type Entry = (usize, u64);
+
+fn recover<'a, T>(result: LockResult<MutexGuard<'a, T>>) -> MutexGuard<'a, T> {
+    match result {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    }
+}
 
 #[derive(Default)]
 struct Core {
@@ -31,18 +38,17 @@ impl Wake for TaskWake {
     }
 
     fn wake_by_ref(self: &Arc<Self>) {
-        if let Ok(mut queue) = self.core.queue.lock()
-            && !queue.contains(&self.entry)
         {
-            queue.push_back(self.entry);
+            let mut queue = recover(self.core.queue.lock());
+            if !queue.contains(&self.entry) {
+                queue.push_back(self.entry);
+            }
         }
         if self.core.busy.load(Ordering::Acquire) == 0 {
-            let callers = self
-                .core
-                .outer
-                .lock()
-                .map(|mut callers| std::mem::take(&mut *callers))
-                .unwrap_or_default();
+            let callers = {
+                let mut callers = recover(self.core.outer.lock());
+                std::mem::take(&mut *callers)
+            };
             for caller in callers {
                 caller.wake();
             }
@@ -72,7 +78,7 @@ impl Sched {
             core: Arc::default(),
             callers: RefCell::new(VecDeque::new()),
             tickets: Cell::new(0),
-            me: me.clone(),
+            me: Rc::downgrade(me),
             slots: RefCell::new(Vec::new()),
             free: RefCell::new(Vec::new()),
         })
@@ -143,7 +149,10 @@ impl Sched {
     fn install(&self, future: Fut<()>) -> Entry {
         let mut slots = self.slots.borrow_mut();
         let reused = self.free.borrow_mut().pop();
-        let id = reused.unwrap_or(slots.len());
+        let id = match reused {
+            Some(id) => id,
+            None => slots.len(),
+        };
         let generation = slots.get(id).map_or(0, |slot| slot.generation + 1);
         let waker = Waker::from(Arc::new(TaskWake {
             entry: (id, generation),
@@ -196,23 +205,18 @@ impl Sched {
         if self.core.busy.load(Ordering::Acquire) != 0 {
             return;
         }
-        if let Ok(mut callers) = self.core.outer.lock()
-            && !callers.iter().any(|known| known.will_wake(caller))
         {
-            callers.push(caller.clone());
+            let mut callers = recover(self.core.outer.lock());
+            if !callers.iter().any(|known| known.will_wake(caller)) {
+                callers.push(caller.clone());
+            }
         }
         self.core.busy.fetch_add(1, Ordering::AcqRel);
-        loop {
-            let next = self
-                .core
-                .queue
-                .lock()
-                .ok()
-                .and_then(|mut queue| queue.pop_front());
-            match next {
-                Some(entry) => self.poll_entry(entry),
-                None => break,
-            }
+        while let Some(entry) = {
+            let mut queue = recover(self.core.queue.lock());
+            queue.pop_front()
+        } {
+            self.poll_entry(entry);
         }
         self.core.busy.fetch_sub(1, Ordering::AcqRel);
     }
@@ -270,14 +274,13 @@ impl<T: Clone> Future for HandleWait<T> {
     type Output = T;
 
     fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<T> {
-        let handle = self.handle.clone();
-        let inside = handle.sched.core.busy.load(Ordering::Acquire) != 0;
-        handle.sched.drain(cx.waker());
-        let value = handle.done.value.borrow().clone();
+        let inside = self.handle.sched.core.busy.load(Ordering::Acquire) != 0;
+        self.handle.sched.drain(cx.waker());
+        let value = self.handle.done.value.borrow().clone();
         match (&self.line, value) {
             (None, Some(value)) => Poll::Ready(value),
             (Some(line), Some(value)) => match line.get() {
-                Some(ticket) if handle.sched.take_turn(ticket) => Poll::Ready(value),
+                Some(ticket) if self.handle.sched.take_turn(ticket) => Poll::Ready(value),
                 _ => Poll::Pending,
             },
             (_, None) => {
@@ -285,7 +288,7 @@ impl<T: Clone> Future for HandleWait<T> {
                     self.registered = true;
                     let ticket = (!inside).then(|| Rc::new(Cell::new(None)));
                     self.line = ticket.clone();
-                    handle.done.waiters.borrow_mut().push(Waiter {
+                    self.handle.done.waiters.borrow_mut().push(Waiter {
                         waker: cx.waker().clone(),
                         ticket,
                     });

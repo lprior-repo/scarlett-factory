@@ -6,12 +6,12 @@ use super::super::types::{Lease, Save};
 
 const MAX_BATCH_SIGNALS: usize = super::MAX_BATCH * super::MAX_ACTIVE;
 
-struct Columns {
+struct Columns<'a> {
     runs: Vec<uuid::Uuid>,
     executions: Vec<i32>,
     firings: Vec<i64>,
     attempts: Vec<i32>,
-    signals: Vec<String>,
+    signals: Vec<&'a str>,
     closing: Vec<uuid::Uuid>,
     total: usize,
 }
@@ -26,7 +26,7 @@ fn is_valid_signal(signal: &str) -> bool {
     signal == "cancel" || signal == "kill"
 }
 
-fn collect_columns(batch: &[(&Lease, &Save)]) -> Result<Columns, sqlx::Error> {
+fn collect_columns<'a>(batch: &[(&Lease, &'a Save)]) -> Result<Columns<'a>, sqlx::Error> {
     if batch.len() > super::MAX_BATCH {
         return Err(invalid("signal batch limit exceeded"));
     }
@@ -58,7 +58,7 @@ fn collect_columns(batch: &[(&Lease, &Save)]) -> Result<Columns, sqlx::Error> {
             executions.push(lease.execution);
             firings.push(*firing);
             attempts.push(*attempt);
-            signals.push(signal.clone());
+            signals.push(signal.as_str());
             total = total
                 .checked_add(1)
                 .ok_or_else(|| invalid("signal count overflow"))?;
@@ -83,7 +83,7 @@ fn collect_columns(batch: &[(&Lease, &Save)]) -> Result<Columns, sqlx::Error> {
 
 async fn fetch_targets(
     tx: &mut Transaction<'_, Postgres>,
-    columns: &Columns,
+    columns: &Columns<'_>,
 ) -> Result<Vec<(uuid::Uuid, i32, i64, i32, Option<bool>)>, sqlx::Error> {
     assert!(columns.runs.len() == columns.executions.len());
     assert!(columns.runs.len() == columns.firings.len());

@@ -24,6 +24,22 @@ fn validate_schema_at(schema: &Value, path: &str, depth: usize, issues: &mut Vec
         ));
         return;
     };
+    validate_keywords(object, path, issues);
+    validate_children(object, path, depth, issues);
+}
+
+fn supported_kind(kind: &str) -> bool {
+    matches!(
+        kind,
+        "object" | "array" | "string" | "number" | "integer" | "boolean" | "null"
+    )
+}
+
+fn primitive(value: &Value) -> bool {
+    value.is_string() || value.is_number() || value.is_boolean() || value.is_null()
+}
+
+fn validate_keywords(object: &serde_json::Map<String, Value>, path: &str, issues: &mut Vec<Issue>) {
     for keyword in [
         "oneOf",
         "anyOf",
@@ -44,18 +60,12 @@ fn validate_schema_at(schema: &Value, path: &str, depth: usize, issues: &mut Vec
         }
     }
     if let Some(schema_type) = object.get("type") {
-        let supported = |kind: &str| {
-            matches!(
-                kind,
-                "object" | "array" | "string" | "number" | "integer" | "boolean" | "null"
-            )
-        };
-        let accepted = schema_type.as_str().is_some_and(supported)
+        let accepted = schema_type.as_str().is_some_and(supported_kind)
             || schema_type.as_array().is_some_and(|values| {
                 !values.is_empty()
                     && values
                         .iter()
-                        .all(|value| value.as_str().is_some_and(supported))
+                        .all(|value| value.as_str().is_some_and(supported_kind))
             });
         if !accepted {
             issues.push(issue(
@@ -65,9 +75,7 @@ fn validate_schema_at(schema: &Value, path: &str, depth: usize, issues: &mut Vec
             ));
         }
     }
-    if object.get("const").is_some_and(|value| {
-        !(value.is_string() || value.is_number() || value.is_boolean() || value.is_null())
-    }) {
+    if object.get("const").is_some_and(|value| !primitive(value)) {
         issues.push(issue(
             "unsupported-schema-keyword",
             path,
@@ -75,9 +83,7 @@ fn validate_schema_at(schema: &Value, path: &str, depth: usize, issues: &mut Vec
         ));
     }
     if let Some(values) = object.get("enum").and_then(Value::as_array)
-        && values.iter().any(|value| {
-            !(value.is_string() || value.is_number() || value.is_boolean() || value.is_null())
-        })
+        && values.iter().any(|value| !primitive(value))
     {
         issues.push(issue(
             "unsupported-schema-keyword",
@@ -92,6 +98,14 @@ fn validate_schema_at(schema: &Value, path: &str, depth: usize, issues: &mut Vec
             "Tuple-form JSON Schema items are not supported.",
         ));
     }
+}
+
+fn validate_children(
+    object: &serde_json::Map<String, Value>,
+    path: &str,
+    depth: usize,
+    issues: &mut Vec<Issue>,
+) {
     for (keyword, child) in object {
         match keyword.as_str() {
             "properties" if child.is_object() => {

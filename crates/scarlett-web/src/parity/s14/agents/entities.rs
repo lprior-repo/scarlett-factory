@@ -54,12 +54,14 @@ pub(super) fn matching(choices: Vec<Choice>, search: &str) -> Vec<Choice> {
 }
 
 pub(super) fn listed(listing: Listing, key: &str) -> Vec<Choice> {
-    listing
-        .read()
-        .as_ref()
-        .and_then(|loaded| loaded.as_ref().ok())
-        .map(|raw: &Value| read_choices(raw, key))
-        .unwrap_or_default()
+    let listing = listing.read();
+    let Some(loaded) = listing.as_ref() else {
+        return Vec::new();
+    };
+    match loaded {
+        Ok(raw) => read_choices(raw, key),
+        Err(_) => Vec::new(),
+    }
 }
 
 pub(super) fn starting(choice: &Choice) -> EntityConfig {
@@ -87,7 +89,10 @@ pub(super) fn EntityRow(
 ) -> Element {
     let schema = use_editor().session.read().shown().schema.clone();
     let selected = config.is_some();
-    let config = config.unwrap_or_else(|| starting(&choice));
+    let config = match config {
+        Some(config) => config,
+        None => starting(&choice),
+    };
     let (for_text, for_rules) = (config.clone(), config.clone());
     rsx! {
         li { class: "cms-entity",
@@ -95,7 +100,10 @@ pub(super) fn EntityRow(
                 strong { "{choice.name}" }
                 if selected {
                     input { aria_label: "Description for {choice.name}", placeholder: "Describe when to use it",
-                        value: config.description.clone().unwrap_or_default(),
+                        value: match &config.description {
+                            Some(description) => description.clone(),
+                            None => String::new(),
+                        },
                         oninput: move |event| on_change.call(EntityConfig { description: Some(event.value()), ..for_text.clone() }),
                     }
                 } else if !choice.description.is_empty() {
@@ -266,7 +274,10 @@ fn Sampling(id: String, name: String, rate: Option<f64>) -> Element {
             }
             if let Some(rate) = rate {
                 NumberInput { id: "rate-{id}", label: "Sample Rate (0-1)", value: Some(rate), min: 0.0, max: 1.0, step: 0.1,
-                    placeholder: "0.1", on_change: move |rate: Option<f64>| set.call(Some(rate.unwrap_or_default())),
+                    placeholder: "0.1", on_change: move |rate: Option<f64>| set.call(Some(match rate {
+                        Some(rate) => rate,
+                        None => 0.0,
+                    })),
                 }
             }
         }

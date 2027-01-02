@@ -36,8 +36,10 @@ pub struct JsObject {
 
 impl JsObject {
     pub fn insert_units(&mut self, key: Vec<u16>, value: JsValue) {
-        if let Some(&slot) = self.positions.get(&key) {
-            self.entries[slot].1 = value;
+        if let Some(&slot) = self.positions.get(&key)
+            && let Some(entry) = self.entries.get_mut(slot)
+        {
+            entry.1 = value;
         } else {
             self.positions.insert(key.clone(), self.entries.len());
             self.entries.push((key, value));
@@ -47,7 +49,8 @@ impl JsObject {
     pub fn take(&mut self, key: &str) -> Option<JsValue> {
         let units: Vec<u16> = key.encode_utf16().collect();
         let slot = *self.positions.get(&units)?;
-        Some(std::mem::replace(&mut self.entries[slot].1, JsValue::Null))
+        let entry = self.entries.get_mut(slot)?;
+        Some(std::mem::replace(&mut entry.1, JsValue::Null))
     }
 
     pub fn entries(&self) -> &[(Vec<u16>, JsValue)] {
@@ -62,16 +65,21 @@ impl JsObject {
 
     fn write(&self, out: &mut String) {
         let mut order: Vec<usize> = (0..self.entries.len()).collect();
-        order.sort_by_key(|&slot| match array_index(&self.entries[slot].0) {
-            Some(index) => (false, index, slot),
-            None => (true, 0, slot),
+        order.sort_by_key(|&slot| {
+            let key = self.entries.get(slot).map(|entry| entry.0.as_slice());
+            match key.and_then(array_index) {
+                Some(index) => (false, index, slot),
+                None => (true, 0, slot),
+            }
         });
         out.push('{');
         for (position, slot) in order.into_iter().enumerate() {
             if position > 0 {
                 out.push(',');
             }
-            let (key, value) = &self.entries[slot];
+            let Some((key, value)) = self.entries.get(slot) else {
+                continue;
+            };
             write_string(out, key);
             out.push(':');
             write_value(out, value);
@@ -81,7 +89,8 @@ impl JsObject {
 }
 
 fn array_index(key: &[u16]) -> Option<u32> {
-    if key.is_empty() || key.len() > 10 || (key[0] == u16::from(b'0') && key.len() > 1) {
+    let first = *key.first()?;
+    if key.len() > 10 || (first == u16::from(b'0') && key.len() > 1) {
         return None;
     }
     let mut value = 0_u64;
@@ -89,7 +98,10 @@ fn array_index(key: &[u16]) -> Option<u32> {
         let digit = char::from_u32(u32::from(unit))?.to_digit(10)?;
         value = value * 10 + u64::from(digit);
     }
-    u32::try_from(value).ok().filter(|&index| index != u32::MAX)
+    match u32::try_from(value) {
+        Ok(index) if index != u32::MAX => Some(index),
+        _ => None,
+    }
 }
 
 fn write_value(out: &mut String, value: &JsValue) {
@@ -145,26 +157,49 @@ fn write_number(out: &mut String, number: f64) {
         out.push('-');
     }
     let scientific = format!("{:e}", number.abs());
-    let (mantissa, exponent) = scientific.split_once('e').unwrap_or((&scientific, "0"));
+    let (mantissa, exponent) = match scientific.split_once('e') {
+        Some(parts) => parts,
+        None => (scientific.as_str(), "0"),
+    };
     let digits: String = mantissa.chars().filter(|&c| c != '.').collect();
-    let k = digits.len() as i64;
-    let n = exponent.parse::<i64>().unwrap_or(0) + 1;
+    let k = match i64::try_from(digits.len()) {
+        Ok(k) => k,
+        Err(_) => i64::MAX,
+    };
+    let n = match exponent.parse::<i64>() {
+        Ok(exponent) => exponent + 1,
+        Err(_) => 1,
+    };
     if k <= n && n <= 21 {
         out.push_str(&digits);
-        out.extend(std::iter::repeat_n('0', (n - k) as usize));
+        if let Ok(zeros) = usize::try_from(n - k) {
+            out.extend(std::iter::repeat_n('0', zeros));
+        }
     } else if 0 < n && n <= 21 {
-        out.push_str(&digits[..n as usize]);
-        out.push('.');
-        out.push_str(&digits[n as usize..]);
+        if let Ok(cut) = usize::try_from(n) {
+            if let Some(head) = digits.get(..cut) {
+                out.push_str(head);
+            }
+            out.push('.');
+            if let Some(tail) = digits.get(cut..) {
+                out.push_str(tail);
+            }
+        }
     } else if -6 < n && n <= 0 {
         out.push_str("0.");
-        out.extend(std::iter::repeat_n('0', (-n) as usize));
+        if let Ok(zeros) = usize::try_from(-n) {
+            out.extend(std::iter::repeat_n('0', zeros));
+        }
         out.push_str(&digits);
     } else {
-        out.push_str(&digits[..1]);
+        if let Some(head) = digits.get(..1) {
+            out.push_str(head);
+        }
         if k > 1 {
             out.push('.');
-            out.push_str(&digits[1..]);
+            if let Some(tail) = digits.get(1..) {
+                out.push_str(tail);
+            }
         }
         out.push('e');
         out.push(if n > 0 { '+' } else { '-' });
@@ -174,7 +209,10 @@ fn write_number(out: &mut String, number: f64) {
 
 pub fn parse(bytes: &[u8]) -> Result<JsValue, Malformed> {
     let decoded = String::from_utf8_lossy(bytes);
-    let text: &str = decoded.strip_prefix('\u{feff}').unwrap_or(&decoded);
+    let text: &str = match decoded.strip_prefix('\u{feff}') {
+        Some(stripped) => stripped,
+        None => &decoded,
+    };
     let mut parser = Parser { text, pos: 0 };
     let value = parser.value(0)?;
     parser.skip_ws();
@@ -196,8 +234,12 @@ impl Parser<'_> {
     }
 
     fn skip_ws(&mut self) {
-        while matches!(self.peek(), Some(b' ' | b'\t' | b'\n' | b'\r')) {
-            self.pos += 1;
+        for _ in 0..self.text.len() {
+            if matches!(self.peek(), Some(b' ' | b'\t' | b'\n' | b'\r')) {
+                self.pos += 1;
+            } else {
+                break;
+            }
         }
     }
 
@@ -211,7 +253,11 @@ impl Parser<'_> {
     }
 
     fn keyword(&mut self, word: &str, value: JsValue) -> Result<JsValue, Malformed> {
-        if self.text[self.pos..].starts_with(word) {
+        if self
+            .text
+            .get(self.pos..)
+            .is_some_and(|rest| rest.starts_with(word))
+        {
             self.pos += word.len();
             Ok(value)
         } else {
@@ -238,13 +284,16 @@ impl Parser<'_> {
             return Err(Malformed);
         }
         self.pos += 1;
-        let mut object = JsObject::default();
+        let mut object = JsObject {
+            entries: Vec::new(),
+            positions: HashMap::new(),
+        };
         self.skip_ws();
         if self.peek() == Some(b'}') {
             self.pos += 1;
             return Ok(JsValue::Object(object));
         }
-        loop {
+        for _ in 0..=self.text.len() {
             self.skip_ws();
             let key = self.string()?;
             self.skip_ws();
@@ -261,6 +310,7 @@ impl Parser<'_> {
                 _ => return Err(Malformed),
             }
         }
+        Err(Malformed)
     }
 
     fn array(&mut self, depth: usize) -> Result<JsValue, Malformed> {
@@ -274,7 +324,7 @@ impl Parser<'_> {
             self.pos += 1;
             return Ok(JsValue::Array(items));
         }
-        loop {
+        for _ in 0..=self.text.len() {
             items.push(self.value(depth + 1)?);
             self.skip_ws();
             match self.peek() {
@@ -286,13 +336,18 @@ impl Parser<'_> {
                 _ => return Err(Malformed),
             }
         }
+        Err(Malformed)
     }
 
     fn string(&mut self) -> Result<Vec<u16>, Malformed> {
         self.eat(b'"')?;
         let mut units = Vec::new();
-        loop {
-            let c = self.text[self.pos..].chars().next().ok_or(Malformed)?;
+        for _ in 0..=self.text.len() {
+            let c = self
+                .text
+                .get(self.pos..)
+                .and_then(|rest| rest.chars().next())
+                .ok_or(Malformed)?;
             self.pos += c.len_utf8();
             match c {
                 '"' => return Ok(units),
@@ -301,10 +356,15 @@ impl Parser<'_> {
                 c => units.extend_from_slice(c.encode_utf16(&mut [0; 2])),
             }
         }
+        Err(Malformed)
     }
 
     fn escape(&mut self, units: &mut Vec<u16>) -> Result<(), Malformed> {
-        let c = self.text[self.pos..].chars().next().ok_or(Malformed)?;
+        let c = self
+            .text
+            .get(self.pos..)
+            .and_then(|rest| rest.chars().next())
+            .ok_or(Malformed)?;
         self.pos += c.len_utf8();
         let unit = match c {
             '"' | '\\' | '/' => u16::from(u8::try_from(c).map_err(|_| Malformed)?),
@@ -350,7 +410,9 @@ impl Parser<'_> {
             }
             self.digits()?;
         }
-        self.text[start..self.pos]
+        self.text
+            .get(start..self.pos)
+            .ok_or(Malformed)?
             .parse::<f64>()
             .map(JsValue::Number)
             .map_err(|_| Malformed)
@@ -358,8 +420,12 @@ impl Parser<'_> {
 
     fn digits(&mut self) -> Result<(), Malformed> {
         let start = self.pos;
-        while matches!(self.peek(), Some(b'0'..=b'9')) {
-            self.pos += 1;
+        for _ in 0..self.text.len() {
+            if matches!(self.peek(), Some(b'0'..=b'9')) {
+                self.pos += 1;
+            } else {
+                break;
+            }
         }
         if self.pos == start {
             Err(Malformed)

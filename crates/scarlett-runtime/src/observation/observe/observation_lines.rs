@@ -58,7 +58,10 @@ struct ObservationTime {
 }
 
 fn token_end(text: &str) -> usize {
-    text.find(is_js_space).unwrap_or(text.len())
+    match text.find(is_js_space) {
+        Some(end) => end,
+        None => text.len(),
+    }
 }
 
 fn observation_time(line: &str) -> Option<ObservationTime> {
@@ -69,7 +72,9 @@ fn observation_time(line: &str) -> Option<ObservationTime> {
     }
     let token = token_end(after_bullet);
     if token > 0 {
-        let after_token = &after_bullet[token..];
+        let Some(after_token) = after_bullet.get(token..) else {
+            return None;
+        };
         let spaced = after_token.trim_start_matches(is_js_space);
         if spaced.len() < after_token.len()
             && let Some(time) = spaced.strip_prefix('(').and_then(time_body)
@@ -85,10 +90,11 @@ fn time_body(text: &str) -> Option<ObservationTime> {
     if digits == 0 {
         return None;
     }
-    let hour = text[..digits]
+    let hour = text
+        .get(..digits)?
         .bytes()
         .fold(0u32, |acc, byte| acc * 10 + u32::from(byte - b'0'));
-    let rest = text[digits..].strip_prefix(':')?;
+    let rest = text.get(digits..)?.strip_prefix(':')?;
     let minute_digits = rest.get(..2)?;
     if !minute_digits.bytes().all(|byte| byte.is_ascii_digit()) {
         return None;
@@ -96,16 +102,24 @@ fn time_body(text: &str) -> Option<ObservationTime> {
     let minute = minute_digits
         .bytes()
         .fold(0u32, |acc, byte| acc * 10 + u32::from(byte - b'0'));
-    let rest = rest[2..].trim_start_matches(is_js_space);
+    let rest = rest.get(2..)?.trim_start_matches(is_js_space);
     let (pm, rest) = match rest.chars().next() {
-        Some(marker @ ('A' | 'a' | 'P' | 'p')) => (Some(matches!(marker, 'P' | 'p')), &rest[1..]),
+        Some(marker @ ('A' | 'a' | 'P' | 'p')) => {
+            (Some(matches!(marker, 'P' | 'p')), rest.get(1..)?)
+        }
         _ => (None, rest),
     };
-    let rest = rest.strip_prefix('.').unwrap_or(rest);
+    let rest = match rest.strip_prefix('.') {
+        Some(stripped) => stripped,
+        None => rest,
+    };
     let rest = match rest.chars().next() {
         Some('M' | 'm') => {
-            let after_m = &rest[1..];
-            after_m.strip_prefix('.').unwrap_or(after_m)
+            let after_m = rest.get(1..)?;
+            match after_m.strip_prefix('.') {
+                Some(stripped) => stripped,
+                None => after_m,
+            }
         }
         _ => rest,
     };

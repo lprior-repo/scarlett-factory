@@ -59,7 +59,10 @@ pub(crate) fn latest_step_results_from<'a>(
             if !include_step(step_id) {
                 return;
             }
-            let initial_seq = first_seq.unwrap_or(*seq);
+            let initial_seq = match first_seq {
+                Some(first_seq) => *first_seq,
+                None => *seq,
+            };
             if let Some(index) = positions.get(step_id.as_str()).copied() {
                 if let Some(step) = latest.get_mut(index) {
                     step.first_seq = step.first_seq.min(initial_seq);

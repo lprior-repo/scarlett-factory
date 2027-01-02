@@ -13,7 +13,11 @@ pub struct BoardRegistry {
 impl BoardRegistry {
     pub fn of(boards: Vec<Rc<Board>>) -> Result<Self, String> {
         for (index, board) in boards.iter().enumerate() {
-            if boards[..index].iter().any(|seen| seen.id() == board.id()) {
+            if boards
+                .iter()
+                .take(index)
+                .any(|seen| seen.id() == board.id())
+            {
                 return Err(format!(
                     "ScarlettFactory: duplicate board id '{}' in 'boards'.",
                     board.id()

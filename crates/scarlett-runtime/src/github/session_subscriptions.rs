@@ -491,14 +491,17 @@ fn parse_pull_request_url(value: &str) -> Option<ParsedPullRequestUrl> {
     }
     Some(ParsedPullRequestUrl {
         slug: format!("{owner}/{repo}"),
-        number: number.parse().ok()?,
+        number: match number.parse() {
+            Ok(number) => number,
+            Err(_) => return None,
+        },
     })
 }
 
 fn strip_github_scheme(value: &str) -> Option<&str> {
     let prefix = value.get(..8)?;
     if prefix.eq_ignore_ascii_case("https://") {
-        Some(&value[8..])
+        value.get(8..)
     } else {
         None
     }

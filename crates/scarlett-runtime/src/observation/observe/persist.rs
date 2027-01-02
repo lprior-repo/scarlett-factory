@@ -76,7 +76,7 @@ pub fn plan_thread_patch(
             .unwrap_or_default(),
         last_observed_message_cursor: last_observed_message_cursor(input.messages)?,
     };
-    let metadata = set_thread_om_metadata(Some(&thread.metadata), &om_update);
+    let metadata = set_thread_om_metadata(Some(&thread.metadata), om_update);
     Ok(ThreadPatch {
         title: title.map(str::to_owned),
         metadata: match metadata {

@@ -26,12 +26,17 @@ impl InstructionFs for RealFs {
     }
 
     fn path_identity(&self, path: &str) -> Option<String> {
-        let canonical = std::fs::canonicalize(path).ok()?;
+        let canonical = match std::fs::canonicalize(path) {
+            Ok(canonical) => canonical,
+            Err(_) => return None,
+        };
         Some(canonical.to_str()?.replace('\\', "/"))
     }
 }
 
 pub fn identity_of(fs: &dyn InstructionFs, path: &str, cwd: &str) -> String {
-    fs.path_identity(path)
-        .unwrap_or_else(|| to_absolute(path, None, cwd))
+    match fs.path_identity(path) {
+        Some(identity) => identity,
+        None => to_absolute(path, None, cwd),
+    }
 }

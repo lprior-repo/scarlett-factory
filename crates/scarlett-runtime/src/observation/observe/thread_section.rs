@@ -6,11 +6,16 @@ const DATE_PREFIX: &str = "Date:";
 
 fn thread_id(section: &str) -> Option<&str> {
     let mut from = 0;
-    while let Some(offset) = section[from..].find(THREAD_OPEN_PREFIX) {
-        let id_start = from + offset + THREAD_OPEN_PREFIX.len();
-        if let Some(quote) = section[id_start..].find('"') {
-            let id = &section[id_start..id_start + quote];
-            if !id.is_empty() && section[id_start + quote + 1..].starts_with('>') {
+    while let Some(relative) = section.get(from..)?.find(THREAD_OPEN_PREFIX) {
+        let id_start = from + relative + THREAD_OPEN_PREFIX.len();
+        if let Some(quote) = section.get(id_start..)?.find('"') {
+            let id_end = id_start + quote;
+            if let Some(id) = section.get(id_start..id_end)
+                && !id.is_empty()
+                && section
+                    .get(id_end + 1..)
+                    .is_some_and(|rest| rest.starts_with('>'))
+            {
                 return Some(id);
             }
         }
@@ -21,9 +26,9 @@ fn thread_id(section: &str) -> Option<&str> {
 
 fn date_capture(section: &str) -> Option<&str> {
     let mut from = 0;
-    while let Some(offset) = section[from..].find(DATE_PREFIX) {
+    while let Some(offset) = section.get(from..)?.find(DATE_PREFIX) {
         let body = from + offset + DATE_PREFIX.len();
-        if let Some(capture) = date_body(&section[body..]) {
+        if let Some(capture) = section.get(body..).and_then(date_body) {
             return Some(capture);
         }
         from = body;
@@ -52,7 +57,7 @@ fn date_body(text: &str) -> Option<&str> {
     if after_year.len() == after_year_gap.len() {
         return None;
     }
-    Some(&start[..start.len() - after_year.len()])
+    start.get(..start.len() - after_year.len())
 }
 
 pub fn replace_or_append_thread_section(
@@ -73,7 +78,11 @@ pub fn replace_or_append_thread_section(
     let Some(date_idx) = new_section.find(DATE_PREFIX) else {
         return append();
     };
-    let Some(date_line_end) = new_section[date_idx..].find('\n').map(|rel| date_idx + rel) else {
+    let Some(date_line_end) = new_section
+        .get(date_idx..)
+        .and_then(|rest| rest.find('\n'))
+        .map(|rel| date_idx + rel)
+    else {
         return append();
     };
     let Some(new_close) = new_section.rfind(THREAD_CLOSE) else {
@@ -83,23 +92,30 @@ pub fn replace_or_append_thread_section(
         Some(group_idx) if group_idx < date_idx => group_idx,
         _ => date_line_end + 1,
     };
-    let new_observations = js_trim(new_section.get(content_start..new_close).unwrap_or(""));
+    let new_observations = match new_section.get(content_start..new_close) {
+        Some(observations) => js_trim(observations),
+        None => "",
+    };
     if new_observations.is_empty() {
         return append();
     }
-    let existing_body = js_trim_end(&existing[start..end - THREAD_CLOSE.len()]);
-    format!(
-        "{}{existing_body}\n{new_observations}\n{THREAD_CLOSE}{}",
-        &existing[..start],
-        &existing[end..]
-    )
+    let body_end = end - THREAD_CLOSE.len();
+    let (Some(prefix), Some(body), Some(suffix)) = (
+        existing.get(..start),
+        existing.get(start..body_end),
+        existing.get(end..),
+    ) else {
+        return append();
+    };
+    let existing_body = js_trim_end(body);
+    format!("{prefix}{existing_body}\n{new_observations}\n{THREAD_CLOSE}{suffix}")
 }
 
 fn existing_section(existing: &str, id: &str, date: &str) -> Option<(usize, usize)> {
     let start = existing.find(&format!("<thread id=\"{id}\">"))?;
-    let close = existing[start..].find(THREAD_CLOSE)?;
+    let close = existing.get(start..)?.find(THREAD_CLOSE)?;
     let end = start + close + THREAD_CLOSE.len();
-    let section = &existing[start..end];
+    let section = existing.get(start..end)?;
     let spaced = format!("Date: {date}");
     let tight = format!("Date:{date}");
     (section.contains(&spaced) || section.contains(&tight)).then_some((start, end))

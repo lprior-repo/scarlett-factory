@@ -138,7 +138,10 @@ fn decode_base64url_lenient(input: &str) -> Option<Vec<u8>> {
     if cleaned.len() % 4 == 1 {
         cleaned.pop();
     }
-    URL_SAFE_NO_PAD.decode(cleaned).ok()
+    match URL_SAFE_NO_PAD.decode(cleaned) {
+        Ok(decoded) => Some(decoded),
+        Err(_) => None,
+    }
 }
 
 pub fn dedupe_issues<T>(
@@ -148,17 +151,16 @@ pub fn dedupe_issues<T>(
 ) -> Vec<T> {
     let is_project_source =
         |source: Option<&str>| source.is_some_and(|s| !s.is_empty() && !is_team_source_id(s));
-    let mut winners: HashMap<&str, usize> = HashMap::new();
+    let mut winners: HashMap<&str, (usize, bool)> = HashMap::new();
     for (index, issue) in issues.iter().enumerate() {
+        let project_source = is_project_source(source_of(issue));
         match winners.get(id_of(issue)).copied() {
             None => {
-                winners.insert(id_of(issue), index);
+                winners.insert(id_of(issue), (index, project_source));
             }
-            Some(existing) => {
-                if is_project_source(source_of(issue))
-                    && !is_project_source(source_of(&issues[existing]))
-                {
-                    winners.insert(id_of(issue), index);
+            Some((_, existing_project_source)) => {
+                if project_source && !existing_project_source {
+                    winners.insert(id_of(issue), (index, project_source));
                 }
             }
         }
@@ -168,9 +170,14 @@ pub fn dedupe_issues<T>(
     for issue in &issues {
         let id = id_of(issue);
         if seen.insert(id) {
-            keep.extend(winners.get(id).copied());
+            keep.extend(winners.get(id).map(|(index, _)| *index));
         }
     }
     let mut slots: Vec<Option<T>> = issues.into_iter().map(Some).collect();
-    keep.into_iter().filter_map(|i| slots[i].take()).collect()
+    keep.into_iter()
+        .filter_map(|index| match slots.get_mut(index) {
+            Some(slot) => slot.take(),
+            None => None,
+        })
+        .collect()
 }
