@@ -949,6 +949,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
         projects.clone(),
         stop.subscribe(),
     ));
+    let agent_queue_recovery = tokio::spawn(units::run_agent_queue_recovery(
+        projects.clone(),
+        stop.subscribe(),
+    ));
     let dispatcher = tokio::spawn(runtime.clone().run(
         projects.clone(),
         feed.clone(),
@@ -1015,6 +1019,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         schedule_result,
         schedules_ma18_result,
         workflow_recovery_result,
+        agent_queue_recovery_result,
         experiment_scoring_result,
         managed_dataset_result,
         custom_provider_result,
@@ -1035,6 +1040,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
         drain_dispatch_worker(
             "workflow recovery",
             Some(workflow_recovery),
+            Duration::from_secs(5)
+        ),
+        drain_dispatch_worker(
+            "agent queue recovery",
+            Some(agent_queue_recovery),
             Duration::from_secs(5)
         ),
         drain_dispatch_worker(
@@ -1065,6 +1075,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     schedule_result?;
     schedules_ma18_result?;
     workflow_recovery_result?;
+    agent_queue_recovery_result?;
     experiment_scoring_result?;
     managed_dataset_result?;
     custom_provider_result??;

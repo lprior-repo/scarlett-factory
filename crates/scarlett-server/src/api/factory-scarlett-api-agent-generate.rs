@@ -95,6 +95,12 @@ mod follow_up;
 pub(super) mod network;
 #[path = "factory-scarlett-api-agent-generate/queue.rs"]
 mod queue;
+pub(crate) use queue::run_queue_recovery;
+#[cfg(test)]
+pub(in crate::units) use queue::{
+    expire as expire_agent_queue, recover_due as recover_agent_queue_due,
+    status as agent_queue_status,
+};
 #[path = "factory-scarlett-api-agent-generate/request.rs"]
 mod request;
 #[path = "factory-scarlett-api-agent-generate/route.rs"]
@@ -332,6 +338,7 @@ pub(super) async fn dispatch(
         return plain_not_found(&headers);
     }
     let (parts, body) = request.into_parts();
+    let recovery = parts.extensions.get::<queue::Recovery>().cloned();
     let Some(scope) = parts
         .extensions
         .get::<super::ProjectScope>()
@@ -514,9 +521,10 @@ pub(super) async fn dispatch(
     if until_idle {
         return idle::handle(job).await;
     }
-    match pending {
-        Some(pending) => queue::submit(job, pending).await,
-        None => execute(job, None, reservation).await,
+    match (recovery, pending) {
+        (Some(recovery), _) => queue::recover(job, recovery).await,
+        (None, Some(pending)) => queue::submit(job, pending).await,
+        (None, None) => execute(job, None, reservation).await,
     }
 }
 

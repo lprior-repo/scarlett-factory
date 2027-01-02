@@ -385,6 +385,13 @@ pub(crate) async fn run_workflow_recovery(
 ) {
     factory_scarlett_api_workflows::dynamic::recovery::supervise(storage, stop).await
 }
+
+pub(crate) async fn run_agent_queue_recovery(
+    storage: ProjectReads,
+    stop: tokio::sync::watch::Receiver<bool>,
+) {
+    factory_scarlett_api_agent_generate::run_queue_recovery(storage, stop).await
+}
 #[path = "factory-scarlett-api-scores.rs"]
 mod factory_scarlett_api_scores;
 
@@ -689,6 +696,7 @@ pub(crate) use factory_health::add_cors;
 pub(crate) use factory_intake_route_again::Wake as RouteAgainWake;
 pub(crate) use factory_router::router;
 pub(crate) use factory_scarlett_api_background_tasks::BackgroundTaskReads;
+pub(crate) use parity::ProjectScope;
 
 #[cfg(test)]
 pub(crate) fn test_app(storage: ProjectReads) -> axum::Router {
