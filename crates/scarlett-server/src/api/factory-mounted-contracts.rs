@@ -13,6 +13,16 @@ use tower::ServiceExt as _;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
+async fn stored_router(fx: &Fixture) -> TestResult<Router> {
+    Ok(
+        crate::units::factory_scarlett_api_stored_resources::test_support::mount(
+            &fx.pool,
+            router_for(fx).await?,
+        )
+        .await?,
+    )
+}
+
 fn catalog_router(fx: &Fixture) -> Router {
     let mut storage =
         crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&fx.url);

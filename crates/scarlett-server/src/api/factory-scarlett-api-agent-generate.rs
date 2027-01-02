@@ -942,7 +942,12 @@ async fn execute(
             ),
             AgentProvider::Chat(_) => Vec::new(),
         };
-        let scoring = scoring::Selection::new(&input, &judge, thread_scope);
+        let scoring = scoring::Selection::new(
+            &input,
+            &judge,
+            super::factory_scarlett_api_stored_resources::requested_project(&headers),
+            thread_scope,
+        );
         let (provider_headers, provider_response) = if let Some(state) = resume.as_mut() {
             wire.body = state.wire.take();
             (HeaderMap::new(), state.response.take())

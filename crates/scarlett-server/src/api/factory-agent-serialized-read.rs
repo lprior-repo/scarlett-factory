@@ -16,6 +16,7 @@ pub(super) async fn project(
     extensions: &Extensions,
     uri: &Uri,
     auth: Option<&RequestAuth>,
+    requested_project: Option<String>,
 ) -> Result<Value, sqlx::Error> {
     let workspace = workspace(storage, &agent["workspace"], auth).await?;
     let skills = skills(&storage.pool, &agent["skills"]).await?;
@@ -70,6 +71,7 @@ pub(super) async fn project(
         &mut agent["instructions"],
         compose::Inputs {
             scope: compose::scope(extensions),
+            project: requested_project,
             body: None,
             query: uri.query(),
         },
