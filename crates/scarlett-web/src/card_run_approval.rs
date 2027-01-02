@@ -212,14 +212,14 @@ pub(super) fn RunViewApproval(project_id: String, work_item_id: String, role: St
         session.session_id, session.thread_id
     );
     rsx! {
-        for key in [key] {
-            CardRunApproval {
-                key: "{key}",
-                project_id,
-                session_id: session.session_id.clone(),
-                thread_id: session.thread_id.clone(),
-            }
-        }
+                for key in [key] {
+                    CardRunApproval {
+                        key: "{key}",
+                        project_id: project_id.clone(),
+                        session_id: session.session_id.clone(),
+                        thread_id: session.thread_id.clone(),
+                    }
+                }
     }
 }
 
