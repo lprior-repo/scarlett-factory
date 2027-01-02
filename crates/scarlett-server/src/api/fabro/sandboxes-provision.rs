@@ -556,9 +556,7 @@ pub(crate) async fn sweep_abandoned(pool: &PgPool) -> Result<u64, sqlx::Error> {
 mod tests {
     use std::sync::Mutex;
 
-    use sandbox_driver::{
-        Sandbox, SandboxSource, SandboxState as DriverState, SandboxStatus as DriverStatus,
-    };
+    use sandbox_driver::{Sandbox, SandboxSource, SandboxStatus as DriverStatus};
 
     use super::super::fabro_sandboxes::PortError;
     use super::*;
@@ -971,14 +969,5 @@ mod tests {
         assert_eq!(sandbox_reference(id, Some("")), sandbox_name(id));
         assert_eq!(sandbox_reference(id, Some("native")), "native");
         assert!(sandbox_name(id).starts_with("scarlett-"));
-    }
-
-    #[test]
-    fn driver_status_import_is_used_by_the_fake_client() {
-        let status = DriverStatus::new(
-            sandbox_driver::SandboxId::try_new("sandbox").expect("id"),
-            DriverState::Running,
-        );
-        assert_eq!(status.state, DriverState::Running);
     }
 }

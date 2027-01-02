@@ -128,9 +128,7 @@ impl RemoteCleanup {
         };
         let mut claimed = Vec::with_capacity(rows.len());
         for row in &rows {
-            let mut claimed_row = decode_claimed(row)?;
-            claimed_row.token = Uuid::new_v4();
-            claimed.push(claimed_row);
+            claimed.push(decode_claimed(row)?);
         }
         for claimed_row in &claimed {
             sqlx::query(
@@ -252,7 +250,7 @@ fn decode_claimed(row: &sqlx::postgres::PgRow) -> Result<Claimed, sqlx::Error> {
         native_id: row.try_get("native_id")?,
         org_id: row.try_get("org_id")?,
         project_id: row.try_get("project_id")?,
-        token: Uuid::nil(),
+        token: Uuid::new_v4(),
         retry_count: row.try_get("retry_count")?,
     })
 }
