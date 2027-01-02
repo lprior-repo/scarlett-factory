@@ -1,110 +1,78 @@
 mod check;
 mod error;
+mod exclusions;
 mod extract;
+mod git;
 mod ledger;
 mod manifest;
+mod options;
+mod record;
 mod report;
+mod results;
 mod row;
 mod source;
-mod text;
 mod tests_index;
+mod text;
 
+use check::{Checkout, Violation};
 use error::{ParityError, Result, io_error};
-use extract::{REFERENCE_SNAPSHOT, SourceRoots, SourceSet, extract};
+use exclusions::Exclusions;
+use extract::{SourceRoots, design, extract};
 use manifest::{MANIFEST_FILE, Manifest};
+use options::{Options, usage};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 const VIOLATION_LINES_PER_KIND: usize = 25;
 
-struct Options {
-    command: String,
-    docs: PathBuf,
-    repo: PathBuf,
-    fabro: Option<PathBuf>,
-    mastra: Option<PathBuf>,
-    passed: Option<PathBuf>,
-    reference_date: Option<String>,
-}
-
-fn parse_options(args: &[String]) -> Result<Options> {
-    let usage = || ParityError::Usage("scarlett-parity <generate|check|report> [--docs DIR] [--repo DIR] [--fabro-src DIR] [--mastra-src DIR] [--passed FILE] [--reference-date DATE]".to_string());
-    let mut options = Options {
-        command: args.first().map(ToString::to_string).ok_or_else(usage)?,
-        docs: PathBuf::from("docs"),
-        repo: PathBuf::from("."),
-        fabro: None,
-        mastra: None,
-        passed: None,
-        reference_date: None,
-    };
-    let mut rest = args.iter().skip(1);
-    while let Some(flag) = rest.next() {
-        let value = rest.next().ok_or_else(usage)?;
-        match flag.as_str() {
-            "--docs" => options.docs = PathBuf::from(value),
-            "--repo" => options.repo = PathBuf::from(value),
-            "--fabro-src" => options.fabro = Some(PathBuf::from(value)),
-            "--mastra-src" => options.mastra = Some(PathBuf::from(value)),
-            "--passed" => options.passed = Some(PathBuf::from(value)),
-            "--reference-date" => options.reference_date = Some(value.to_string()),
-            _ => return Err(usage()),
-        }
-    }
-    Ok(options)
-}
-
-fn roots(options: &Options) -> SourceRoots<'_> {
-    SourceRoots { fabro: options.fabro.as_deref(), mastra: options.mastra.as_deref(), docs: &options.docs }
-}
-
-fn snapshot_sha256(docs: &Path) -> Result<String> {
-    let path = docs.join(REFERENCE_SNAPSHOT);
+fn design_sha256(docs: &Path) -> Result<String> {
+    let path = docs.join(design::DESIGN_FILE);
     let bytes = std::fs::read(&path).map_err(|error| io_error(&path, error))?;
-    Ok(Sha256::digest(&bytes).iter().map(|byte| format!("{byte:02x}")).collect())
+    Ok(Sha256::digest(&bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect())
 }
 
-fn git_head(checkout: &Path) -> Result<String> {
-    let head_path = checkout.join(".git/HEAD");
-    let head = std::fs::read_to_string(&head_path).map_err(|error| io_error(&head_path, error))?;
-    match head.trim().strip_prefix("ref: ") {
-        None => Ok(head.trim().to_string()),
-        Some(name) => {
-            let ref_path = checkout.join(".git").join(name);
-            let sha = std::fs::read_to_string(&ref_path).map_err(|error| io_error(&ref_path, error))?;
-            Ok(sha.trim().to_string())
-        }
-    }
+fn checkouts<'a>(roots: &SourceRoots<'_>, manifest: &'a Manifest) -> Result<Vec<Checkout<'a>>> {
+    let checkout = |name, path: &Path, pin| {
+        Ok(Checkout {
+            name,
+            head: git::head(path)?,
+            clean: git::is_clean(path)?,
+            pin,
+        })
+    };
+    Ok(vec![
+        checkout("fabro", roots.fabro, &manifest.fabro_pin)?,
+        checkout("mastra", roots.mastra, &manifest.mastra_pin)?,
+    ])
 }
 
 fn generate(options: &Options) -> Result<()> {
-    let (Some(fabro), Some(mastra)) = (&options.fabro, &options.mastra) else {
-        return Err(ParityError::Usage("generate needs --fabro-src and --mastra-src".to_string()));
+    let roots = options.roots()?;
+    let (fabro_pin, mastra_pin) = match Manifest::load_optional(&options.docs)? {
+        Some(manifest) => (manifest.fabro_pin, manifest.mastra_pin),
+        None => (git::head(roots.fabro)?, git::head(roots.mastra)?),
     };
-    let old = ledger::load(&options.docs)?;
-    let previous = Manifest::load_optional(&options.docs)?;
-    let (fabro_head, mastra_head) = (git_head(fabro)?, git_head(mastra)?);
-    if let Some(manifest) = &previous {
-        require_pins(manifest, &fabro_head, &mastra_head)?;
-    }
-    let sets = extract(&roots(options))?;
-    let rows = ledger::merge(&sets, old);
-    ledger::write(&options.docs, &rows)?;
-    let reference_date = options
-        .reference_date
-        .as_deref()
-        .map(str::to_string)
-        .or_else(|| previous.map(|manifest| manifest.reference_date))
-        .ok_or_else(|| ParityError::Usage("first generate needs --reference-date".to_string()))?;
     let mut manifest = Manifest {
-        fabro_pin: fabro_head,
-        mastra_pin: mastra_head,
-        reference_date,
-        reference_sha256: snapshot_sha256(&options.docs)?,
+        fabro_pin,
+        mastra_pin,
+        design_sha256: design_sha256(&options.docs)?,
         ..Manifest::default()
     };
-    for set in &sets {
+    if let Some(Violation { id, detail, .. }) =
+        check::check_checkouts(&checkouts(&roots, &manifest)?).first()
+    {
+        return Err(ParityError::Usage(format!("{id}: {detail}")));
+    }
+    let sources = extract(&roots)?;
+    let old = ledger::load(&options.docs)?;
+    let mut rows = ledger::merge(&sources.rows, old);
+    ledger::apply_exclusions(&mut rows, &Exclusions::load(&options.docs)?);
+    ledger::write(&options.docs, &rows)?;
+    for set in &sources.rows {
         manifest.counts.insert(set.source, set.rows.len());
     }
     ledger::write_file(&options.docs.join(MANIFEST_FILE), &manifest.render())?;
@@ -112,50 +80,41 @@ fn generate(options: &Options) -> Result<()> {
     Ok(())
 }
 
-fn require_pins(manifest: &Manifest, fabro: &str, mastra: &str) -> Result<()> {
-    if manifest.fabro_pin == fabro && manifest.mastra_pin == mastra {
-        return Ok(());
-    }
-    Err(ParityError::Usage(format!(
-        "source checkouts are at fabro {fabro} and mastra {mastra}, manifest pins fabro {} and mastra {}",
-        manifest.fabro_pin, manifest.mastra_pin
-    )))
-}
-
-fn actual_pins(options: &Options) -> Result<check::ActualPins> {
-    Ok(check::ActualPins {
-        fabro: options.fabro.as_deref().map(git_head).transpose()?,
-        mastra: options.mastra.as_deref().map(git_head).transpose()?,
-    })
-}
-
-fn live_sets(options: &Options) -> Result<Vec<SourceSet>> {
-    extract(&roots(options))
-}
-
 fn run_check(options: &Options) -> Result<bool> {
+    let roots = options.roots()?;
+    if options.results.is_empty() {
+        return Err(usage(
+            "check needs at least one --results file from a recorded test run",
+        ));
+    }
     let rows = ledger::load(&options.docs)?;
     let manifest = Manifest::load(&options.docs)?;
-    let live = live_sets(options)?;
-    let inventory = tests_index::TestInventory::scan(&options.repo)?;
-    let passed = match &options.passed {
-        Some(path) => {
-            let text = std::fs::read_to_string(path).map_err(|error| io_error(path, error))?;
-            Some(tests_index::PassedTests::parse(path, &text)?)
-        }
-        None => None,
+    let results = results::RunResults::load(&options.results)?;
+    let input = check::CheckInput {
+        rows: &rows,
+        manifest: &manifest,
+        live: &extract(&roots)?,
+        design_sha256: &design_sha256(&options.docs)?,
+        inventory: &tests_index::TestInventory::scan(&options.repo)?,
+        results: &results,
+        exclusions: &Exclusions::load(&options.docs)?,
     };
-    let sha = snapshot_sha256(&options.docs)?;
-    let pins = actual_pins(options)?;
-    let input = check::CheckInput { rows: &rows, manifest: &manifest, live: &live, reference_sha256: &sha, inventory: &inventory, passed: passed.as_ref() };
     let mut violations = check::check(&input);
-    violations.extend(check::check_pins(&manifest, &pins));
+    violations.extend(design::problems(&options.docs)?);
+    violations.extend(check::check_checkouts(&checkouts(&roots, &manifest)?));
+    violations.extend(check::check_run(
+        &results,
+        &git::head(&options.repo)?,
+        git::is_clean(&options.repo)?,
+    ));
     print_violations(&violations, rows.len());
+    print!("{}", report::categories(&rows, &violations));
     Ok(violations.is_empty())
 }
 
-fn print_violations(violations: &[check::Violation], rows: usize) {
-    let mut kinds: std::collections::BTreeMap<&str, Vec<&check::Violation>> = std::collections::BTreeMap::new();
+fn print_violations(violations: &[Violation], rows: usize) {
+    let mut kinds: std::collections::BTreeMap<&str, Vec<&Violation>> =
+        std::collections::BTreeMap::new();
     for violation in violations {
         kinds.entry(violation.kind).or_default().push(violation);
     }
@@ -168,21 +127,42 @@ fn print_violations(violations: &[check::Violation], rows: usize) {
     println!("{} violations across {rows} rows", violations.len());
 }
 
-fn run_report(options: &Options) -> Result<()> {
-    let rows = ledger::load(&options.docs)?;
-    let manifest = Manifest::load(&options.docs)?;
-    let live = live_sets(options)?;
-    print!("{}", report::render(&rows, &manifest, &live));
+fn import_design(options: &Options) -> Result<()> {
+    if options.rest.is_empty() {
+        return Err(usage("import-design needs at least one table file"));
+    }
+    let mut requirements = Vec::new();
+    for path in options.rest.iter().map(PathBuf::from) {
+        let text = std::fs::read_to_string(&path).map_err(|error| io_error(&path, error))?;
+        requirements.extend(design::parse_tables(&path, &text)?);
+    }
+    requirements.sort_by_key(|item| item.line);
+    ledger::write_file(
+        &options.docs.join(design::REQUIREMENTS_FILE),
+        &design::render(&requirements),
+    )?;
+    println!("imported {} design requirements", requirements.len());
     Ok(())
 }
 
 fn run(args: &[String]) -> Result<bool> {
-    let options = parse_options(args)?;
+    let options = options::parse(args)?;
     match options.command.as_str() {
         "generate" => generate(&options).map(|()| true),
         "check" => run_check(&options),
-        "report" => run_report(&options).map(|()| true),
-        other => Err(ParityError::Usage(format!("unknown command '{other}'"))),
+        "report" => {
+            print!("{}", report::render(&ledger::load(&options.docs)?));
+            Ok(true)
+        }
+        "import-design" => import_design(&options).map(|()| true),
+        "record" => {
+            let out = options
+                .out
+                .as_deref()
+                .ok_or_else(|| usage("record needs --out"))?;
+            record::record(&options.repo, out, &options.rest).map(|()| true)
+        }
+        other => Err(usage(&format!("unknown command '{other}'"))),
     }
 }
 

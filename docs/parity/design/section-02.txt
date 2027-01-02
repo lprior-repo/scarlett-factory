@@ -1,0 +1,15 @@
+design:2.1 | pending | section-02 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:31 | Core claim: bottleneck moves from output to outcome connection. | - | -
+design:2.10 | pending | section-02 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:50 | Model 6 Unified Cadence: one nested rhythm (annual/quarterly/monthly/weekly). | - | -
+design:2.11 | pending | section-02 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:51 | Model 7 Independent Action: high cohesion, low coupling, few dependencies. | - | -
+design:2.12 | pending | section-02 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:52 | Model 8 Outcome Ownership: one owner per objective. | - | -
+design:2.13 | pending | section-02 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:53 | Model 9 Outcome Domains: different loop settings for core/platform/incubation/transformation. | - | -
+design:2.14 | pending | section-02 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:54 | Model 10 Outcome Architecture: leaders configure people plus agents; human control over autonomous streams. | - | -
+design:2.15 | pending | section-02 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:56 | Scarlett is "an Outcome Loop of one": one owner (Lewis), many agents. | - | -
+design:2.2 | pending | section-02 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:37 | Output metrics are vanity unless tied to an outcome. | - | -
+design:2.3 | pending | section-02 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:38 | Outcome management keeps humans accountable for intent and budgets. | - | -
+design:2.4 | pending | section-02 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:39 | Agents amplify whichever system they sit in. | - | -
+design:2.5 | pending | section-02 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:45 | Model 1 Product Operating Model: long-lived value streams, not projects. | - | -
+design:2.6 | pending | section-02 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:46 | Model 2 Outcome Loop: inputs to outputs to outcomes fed back. | - | -
+design:2.7 | pending | section-02 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:47 | Model 3 Outcome Tree: cascading hierarchy of loops. | - | -
+design:2.8 | pending | section-02 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:48 | Model 4 Dedicated Leadership: clear owner of each loop. | - | -
+design:2.9 | pending | section-02 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:49 | Model 5 Flow Metrics: measure flow and outcomes, not vanity outputs. | - | -

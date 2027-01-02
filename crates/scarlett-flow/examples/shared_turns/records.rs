@@ -245,8 +245,8 @@ fn event_wire(event: &Event, t: &Translator) -> Res<Value> {
             out.insert("event".into(), Value::String("scope.failed".into()));
             out.insert("scope".into(), Value::from(scope.get()));
         }
-        Event::RejectedPayload => {
-            return Err("unsupported event encoding: rejected payload".into());
+        Event::RejectedPayload | Event::StartedUnder { .. } => {
+            return Err("unsupported event encoding".into());
         }
     }
     let _ = t;
