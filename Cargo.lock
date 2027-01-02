@@ -197,6 +197,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "askama_escape"
+version = "0.13.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3df27b8d5ddb458c5fb1bbc1ce172d4a38c614a97d550b0ac89003897fb01de4"
+
+[[package]]
 name = "assert_cmd"
 version = "2.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -990,7 +996,13 @@ version = "0.18.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6d1051564d50bd034562c2205b1757823903e6bdf5f9cc4b0bb1d3d757889010"
 dependencies = [
+ "aes-gcm",
+ "base64 0.22.1",
+ "hkdf",
  "percent-encoding",
+ "rand 0.8.8",
+ "sha2 0.10.9",
+ "subtle",
  "time",
  "version_check",
 ]
@@ -1814,6 +1826,18 @@ dependencies = [
  "rustc-hash 2.1.3",
  "tracing",
  "warnings",
+]
+
+[[package]]
+name = "dioxus-ssr"
+version = "0.7.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4544ecf908962909de403bfdf94f771b036e9e1857e371cd3279841a15a892e6"
+dependencies = [
+ "askama_escape",
+ "dioxus-core",
+ "dioxus-core-types",
+ "rustc-hash 2.1.3",
 ]
 
 [[package]]
@@ -4925,6 +4949,7 @@ dependencies = [
  "icu_provider",
  "icu_provider_blob",
  "indexmap",
+ "jiff",
  "log",
  "ort",
  "ort-sys",
@@ -4959,6 +4984,7 @@ dependencies = [
  "tokio-util",
  "tower",
  "tracing",
+ "ulid",
  "unicode-normalization-alignments",
  "unicode_categories",
  "url",
@@ -4980,12 +5006,15 @@ dependencies = [
  "blake3",
  "chrono",
  "chrono-tz",
+ "cookie",
  "flate2",
  "form_urlencoded",
  "futures-executor",
  "futures-util",
  "gitlab",
  "globset",
+ "hkdf",
+ "hmac 0.12.1",
  "http-body-util",
  "hyper",
  "hyper-util",
@@ -5014,6 +5043,7 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "sqlx",
+ "subtle",
  "syn 2.0.119",
  "tempfile",
  "thiserror 2.0.21",
@@ -5050,8 +5080,10 @@ name = "scarlett-web"
 version = "0.1.0"
 dependencies = [
  "dioxus",
+ "dioxus-ssr",
  "futures",
  "gloo-net",
+ "gloo-timers",
  "js-sys",
  "percent-encoding",
  "scarlett-core",

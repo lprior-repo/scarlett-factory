@@ -26,6 +26,7 @@ use super::observability_numeric_aggregate::{
 use super::observability_numeric_aggregate_query::{
     EXECUTION_SOURCE_PROJECTION, conditions_for, normalized_labels_expression, value_expression,
 };
+use super::observability_scope::ObservabilityScope;
 
 const DISTINCT_COLUMNS: [&str; 14] = super::observability_analytics::DISTINCT_COLUMNS;
 const TYPED_METRIC_KEYS: [&str; 33] = super::observability_analytics::TYPED_METRIC_COLUMNS;
@@ -92,7 +93,7 @@ pub(super) async fn handle(
     pool: &PgPool,
     query: Option<&str>,
     body: Option<Value>,
-    local: bool,
+    scope: Option<&ObservabilityScope>,
     process_time_zone: Option<&str>,
 ) -> Result<(StatusCode, String), AggregateError> {
     let Some(Value::Object(root)) = body else {
@@ -107,11 +108,11 @@ pub(super) async fn handle(
     LIMITS
         .execute(
             pool,
-            local,
+            scope,
             validated.group_by_string,
             || resolve_group_by(&validated.group_by),
-            async |transaction, resolved| {
-                fetch(transaction, &validated, resolved, process_time_zone).await
+            async |transaction, scope, resolved| {
+                fetch(transaction, scope, &validated, resolved, process_time_zone).await
             },
         )
         .await
@@ -301,6 +302,7 @@ fn resolve_group_by(keys: &[String]) -> Result<Vec<ResolvedDim>, AggregateError>
 
 async fn fetch(
     transaction: &mut sqlx::PgConnection,
+    scope: &ObservabilityScope,
     validated: &Validated,
     resolved: &[ResolvedDim],
     process_time_zone: Option<&str>,
@@ -319,7 +321,7 @@ async fn fetch(
     };
     let aggregate_expression = value_expression(Signal::Metric, &request)?;
     let mut binds: Vec<Bind> = Vec::new();
-    let mut conditions = conditions_for(Signal::Metric, &request, None, &mut binds)?;
+    let mut conditions = conditions_for(Signal::Metric, scope, &request, None, &mut binds)?;
     let labels = normalized_labels_expression();
     let mut resolved: Vec<ResolvedDim> = resolved.to_vec();
     for dim in resolved.iter_mut() {

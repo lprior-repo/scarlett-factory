@@ -17,6 +17,7 @@ use super::observability_numeric_aggregate::{
 use super::observability_numeric_aggregate_query::{
     EXECUTION_SOURCE_PROJECTION, conditions_for, normalized_labels_expression, value_expression,
 };
+use super::observability_scope::ObservabilityScope;
 use super::observability_score_breakdown::date::{self, parse_timestamp_text};
 use scarlett_runtime::observation::observe::observer_datetime::{ObserverDateError, js_date_zone};
 use tokio::sync::Semaphore;
@@ -61,7 +62,7 @@ struct Validated {
 pub(super) async fn handle(
     pool: &PgPool,
     body: Option<Value>,
-    local: bool,
+    scope: Option<&ObservabilityScope>,
     process_time_zone: Option<&str>,
 ) -> Result<super::observability_analytics::AdmissionReply<(StatusCode, Vec<u8>)>, AggregateError> {
     let Some(Value::Object(root)) = body else {
@@ -79,14 +80,14 @@ pub(super) async fn handle(
             ));
         }
     };
-    if !local {
+    let Some(scope) = scope else {
         return Ok(super::observability_analytics::AdmissionReply::Complete(
             respond(
                 StatusCode::NOT_IMPLEMENTED,
                 json!({"error": DOMAIN_UNAVAILABLE}),
             ),
         ));
-    }
+    };
     if validated.group_by.len() > MAX_DIMENSIONS {
         return Ok(super::observability_analytics::AdmissionReply::Complete(
             respond(
@@ -119,7 +120,7 @@ pub(super) async fn handle(
     };
     let outcome = tokio::time::timeout_at(
         deadline,
-        breakdown(pool, &request, &validated, process_time_zone),
+        breakdown(pool, scope, &request, &validated, process_time_zone),
     )
     .await
     .map_err(|_| AggregateError::Deadline("metric breakdown"))??;
@@ -289,11 +290,12 @@ fn validate_body(root: &serde_json::Map<String, Value>) -> Result<Validated, (St
 
 async fn breakdown(
     pool: &PgPool,
+    scope: &ObservabilityScope,
     request: &Request,
     validated: &Validated,
     process_time_zone: Option<&str>,
 ) -> Result<(StatusCode, Vec<u8>), AggregateError> {
-    let rows = fetch(pool, request, validated).await?;
+    let rows = fetch(pool, scope, request, validated).await?;
     if let Some(row) = rows.first()
         && row
             .try_get::<bool, _>("overflow")
@@ -415,11 +417,12 @@ fn dimension_value(
 
 async fn fetch(
     pool: &PgPool,
+    scope: &ObservabilityScope,
     request: &Request,
     validated: &Validated,
 ) -> Result<Vec<sqlx::postgres::PgRow>, AggregateError> {
     let mut binds = Vec::new();
-    let mut conditions = conditions_for(Signal::Metric, request, None, &mut binds)?;
+    let mut conditions = conditions_for(Signal::Metric, scope, request, None, &mut binds)?;
     let labels_expression = normalized_labels_expression();
     let mut selection = Vec::new();
     let mut grouping = Vec::new();
