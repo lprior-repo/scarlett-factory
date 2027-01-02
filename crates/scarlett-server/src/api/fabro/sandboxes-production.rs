@@ -12,9 +12,9 @@ use sqlx::{PgPool, Row};
 
 use super::fabro::artifacts::ports::RunId;
 use super::fabro_sandboxes::{
-    FileEntry, InventoryError, InventoryLookupError, InventoryPort, PortError, ProviderPort,
-    RunPort, RunProjection, RunSandboxInstance, SandboxHandle, SandboxInfo, SandboxKind,
-    SandboxListMeta, SandboxListResponse, SandboxRuntime, SandboxState, SandboxStatus,
+    FileEntry, InventoryError, InventoryLookupError, InventoryPort, PortError, ProviderError,
+    ProviderPort, RunPort, RunProjection, RunSandboxInstance, SandboxHandle, SandboxInfo,
+    SandboxKind, SandboxListMeta, SandboxListResponse, SandboxRuntime, SandboxState, SandboxStatus,
     SandboxWorkspaceOwnership,
 };
 use crate::units::parity::ProjectScope;
@@ -22,6 +22,7 @@ use crate::units::parity::ProjectScope;
 const MAX_DEPTH: usize = 32;
 const MAX_ENTRIES: usize = 1024;
 const MAX_FILE_BYTES: u64 = 10 * 1024 * 1024;
+const MAX_INVENTORY: usize = 1024;
 const DIRECTORY: OFlags = OFlags::RDONLY
     .union(OFlags::DIRECTORY)
     .union(OFlags::CLOEXEC);
@@ -41,11 +42,8 @@ impl DatabasePorts {
     }
 
     fn scope(scope: &ProjectScope) -> Result<scarlett_runtime::api_runs::Scope, PortError> {
-        scarlett_runtime::api_runs::Scope::new(
-            scope.org_id(),
-            scope.project_id().to_string(),
-        )
-        .map_err(|_| PortError::RunNotFound)
+        scarlett_runtime::api_runs::Scope::new(scope.org_id(), scope.project_id().to_string())
+            .map_err(|_| PortError::RunNotFound)
     }
 
     async fn sandbox_ref(
@@ -124,7 +122,9 @@ impl ProviderPort for DatabasePorts {
                 record.provider
             )));
         }
-        Ok(Arc::new(LocalSandbox::new(&record.runtime.working_directory)?))
+        Ok(Arc::new(LocalSandbox::new(
+            &record.runtime.working_directory,
+        )?))
     }
 }
 
@@ -132,42 +132,60 @@ impl ProviderPort for DatabasePorts {
 impl InventoryPort for DatabasePorts {
     async fn list_managed(&self, scope: &ProjectScope) -> Result<SandboxListResponse, PortError> {
         let rows = sqlx::query(
-            "SELECT m.run_id, s.sandbox_ref FROM public.scarlett_api_runs m
+            "SELECT s.sandbox_ref FROM public.scarlett_api_runs m
              JOIN flow.run r ON r.run_id=m.run_id AND r.project_id=m.project_id
              JOIN flow.scope s ON s.run_id=r.run_id AND s.execution=r.execution
              WHERE m.org=$1 AND m.project_id=$2 AND m.archived_at IS NULL
                AND s.state='held' AND s.sandbox_ref IS NOT NULL
-             ORDER BY m.created_at DESC, s.scope, s.instance DESC",
+             ORDER BY m.created_at DESC, s.scope, s.instance DESC
+             LIMIT 1025",
         )
         .bind(scope.org_id())
         .bind(scope.project_id().to_string())
         .fetch_all(&self.pool)
-        .await
-        .map_err(|error| PortError::Provider(error.to_string()))?;
+        .await;
+        let rows = match rows {
+            Ok(rows) => rows,
+            Err(error) => return Ok(inventory_failure(error.to_string())),
+        };
+        let truncated = rows.len() > MAX_INVENTORY;
         let mut seen = std::collections::BTreeSet::new();
         let mut data = Vec::new();
-        for row in rows {
-            let id: uuid::Uuid = row
-                .try_get("run_id")
-                .map_err(|error| PortError::Provider(error.to_string()))?;
-            if !seen.insert(id) {
+        let mut provider_errors = Vec::new();
+        for row in rows.into_iter().take(MAX_INVENTORY) {
+            let path: String = match row.try_get("sandbox_ref") {
+                Ok(path) => path,
+                Err(error) => {
+                    provider_errors.push(provider_error(error.to_string()));
+                    continue;
+                }
+            };
+            if !seen.insert(path.clone()) {
                 continue;
             }
-            let path: String = row
-                .try_get("sandbox_ref")
-                .map_err(|error| PortError::Provider(error.to_string()))?;
-            let run_id = RunId::parse(&ulid::Ulid::from(id.as_u128()).to_string())
-                .map_err(|_| PortError::RunNotFound)?;
-            data.push(SandboxInfo {
-                provider: "local".to_string(),
-                status: local_status(&run_id.to_string(), &path)?,
-            });
+            let id = match local_native_id(&path) {
+                Ok(id) => id,
+                Err(error) => {
+                    provider_errors.push(provider_error(error.to_string()));
+                    continue;
+                }
+            };
+            match local_status(id, &path) {
+                Ok(status) => data.push(SandboxInfo {
+                    provider: "local".to_string(),
+                    status,
+                }),
+                Err(error) => provider_errors.push(provider_error(error.to_string())),
+            }
+        }
+        if truncated {
+            provider_errors.push(provider_error(
+                "sandbox inventory limit exceeded".to_string(),
+            ));
         }
         Ok(SandboxListResponse {
             data,
-            meta: SandboxListMeta {
-                provider_errors: Vec::new(),
-            },
+            meta: SandboxListMeta { provider_errors },
         })
     }
 
@@ -176,22 +194,43 @@ impl InventoryPort for DatabasePorts {
         scope: &ProjectScope,
         native_id: &str,
     ) -> Result<SandboxInfo, InventoryError> {
-        let id = ulid::Ulid::from_string(native_id).map_err(|_| {
-            InventoryError::Lookup(InventoryLookupError::NotFound {
+        if native_id.is_empty() || native_id.len() > 4096 || native_id.contains('\0') {
+            return Err(InventoryError::Lookup(InventoryLookupError::NotFound {
                 id: native_id.to_string(),
+            }));
+        }
+        let references = sqlx::query_scalar::<_, String>(
+            "SELECT s.sandbox_ref FROM public.scarlett_api_runs m
+             JOIN flow.run r ON r.run_id=m.run_id AND r.project_id=m.project_id
+             JOIN flow.scope s ON s.run_id=r.run_id AND s.execution=r.execution
+             WHERE m.org=$1 AND m.project_id=$2
+               AND substring(s.sandbox_ref from '[^/]+$')=$3
+               AND m.archived_at IS NULL AND s.state='held'
+             ORDER BY s.scope, s.instance DESC LIMIT 2",
+        )
+        .bind(scope.org_id())
+        .bind(scope.project_id().to_string())
+        .bind(native_id)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(|error| {
+            InventoryError::Lookup(InventoryLookupError::ProviderUnavailable {
+                id: native_id.to_string(),
+                errors: vec![provider_error(error.to_string())],
             })
         })?;
-        let run_id = RunId::parse(&id.to_string()).map_err(|_| {
-            InventoryError::Lookup(InventoryLookupError::NotFound {
-                id: native_id.to_string(),
-            })
-        })?;
-        let reference = self.sandbox_ref(scope, run_id).await.map_err(InventoryError::Port)?;
-        let Some(path) = reference else {
+        let mut references = references.into_iter();
+        let Some(path) = references.next() else {
             return Err(InventoryError::Lookup(InventoryLookupError::NotFound {
                 id: native_id.to_string(),
             }));
         };
+        if references.next().is_some() {
+            return Err(InventoryError::Lookup(InventoryLookupError::Conflict {
+                id: native_id.to_string(),
+                providers: vec!["local".to_string(), "local".to_string()],
+            }));
+        }
         Ok(SandboxInfo {
             provider: "local".to_string(),
             status: local_status(native_id, &path).map_err(InventoryError::Port)?,
@@ -199,25 +238,51 @@ impl InventoryPort for DatabasePorts {
     }
 }
 
+fn provider_error(message: String) -> ProviderError {
+    ProviderError {
+        provider: "local".to_string(),
+        message,
+    }
+}
+
+fn inventory_failure(message: String) -> SandboxListResponse {
+    SandboxListResponse {
+        data: Vec::new(),
+        meta: SandboxListMeta {
+            provider_errors: vec![provider_error(message)],
+        },
+    }
+}
+
+fn local_native_id(path: &str) -> Result<&str, PortError> {
+    Path::new(path)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .filter(|name| !name.is_empty())
+        .ok_or_else(|| PortError::Reconnect("local workspace is inaccessible".to_string()))
+}
+
 fn local_status(id: &str, path: &str) -> Result<SandboxStatus, PortError> {
-    LocalSandbox::new(path)?.describe_sync().map(|_| SandboxStatus {
-        id: id.to_string(),
-        state: SandboxState::Running,
-        provider_state: "running".to_string(),
-        name: None,
-        error_reason: None,
-        resources: None,
-        sandbox_kind: Some(SandboxKind::Container),
-        region: None,
-        labels: std::collections::BTreeMap::new(),
-        image: None,
-        snapshot: None,
-        network: None,
-        workspace_ownership: Some(SandboxWorkspaceOwnership::Designated),
-        web_url: None,
-        created_at: None,
-        updated_at: None,
-    })
+    LocalSandbox::new(path)?
+        .describe_sync()
+        .map(|_| SandboxStatus {
+            id: id.to_string(),
+            state: SandboxState::Running,
+            provider_state: "running".to_string(),
+            name: None,
+            error_reason: None,
+            resources: None,
+            sandbox_kind: Some(SandboxKind::Container),
+            region: None,
+            labels: std::collections::BTreeMap::new(),
+            image: None,
+            snapshot: None,
+            network: None,
+            workspace_ownership: Some(SandboxWorkspaceOwnership::Designated),
+            web_url: None,
+            created_at: None,
+            updated_at: None,
+        })
 }
 
 struct LocalSandbox {
@@ -230,23 +295,18 @@ impl LocalSandbox {
     fn new(path: &str) -> Result<Self, PortError> {
         let path = PathBuf::from(path);
         if !path.is_absolute()
-            || path.components().any(|part| !matches!(part, Component::RootDir | Component::Normal(_)))
+            || path
+                .components()
+                .any(|part| !matches!(part, Component::RootDir | Component::Normal(_)))
         {
             return Err(PortError::PathEscape);
         }
-        let root = fs::openat2(
-            rustix::fs::CWD,
-            &path,
-            DIRECTORY,
-            Mode::empty(),
-            ResolveFlags::NO_SYMLINKS,
-        )
-        .map_err(|_| PortError::Reconnect("local workspace is inaccessible".to_string()))?;
-        let id = path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .ok_or_else(|| PortError::Reconnect("local workspace is inaccessible".to_string()))?
-            .to_string();
+        let system_root = fs::open("/", DIRECTORY, Mode::empty())
+            .map_err(|_| PortError::Reconnect("local workspace is inaccessible".to_string()))?;
+        let relative = path.strip_prefix("/").map_err(|_| PortError::PathEscape)?;
+        let root = fs::openat2(&system_root, relative, DIRECTORY, Mode::empty(), CONTAINED)
+            .map_err(|_| PortError::Reconnect("local workspace is inaccessible".to_string()))?;
+        let id = local_native_id(path.to_str().ok_or(PortError::PathEscape)?)?.to_string();
         Ok(Self { root, path, id })
     }
 
@@ -286,11 +346,10 @@ fn relative_path(base: &Path, requested: &str) -> Result<String, PortError> {
             Component::RootDir | Component::Prefix(_) => return Err(PortError::PathEscape),
         }
     }
-    Ok(clean
-        .to_str()
-        .filter(|path| !path.is_empty())
-        .unwrap_or(".")
-        .to_string())
+    match clean.to_str() {
+        Some("") | None => Ok(".".to_string()),
+        Some(path) => Ok(path.to_string()),
+    }
 }
 
 #[async_trait]
@@ -372,9 +431,15 @@ impl SandboxHandle for LocalSandbox {
         Err(self.unsupported("VNC previews"))
     }
 
-    async fn list_dir(&self, requested_path: &str, depth: usize) -> Result<Vec<FileEntry>, PortError> {
+    async fn list_dir(
+        &self,
+        requested_path: &str,
+        depth: usize,
+    ) -> Result<Vec<FileEntry>, PortError> {
         if depth == 0 || depth > MAX_DEPTH {
-            return Err(PortError::PathEscape);
+            return Err(PortError::Provider(
+                "file listing depth is invalid".to_string(),
+            ));
         }
         let relative = relative_path(&self.path, requested_path)?;
         let mut entries = Vec::new();
@@ -388,7 +453,9 @@ impl SandboxHandle for LocalSandbox {
                     continue;
                 }
                 if entries.len() >= MAX_ENTRIES {
-                    return Err(PortError::Provider("file listing limit exceeded".to_string()));
+                    return Err(PortError::Provider(
+                        "file listing limit exceeded".to_string(),
+                    ));
                 }
                 let child = if path == "." {
                     name.to_string()
@@ -409,6 +476,11 @@ impl SandboxHandle for LocalSandbox {
                     size: is_file.then(|| stat.st_size.max(0) as u64),
                 });
                 if is_dir && level < depth {
+                    if pending.len() >= MAX_ENTRIES {
+                        return Err(PortError::Provider(
+                            "file listing limit exceeded".to_string(),
+                        ));
+                    }
                     pending.push((child, level + 1));
                 }
             }
@@ -432,7 +504,9 @@ impl SandboxHandle for LocalSandbox {
         }
         let size = u64::try_from(stat.st_size).map_err(|_| PortError::PathEscape)?;
         if size > MAX_FILE_BYTES {
-            return Err(PortError::Provider("file exceeds the 10 MiB limit".to_string()));
+            return Err(PortError::Provider(
+                "file exceeds the 10 MiB limit".to_string(),
+            ));
         }
         let mut bytes = Vec::with_capacity(size as usize);
         File::from(file)
@@ -440,14 +514,18 @@ impl SandboxHandle for LocalSandbox {
             .read_to_end(&mut bytes)
             .map_err(|error| PortError::Provider(error.to_string()))?;
         if bytes.len() as u64 > MAX_FILE_BYTES {
-            return Err(PortError::Provider("file exceeds the 10 MiB limit".to_string()));
+            return Err(PortError::Provider(
+                "file exceeds the 10 MiB limit".to_string(),
+            ));
         }
         Ok(bytes)
     }
 
     async fn upload(&self, requested_path: &str, contents: &[u8]) -> Result<(), PortError> {
         if contents.len() as u64 > MAX_FILE_BYTES {
-            return Err(PortError::Provider("file exceeds the 10 MiB limit".to_string()));
+            return Err(PortError::Provider(
+                "file exceeds the 10 MiB limit".to_string(),
+            ));
         }
         let relative = relative_path(&self.path, requested_path)?;
         if relative == "." {
@@ -463,6 +541,7 @@ impl SandboxHandle for LocalSandbox {
                 directory = open_dir(&directory, segment)?;
             }
         }
+        check_upload_target(&directory, name)?;
         let temporary = format!(".scarlett-sandbox-{}", uuid::Uuid::new_v4());
         let result = (|| {
             let mut file = File::from(
@@ -485,6 +564,15 @@ impl SandboxHandle for LocalSandbox {
             let _ = fs::unlinkat(&directory, &temporary, rustix::fs::AtFlags::empty());
         }
         result
+    }
+}
+
+fn check_upload_target(root: &OwnedFd, name: &str) -> Result<(), PortError> {
+    match fs::statat(root, name, rustix::fs::AtFlags::SYMLINK_NOFOLLOW) {
+        Ok(stat) if FileType::from_raw_mode(stat.st_mode) == FileType::RegularFile => Ok(()),
+        Ok(_) => Err(PortError::PathEscape),
+        Err(Errno::NOENT) => Ok(()),
+        Err(error) => Err(fs_error(error)),
     }
 }
 
@@ -514,26 +602,61 @@ mod tests {
     #[test]
     fn paths_stay_inside_the_local_workspace() {
         let base = Path::new("/workspace/run");
-        assert_eq!(relative_path(base, "src/main.rs").ok().as_deref(), Some("src/main.rs"));
-        assert_eq!(relative_path(base, "./src/../main.rs").ok().as_deref(), Some("main.rs"));
-        assert_eq!(relative_path(base, "/workspace/run/main.rs").ok().as_deref(), Some("main.rs"));
+        assert_eq!(
+            relative_path(base, "src/main.rs").ok().as_deref(),
+            Some("src/main.rs")
+        );
+        assert_eq!(
+            relative_path(base, "./src/../main.rs").ok().as_deref(),
+            Some("main.rs")
+        );
+        assert_eq!(
+            relative_path(base, "/workspace/run/main.rs")
+                .ok()
+                .as_deref(),
+            Some("main.rs")
+        );
         assert!(relative_path(base, "../outside").is_err());
         assert!(relative_path(base, "/etc/passwd").is_err());
         assert!(relative_path(base, "foo/../../outside").is_err());
     }
 
     #[tokio::test]
-    async fn local_files_round_trip_and_reject_symlinks() -> Result<(), Box<dyn std::error::Error>> {
+    async fn local_files_round_trip_and_reject_symlinks() -> Result<(), Box<dyn std::error::Error>>
+    {
         let directory = tempfile::tempdir()?;
         let sandbox = LocalSandbox::new(directory.path().to_str().ok_or("path")?)?;
         sandbox.upload("nested/note.txt", b"hello").await?;
         assert_eq!(sandbox.download("nested/note.txt").await?, b"hello");
         let entries = sandbox.list_dir(".", 2).await?;
-        assert!(entries.iter().any(|entry| entry.path == "nested" && entry.is_dir));
-        assert!(entries.iter().any(|entry| entry.path == "nested/note.txt" && entry.size == Some(5)));
+        assert!(
+            entries
+                .iter()
+                .any(|entry| entry.path == "nested" && entry.is_dir)
+        );
+        assert!(
+            entries
+                .iter()
+                .any(|entry| entry.path == "nested/note.txt" && entry.size == Some(5))
+        );
+        let passwd = std::fs::read("/etc/passwd")?;
         std::os::unix::fs::symlink("/etc/passwd", directory.path().join("escape"))?;
         assert!(sandbox.download("escape").is_err());
         assert!(sandbox.list_dir("escape", 1).is_err());
+        assert!(sandbox.upload("escape", b"replacement").await.is_err());
+        assert_eq!(std::fs::read("/etc/passwd")?, passwd);
+        assert!(sandbox.list_dir(".", MAX_DEPTH + 1).await.is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn local_workspace_root_rejects_symlinked_parents() -> Result<(), Box<dyn std::error::Error>> {
+        let directory = tempfile::tempdir()?;
+        let outside = tempfile::tempdir()?;
+        let link = directory.path().join("workspace");
+        std::os::unix::fs::symlink(outside.path(), &link)?;
+        let path = link.to_str().ok_or("path")?;
+        assert!(LocalSandbox::new(path).is_err());
         Ok(())
     }
 }
