@@ -78,6 +78,7 @@ struct OwnedTurnIdentity {
     org: String,
     principal: String,
     project: String,
+    access: super::lifecycle::TurnAccess,
 }
 
 impl OwnedTurnIdentity {
@@ -86,6 +87,7 @@ impl OwnedTurnIdentity {
             org: identity.org.to_owned(),
             principal: identity.principal.to_owned(),
             project: identity.project.to_owned(),
+            access: identity.access,
         }
     }
 
@@ -94,6 +96,7 @@ impl OwnedTurnIdentity {
             org: &self.org,
             principal: &self.principal,
             project: &self.project,
+            access: self.access,
         }
     }
 }
@@ -1749,13 +1752,20 @@ impl TurnRuntime {
                 &metadata["factoryModelSelection"],
             )
             .is_some();
+        let ownership = match identity.access {
+            super::lifecycle::TurnAccess::Controller => policy::BindingOwnership::WorkItem,
+            super::lifecycle::TurnAccess::FabroInteractive => {
+                policy::BindingOwnership::FabroInteractive
+            }
+        };
         let resolved_policy = if interactive {
-            policy::resolve_for(
+            policy::resolve_fabro_for(
                 &storage.pool,
                 identity.org,
                 identity.principal,
                 address,
                 storage.integrations,
+                ownership,
             )
             .await?
         } else {
@@ -1792,12 +1802,13 @@ impl TurnRuntime {
         let policy = if interactive {
             resolved_policy
         } else {
-            policy::resolve_for(
+            policy::resolve_fabro_for(
                 &storage.pool,
                 identity.org,
                 identity.principal,
                 address,
                 storage.integrations,
+                ownership,
             )
             .await?
         }
@@ -3295,15 +3306,7 @@ pub(in crate::units) struct FabroTurnHandle {
     pub(in crate::units) run_id: String,
     pub(in crate::units) session_id: String,
     pub(in crate::units) events: tokio::sync::broadcast::Receiver<Value>,
-    outcome: tokio::sync::oneshot::Receiver<FabroTurnOutcome>,
-}
-
-impl FabroTurnHandle {
-    pub(in crate::units) async fn outcome(
-        &mut self,
-    ) -> Result<FabroTurnOutcome, tokio::sync::oneshot::error::RecvError> {
-        (&mut self.outcome).await
-    }
+    pub(in crate::units) outcome: tokio::sync::oneshot::Receiver<FabroTurnOutcome>,
 }
 
 async fn start_controller_turn(
@@ -3363,6 +3366,7 @@ pub(in crate::units) async fn dispatch_fabro_turn(
             org,
             principal,
             project,
+            access: super::lifecycle::TurnAccess::FabroInteractive,
         },
         Some(events),
     )
@@ -3432,7 +3436,7 @@ pub(in crate::units) async fn abort_fabro_turn(
     if !bound {
         return Err(TurnStartError::MissingSession);
     }
-    model_context::check_authority_for(
+    model_context::check_fabro_authority_for(
         &storage.pool,
         org,
         principal,
@@ -3442,6 +3446,7 @@ pub(in crate::units) async fn abort_fabro_turn(
             thread: session_id,
         },
         storage.integrations,
+        model_context::BindingOwnership::FabroInteractive,
     )
     .await?
     .map_err(|error| TurnStartError::Failed(error.to_string()))?;

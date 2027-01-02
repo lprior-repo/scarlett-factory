@@ -2,7 +2,7 @@
 pub(in crate::units) mod lifecycle;
 
 pub(super) use lifecycle::{
-    ModelSwitch, Registry, build_model, ensure_thread, open_sandbox_thread,
+    ModelSwitch, Registry, bind_fabro_session, build_model, ensure_thread, open_sandbox_thread,
 };
 
 #[path = "factory-scarlett-api-agent-controller-threads.rs"]

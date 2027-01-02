@@ -699,11 +699,17 @@ pub(super) async fn prepare_signal_binding(
     Ok(SignalBindingState::Ready(binding))
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::units) enum TurnAccess {
+    Controller,
+    FabroInteractive,
+}
+
 pub(in crate::units) struct TurnIdentity<'a> {
     pub(in crate::units) org: &'a str,
     pub(in crate::units) principal: &'a str,
     pub(in crate::units) project: &'a str,
+    pub(in crate::units) access: TurnAccess,
 }
 
 impl<'a> TurnIdentity<'a> {
@@ -712,6 +718,7 @@ impl<'a> TurnIdentity<'a> {
             org: LOCAL,
             principal: LOCAL,
             project: LOCAL,
+            access: TurnAccess::Controller,
         }
     }
 }
@@ -783,7 +790,13 @@ async fn resolve_binding_for(
         )
         .await??;
     } else {
-        model_context::check_authority_for(
+        let ownership = match identity.access {
+            TurnAccess::Controller => model_context::BindingOwnership::WorkItem,
+            TurnAccess::FabroInteractive => {
+                model_context::BindingOwnership::FabroInteractive
+            }
+        };
+        model_context::check_fabro_authority_for(
             pool,
             identity.org,
             identity.principal,
@@ -793,6 +806,7 @@ async fn resolve_binding_for(
                 thread: &thread,
             },
             integrations,
+            ownership,
         )
         .await??;
     }
@@ -1414,6 +1428,103 @@ fn thread_error(error: CreateError) -> sqlx::Error {
         CreateError::Database(e) => e,
         other => sqlx::Error::Protocol(other.to_string()),
     }
+}
+
+pub(in crate::units) async fn bind_fabro_session(
+    pool: &PgPool,
+    org: &str,
+    principal: &str,
+    project: &str,
+    session: &str,
+    provider: &str,
+    model: &str,
+) -> Result<(), CreateError> {
+    let mut tx = pool.begin().await?;
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtext($1))")
+        .bind(session)
+        .execute(&mut *tx)
+        .await?;
+    let project_exists = sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS(SELECT 1 FROM factory_projects WHERE org_id=$1 AND id::text=$2)",
+    )
+    .bind(org)
+    .bind(project)
+    .fetch_one(&mut *tx)
+    .await?;
+    if !project_exists {
+        return Err(CreateError::ProjectNotFound);
+    }
+    let existing = sqlx::query_as::<_, (String, Option<Value>)>(
+        "SELECT \"resourceId\", metadata FROM scarlett_threads WHERE id=$1 FOR UPDATE",
+    )
+    .bind(session)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let selected = format!("{provider}/{model}");
+    if let Some((resource, metadata)) = existing {
+        let metadata = metadata.unwrap_or_else(|| Value::Object(Map::new()));
+        if resource != project
+            || metadata["ownerId"].as_str() != Some(principal)
+            || metadata["factorySessionId"].as_str() != Some(session)
+        {
+            return Err(CreateError::ForeignThread(session.to_owned()));
+        }
+    } else {
+        let mut metadata = thread_metadata(Map::new(), principal, &selected);
+        metadata.insert("factorySessionId".to_owned(), json!(session));
+        metadata.insert("factoryModelSelection".to_owned(), json!({"kind":"model"}));
+        insert_thread(&mut tx, Some(session), project, metadata)
+            .await
+            .map_err(thread_error)?;
+        sqlx::query(super::permissions_write::HYDRATE_THRESHOLDS_SQL)
+            .bind(session)
+            .bind(project)
+            .execute(&mut *tx)
+            .await?;
+    }
+    let bindings = sqlx::query_as::<_, (
+        String,
+        String,
+        String,
+        String,
+        String,
+        String,
+        String,
+        String,
+        String,
+    )>(
+        "SELECT id::text, org_id, factory_project_id, work_item_id, role, thread_id, \
+         resource_id, session_id, status FROM factory_run_bindings \
+         WHERE session_id=$1 OR thread_id=$1 FOR UPDATE",
+    )
+    .bind(session)
+    .fetch_all(&mut *tx)
+    .await?;
+    if bindings.is_empty() {
+        sqlx::query(
+            "INSERT INTO factory_run_bindings \
+             (id,org_id,factory_project_id,work_item_id,role,thread_id,resource_id,session_id,branch,status,created_at) \
+             VALUES (gen_random_uuid(),$1,$2,$3,'fabro',$3,$2,$3,'', 'active',now())",
+        )
+        .bind(org)
+        .bind(project)
+        .bind(session)
+        .execute(&mut *tx)
+        .await?;
+    } else if bindings.len() != 1
+        || bindings[0].1 != org
+        || bindings[0].2 != project
+        || bindings[0].3 != session
+        || bindings[0].4 != "fabro"
+        || bindings[0].5 != session
+        || bindings[0].6 != project
+        || bindings[0].7 != session
+        || bindings[0].8 != "active"
+    {
+        return Err(CreateError::Conflict);
+    }
+    tx.commit().await?;
+    Ok(())
 }
 
 pub(in crate::units) async fn ensure_thread(

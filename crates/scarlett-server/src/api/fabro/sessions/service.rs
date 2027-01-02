@@ -140,7 +140,7 @@ impl SessionService {
             store,
             runs,
             models: Arc::new(StaticModels::new(catalog, eligible)),
-            runtimes: TurnRuntimes::new(),
+            runtimes: Arc::new(TurnRuntimes::new()),
             engine,
         }
     }
