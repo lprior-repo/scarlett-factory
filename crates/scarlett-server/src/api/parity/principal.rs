@@ -116,7 +116,7 @@ impl ApiPrincipal {
     }
 
     pub fn allows_project(&self, project_id: Uuid) -> bool {
-        self.projects.contains(&project_id)
+        matches!(self.kind, PrincipalKind::Local) || self.projects.contains(&project_id)
     }
 
     pub fn require_user(&self) -> Result<(), ApiError> {
@@ -176,21 +176,6 @@ impl ApiPrincipal {
         Err(ApiError::forbidden())
     }
 
-    pub async fn local_for_request(pool: &PgPool) -> Result<Self, ApiError> {
-        let projects = sqlx::query_scalar::<_, Uuid>(
-            "SELECT id FROM factory_projects WHERE org_id = 'local' ORDER BY updated_at DESC, id",
-        )
-        .fetch_all(pool)
-        .await
-        .map_err(|_| {
-            ApiError::new(
-                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
-                "Project lookup failed",
-            )
-        })?;
-        Ok(Self::local(projects, None))
-    }
-
     pub fn resolve<'a>(
         pool: &'a PgPool,
         request: &Request,
@@ -215,7 +200,7 @@ impl ApiPrincipal {
             return credentials.authenticate_session(&token, now).await;
         }
         if input.local {
-            return Self::local_for_request(pool).await;
+            return Ok(Self::local(Vec::new(), None));
         }
         Err(ApiError::unauthorized())
     }

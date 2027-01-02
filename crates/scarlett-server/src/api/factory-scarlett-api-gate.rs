@@ -30,6 +30,9 @@ pub(crate) async fn handle(mut request: Request, next: Next) -> Response {
     if !is_api_path(request.uri().path()) || request.uri().path() == "/api/mcp/server-card" {
         return next.run(request).await;
     }
+    request.extensions_mut().insert(super::parity::DecodedPath::new(
+        super::factory_scarlett_api_stored_agents::hono_routed_path(request.uri().path()),
+    ));
     let request_id = RequestId::new();
     request.extensions_mut().insert(request_id);
     let is_head = request.method() == Method::HEAD;
@@ -235,20 +238,33 @@ async fn dispatch(request: Request, next: Next) -> Response {
     if request.method() == Method::OPTIONS {
         return StatusCode::NO_CONTENT.into_response();
     }
-    let path = super::factory_scarlett_api_stored_agents::hono_routed_path(request.uri().path());
-    if !registered_method(request.method(), &path) {
-        let allowed = super::factory_route_registry::allowed_methods(&path);
-        return if allowed.is_empty() {
-            not_found()
-        } else {
-            (
-                StatusCode::METHOD_NOT_ALLOWED,
-                [(header::ALLOW, allowed.join(","))],
-            )
-                .into_response()
+    let limit = {
+        let decoded;
+        let path = match request.extensions().get::<super::parity::DecodedPath<'static>>() {
+            Some(path) => path,
+            None => {
+                decoded = super::parity::DecodedPath::new(
+                    super::factory_scarlett_api_stored_agents::hono_routed_path(
+                        request.uri().path(),
+                    ),
+                );
+                &decoded
+            }
         };
-    }
-    let limit = body_limit(request.method(), &path);
+        if !registered_method_decoded(request.method(), path) {
+            let allowed = super::factory_route_registry::allowed_methods_decoded(path);
+            return if allowed.is_empty() {
+                not_found()
+            } else {
+                (
+                    StatusCode::METHOD_NOT_ALLOWED,
+                    [(header::ALLOW, allowed.join(","))],
+                )
+                    .into_response()
+            };
+        }
+        body_limit_decoded(request.method(), path)
+    };
     if let Some(limit) = limit {
         let too_large = || {
             (
@@ -298,24 +314,32 @@ fn is_public_route(method: &Method, path: &str) -> bool {
     }
 }
 
-fn registered_method(method: &Method, path: &str) -> bool {
-    super::factory_route_registry::is_registered(method, path)
+fn registered_method_decoded(method: &Method, path: &super::parity::DecodedPath) -> bool {
+    super::factory_route_registry::is_registered_decoded(method, path)
         || (method == Method::HEAD
-            && super::factory_route_registry::is_registered(&Method::GET, path))
+            && super::factory_route_registry::is_registered_decoded(&Method::GET, path))
 }
 
+#[cfg(test)]
 fn body_limit(method: &Method, path: &str) -> Option<usize> {
+    body_limit_decoded(
+        method,
+        &super::parity::DecodedPath::borrowed(path),
+    )
+}
+
+fn body_limit_decoded(method: &Method, path: &super::parity::DecodedPath) -> Option<usize> {
     if !matches!(
         method,
         &Method::POST | &Method::PUT | &Method::PATCH | &Method::DELETE
     ) {
         return None;
     }
-    if let Some(operation) = super::parity::find(method, path) {
+    if let Some(operation) = super::parity::find_decoded(method, path) {
         return Some(operation.body_limit);
     }
     let limited_observability_route = matches!(
-        path,
+        path.raw(),
         "/api/observability/traces/delete"
             | "/api/observability/traces/score"
             | "/api/observability/traces/query"
