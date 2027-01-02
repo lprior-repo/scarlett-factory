@@ -9,6 +9,7 @@ mod fire_crash;
 mod flows;
 mod isolation;
 mod journeys;
+mod run_controls;
 mod safety;
 mod schedules;
 mod sockets;
