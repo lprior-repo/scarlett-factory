@@ -4,10 +4,10 @@ use super::*;
 async fn configured_native_mcp_server_registry_tools_and_resources() -> TestResult {
     let fx = fixture().await?;
     let unmounted_router = router_for(&fx).await?;
-    let router = crate::units::builtin_mcp::mount(
-        unmounted_router.clone(),
-        crate::units::builtin_mcp::Settings::new(None, "http://localhost:4111", None, false, false),
-    );
+    let router = in_project(&fx, mount(
+            unmounted_router.clone(),
+            Settings::new(None, ORIGIN, None, false, false),
+        ), PROJECT).await?;
 
     let (status, listing) = send(&router, Method::GET, "/api/mcp/v0/servers", None).await?;
     assert_eq!(status, StatusCode::OK, "{listing}");
@@ -95,10 +95,10 @@ async fn configured_native_mcp_server_registry_tools_and_resources() -> TestResu
         Some(json!({"uri":"ui://not-configured"})),
     )
     .await?;
-    assert_eq!(status, StatusCode::NOT_IMPLEMENTED, "{missing_resource}");
+    assert_eq!(status, StatusCode::NOT_FOUND, "{missing_resource}");
     assert_eq!(
         missing_resource["error"],
-        "Server 'scarlett' does not support reading resources"
+        "Resource 'ui://not-configured' not found on server 'scarlett'"
     );
     assert_eq!(listing["servers"][0], detail);
     for query in ["page=1&perPage=1", "offset=1&limit=1"] {
@@ -157,15 +157,16 @@ async fn configured_native_mcp_server_registry_tools_and_resources() -> TestResu
 }
 
 #[tokio::test]
-async fn registered_server_distinguishes_empty_capabilities_from_an_unknown_server() -> TestResult {
+async fn registered_server_distinguishes_an_unknown_item_from_an_unknown_server() -> TestResult {
     let fx = fixture().await?;
-    let router = mount(
-        router_for(&fx).await?,
-        Settings::new(None, ORIGIN, None, false, false),
-    );
+    let router = in_project(&fx, mount(
+            router_for(&fx).await?,
+            Settings::new(None, ORIGIN, None, false, false),
+        ), PROJECT).await?;
     let (status, events) = send(&router, Method::GET, "/api/mcp/scarlett/events", None).await?;
     assert_eq!(status, StatusCode::OK, "{events}");
-    assert_eq!(events["events"], json!([]));
+    assert_eq!(events["events"].as_array().map(Vec::len), Some(5));
+    assert_eq!(events["testEmit"], false);
     let (status, tasks) = send(
         &router,
         Method::GET,
@@ -174,19 +175,12 @@ async fn registered_server_distinguishes_empty_capabilities_from_an_unknown_serv
     )
     .await?;
     assert_eq!(status, StatusCode::OK, "{tasks}");
-    assert_eq!(tasks, json!({"tasks":[],"surfaces":[]}));
+    assert_eq!(tasks["tasks"], json!([]));
+    assert_eq!(tasks["surfaces"][0]["name"], "start_workflow");
     for (path, body, expected) in [
         ("events/item/poll", json!({}), "Event not found"),
         ("events/item/stream", json!({}), "Event not found"),
-        (
-            "events/item/emit",
-            json!({"data":{}}),
-            if events["testEmit"] == true {
-                "Event not found"
-            } else {
-                "Not Found"
-            },
-        ),
+        ("events/item/emit", json!({"data":{}}), "Not Found"),
         ("tasks/find", json!({"taskId":"missing"}), "Task not found"),
         ("tasks/key/cancel", json!({}), "Task not found"),
         (
@@ -243,7 +237,7 @@ async fn protected_registry_enforces_operator_token_origin_and_read_only_on_both
     for (origin, token, name, expected) in [
         ("https://another.example", TOKEN, "get_agent", 401),
         (ORIGIN, "wrong", "get_agent", 401),
-        (ORIGIN, TOKEN, "call_agent", 404),
+        (ORIGIN, TOKEN, "call_agent", 500),
         (ORIGIN, TOKEN, "get_agent", 200),
     ] {
         let req = Request::builder()
@@ -263,11 +257,8 @@ async fn protected_registry_enforces_operator_token_origin_and_read_only_on_both
         if expected == 200 {
             assert_eq!(body["result"]["name"], "Code Agent");
         }
-        if expected == 404 {
-            assert_eq!(
-                body["error"],
-                "Tool with ID 'call_agent' not found on MCP server 'scarlett'"
-            );
+        if expected == 500 {
+            assert_eq!(body["error"], "Unknown tool: call_agent");
         }
     }
     Ok(())

@@ -2,6 +2,7 @@ use crate::api::encode;
 use dioxus::prelude::*;
 use gloo_net::http::Request;
 use serde::{Deserialize, Serialize};
+use wasm_bindgen::{JsCast, closure::Closure};
 
 use crate::{
     api::{self, ApiError},
@@ -32,6 +33,10 @@ enum Section {
     Account,
     Preferences,
     Repositories,
+    Environments,
+    Mcps,
+    Variables,
+    Secrets,
     Models,
     Memory,
     Connections,
@@ -41,10 +46,14 @@ enum Section {
     Verification,
 }
 
-const SECTIONS: [Section; 9] = [
+const SECTIONS: [Section; 13] = [
     Section::Account,
     Section::Preferences,
     Section::Repositories,
+    Section::Environments,
+    Section::Mcps,
+    Section::Variables,
+    Section::Secrets,
     Section::Models,
     Section::Memory,
     Section::Connections,
@@ -66,6 +75,10 @@ impl Section {
             Self::Account => "account",
             Self::Preferences => "preferences",
             Self::Repositories => "repositories",
+            Self::Environments => "environments",
+            Self::Mcps => "mcps",
+            Self::Variables => "variables",
+            Self::Secrets => "secrets",
             Self::Models => "models",
             Self::Memory => "memory",
             Self::Connections => "connections",
@@ -81,6 +94,10 @@ impl Section {
             Self::Account => "Account",
             Self::Preferences => "Preferences",
             Self::Repositories => "Repositories",
+            Self::Environments => "Environments",
+            Self::Mcps => "MCP servers",
+            Self::Variables => "Variables",
+            Self::Secrets => "Secrets",
             Self::Models => "Models",
             Self::Memory => "Memory",
             Self::Connections => "Connections",
@@ -93,20 +110,20 @@ impl Section {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Theme {
+pub(crate) enum Theme {
     System,
     Light,
     Dark,
 }
 
-const THEMES: [Theme; 3] = [Theme::System, Theme::Light, Theme::Dark];
+pub(crate) const THEMES: [Theme; 3] = [Theme::System, Theme::Light, Theme::Dark];
 
 impl Theme {
     fn parse(value: &str) -> Option<Self> {
         THEMES.into_iter().find(|theme| theme.value() == value)
     }
 
-    fn value(self) -> &'static str {
+    pub(crate) fn value(self) -> &'static str {
         match self {
             Self::System => "system",
             Self::Light => "light",
@@ -114,7 +131,7 @@ impl Theme {
         }
     }
 
-    fn label(self) -> &'static str {
+    pub(crate) fn label(self) -> &'static str {
         match self {
             Self::System => "System",
             Self::Light => "Light",
@@ -131,7 +148,7 @@ impl Theme {
     }
 }
 
-fn stored_theme() -> Theme {
+pub(crate) fn stored_theme() -> Theme {
     let Some(storage) = web_sys::window().and_then(|window| window.local_storage().ok().flatten())
     else {
         return Theme::System;
@@ -180,8 +197,58 @@ fn system_prefers_dark() -> bool {
         .is_some_and(|query| query.matches())
 }
 
+thread_local! {
+    static SYSTEM_THEME_LISTENER: std::cell::RefCell<Option<SystemThemeListener>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+struct SystemThemeListener {
+    query: web_sys::MediaQueryList,
+    callback: Closure<dyn Fn()>,
+}
+
+impl Drop for SystemThemeListener {
+    fn drop(&mut self) {
+        if let Err(error) = self
+            .query
+            .remove_event_listener_with_callback("change", self.callback.as_ref().unchecked_ref())
+        {
+            tracing::warn!("could not stop following the system theme: {error:?}");
+        }
+    }
+}
+
 pub(super) fn apply_stored_theme() {
     apply_resolved(stored_theme().resolve());
+    follow_system_theme();
+}
+
+pub(crate) fn choose_theme(theme: Theme) {
+    store_theme(theme);
+    apply_resolved(theme.resolve());
+}
+
+fn follow_system_theme() {
+    SYSTEM_THEME_LISTENER.with(|listener| {
+        if listener.borrow().is_some() {
+            return;
+        }
+        let Some(query) = web_sys::window()
+            .and_then(|window| window.match_media(SYSTEM_DARK_QUERY).ok().flatten())
+        else {
+            return;
+        };
+        let changed = Closure::<dyn Fn()>::new(|| apply_resolved(stored_theme().resolve()));
+        match query.add_event_listener_with_callback("change", changed.as_ref().unchecked_ref()) {
+            Ok(()) => {
+                *listener.borrow_mut() = Some(SystemThemeListener {
+                    query,
+                    callback: changed,
+                });
+            }
+            Err(error) => tracing::warn!("could not follow the system theme: {error:?}"),
+        }
+    });
 }
 
 fn apply_resolved(theme: Theme) {
@@ -388,13 +455,41 @@ pub(super) fn SettingsPage(project_id: String, section: String) -> Element {
                 Some(Section::Account) => rsx! { AccountSettings {} },
                 Some(Section::Preferences) => rsx! { PreferenceSettings {} },
                 Some(Section::Repositories) => rsx! { RepositorySettings { key: "{project_id}", project_id: project_id.clone() } },
+                Some(Section::Environments) => rsx! {
+                    crate::parity::s10::EnvironmentsScreen {
+                        key: "{project_id}/environments",
+                        project_id: project_id.clone(),
+                        client: crate::parity::s10::Client::http(project_id.clone()),
+                    }
+                },
+                Some(Section::Mcps) => rsx! {
+                    crate::parity::s10::McpsScreen {
+                        key: "{project_id}/mcps",
+                        project_id: project_id.clone(),
+                        client: crate::parity::s10::Client::http(project_id.clone()),
+                    }
+                },
+                Some(Section::Variables) => rsx! {
+                    crate::parity::s10::VariablesScreen {
+                        key: "{project_id}/variables",
+                        project_id: project_id.clone(),
+                        client: crate::parity::s10::Client::http(project_id.clone()),
+                    }
+                },
+                Some(Section::Secrets) => rsx! {
+                    crate::parity::s10::SecretsScreen {
+                        key: "{project_id}/secrets",
+                        project_id: project_id.clone(),
+                        client: crate::parity::s10::Client::http(project_id.clone()),
+                    }
+                },
                 Some(Section::Models) => rsx! { crate::models::ModelSettings { project_id: project_id.clone() } },
                 Some(Section::Memory) => rsx! { memory::MemorySettings { project_id: project_id.clone() } },
                 Some(Section::Connections) => rsx! { connections::Connections {} },
                 Some(Section::Skills) => rsx! { skills::Skills { project_id: project_id.clone(), name: None, create: false } },
                 Some(Section::NewSkill) => rsx! { skills::Skills { project_id: project_id.clone(), name: None, create: true } },
                 Some(Section::FactoryDetails) => rsx! { FactoryDetails { project_id: project_id.clone() } },
-                Some(Section::Verification) => rsx! { verification::Verification {} },
+                Some(Section::Verification) => rsx! { verification::Verification { project_id: project_id.clone() } },
                 None => rsx! {
                     h1 { "Settings section not found" }
                     p { "No settings section named “{section}”." }
@@ -510,7 +605,6 @@ fn ProfileView(session: Session) -> Element {
 #[component]
 fn PreferenceSettings() -> Element {
     let mut theme = use_signal(stored_theme);
-    use_effect(move || apply_resolved(theme().resolve()));
     rsx! {
         section { class: "settings-group", "aria-labelledby": "settings-preferences",
             h1 { id: "settings-preferences", "Preferences" }
@@ -522,7 +616,7 @@ fn PreferenceSettings() -> Element {
                 aria_describedby: "settings-theme-storage settings-theme-help",
                 onchange: move |event| {
                     if let Some(choice) = Theme::parse(&event.value()) {
-                        store_theme(choice);
+                        choose_theme(choice);
                         theme.set(choice);
                     }
                 },

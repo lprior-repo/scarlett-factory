@@ -4,7 +4,7 @@ use super::*;
 async fn mounted_stored_mcp_version_get_returns_updated_persisted_version_only_for_owner()
 -> TestResult {
     let fx = fixture().await?;
-    let router = router_for(&fx).await?;
+    let router = stored_router(&fx).await?;
     let first_id = "mcp-version-get-owner";
     let second_id = "mcp-version-get-other";
     let mut initial_version_id = None;
@@ -27,7 +27,7 @@ async fn mounted_stored_mcp_version_get_returns_updated_persisted_version_only_f
         .await?;
         assert_eq!(status, StatusCode::OK, "{created}");
         assert_eq!(created["id"], id);
-        assert!(created.get("resolvedVersionId").is_none());
+        assert!(created["resolvedVersionId"].is_string());
         if id == first_id {
             let (status, listed) = send(
                 &router,
@@ -63,7 +63,7 @@ async fn mounted_stored_mcp_version_get_returns_updated_persisted_version_only_f
     )
     .await?;
     assert_eq!(status, StatusCode::OK, "{updated}");
-    assert!(updated.get("resolvedVersionId").is_none());
+    assert!(updated["resolvedVersionId"].is_string());
     let (status, listed) = send(
         &router,
         Method::GET,
@@ -130,7 +130,7 @@ async fn mounted_stored_mcp_version_get_returns_updated_persisted_version_only_f
     assert_eq!(status, StatusCode::NOT_FOUND, "{denied}");
     assert_eq!(
         denied["error"],
-        format!("Version with id {version_id} not found")
+        format!("Version with id {version_id} not found for MCP client {second_id}")
     );
     Ok(())
 }

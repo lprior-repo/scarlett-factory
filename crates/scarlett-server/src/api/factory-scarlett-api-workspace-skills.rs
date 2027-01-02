@@ -158,17 +158,17 @@ async fn skill_detail(
             StatusCode::NOT_FOUND,
             "No workspace with skills configured",
         ),
+        Ok(None) => error_parts(
+            &parts,
+            StatusCode::NOT_FOUND,
+            "No workspace with skills configured",
+        ),
         Ok(Some(Ok(SkillLookup::MissingSkill | SkillLookup::MissingContent))) => error_parts(
             &parts,
             StatusCode::NOT_FOUND,
             format!("Skill \"{identifier}\" not found"),
         ),
         Ok(Some(Err(cause))) => failure(cause, SKILLS_ROOT, &parts.headers),
-        Ok(None) => error_parts(
-            &parts,
-            StatusCode::NOT_FOUND,
-            "No workspace with skills configured",
-        ),
         Err(cause) => registrations::unavailable(&parts.headers, cause),
     }
 }
@@ -435,8 +435,13 @@ fn catalog(checkout: &Checkout) -> Result<Catalog, FsError> {
     {
         let skill_path = format!("{SKILLS_ROOT}/{}", entry.name);
         let file = WorkspacePath::parse(&format!("{skill_path}/SKILL.md"))?;
-        let content = match checkout.read(&file) {
-            Ok(content) => content,
+        let content = match checkout.stat(&file) {
+            Ok(stat) if stat.kind == EntryKind::Directory => continue,
+            Ok(_) => match checkout.read(&file) {
+                Ok(content) => content,
+                Err(FsError::System(rustix::io::Errno::NOENT)) => continue,
+                Err(cause) => return Err(cause),
+            },
             Err(FsError::System(rustix::io::Errno::NOENT)) => continue,
             Err(cause) => return Err(cause),
         };

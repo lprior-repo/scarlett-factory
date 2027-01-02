@@ -79,7 +79,8 @@ impl Record {
         let created_at = response["created_at"].as_i64().unwrap_or(created_at);
         let id = message_id();
         let completed_at = response["completed_at"].as_i64().or_else(|| {
-            (status == Status::Completed).then(|| chrono::Utc::now().timestamp().max(created_at))
+            (status == Status::Completed)
+                .then(|| jiff::Timestamp::now().as_second().max(created_at))
         });
         let incomplete_details = incomplete_details(response);
         let metadata = Metadata {
@@ -105,6 +106,7 @@ impl Record {
         };
         let thread = parent
             .map(|parent| parent.conversation_id.clone())
+            .or_else(|| input.conversation_id.map(str::to_owned))
             .or_else(|| input.store.then(|| uuid::Uuid::new_v4().to_string()));
         let previous = parent.map(|parent| parent.response_id.clone());
         Some(Self {

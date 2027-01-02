@@ -3,7 +3,7 @@ use axum::extract::Request;
 use super::factory_request_gate;
 
 pub(super) const LOCAL_USER_ID: &str = "local";
-const LOCAL_ORG_ID: Option<&str> = Some("local");
+pub(super) const LOCAL_ORG_ID: Option<&str> = Some("local");
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct RequestAuth {
@@ -18,7 +18,18 @@ pub(crate) enum RequestAuthError {
 }
 
 pub(crate) fn resolve_request_auth(request: &Request) -> Result<RequestAuth, RequestAuthError> {
-    if !factory_request_gate::local_request(request) {
+    if let Some(principal) = request
+        .extensions()
+        .get::<super::parity::principal::ApiPrincipal>()
+    {
+        return Ok(RequestAuth {
+            user_id: principal.user_id().to_owned(),
+            org_id: principal.org_id().to_owned(),
+        });
+    }
+    if !crate::connection_metadata::local_operator(request)
+        || !factory_request_gate::local_request(request)
+    {
         return Err(RequestAuthError::AuthRequired);
     }
     local_identity()
@@ -27,7 +38,18 @@ pub(crate) fn resolve_request_auth(request: &Request) -> Result<RequestAuth, Req
 pub(crate) fn resolve_native_flow_read_auth(
     request: &Request,
 ) -> Result<RequestAuth, RequestAuthError> {
-    if !factory_request_gate::native_flow_read(request) {
+    if let Some(principal) = request
+        .extensions()
+        .get::<super::parity::principal::ApiPrincipal>()
+    {
+        return Ok(RequestAuth {
+            user_id: principal.user_id().to_owned(),
+            org_id: principal.org_id().to_owned(),
+        });
+    }
+    if !crate::connection_metadata::local_operator(request)
+        || !factory_request_gate::native_flow_read(request)
+    {
         return Err(RequestAuthError::AuthRequired);
     }
     local_identity()
@@ -55,7 +77,14 @@ mod tests {
         if let Some(origin) = origin {
             builder = builder.header("origin", origin);
         }
-        builder.body(Body::empty()).expect("request")
+        let mut request = builder.body(Body::empty()).expect("request");
+        request
+            .extensions_mut()
+            .insert(crate::connection_metadata::ConnectionMetadata::new(
+                "127.0.0.1:12345".parse().expect("peer"),
+                "127.0.0.1:4111".parse().expect("local"),
+            ));
+        request
     }
 
     #[test]

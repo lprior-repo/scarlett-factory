@@ -13,6 +13,13 @@ struct Route {
 include!("factory-route-registry.generated.rs");
 
 pub(super) fn is_registered(method: &Method, path: &str) -> bool {
+    if path.starts_with("/api/auth/")
+        && path
+            .split('/')
+            .all(|segment| crate::factory_spa::percent_decode(segment).is_some())
+    {
+        return true;
+    }
     super::fabro::terminal::registered(method, path)
         || (method == Method::GET
             && (matches!(
@@ -31,6 +38,8 @@ pub(super) fn is_registered(method: &Method, path: &str) -> bool {
                 || path_matches("/api/flow/:project/runs/:run/answer", path)
                 || path_matches("/web/user-sessions/:id/title", path)
                 || path_matches("/api/agents/:agentId/network/approval", path)
+                || path_matches("/api/agents/:agentId/approve-network-tool-call", path)
+                || path_matches("/api/agents/:agentId/decline-network-tool-call", path)
                 || path_matches("/api/agents/:agentId/approve-tool-call", path)
                 || path_matches("/api/agents/:agentId/decline-tool-call", path)
                 || path_matches("/api/agents/:agentId/approve-tool-call-generate", path)
@@ -285,7 +294,7 @@ pub(super) fn preflight(request_headers: &HeaderMap) -> Response {
     headers.insert(
         axum::http::header::ACCESS_CONTROL_ALLOW_HEADERS,
         axum::http::HeaderValue::from_static(
-            "Content-Type,Authorization,x-scarlett-client-type,x-scarlett-dev-playground,x-scarlett-thread,Mcp-Protocol-Version,Mcp-Method,Mcp-Name",
+            "Content-Type,Authorization,x-scarlett-client-type,x-scarlett-dev-playground,x-scarlett-project,x-scarlett-thread,Mcp-Protocol-Version,Mcp-Method,Mcp-Name",
         ),
     );
     headers.insert(
@@ -317,7 +326,7 @@ fn add_default_cors(request_headers: &HeaderMap, response_headers: &mut HeaderMa
 
 #[cfg(test)]
 mod tests {
-    use super::{Route, path_matches, registered_in};
+    use super::{Route, is_registered, path_matches, registered_in};
     use axum::http::Method;
     use axum::{
         body::{Body, to_bytes},
@@ -365,6 +374,8 @@ mod tests {
         assert!(!path_matches("/api/items/{id}", "/api/items/a%zz"));
         assert!(!path_matches("/api/items/{id}", "/api/items/a%"));
         assert!(!path_matches("/api/items/{id}", "/api/items/a%0"));
+        assert!(is_registered(&Method::GET, "/api/auth/nope"));
+        assert!(!is_registered(&Method::GET, "/api/auth/nope%zz"));
     }
 
     #[test]

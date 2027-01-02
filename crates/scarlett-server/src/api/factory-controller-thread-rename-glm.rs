@@ -148,7 +148,7 @@ async fn rename_and_publish(
     let thread = thread.to_owned();
     let title = title.to_owned();
     match prepared
-        .commit_with(tx, move |outcome| {
+        .commit_with(&storage.pool, tx, move |outcome| {
             publish_rename_outcome(outcome, &thread, &title)
         })
         .await

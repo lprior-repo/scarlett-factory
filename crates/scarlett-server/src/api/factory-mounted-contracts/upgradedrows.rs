@@ -4,6 +4,9 @@
 use super::*;
 use replay_db_rs::{ReplayDb, ToolPaths};
 use sqlx::PgPool;
+use std::time::Duration;
+use tokio::time::timeout;
+use tower::ServiceExt as _;
 
 const PROJECT: &str = "00000000-0000-4000-8000-000000000093";
 
@@ -28,6 +31,12 @@ async fn upgraded() -> TestResult<Upgraded> {
         sqlx::raw_sql(sql).execute(&pool).await?;
     }
     crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
+    sqlx::query(
+        "UPDATE public.scarlett_threads SET project_id = $1::uuid WHERE project_id IS NULL",
+    )
+    .bind(PROJECT)
+    .execute(&pool)
+    .await?;
     crate::units::observability_store::install(&pool).await?;
     let (shutdown, shutdown_rx) = tokio::sync::watch::channel(false);
     let runtime = crate::units::DispatchRuntime::new(pool.clone(), shutdown_rx);
@@ -54,8 +63,17 @@ async fn upgraded() -> TestResult<Upgraded> {
 #[tokio::test]
 async fn stored_responses_threads_and_messages_stay_readable() -> TestResult {
     let old = upgraded().await?;
-    let (status, response) =
-        send(&old.router, Method::GET, "/api/v1/responses/answer", None).await?;
+    let request = Request::builder()
+        .method(Method::GET)
+        .uri("/api/v1/responses/answer")
+        .header(header::HOST, "localhost")
+        .header(header::ORIGIN, "http://localhost")
+        .header("x-scarlett-project", PROJECT)
+        .body(Body::empty())?;
+    let response = timeout(Duration::from_secs(30), old.router.clone().oneshot(request)).await??;
+    let status = response.status();
+    let bytes = to_bytes(response.into_body(), 16 * 1024 * 1024).await?;
+    let response: Value = serde_json::from_slice(&bytes)?;
     assert_eq!(status, StatusCode::OK, "{response}");
     assert_eq!(response["output"][0]["content"][0]["text"], "hi there");
     assert_eq!(response["usage"]["total_tokens"], 5);
@@ -117,13 +135,21 @@ async fn stored_responses_threads_and_messages_stay_readable() -> TestResult {
 #[tokio::test]
 async fn stored_prompts_datasets_and_usage_stay_readable() -> TestResult {
     let old = upgraded().await?;
-    let (status, block) = send(
-        &old.router,
-        Method::GET,
-        "/api/stored/prompt-blocks/house-style",
-        None,
+    let stored = crate::units::factory_scarlett_api_stored_resources::test_support::mount(
+        &old.pool,
+        old.router.clone(),
     )
     .await?;
+    let house_style = "/api/stored/prompt-blocks/house-style";
+    let (status, hidden) = send(&stored, Method::GET, house_style, None).await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{hidden}");
+    sqlx::query(
+        r#"UPDATE scarlett_prompt_blocks SET "organizationId"='local',"projectId"=$1 WHERE id='house-style'"#,
+    )
+    .bind(crate::units::factory_scarlett_api_stored_resources::test_support::PROJECT)
+    .execute(&old.pool)
+    .await?;
+    let (status, block) = send(&stored, Method::GET, house_style, None).await?;
     assert_eq!(status, StatusCode::OK, "{block}");
     assert_eq!(block["content"], "Be brief.");
     assert_eq!(block["metadata"]["tag"], "kept");
