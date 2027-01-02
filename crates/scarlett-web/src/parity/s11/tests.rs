@@ -14,7 +14,7 @@ use super::metrics_state::{
     token_total,
 };
 use super::ports::*;
-use super::templates::{InsightsPlaceholder, NewInsight};
+use super::templates::NewInsight;
 
 struct TestInsightsApi;
 
@@ -82,9 +82,9 @@ fn port() -> InsightsPort {
 }
 
 #[test]
-fn registration_exposes_four_distinct_destinations() {
+fn registration_exposes_three_distinct_destinations() {
     let registration = super::registration();
-    assert_eq!(registration.screens.len(), 4);
+    assert_eq!(registration.screens.len(), 3);
     assert!(
         registration
             .screens
@@ -97,11 +97,6 @@ fn registration_exposes_four_distinct_destinations() {
             .iter()
             .any(|screen| screen.path == "/factories/:project_id/observe/metrics?:..query")
     );
-    assert!(registration.screens.iter().any(|screen| {
-        screen
-            .path
-            .starts_with("/v2/factories/:project_id/insights")
-    }));
 }
 
 #[test]
@@ -363,16 +358,6 @@ fn NewFixture(props: NewFixtureProps) -> Element {
     rsx! { NewInsight { project_id: props.project_id, api: props.api } }
 }
 
-#[derive(Clone, PartialEq, Props)]
-struct PlaceholderFixtureProps {
-    project_id: String,
-}
-
-#[component]
-fn PlaceholderFixture(props: PlaceholderFixtureProps) -> Element {
-    rsx! { InsightsPlaceholder { project_id: props.project_id } }
-}
-
 #[test]
 fn editor_vdom_renders_accessible_controls() {
     let mut dom = VirtualDom::new_with_props(EditorFixture, EditorFixtureProps { api: port() });
@@ -432,26 +417,6 @@ fn new_query_vdom_links_every_template_to_real_editor() {
             ))
         )
     );
-}
-
-#[test]
-fn placeholder_vdom_links_to_local_insights() {
-    let mut dom = VirtualDom::new_with_props(
-        PlaceholderFixture,
-        PlaceholderFixtureProps {
-            project_id: "project-a".to_owned(),
-        },
-    );
-    dom.rebuild(&mut NoOpMutations);
-    let (text, elements) = observe_dom(&dom);
-    let text = text.join(" ");
-    assert!(text.contains("Not available yet"));
-    assert!(text.contains("Insights is on the map but not built yet."));
-    assert!(elements.iter().any(|element| {
-        element
-            .get("href")
-            .is_some_and(|href| href == "/dioxus/factories/project-a/insights")
-    }));
 }
 
 #[test]

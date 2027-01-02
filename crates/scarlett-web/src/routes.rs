@@ -58,10 +58,18 @@ pub(crate) enum Route {
         project_id: String,
         run_id: Option<String>,
     },
-    #[route("/factories/:project_id/runs/:run_id")]
-    RunDetail { project_id: String, run_id: String },
-    #[route("/factories/:project_id/runs/:run_id/ask")]
-    RunAskFabro { project_id: String, run_id: String },
+    #[route("/factories/:project_id/runs/:run_id?:..query")]
+    RunDetail {
+        project_id: String,
+        run_id: String,
+        query: String,
+    },
+    #[route("/factories/:project_id/runs/:run_id/ask?:..query")]
+    RunAskFabro {
+        project_id: String,
+        run_id: String,
+        query: String,
+    },
     #[route("/factories/:project_id/activity")]
     Activity { project_id: String },
     #[route("/factories/:project_id/attention")]
@@ -84,9 +92,15 @@ pub(crate) enum Route {
     #[route("/factories/:project_id/processors")]
     Processors { project_id: String },
     #[route("/factories/:project_id/processors/:processor_id")]
-    Processor { project_id: String, processor_id: String },
+    Processor {
+        project_id: String,
+        processor_id: String,
+    },
     #[route("/factories/:project_id/tools?:tool")]
-    Tools { project_id: String, tool: Option<String> },
+    Tools {
+        project_id: String,
+        tool: Option<String>,
+    },
     #[route("/factories/:project_id/audit")]
     Audit { project_id: String },
     #[route("/factories/:project_id/boards/:board_id?:item")]
@@ -227,8 +241,8 @@ pub(crate) enum Route {
     InsightsNew { project_id: String },
     #[route("/factories/:project_id/observe/metrics?:..query")]
     ObserveMetrics { project_id: String, query: String },
-    #[route("/v2/factories/:project_id/insights")]
-    V2Insights { project_id: String },
+    #[route("/v2/factories/:project_id/insights?:..query")]
+    V2Insights { project_id: String, query: String },
     #[route("/factories/:project_id/metrics")]
     Metrics { project_id: String },
     #[route("/factories/:project_id/new")]
@@ -241,56 +255,56 @@ pub(crate) enum Route {
     Overview { project_id: String },
     #[route("/factories/:project_id/review")]
     Review { project_id: String },
-    #[route("/factories/:project_id/fabro/runs?:query")]
+    #[route("/factories/:project_id/fabro/runs?:..query")]
     ParityRuns { project_id: String, query: String },
-    #[route("/factories/:project_id/fabro/runs/:run_id?:query")]
+    #[route("/factories/:project_id/fabro/runs/:run_id?:..query")]
     ParityRun {
         project_id: String,
         run_id: String,
         query: String,
     },
-    #[route("/factories/:project_id/fabro/runs/:run_id/stages?:query")]
+    #[route("/factories/:project_id/fabro/runs/:run_id/stages?:..query")]
     ParityRunStages {
         project_id: String,
         run_id: String,
         query: String,
     },
-    #[route("/factories/:project_id/fabro/runs/:run_id/stages/:stage_id?:query")]
+    #[route("/factories/:project_id/fabro/runs/:run_id/stages/:stage_id?:..query")]
     ParityRunStage {
         project_id: String,
         run_id: String,
         stage_id: String,
         query: String,
     },
-    #[route("/factories/:project_id/fabro/runs/:run_id/children?:query")]
+    #[route("/factories/:project_id/fabro/runs/:run_id/children?:..query")]
     ParityRunChildren {
         project_id: String,
         run_id: String,
         query: String,
     },
-    #[route("/factories/:project_id/fabro/runs/:run_id/usage?:query")]
+    #[route("/factories/:project_id/fabro/runs/:run_id/usage?:..query")]
     ParityRunUsage {
         project_id: String,
         run_id: String,
         query: String,
     },
-    #[route("/factories/:project_id/fabro/preview/runs?:query")]
+    #[route("/factories/:project_id/fabro/preview/runs?:..query")]
     ParityPreviewRuns { project_id: String, query: String },
-    #[route("/factories/:project_id/fabro/preview/runs/:run_id/:tab?:query")]
+    #[route("/factories/:project_id/fabro/preview/runs/:run_id/:tab?:..query")]
     ParityPreviewRun {
         project_id: String,
         run_id: String,
         tab: String,
         query: String,
     },
-    #[route("/factories/:project_id/fabro/preview/runs/:run_id/steps/:step_id?:query")]
+    #[route("/factories/:project_id/fabro/preview/runs/:run_id/steps/:step_id?:..query")]
     ParityPreviewStep {
         project_id: String,
         run_id: String,
         step_id: String,
         query: String,
     },
-    #[route("/factories/:project_id/fabro/preview/runs/:run_id/pair?:query")]
+    #[route("/factories/:project_id/fabro/preview/runs/:run_id/pair?:..query")]
     ParityRunPair {
         project_id: String,
         run_id: String,
@@ -961,9 +975,18 @@ mod tests {
             Route::McpServer { project_id, server_id, tool: Some(tool), task: Some(task), event: Some(event), status: Some(status), surface: Some(surface), client: Some(client) }
                 if project_id == "f1" && server_id == "server" && tool == "weather" && task == "key" && event == "changed" && status == "failed" && surface == "tool" && client == "editor"
         ));
-        assert!(matches!(route("/factories/f1/mcps"), Route::McpServers { .. }));
-        assert!(matches!(route("/factories/f1/processors"), Route::Processors { .. }));
-        assert!(matches!(route("/factories/f1/integrations"), Route::Integrations { .. }));
+        assert!(matches!(
+            route("/factories/f1/mcps"),
+            Route::McpServers { .. }
+        ));
+        assert!(matches!(
+            route("/factories/f1/processors"),
+            Route::Processors { .. }
+        ));
+        assert!(matches!(
+            route("/factories/f1/integrations"),
+            Route::Integrations { .. }
+        ));
         assert!(matches!(
             route("/factories/f1/boards/ops/moves?into=build"),
             Route::BoardMoves { board_id, into: Some(into), .. } if board_id == "ops" && into == "build"
@@ -1002,14 +1025,15 @@ mod tests {
         let existing = Route::RunDetail {
             project_id: "f1".to_owned(),
             run_id: "run1".to_owned(),
+            query: String::new(),
         };
         let fabro = Route::ParityRun {
             project_id: "f1".to_owned(),
             run_id: "run1".to_owned(),
             query: String::new(),
         };
-        assert_eq!(existing.to_string(), "/factories/f1/runs/run1");
-        assert_eq!(fabro.to_string(), "/factories/f1/fabro/runs/run1");
+        assert_eq!(existing.to_string(), "/factories/f1/runs/run1?");
+        assert_eq!(fabro.to_string(), "/factories/f1/fabro/runs/run1?");
         assert_eq!(route(&existing.to_string()), existing);
         assert_eq!(route(&fabro.to_string()), fabro);
     }
@@ -1156,15 +1180,43 @@ mod tests {
             route("/factories/f1/runs/run1"),
             Route::RunDetail {
                 project_id: "f1".into(),
-                run_id: "run1".into()
+                run_id: "run1".into(),
+                query: String::new(),
             }
         );
         assert_eq!(
             route("/factories/f1/runs/run1/ask"),
             Route::RunAskFabro {
                 project_id: "f1".into(),
-                run_id: "run1".into()
+                run_id: "run1".into(),
+                query: String::new(),
             }
+        );
+        assert_eq!(
+            route("/factories/f1/runs/run1?tab=events&view=stage%2B1"),
+            Route::RunDetail {
+                project_id: "f1".into(),
+                run_id: "run1".into(),
+                query: "tab=events&view=stage+1".into(),
+            }
+        );
+        assert_eq!(
+            route("/factories/f1/runs/run1/ask?run%40x=1%262"),
+            Route::RunAskFabro {
+                project_id: "f1".into(),
+                run_id: "run1".into(),
+                query: "run@x=1&2".into(),
+            }
+        );
+        let filtered = Route::RunDetail {
+            project_id: "f1".into(),
+            run_id: "run@1".into(),
+            query: "tab=events&tag=a&b=c".into(),
+        };
+        assert_eq!(
+            route(&filtered.to_string()),
+            filtered,
+            "decoded query separators must survive the router round trip"
         );
     }
 

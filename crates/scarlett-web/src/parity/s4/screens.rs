@@ -1,6 +1,6 @@
 use dioxus::prelude::*;
 
-use super::common::{Loading, RunLoadError, runs_path};
+use super::common::{Loading, RunLoadError, run_path, runs_path};
 use super::detail::{RunDetailScreen, RunTab};
 use super::list::{ListMode, RunsListScreen};
 use super::{ScreenContext, ScreenKind};
@@ -62,7 +62,26 @@ fn PairScreen(project: String, run_id: String, api: super::client::Api) -> Eleme
                 Some(Err(error)) => rsx! {
                     RunLoadError { project: project.clone(), error: error.clone(), run_id: run_id.clone(), on_retry: move |_| revision += 1 }
                 },
-                Some(Ok(_)) => rsx! { section { tabindex: -1, aria_label: "Pair", h1 { "Pair" } p { "Not available yet" } p { "Pair is on the map but not built yet." } } },
+                Some(Ok(run)) => rsx! {
+                    PairUnavailable { project: project.clone(), run_id: run_id.clone(), title: run.title.clone() }
+                },
+            }
+        }
+    }
+}
+
+#[component]
+fn PairUnavailable(project: String, run_id: String, title: String) -> Element {
+    rsx! {
+        section { tabindex: -1, aria_label: "Pairing",
+            h1 { "Pairing" }
+            p { role: "status",
+                "Pairing is unavailable for run {run_id}: the server answers every pairing operation with a typed HTTP 501 response, so no pairing session can be started, joined or shown here."
+            }
+            p { "Run: {title}" }
+            nav { aria_label: "Run navigation",
+                a { href: "{run_path(&project, &run_id)}", "Run overview" }
+                a { href: "{runs_path(&project)}", "All runs" }
             }
         }
     }
@@ -103,4 +122,37 @@ pub fn kind_for_path(path: &str) -> Option<ScreenKind> {
         .into_iter()
         .find(|screen| screen.path == path)
         .map(|screen| screen.kind)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pair_fixture() -> Element {
+        rsx! {
+            PairUnavailable {
+                project: "project".to_owned(),
+                run_id: "run@1".to_owned(),
+                title: "Build".to_owned(),
+            }
+        }
+    }
+
+    #[test]
+    fn pair_unavailable_explains_server_response_and_links_real_pages() {
+        let mut dom = VirtualDom::new(pair_fixture);
+        dom.rebuild_in_place();
+        let html = dioxus_ssr::render(&dom);
+        assert!(html.contains("typed HTTP 501"), "{html}");
+        assert!(html.contains("Run overview"), "{html}");
+        assert!(
+            html.contains("/dioxus/factories/project/fabro/runs/run%401"),
+            "{html}"
+        );
+        assert!(
+            html.contains("/dioxus/factories/project/fabro/runs"),
+            "{html}"
+        );
+        assert!(!html.contains("Not available yet"), "{html}");
+    }
 }

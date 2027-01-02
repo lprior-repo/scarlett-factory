@@ -15,13 +15,12 @@ use dioxus::prelude::*;
 pub use editor::{InsightsEditor, insights_new_path, insights_path};
 pub use metrics::MetricsDashboard;
 pub use ports::{InsightsPort, MetricsPort};
-pub use templates::{InsightsPlaceholder, NewInsight};
+pub use templates::NewInsight;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Screen {
     InsightsEditor,
     NewInsight,
-    V2InsightsPlaceholder,
     Metrics,
 }
 
@@ -47,11 +46,6 @@ pub const SCREENS: &[ScreenMetadata] = &[
         screen: Screen::NewInsight,
         title: "New Query",
         path: "/factories/:project_id/insights/new",
-    },
-    ScreenMetadata {
-        screen: Screen::V2InsightsPlaceholder,
-        title: "Insights",
-        path: "/v2/factories/:project_id/insights (hash-route parity: /v2/#/insights)",
     },
     ScreenMetadata {
         screen: Screen::Metrics,
