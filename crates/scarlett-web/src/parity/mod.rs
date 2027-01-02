@@ -34,7 +34,7 @@ impl SelectedProject {
         try_consume_context::<Self>().and_then(Self::get)
     }
 
-    fn get(self) -> Option<String> {
+    pub(crate) fn get(self) -> Option<String> {
         self.0.read().clone()
     }
 

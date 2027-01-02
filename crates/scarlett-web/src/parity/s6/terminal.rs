@@ -5,6 +5,7 @@ use std::rc::Rc;
 use wasm_bindgen::{JsCast, JsValue, closure::Closure};
 
 use super::{ClientError, Registration, error_state, loading_state, status_pill};
+use crate::{routes::Route, workflow_runs::WorkflowSegment};
 
 pub type BoxFuture<'a, T> = std::pin::Pin<Box<dyn Future<Output = T> + 'a>>;
 
@@ -690,7 +691,15 @@ pub fn TerminalScreen(
         });
     }));
     let terminal_path = workflow_id.as_deref().map(|workflow| {
-        super::routes::terminal_full_path(workflow, &run_id, selected_project.as_deref())
+        let route = Route::RunTerminalFull {
+            workflow_id: WorkflowSegment(workflow.to_owned()),
+            run_id: WorkflowSegment(run_id.clone()),
+            project: None,
+        };
+        match selected_project.as_deref() {
+            Some(project) => route.in_project(project).to_string(),
+            None => route.to_string(),
+        }
     });
     let connected_resize = send_resize.clone();
     use_effect(move || {

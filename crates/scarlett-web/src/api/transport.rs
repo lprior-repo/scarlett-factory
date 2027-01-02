@@ -151,13 +151,12 @@ pub(crate) async fn post_for_project<T: DeserializeOwned>(
     data: &impl Serialize,
     project: Option<&str>,
 ) -> Result<T, ApiError> {
-    let request = Request::post(url).json(data)?;
-    decode(
-        scoped(request.header("accept", "application/json"), project)
-            .send()
-            .await?,
+    let request = scoped(
+        Request::post(url).header("accept", "application/json"),
+        project,
     )
-    .await
+    .json(data)?;
+    decode(request.send().await?).await
 }
 
 pub(crate) async fn thread_request<T: DeserializeOwned>(

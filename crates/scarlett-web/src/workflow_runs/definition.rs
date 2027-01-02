@@ -74,9 +74,10 @@ fn DefinitionScreen(workflow_id: WorkflowSegment) -> Element {
         main { class: "workflow-history",
             nav { aria_label: "Workflow navigation",
                 Link { to: super::scoped(Route::Workflows { source: None, workflow_id: None }), "All workflows" }
-                Link { to: runs_route(workflow_id.clone(), 0), "Workflow runs" }
+                Link { to: runs_route(&project, workflow_id.clone(), 0), "Workflow runs" }
             }
             match &*definition.read() {
+                _ if definition.state()() == UseResourceState::Pending => rsx! { p { role: "status", "Loading workflow…" } },
                 None => rsx! { p { role: "status", "Loading workflow…" } },
                 Some(Err(error)) => rsx! { ErrorNotice { message: format!("Could not load workflow: {error}") } },
                 Some(Ok(definition)) => rsx! {
@@ -145,6 +146,7 @@ fn StartRun(project: String, workflow_id: WorkflowSegment) -> Element {
                             let Some((ticket, data)) = action.write().begin_start(&input.peek()) else { return; };
                             prepared.set(None);
                             let workflow_id = workflow_id.clone();
+                            let project = project.clone();
                             spawn(async move {
                                 let run_id = match actions::prepare(&workflow_id, &project).await {
                                     Ok(run_id) => run_id,
@@ -156,7 +158,7 @@ fn StartRun(project: String, workflow_id: WorkflowSegment) -> Element {
                                 prepared.set(Some(run_id.clone()));
                                 let result = actions::start(&workflow_id, &run_id, data, &project).await;
                                 if action.write().finish(&ticket, result).is_some() {
-                                    navigator.push(super::scoped(Route::WorkflowRun { workflow_id, run_id }));
+                                    navigator.push(Route::WorkflowRun { workflow_id, run_id }.in_project(&project));
                                 }
                             });
                         }

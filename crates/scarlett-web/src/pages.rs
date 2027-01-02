@@ -204,12 +204,12 @@ pub(crate) fn Workflows(
     source: Option<String>,
     workflow_id: Option<crate::workflow_runs::WorkflowSegment>,
 ) -> Element {
-    rsx! { crate::workflow_runs::ProjectWorkflows { child: rsx! { crate::workflow_runs::Workflows { source, workflow_id } } } }
+    rsx! { crate::workflow_runs::ProjectWorkflows { children: rsx! { crate::workflow_runs::Workflows { source, workflow_id } } } }
 }
 
 #[component]
 pub(crate) fn WorkflowDefinition(workflow_id: crate::workflow_runs::WorkflowSegment) -> Element {
-    rsx! { crate::workflow_runs::ProjectWorkflows { child: rsx! { crate::workflow_runs::WorkflowDefinition { workflow_id } } } }
+    rsx! { crate::workflow_runs::ProjectWorkflows { children: rsx! { crate::workflow_runs::WorkflowDefinition { workflow_id } } } }
 }
 
 #[component]
@@ -217,7 +217,7 @@ pub(crate) fn WorkflowRuns(
     workflow_id: crate::workflow_runs::WorkflowSegment,
     page: Option<u32>,
 ) -> Element {
-    rsx! { crate::workflow_runs::ProjectWorkflows { child: rsx! { crate::workflow_runs::WorkflowRuns { workflow_id, page } } } }
+    rsx! { crate::workflow_runs::ProjectWorkflows { children: rsx! { crate::workflow_runs::WorkflowRuns { workflow_id, page } } } }
 }
 
 #[component]
@@ -225,12 +225,16 @@ pub(crate) fn WorkflowRun(
     workflow_id: crate::workflow_runs::WorkflowSegment,
     run_id: crate::workflow_runs::WorkflowSegment,
 ) -> Element {
-    rsx! { crate::workflow_runs::ProjectWorkflows { child: rsx! { crate::workflow_runs::WorkflowRun { workflow_id, run_id } } } }
+    rsx! { crate::workflow_runs::ProjectWorkflows { children: rsx! { crate::workflow_runs::WorkflowRun { workflow_id, run_id } } } }
 }
 
 #[component]
 pub(crate) fn FabroWorkflowDefinition(name: crate::workflow_runs::WorkflowSegment) -> Element {
-    rsx! { crate::workflow_runs::ProjectWorkflows { child: rsx! { parity::s7::FabroWorkflowDetail { workflow_id: name.as_str().to_owned() } } } }
+    rsx! { crate::workflow_runs::ProjectWorkflows { children: rsx! {
+        for (key, workflow_id) in [(name.as_str().to_owned(), name.as_str().to_owned())] {
+            parity::s7::FabroWorkflowDetail { key: "{key}", workflow_id }
+        }
+    } } }
 }
 
 #[component]
@@ -239,12 +243,19 @@ pub(crate) fn MastraWorkflowDefinition(
     tab: Option<String>,
     run_id: Option<crate::workflow_runs::WorkflowSegment>,
 ) -> Element {
-    rsx! { crate::workflow_runs::ProjectWorkflows { child: rsx! { parity::s7::MastraWorkflow { workflow_id: id.as_str().to_owned(), run_id: run_id.map(|id| id.as_str().to_owned()), active_tab: tab } } } }
+    let key = format!("{id}/{run_id:?}/{tab:?}");
+    let workflow_id = id.as_str().to_owned();
+    let run_id = run_id.map(|id| id.as_str().to_owned());
+    rsx! { crate::workflow_runs::ProjectWorkflows { children: rsx! {
+        for (key, workflow_id, run_id, tab) in [(key, workflow_id, run_id, tab)] {
+            parity::s7::MastraWorkflow { key: "{key}", workflow_id, run_id, active_tab: tab }
+        }
+    } } }
 }
 
 #[component]
 pub(crate) fn ObservabilityTraces(filters: parity::s7::ObservabilityFilters) -> Element {
-    rsx! { crate::workflow_runs::ProjectWorkflows { child: rsx! { parity::s7::ObservabilityTraces { filters } } } }
+    rsx! { crate::workflow_runs::ProjectWorkflows { children: rsx! { parity::s7::ObservabilityTraces { filters } } } }
 }
 
 #[component]
@@ -252,7 +263,7 @@ pub(crate) fn ObservabilityTrace(
     trace_id: crate::workflow_runs::WorkflowSegment,
     filters: parity::s7::ObservabilityFilters,
 ) -> Element {
-    rsx! { crate::workflow_runs::ProjectWorkflows { child: rsx! { parity::s7::ObservabilityTrace { trace_id: trace_id.as_str().to_owned(), filters } } } }
+    rsx! { crate::workflow_runs::ProjectWorkflows { children: rsx! { parity::s7::ObservabilityTrace { trace_id: trace_id.as_str().to_owned(), filters } } } }
 }
 
 #[component]

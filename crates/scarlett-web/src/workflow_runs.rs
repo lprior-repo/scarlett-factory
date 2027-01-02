@@ -8,7 +8,7 @@ use dioxus::prelude::*;
 use crate::{
     parity::SelectedProject,
     routes::Route,
-    ui::{DataTable, Pager, PagerNav, Wording, resource_view, resource_view_state},
+    ui::{DataTable, Pager, PagerNav, Skeleton, Wording, resource_view, resource_view_state},
 };
 
 pub(crate) fn scoped(route: Route) -> Route {
@@ -20,7 +20,7 @@ pub(crate) fn scoped(route: Route) -> Route {
 pub(crate) struct WorkflowProject(pub(crate) String);
 
 #[component]
-pub(crate) fn ProjectWorkflows(child: Element) -> Element {
+pub(crate) fn ProjectWorkflows(children: Element) -> Element {
     let selected = use_context::<SelectedProject>();
     let projects = use_resource(crate::api::projects);
     let project = selected.get();
@@ -28,16 +28,16 @@ pub(crate) fn ProjectWorkflows(child: Element) -> Element {
         return rsx! { WorkflowProjectPicker { projects } };
     };
     rsx! {
-        ProjectScope { key: "{project}", project,
-            {child}
+        for (project, children) in [(project, children)] {
+            ProjectScope { key: "{project}", project, {children} }
         }
     }
 }
 
 #[component]
-pub(crate) fn ProjectScope(project: String, child: Element) -> Element {
+pub(crate) fn ProjectScope(project: String, children: Element) -> Element {
     use_context_provider(|| WorkflowProject(project));
-    rsx! { {child} }
+    rsx! { {children} }
 }
 
 #[component]
@@ -131,13 +131,12 @@ fn NativeWorkflows() -> Element {
     }
 }
 
-fn runs_route(workflow_id: WorkflowSegment, page: u32) -> Route {
-    let project = workflow_project().0;
+fn runs_route(project: &str, workflow_id: WorkflowSegment, page: u32) -> Route {
     Route::WorkflowRuns {
         workflow_id,
         page: (page != 0).then_some(page),
     }
-    .in_project(&project)
+    .in_project(project)
 }
 
 #[component]
@@ -155,24 +154,42 @@ fn RunList(workflow_id: WorkflowSegment, page: u32) -> Element {
     let project = workflow_project().0;
     let runs = use_resource({
         let project = project.clone();
+        let resource_workflow_id = workflow_id.clone();
         move || {
-            let workflow_id = workflow_id.clone();
+            let workflow_id = resource_workflow_id.clone();
             let project = project.clone();
             async move { run_page(&workflow_id, page, &project).await }
         }
     });
+    let contents = if runs.state()() == UseResourceState::Pending {
+        rsx! { Skeleton { label: "Loading workflow runs…" } }
+    } else {
+        resource_view(
+            runs,
+            Wording {
+                loading: "Loading workflow runs…",
+                failure: "Could not load workflow runs",
+            },
+            |runs| run_list_contents(&project, &workflow_id, page, runs),
+        )
+    };
     rsx! {
         main { class: "workflow-history",
             Link { to: scoped(Route::Workflows { source: None, workflow_id: None }), "All workflows" }
             Link { to: scoped(Route::WorkflowDefinition { workflow_id: workflow_id.clone() }), "Workflow definition" }
             h1 { "Workflow runs" }
             p { "Workflow: {workflow_id.as_str()}" }
-            {resource_view(runs, Wording { loading: "Loading workflow runs…", failure: "Could not load workflow runs" }, |runs| run_list_contents(&workflow_id, page, runs))}
+            {contents}
         }
     }
 }
 
-fn run_list_contents(workflow_id: &WorkflowSegment, page: u32, runs: &RunPage) -> Element {
+fn run_list_contents(
+    project: &str,
+    workflow_id: &WorkflowSegment,
+    page: u32,
+    runs: &RunPage,
+) -> Element {
     let first = u64::from(page) * u64::from(PAGE_SIZE);
     let next = page
         .checked_add(1)
@@ -183,7 +200,8 @@ fn run_list_contents(workflow_id: &WorkflowSegment, page: u32, runs: &RunPage) -
         label: "Run pages",
         target: Callback::new({
             let workflow_id = workflow_id.clone();
-            move |page| runs_route(workflow_id.clone(), page)
+            let project = project.to_owned();
+            move |page| runs_route(&project, workflow_id.clone(), page)
         }),
     };
     if runs.runs.is_empty() {
@@ -206,7 +224,7 @@ fn run_list_contents(workflow_id: &WorkflowSegment, page: u32, runs: &RunPage) -
                 tr { key: "{run.run_id}",
                     th { scope: "row",
                         Link {
-                            to: scoped(Route::WorkflowRun { workflow_id: workflow_id.clone(), run_id: run.run_id.clone() }),
+                            to: Route::WorkflowRun { workflow_id: workflow_id.clone(), run_id: run.run_id.clone() }.in_project(project),
                             "{run.run_id.as_str()}"
                         }
                     }
@@ -230,10 +248,11 @@ pub(crate) fn WorkflowRun(workflow_id: WorkflowSegment, run_id: WorkflowSegment)
 
 #[component]
 fn RunDetails(workflow_id: WorkflowSegment, run_id: WorkflowSegment) -> Element {
+    let project = workflow_project().0;
     rsx! {
         main { class: "workflow-history",
             nav { aria_label: "Workflow history",
-                Link { to: runs_route(workflow_id.clone(), 0), "Back to workflow runs" }
+                Link { to: runs_route(&project, workflow_id.clone(), 0), "Back to workflow runs" }
                 Link { to: scoped(Route::Workflows { source: None, workflow_id: None }), "All workflows" }
             }
             h1 { "Workflow run" }
@@ -257,9 +276,13 @@ fn RunMonitor(workflow_id: WorkflowSegment, run_id: WorkflowSegment) -> Element 
     let project = workflow_project().0;
     let mut run = use_resource({
         let (workflow_id, run_id) = (workflow_id.clone(), run_id.clone());
+        let resource_project = project.clone();
         move || {
-            let (workflow_id, run_id, project) =
-                (workflow_id.clone(), run_id.clone(), project.clone());
+            let (workflow_id, run_id, project) = (
+                workflow_id.clone(),
+                run_id.clone(),
+                resource_project.clone(),
+            );
             async move { run_detail(&workflow_id, &run_id, &project).await }
         }
     });
@@ -270,13 +293,26 @@ fn RunMonitor(workflow_id: WorkflowSegment, run_id: WorkflowSegment) -> Element 
     let snapshot = run.read();
     let allowed =
         matches!(&*snapshot, Some(Ok(Some(detail))) if actions::active(detail.status.as_deref()));
+    let contents = if run.state()() == UseResourceState::Pending {
+        rsx! { Skeleton { label: "Loading workflow run…" } }
+    } else {
+        resource_view_state(
+            &*snapshot,
+            run,
+            Wording {
+                loading: "Loading workflow run…",
+                failure: "Could not load workflow run",
+            },
+            |detail| match detail {
+                None => rsx! { p { "Workflow run not found." } },
+                Some(detail) => recorded_detail(detail),
+            },
+        )
+    };
     rsx! {
         button { r#type: "button", onclick: move |_| run.restart(), "Refresh run" }
         actions::CancelRun { project, workflow_id, run_id, allowed, on_reload: move |_| run.restart() }
-        {resource_view_state(&*snapshot, run, Wording { loading: "Loading workflow run…", failure: "Could not load workflow run" }, |detail| match detail {
-            None => rsx! { p { "Workflow run not found." } },
-            Some(detail) => recorded_detail(detail),
-        })}
+        {contents}
     }
 }
 
@@ -353,8 +389,8 @@ mod tests {
             assert_eq!(workflow_id.as_str(), workflow);
             assert_eq!(run_id.as_str(), "shared/run");
             assert_eq!(
-                runs_route(workflow_id, 2).to_string(),
-                format!("/workflows/{workflow}/runs?page=2")
+                runs_route("project", workflow_id, 2).to_string(),
+                format!("/factories/project/workflows/{workflow}/runs?page=2")
             );
         }
     }

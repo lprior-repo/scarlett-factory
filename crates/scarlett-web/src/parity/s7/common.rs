@@ -167,13 +167,31 @@ pub fn reload_to_sign_in() {
 }
 
 pub fn use_polling<T: 'static>(mut resource: Resource<T>) {
-    use_hook(move || {
-        spawn(async move {
-            loop {
-                sleep(POLL_INTERVAL_MS).await;
+    use_future(move || async move {
+        loop {
+            sleep(POLL_INTERVAL_MS).await;
+            if resource.finished() {
                 resource.restart();
             }
-        })
+        }
+    });
+}
+
+pub fn use_polling_while<T: 'static>(
+    mut resource: Resource<T>,
+    should_poll: impl Fn(&T) -> bool + 'static,
+) {
+    use_future(move || async move {
+        loop {
+            sleep(POLL_INTERVAL_MS).await;
+            if !resource.finished() {
+                continue;
+            }
+            match &*resource.peek() {
+                Some(value) if should_poll(value) => resource.restart(),
+                _ => return,
+            }
+        }
     });
 }
 
@@ -283,14 +301,14 @@ pub fn Tabs(items: Vec<TabItem>) -> Element {
                         "{item.label}"
                     }
                 } else {
-                    a {
+                    Link {
                         key: "{item.id}",
                         id: "s7-tab-{item.id}",
                         role: "tab",
                         aria_selected: item.selected.to_string(),
                         aria_controls: "s7-panel-{item.id}",
                         tabindex: if item.selected { "0" } else { "-1" },
-                        href: item.href,
+                        to: item.href,
                         onclick: move |event| {
                             if let Some(on_select) = item.on_select {
                                 event.prevent_default();

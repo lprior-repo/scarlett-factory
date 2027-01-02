@@ -126,7 +126,13 @@ fn FactoryWorkflowsScreen(
 
 #[component]
 fn FactoryFabroDefinitionScreen(project_id: String, name: WorkflowSegment) -> Element {
-    let child = rsx! { ProjectScope { project: project_id.clone(), crate::parity::s7::FabroWorkflowDetail { workflow_id: name.as_str().to_owned() } } };
+    let workflow_id = name.as_str().to_owned();
+    let key = format!("{project_id}/{name}");
+    let child = rsx! { ProjectScope { project: project_id.clone(),
+        for (key, workflow_id) in [(key, workflow_id)] {
+            crate::parity::s7::FabroWorkflowDetail { key: "{key}", workflow_id }
+        }
+    } };
     rsx! { FactoryShell { project_id, active: "workflows".to_string(), board_context: false, child } }
 }
 
@@ -137,7 +143,14 @@ fn FactoryMastraDefinitionScreen(
     tab: Option<String>,
     run_id: Option<WorkflowSegment>,
 ) -> Element {
-    let child = rsx! { ProjectScope { project: project_id.clone(), crate::parity::s7::MastraWorkflow { workflow_id: id.as_str().to_owned(), run_id: run_id.map(|id| id.as_str().to_owned()), active_tab: tab } } };
+    let key = format!("{project_id}/{id}/{run_id:?}/{tab:?}");
+    let workflow_id = id.as_str().to_owned();
+    let run_id = run_id.map(|id| id.as_str().to_owned());
+    let child = rsx! { ProjectScope { project: project_id.clone(),
+        for (key, workflow_id, run_id, tab) in [(key, workflow_id, run_id, tab)] {
+            crate::parity::s7::MastraWorkflow { key: "{key}", workflow_id, run_id, active_tab: tab }
+        }
+    } };
     rsx! { FactoryShell { project_id, active: "workflows".to_string(), board_context: false, child } }
 }
 
@@ -1599,7 +1612,7 @@ mod tests {
     fn observability_routes_round_trip_filters_and_project() {
         let filters = crate::parity::s7::ObservabilityFilters {
             entity_id: Some("a/b&c=d%e f".into()),
-            search: "failed & retry".into(),
+            span_name: Some("step/one".into()),
             page: 2,
             ..Default::default()
         };

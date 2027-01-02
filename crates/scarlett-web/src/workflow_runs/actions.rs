@@ -141,14 +141,10 @@ pub(super) async fn poll_active_runs(mut run: Resource<Result<Option<RunDetail>,
             return;
         }
         if run.finished() {
-            let should_refresh = matches!(
-                &*run.peek(),
-                Some(Ok(Some(detail))) if active(detail.status.as_deref())
-            );
-            if should_refresh {
-                run.restart();
-            } else {
-                return;
+            match &*run.peek() {
+                Some(Ok(Some(detail))) if !active(detail.status.as_deref()) => return,
+                Some(Ok(None)) => return,
+                _ => run.restart(),
             }
         }
     }
@@ -179,6 +175,7 @@ pub(super) fn CancelRun(
                 onclick: move |_| {
                     let Some(ticket) = action.write().begin() else { return; };
                     let path = format!("{}/cancel", detail_path(&workflow_id, &run_id));
+                    let project = project.clone();
                     spawn(async move {
                         let result = post_bare_for_project::<Acknowledgment>(&path, Some(&project)).await;
                         if let Some(reply) = action.write().finish(&ticket, result) {
