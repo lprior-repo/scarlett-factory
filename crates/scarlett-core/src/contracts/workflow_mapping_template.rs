@@ -97,7 +97,9 @@ pub fn resolve_template(
     let mut output = String::with_capacity(template.len());
     let mut cursor = 0;
     for (index, (start, end, expression)) in placeholders(template).enumerate() {
-        output.push_str(&template[cursor..start]);
+        if let Some(prefix) = template.get(cursor..start) {
+            output.push_str(prefix);
+        }
         let ordinal = index + 1;
         resolve_placeholder(
             &mut output,
@@ -109,7 +111,9 @@ pub fn resolve_template(
         )?;
         cursor = end;
     }
-    output.push_str(&template[cursor..]);
+    if let Some(rest) = template.get(cursor..) {
+        output.push_str(rest);
+    }
     Ok(output)
 }
 
@@ -134,7 +138,10 @@ pub fn traverse_mapping_path<'a>(
                     Ok(Some(MappingValue::ArrayLength(array.len())))
                 }
                 MappingValue::Borrowed(Value::Array(array)) => Ok(array_index(part)
-                    .and_then(|index| array.get(index as usize))
+                    .and_then(|index| match usize::try_from(index) {
+                        Ok(index) => array.get(index),
+                        Err(_) => None,
+                    })
                     .map(MappingValue::Borrowed)),
                 _ => Err(invalid_path(path, error_label)),
             }
@@ -205,7 +212,10 @@ fn write_js_json(output: &mut String, value: &Value) {
             output.push(']');
         }
         Value::Object(object) => {
-            let index_order = |key: &str| array_index(key).unwrap_or(u32::MAX);
+            let index_order = |key: &str| match array_index(key) {
+                Some(index) => index,
+                None => u32::MAX,
+            };
             if object.keys().map(|key| index_order(key)).is_sorted() {
                 write_json_fields(output, object.iter());
             } else {
@@ -255,18 +265,24 @@ fn write_json_string(output: &mut String, text: &str) {
             '\r' => "\\r",
             '\t' => "\\t",
             '\u{0}'..='\u{1f}' => {
-                output.push_str(&text[start..offset]);
+                if let Some(prefix) = text.get(start..offset) {
+                    output.push_str(prefix);
+                }
                 let _ = write!(output, "\\u{:04x}", u32::from(character));
                 start = offset + 1;
                 continue;
             }
             _ => continue,
         };
-        output.push_str(&text[start..offset]);
+        if let Some(prefix) = text.get(start..offset) {
+            output.push_str(prefix);
+        }
         output.push_str(escape);
         start = offset + 1;
     }
-    output.push_str(&text[start..]);
+    if let Some(rest) = text.get(start..) {
+        output.push_str(rest);
+    }
     output.push('"');
 }
 
@@ -295,10 +311,10 @@ fn invalid_path(path: &str, error_label: &str) -> TemplateError {
 fn placeholders(template: &str) -> impl Iterator<Item = (usize, usize, &str)> {
     let mut cursor = 0;
     std::iter::from_fn(move || {
-        let start = cursor + template[cursor..].find("${")?;
+        let start = cursor + template.get(cursor..)?.find("${")?;
         let body_start = start + 2;
-        let close = body_start + template[body_start..].find('}')?;
+        let close = body_start + template.get(body_start..)?.find('}')?;
         cursor = close + 1;
-        Some((start, cursor, &template[body_start..close]))
+        Some((start, cursor, template.get(body_start..close)?))
     })
 }

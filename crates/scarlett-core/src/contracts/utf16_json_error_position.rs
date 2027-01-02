@@ -17,10 +17,8 @@ pub fn utf16_json_error_position_units(
     units: &[u16],
     offset: usize,
 ) -> Option<Utf16JsonErrorPosition> {
-    if offset > units.len() {
-        return None;
-    }
-    Some(position_from_units(units[..offset].iter().copied()))
+    let prefix = units.get(..offset)?;
+    Some(position_from_units(prefix.iter().copied()))
 }
 
 fn position_from_units(units: impl Iterator<Item = u16>) -> Utf16JsonErrorPosition {
