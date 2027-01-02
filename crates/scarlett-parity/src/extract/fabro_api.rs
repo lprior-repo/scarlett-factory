@@ -1,7 +1,7 @@
 use super::{Collector, SourceSet, read_text};
-use crate::text::before;
 use crate::error::Result;
 use crate::source::Source;
+use crate::text::before;
 use std::path::Path;
 
 const API_FILE: &str = "docs/public/api-reference/fabro-api.yaml";
@@ -26,7 +26,12 @@ fn path_of(line: &str) -> Option<String> {
 }
 
 fn first_tag(value: &str) -> String {
-    before(value.trim().trim_start_matches('[').trim_end_matches(']'), ",").trim().to_string()
+    before(
+        value.trim().trim_start_matches('[').trim_end_matches(']'),
+        ",",
+    )
+    .trim()
+    .to_string()
 }
 
 pub fn parse(text: &str) -> Vec<Operation> {
@@ -87,8 +92,19 @@ mod tests {
         let ops = parse(SAMPLE);
         let shown: Vec<String> = ops
             .iter()
-            .map(|o| format!("{} {} {} {} {}", o.method, o.path, o.operation_id, o.tag, o.line))
+            .map(|o| {
+                format!(
+                    "{} {} {} {} {}",
+                    o.method, o.path, o.operation_id, o.tag, o.line
+                )
+            })
             .collect();
-        assert_eq!(shown, vec!["GET / getRoot Discovery 4", "DELETE /runs/{id} dropRun Runs 9"]);
+        assert_eq!(
+            shown,
+            vec![
+                "GET / getRoot Discovery 4",
+                "DELETE /runs/{id} dropRun Runs 9"
+            ]
+        );
     }
 }

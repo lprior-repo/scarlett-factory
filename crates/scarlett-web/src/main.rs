@@ -17,6 +17,7 @@ mod daily;
 mod datasets;
 mod dates;
 mod factory_switcher;
+mod features;
 mod feed;
 mod fleet;
 mod flow_count;
