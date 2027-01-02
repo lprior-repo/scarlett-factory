@@ -21,8 +21,14 @@ pub fn summarize(mut samples: Vec<u64>) -> Option<Summary> {
 }
 
 fn rank(sorted: &[u64], percent: usize) -> Option<u64> {
-    assert!((1..=100).contains(&percent));
-    let index = (sorted.len() * percent).div_ceil(100).checked_sub(1)?;
+    if !(1..=100).contains(&percent) {
+        return None;
+    }
+    let index = sorted
+        .len()
+        .checked_mul(percent)?
+        .div_ceil(100)
+        .checked_sub(1)?;
     sorted.get(index).copied()
 }
 
@@ -36,7 +42,31 @@ mod tests {
         let summary = summarize(samples);
         assert_eq!(
             summary,
-            Some(Summary { count: 100, min: 1, p50: 50, p95: 95, p99: 99, max: 100 })
+            Some(Summary {
+                count: 100,
+                min: 1,
+                p50: 50,
+                p95: 95,
+                p99: 99,
+                max: 100
+            })
+        );
+    }
+
+    #[test]
+    fn percentiles_of_an_unsorted_literal_set_are_the_nearest_rank() {
+        let samples = vec![900, 15, 40, 35, 20, 50, 700, 45, 30, 25];
+        let summary = summarize(samples);
+        assert_eq!(
+            summary,
+            Some(Summary {
+                count: 10,
+                min: 15,
+                p50: 35,
+                p95: 900,
+                p99: 900,
+                max: 900
+            })
         );
     }
 
@@ -45,7 +75,14 @@ mod tests {
         let summary = summarize(vec![7]);
         assert_eq!(
             summary,
-            Some(Summary { count: 1, min: 7, p50: 7, p95: 7, p99: 7, max: 7 })
+            Some(Summary {
+                count: 1,
+                min: 7,
+                p50: 7,
+                p95: 7,
+                p99: 7,
+                max: 7
+            })
         );
     }
 

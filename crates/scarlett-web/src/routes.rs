@@ -15,6 +15,28 @@ pub(crate) enum Route {
     Home {},
     #[route("/factories/:project_id")]
     FactoryHome { project_id: String },
+    #[route("/factories/:project_id/home")]
+    FactoryHomePage { project_id: String },
+    #[route("/factories/:project_id/start/prototype")]
+    StartPrototype { project_id: String },
+    #[route("/factories/:project_id/start?:workflow_id")]
+    Start {
+        project_id: String,
+        workflow_id: Option<String>,
+    },
+    #[route("/factories/:project_id/chats/new")]
+    ChatsNew { project_id: String },
+    #[route("/factories/:project_id/chats/:chat_id")]
+    ChatsDetail { project_id: String, chat_id: String },
+    #[route("/factories/:project_id/ask-fabro?:run_id")]
+    AskFabro {
+        project_id: String,
+        run_id: Option<String>,
+    },
+    #[route("/factories/:project_id/runs/:run_id")]
+    RunDetail { project_id: String, run_id: String },
+    #[route("/factories/:project_id/runs/:run_id/ask")]
+    RunAskFabro { project_id: String, run_id: String },
     #[route("/factories/:project_id/activity")]
     Activity { project_id: String },
     #[route("/factories/:project_id/attention")]
@@ -456,6 +478,63 @@ mod tests {
         assert_eq!(route("/install/github/done"), Route::InstallGithubDone {});
         assert_eq!(route("/install/review"), Route::InstallReview {});
         assert_eq!(route("/install/finishing"), Route::InstallFinishing {});
+    }
+
+    #[test]
+    fn s3_deep_links_keep_project_and_resource_scope() {
+        assert_eq!(
+            route("/factories/f1/home"),
+            Route::FactoryHomePage {
+                project_id: "f1".into()
+            }
+        );
+        assert_eq!(
+            route("/factories/f1/start/prototype"),
+            Route::StartPrototype {
+                project_id: "f1".into()
+            }
+        );
+        assert_eq!(
+            route("/factories/f1/start?workflow_id=wf1"),
+            Route::Start {
+                project_id: "f1".into(),
+                workflow_id: Some("wf1".into())
+            }
+        );
+        assert_eq!(
+            route("/factories/f1/chats/new"),
+            Route::ChatsNew {
+                project_id: "f1".into()
+            }
+        );
+        assert_eq!(
+            route("/factories/f1/chats/chat1"),
+            Route::ChatsDetail {
+                project_id: "f1".into(),
+                chat_id: "chat1".into()
+            }
+        );
+        assert_eq!(
+            route("/factories/f1/ask-fabro?run_id=run1"),
+            Route::AskFabro {
+                project_id: "f1".into(),
+                run_id: Some("run1".into())
+            }
+        );
+        assert_eq!(
+            route("/factories/f1/runs/run1"),
+            Route::RunDetail {
+                project_id: "f1".into(),
+                run_id: "run1".into()
+            }
+        );
+        assert_eq!(
+            route("/factories/f1/runs/run1/ask"),
+            Route::RunAskFabro {
+                project_id: "f1".into(),
+                run_id: "run1".into()
+            }
+        );
     }
 
     #[test]
