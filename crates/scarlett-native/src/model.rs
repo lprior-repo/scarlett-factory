@@ -55,7 +55,7 @@ impl RunFilter {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct FlowRun {
     pub id: String,
-    pub work_item_id: String,
+    pub work_item_id: Option<String>,
     pub kind: String,
     pub status: String,
     pub started_at: Option<String>,
@@ -155,7 +155,7 @@ struct RunsDto {
 #[serde(rename_all = "camelCase")]
 struct RunDto {
     run_id: String,
-    work_item_id: String,
+    work_item_id: Option<String>,
     run_kind: String,
     status: String,
     started_at: Option<String>,
@@ -367,11 +367,12 @@ mod tests {
     #[test]
     fn cost_rows_keep_kind_and_cost_sources_separate() {
         let (runs, cursor) = decode_runs(
-            br#"{"runs":[{"runId":"r1","workItemId":"w1","runKind":"workflow","status":"success","startedAt":"2027-01-01T00:00:00Z","endedAt":null,"models":[],"spend":{"microUsd":"100"},"providerReportedCost":{"microUsd":"80","knownCalls":2,"unknownCalls":1,"complete":false},"costBasis":"ledger","usage":{"inputTokens":"10","outputTokens":null,"cachedInputTokens":"4","reasoningTokens":"2","knownCalls":2,"unknownCalls":1,"coverage":"partial"}}],"nextCursor":null}"#,
+            br#"{"runs":[{"runId":"r1","workItemId":null,"runKind":"workflow","status":"success","startedAt":"2027-01-01T00:00:00Z","endedAt":null,"models":[],"spend":{"microUsd":"100"},"providerReportedCost":{"microUsd":"80","knownCalls":2,"unknownCalls":1,"complete":false},"costBasis":"ledger","usage":{"inputTokens":"10","outputTokens":null,"cachedInputTokens":"4","reasoningTokens":"2","knownCalls":2,"unknownCalls":1,"coverage":"partial"}}],"nextCursor":null}"#,
         )
         .unwrap();
         assert_eq!(runs[0].id, "r1");
         assert_eq!(runs[0].kind, "workflow");
+        assert_eq!(runs[0].work_item_id, None);
         assert_eq!(runs[0].charged_micro_usd.as_deref(), Some("100"));
         assert_eq!(runs[0].provider_reported_micro_usd.as_deref(), Some("80"));
         assert_eq!(runs[0].usage.input_tokens.as_deref(), Some("10"));

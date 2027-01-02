@@ -250,7 +250,7 @@ impl CostRows {
                     cx,
                     &format!(
                         "Work item {}; started {}; ended {}; charged cost {} microUSD (basis {}); provider-reported cost {} microUSD; usage {} known/{} unknown calls {} coverage; input tokens {}; output tokens {}; cached input tokens {}; reasoning tokens {}",
-                        run.work_item_id,
+                        run.work_item_id.as_deref().unwrap_or("unavailable"),
                         run.started_at.as_deref().unwrap_or("unavailable"),
                         run.ended_at.as_deref().unwrap_or("unavailable"),
                         charged,
