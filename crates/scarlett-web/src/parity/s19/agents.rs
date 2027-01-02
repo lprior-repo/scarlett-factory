@@ -1173,7 +1173,7 @@ fn ViewAgent(client: BuilderClient, context: ScreenContext) -> Element {
         }
     });
 
-    match &*loaded.read() {
+    let agent = match &*loaded.read() {
         None => return rsx! { main { Loading {} } },
         Some(Err(error)) => {
             return rsx! { main {
@@ -1181,11 +1181,7 @@ fn ViewAgent(client: BuilderClient, context: ScreenContext) -> Element {
             } };
         }
         Some(Ok(None)) => return rsx! { RedirectToAgents {} },
-        Some(Ok(Some(_))) => {}
-    }
-    let agent = match &*loaded.read() {
         Some(Ok(Some(agent))) => agent.clone(),
-        _ => unreachable!(),
     };
     let owner = agent
         .author_id

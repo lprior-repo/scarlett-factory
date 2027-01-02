@@ -1196,17 +1196,13 @@ fn ViewSkill(client: BuilderClient, context: ScreenContext) -> Element {
     let mut copy_error = use_signal(|| None::<String>);
     let mut favorite_error = use_signal(|| None::<String>);
 
-    match &*loaded.read() {
+    let skill = match &*loaded.read() {
         None => return rsx! { main { Loading {} } },
         Some(Err(error)) => {
             return rsx! { main { ErrorRetry { message: format!("Failed to load skill: {}", visible_error(error)), on_retry: move |_| loaded.restart() } } };
         }
         Some(Ok(None)) => return rsx! { RedirectToSkills {} },
-        Some(Ok(Some(_))) => {}
-    }
-    let skill = match &*loaded.read() {
         Some(Ok(Some(skill))) => skill.clone(),
-        _ => unreachable!(),
     };
     let existing_names = match &*own_skills.read() {
         Some(Ok(items)) => items

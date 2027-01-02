@@ -9,6 +9,7 @@ pub const MAX_EVENT_BYTES: usize = 256 * 1024;
 pub const MAX_STREAM_EVENTS: usize = 65_536;
 pub const IDLE_TIMEOUT_MS: u64 = 60_000;
 pub const HEARTBEAT_COMMENT: &str = "heartbeat";
+const MAX_RECONNECT_ATTEMPTS: u32 = 8;
 
 pub fn parse_query(search: &str) -> BTreeMap<String, Vec<String>> {
     let mut query: BTreeMap<String, Vec<String>> = BTreeMap::new();
@@ -224,6 +225,12 @@ pub async fn reconnect_subscribe(
                 }
             }
             Err(error) => return Err(error),
+        }
+        if attempt >= MAX_RECONNECT_ATTEMPTS {
+            return Err(ClientError::new(
+                None,
+                "The agent stream did not become ready. Please try again.",
+            ));
         }
         attempt = attempt.saturating_add(1);
         sleep_ms(super::model::reconnect_delay(attempt)).await;
