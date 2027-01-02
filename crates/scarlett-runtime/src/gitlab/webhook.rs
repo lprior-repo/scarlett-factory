@@ -13,7 +13,7 @@ use serde_json::{Map, Value, json};
 use crate::gitlab::subscriptions::{Subscription, SubscriptionStore};
 use crate::gitlab::webhook_classify::GitLabNotification;
 use crate::gitlab::webhook_dispatch::{
-    DispatchError, DispatchObserver, NotificationSender, Ports, dispatch_gitlab_webhook,
+    DispatchError, DispatchObserver, NotificationSender, Outcome, Ports, dispatch_gitlab_webhook,
 };
 use crate::gitlab::webhook_signal::kind_wire;
 
@@ -74,10 +74,7 @@ where
     I: FactoryEventIngest,
 {
     if !SUPPORTED_GITLAB_WEBHOOK_EVENTS.contains(&parsed.event.as_str()) {
-        return Ok(ProcessedWebhook {
-            status: 202,
-            body: json!({ "ok": true, "ignored": true }),
-        });
+        return Ok(processed(json!({ "ok": true, "ignored": true })));
     }
     let metadata = normalize_gitlab_webhook_metadata(&parsed_metadata(parsed));
     webhook.console.info(
@@ -88,39 +85,71 @@ where
         ingest.ingest(parsed).map_err(ProcessError::Ingest)?;
     }
     let Some(controller) = webhook.controller else {
-        return Ok(ProcessedWebhook {
-            status: 202,
-            body: json!({ "ok": true }),
-        });
+        return Ok(processed(json!({ "ok": true })));
     };
-    let source_connection_id = options.source_connection_id;
+    let outcome = dispatch_delivery(
+        webhook.store,
+        &webhook.member_access,
+        webhook.sessions,
+        webhook.primer,
+        controller,
+        &mut *webhook.console,
+        &mut *options.on_target_error,
+        parsed,
+        options.source_connection_id,
+    )
+    .map_err(ProcessError::Dispatch)?;
+    report_outcome(webhook.console, &parsed.delivery_id, outcome);
+    Ok(processed(json!({ "ok": true })))
+}
+
+fn processed(body: Value) -> ProcessedWebhook {
+    ProcessedWebhook { status: 202, body }
+}
+
+fn dispatch_delivery<S, C>(
+    store: &S,
+    member_access: &Arc<dyn GitLabMemberAccess>,
+    sessions: &dyn SessionLookup,
+    primer: &dyn TenantCredentialPrimer,
+    controller: &C,
+    console: &mut dyn WebhookConsole,
+    journal: &mut dyn TargetErrorJournal,
+    parsed: &ParsedGitLabWebhook,
+    source_connection_id: Option<&str>,
+) -> Result<Outcome, DispatchError>
+where
+    S: SubscriptionStore<Error = Failure>,
+    C: SessionController,
+    C::Session: NotificationSender,
+{
     let ports = Ports {
-        store: webhook.store,
-        member_access: Arc::clone(&webhook.member_access),
-        sessions: webhook.sessions,
-        primer: webhook.primer,
+        store,
+        member_access: Arc::clone(member_access),
+        sessions,
+        primer,
         controller,
     };
-    let outcome = {
-        let observer = DeliveryObserver {
-            console: &mut *webhook.console,
-            journal: &mut *options.on_target_error,
-            delivery_id: parsed.delivery_id.as_str(),
-        };
-        dispatch_gitlab_webhook(parsed, Some(&ports), source_connection_id, &observer)
-            .map_err(ProcessError::Dispatch)?
+    let observer = DeliveryObserver {
+        console,
+        journal,
+        delivery_id: parsed.delivery_id.as_str(),
     };
+    dispatch_gitlab_webhook(parsed, Some(&ports), source_connection_id, &observer)
+}
+
+fn report_outcome(console: &dyn WebhookConsole, delivery_id: &str, outcome: Outcome) {
     if outcome.failed > 0 {
-        webhook.console.warn(&format!(
+        console.warn(&format!(
             "[GitLab Webhook] {} subscribed target(s) failed for delivery {}.",
-            outcome.failed, parsed.delivery_id
+            outcome.failed, delivery_id
         ));
     }
     if !outcome.ignored {
-        webhook.console.info(
+        console.info(
             "[GitLab Webhook] session delivery",
             vec![json!({
-                "deliveryId": parsed.delivery_id,
+                "deliveryId": delivery_id,
                 "delivered": outcome.delivered,
                 "failed": outcome.failed,
                 "skipped": outcome.skipped,
@@ -128,10 +157,6 @@ where
             })],
         );
     }
-    Ok(ProcessedWebhook {
-        status: 202,
-        body: json!({ "ok": true }),
-    })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
