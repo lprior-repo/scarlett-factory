@@ -632,10 +632,7 @@ async fn mounted_authorize_rejects_unknown_top_level_keys_before_dispatch() {
     let db = ReplayDb::start(ToolPaths::from_path().expect("find PostgreSQL tooling"))
         .await
         .expect("start isolated PostgreSQL");
-    let router = mounted(
-        &db.url(),
-        ProviderRegistryConfig::new(Some(registry_path)),
-    );
+    let router = mounted(&db.url(), ProviderRegistryConfig::new(Some(registry_path)));
 
     let (status, body) = send_json(
         &router,
@@ -750,10 +747,7 @@ async fn mounted_connection_status_rejects_unknown_top_level_and_nested_item_key
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(
-        body,
-        json!({"items":{"status-local":{"connected":false}}})
-    );
+    assert_eq!(body, json!({"items":{"status-local":{"connected":false}}}));
 }
 
 #[tokio::test]

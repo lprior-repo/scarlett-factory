@@ -12,21 +12,19 @@ use uuid::Uuid;
 
 use super::{
     observability_scope::{PROJECT_HEADER, RequireProjectForTest},
-    observability_traces::delta_tests::{
-        Fixture, fixture, router_for, router_without_local_store,
-    },
+    observability_traces::delta_tests::{Fixture, fixture, router_for, router_without_local_store},
 };
 
 #[path = "factory-observability-project-tests-analytics.rs"]
 mod analytics;
+#[path = "factory-observability-project-tests-disabled.rs"]
+mod disabled;
 #[path = "factory-observability-project-tests-discovery.rs"]
 mod discovery;
 #[path = "factory-observability-project-tests-scope.rs"]
 mod scope;
 #[path = "factory-observability-project-tests-signals.rs"]
 mod signals;
-#[path = "factory-observability-project-tests-disabled.rs"]
-mod disabled;
 
 type TestResult<T = ()> = Result<T, Box<dyn Error>>;
 

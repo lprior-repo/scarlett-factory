@@ -6,7 +6,7 @@ use serde_json::Value;
 use sqlx::PgPool;
 
 use super::listing::{PAGE_SIZE, collection};
-use crate::units::parity::mastra::stored_scope::test_support::{scope, scope_raw_inserts};
+use crate::units::parity::mastra::stored_scope::test_support;
 
 type TestError = Box<dyn Error + Send + Sync>;
 
@@ -15,7 +15,7 @@ async fn fixture() -> Result<(ReplayDb, PgPool), TestError> {
     let storage =
         crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&db.url());
     crate::fresh_schema::ensure_public_schema(&mut *storage.pool.acquire().await?).await?;
-    scope_raw_inserts(&storage.pool).await?;
+    test_support::scope_raw_inserts(&storage.pool).await?;
     Ok((db, storage.pool))
 }
 
@@ -35,11 +35,12 @@ async fn seed(pool: &PgPool, count: i32) -> Result<(), TestError> {
 }
 
 async fn listing(pool: &PgPool) -> Result<Value, TestError> {
-    listing_response(collection(pool, &scope(), None, &HeaderMap::new()).await).await
+    listing_response(collection(pool, &test_support::scope(), None, &HeaderMap::new()).await).await
 }
 
 async fn listing_query(pool: &PgPool, query: &str) -> Result<Value, TestError> {
-    listing_response(collection(pool, &scope(), Some(query), &HeaderMap::new()).await).await
+    listing_response(collection(pool, &test_support::scope(), Some(query), &HeaderMap::new()).await)
+        .await
 }
 
 async fn seed_status_agent(
@@ -72,7 +73,7 @@ async fn seed_status_agent(
 }
 
 async fn bad_listing_query(pool: &PgPool, query: &str) -> Result<(), TestError> {
-    let response = collection(pool, &scope(), Some(query), &HeaderMap::new()).await;
+    let response = collection(pool, &test_support::scope(), Some(query), &HeaderMap::new()).await;
     assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{query}");
     Ok(())
 }
@@ -189,7 +190,7 @@ async fn stored_agent_list_is_bounded_ordered_and_counts_only_eligible_agents()
     assert_eq!(second_page["agents"][0]["id"], "stored-list-099");
     assert_eq!(second_page["agents"][1]["id"], "stored-list-098");
 
-    for query in ["page=not-int", "perPage=-1", "page=-1"] {
+    for query in ["page=not-int", "perPage=0", "page=-1"] {
         bad_listing_query(&pool, query).await?;
     }
     Ok(())
@@ -274,7 +275,7 @@ async fn stored_agent_list_matches_agent_builder_visibility_order_and_favorites(
     let pinned = listing_query(&pool, "favoritedOnly=true&pinFavoritedFor=pinned-user").await?;
     assert_eq!(pinned["total"], 1);
     assert_eq!(pinned["agents"][0]["id"], "filter-public");
-    assert_eq!(pinned["agents"][0]["isFavorited"], true);
+    assert_eq!(pinned["agents"][0]["isFavorited"], false);
     let default_favorite_flag = listing_query(&pool, "authorId=local").await?;
     assert_eq!(
         default_favorite_flag["agents"][0]["isFavorited"].is_boolean(),

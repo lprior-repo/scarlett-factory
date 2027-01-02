@@ -13308,7 +13308,10 @@ components:
             - $ref: "#/components/schemas/RepositoryRef"
             - type: "null"
         created_by:
-          $ref: "#/components/schemas/Principal"
+          description: Principal that created the run, or null for legacy/direct runs without one.
+          oneOf:
+            - $ref: "#/components/schemas/Principal"
+            - type: "null"
         origin:
           $ref: "#/components/schemas/RunOrigin"
         labels:
@@ -13397,13 +13400,13 @@ components:
         graph_name:
           type: ["string", "null"]
         node_count:
-          type: integer
+          type: ["integer", "null"]
           format: int64
-          description: Number of nodes in the workflow graph.
+          description: Number of nodes in the workflow graph, or null when unknown.
         edge_count:
-          type: integer
+          type: ["integer", "null"]
           format: int64
-          description: Number of edges in the workflow graph.
+          description: Number of edges in the workflow graph, or null when unknown.
 
     AutomationRef:
       type: object

@@ -563,7 +563,11 @@ async fn workspace_skills_path_query_rejects_escape() -> TestResult {
     let fixture = Fixture::new().await?;
     fixture.publish().await?;
     let (status, response) = fixture
-        .send(Method::GET, &format!("{KEY}/skills/demo?path=../secret"), None)
+        .send(
+            Method::GET,
+            &format!("{KEY}/skills/demo?path=../secret"),
+            None,
+        )
         .await?;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{response}");
     Ok(())

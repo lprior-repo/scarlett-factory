@@ -22,7 +22,8 @@ fn unavailable() -> (StatusCode, Value) {
 }
 
 #[tokio::test]
-async fn disabled_aggregate_discovery_and_signals_validate_project_before_availability() -> TestResult {
+async fn disabled_aggregate_discovery_and_signals_validate_project_before_availability()
+-> TestResult {
     let lab = Lab::disabled().await?;
     let foreign = Uuid::from_u128(0xe500_0000_0000_4000_8000_0000_0000_0005).to_string();
     let project = PROJECT_A.to_string();
@@ -68,10 +69,7 @@ async fn disabled_mutations_validate_project_before_body_and_availability() -> T
         (Method::POST, "/api/observability/traces/delete"),
         (Method::POST, "/api/observability/traces/score"),
     ] {
-        for (project, expected) in [
-            (None, required()),
-            (Some(foreign.as_str()), not_found()),
-        ] {
+        for (project, expected) in [(None, required()), (Some(foreign.as_str()), not_found())] {
             let actual = send(
                 &lab.router,
                 method.clone(),
@@ -88,7 +86,14 @@ async fn disabled_mutations_validate_project_before_body_and_availability() -> T
             json!({})
         };
         assert_eq!(
-            send(&lab.router, method.clone(), path, Some(&project), Some(body)).await?,
+            send(
+                &lab.router,
+                method.clone(),
+                path,
+                Some(&project),
+                Some(body)
+            )
+            .await?,
             unavailable(),
             "{method} {path}"
         );

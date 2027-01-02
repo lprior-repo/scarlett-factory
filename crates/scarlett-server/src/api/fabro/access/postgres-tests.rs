@@ -2,8 +2,8 @@ use std::error::Error;
 
 use axum::http::header;
 use sha2::Digest as _;
-use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use sqlx::PgPool;
+use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use uuid::Uuid;
 
 use super::super::super::ScarlettCredentials;
@@ -36,9 +36,9 @@ struct Fixture {
 
 impl Fixture {
     async fn new() -> Result<Self, Box<dyn Error>> {
-        let url = std::env::var("DATABASE_URL").map_err(|_| {
-            "DATABASE_URL is required; run this test through the disposable PostgreSQL lab"
-        })?;
+        let url = std::env::var("DATABASE_URL").map_err(
+            |_| "DATABASE_URL is required; run this test through the disposable PostgreSQL lab",
+        )?;
         if std::env::var("SCARLETT_PG_TEST_URL").is_err() {
             return Err("SCARLETT_PG_TEST_URL is required; refusing a non-lab database".into());
         }
@@ -86,7 +86,8 @@ fn now() -> Timestamp {
 }
 
 fn later(seconds: i64) -> Timestamp {
-    now().checked_add(jiff::Span::new().seconds(seconds))
+    now()
+        .checked_add(jiff::Span::new().seconds(seconds))
         .unwrap_or_else(|error| panic!("{error}"))
 }
 
@@ -160,7 +161,15 @@ async fn dev_token_is_stateless_for_repeated_requests_and_any_user_agent() -> Te
         .fetch_one(&fixture.pool)
         .await?;
     assert_eq!(rows, 0);
-    assert!(listed(fixture.store().active_sessions(&AccessIdentity::new("fabro:dev", "dev"), now()).await).is_empty());
+    assert!(
+        listed(
+            fixture
+                .store()
+                .active_sessions(&AccessIdentity::new("fabro:dev", "dev"), now())
+                .await
+        )
+        .is_empty()
+    );
     fixture.drop().await
 }
 
@@ -172,17 +181,47 @@ async fn lists_only_the_calling_principals_active_sessions() -> TestResult {
     let other = principal("https://github.com", "other", "other");
     insert_session(&fixture, "one", &owner, "fabro-cli/one", later(3600), None).await?;
     insert_session(&fixture, "two", &owner, "fabro-cli/two", later(3600), None).await?;
-    insert_session(&fixture, "three", &other, "fabro-cli/three", later(3600), None).await?;
-    insert_session(&fixture, "expired", &owner, "fabro-cli/expired", later(-1), None).await?;
-    insert_session(&fixture, "revoked", &owner, "fabro-cli/revoked", later(3600), Some(now())).await?;
+    insert_session(
+        &fixture,
+        "three",
+        &other,
+        "fabro-cli/three",
+        later(3600),
+        None,
+    )
+    .await?;
+    insert_session(
+        &fixture,
+        "expired",
+        &owner,
+        "fabro-cli/expired",
+        later(-1),
+        None,
+    )
+    .await?;
+    insert_session(
+        &fixture,
+        "revoked",
+        &owner,
+        "fabro-cli/revoked",
+        later(3600),
+        Some(now()),
+    )
+    .await?;
 
     let sessions = listed(store.active_sessions(&owner.identity, now()).await);
     assert_eq!(sessions.len(), 2);
     assert!(sessions.iter().all(|session| session.login == "dev"));
-    let mut agents: Vec<_> = sessions.iter().map(|session| session.user_agent.as_str()).collect();
+    let mut agents: Vec<_> = sessions
+        .iter()
+        .map(|session| session.user_agent.as_str())
+        .collect();
     agents.sort_unstable();
     assert_eq!(agents, ["fabro-cli/one", "fabro-cli/two"]);
-    assert_eq!(listed(store.active_sessions(&other.identity, now()).await).len(), 1);
+    assert_eq!(
+        listed(store.active_sessions(&other.identity, now()).await).len(),
+        1
+    );
     fixture.drop().await
 }
 
@@ -195,11 +234,16 @@ async fn revoke_is_scoped_to_the_owner_and_idempotent() -> TestResult {
     let id = insert_session(&fixture, "one", &owner, "fabro-cli/one", later(3600), None).await?;
 
     assert!(!revoked(store.revoke(&foreign.identity, id, now()).await));
-    assert_eq!(listed(store.active_sessions(&owner.identity, now()).await).len(), 1);
+    assert_eq!(
+        listed(store.active_sessions(&owner.identity, now()).await).len(),
+        1
+    );
     assert!(revoked(store.revoke(&owner.identity, id, now()).await));
     assert!(listed(store.active_sessions(&owner.identity, now()).await).is_empty());
     assert!(!revoked(store.revoke(&owner.identity, id, now()).await));
-    assert!(!revoked(store.revoke(&owner.identity, Uuid::new_v4(), now()).await));
+    assert!(!revoked(
+        store.revoke(&owner.identity, Uuid::new_v4(), now()).await
+    ));
     fixture.drop().await
 }
 
@@ -213,9 +257,13 @@ async fn revoked_and_expired_tokens_do_not_authenticate_with_any_user_agent() ->
     assert!(revoked(store.revoke(&owner.identity, revoked_id, now()).await));
 
     for user_agent in ["fabro-cli/one", "fabro-cli/other", "browser"] {
-        let revoked = store.authenticate_cli("revoked", user_agent, now(), &owner).await;
+        let revoked = store
+            .authenticate_cli("revoked", user_agent, now(), &owner)
+            .await;
         assert!(matches!(revoked, Err(AuthError::Revoked)));
-        let expired = store.authenticate_cli("expired", user_agent, now(), &owner).await;
+        let expired = store
+            .authenticate_cli("expired", user_agent, now(), &owner)
+            .await;
         assert!(matches!(expired, Err(AuthError::Expired)));
     }
     fixture.drop().await
@@ -227,8 +275,16 @@ async fn repeated_authentication_updates_last_seen_without_duplicating() -> Test
     let store = fixture.store();
     let owner = principal("https://github.com", "dev", "dev");
     insert_session(&fixture, "one", &owner, "fabro-cli/one", later(3600), None).await?;
-    authenticated(store.authenticate_cli("one", "fabro-cli/one", now(), &owner).await);
-    authenticated(store.authenticate_cli("one", "fabro-cli/two", later(60), &owner).await);
+    authenticated(
+        store
+            .authenticate_cli("one", "fabro-cli/one", now(), &owner)
+            .await,
+    );
+    authenticated(
+        store
+            .authenticate_cli("one", "fabro-cli/two", later(60), &owner)
+            .await,
+    );
     let sessions = listed(store.active_sessions(&owner.identity, now()).await);
     assert_eq!(sessions.len(), 1);
     assert_eq!(sessions[0].last_seen_at, later(60));
@@ -261,7 +317,9 @@ async fn unavailable_store_reports_typed_errors() -> TestResult {
     assert!(matches!(listed, Err(SessionStoreError::Unavailable)));
     let revoked = store.revoke(&owner.identity, Uuid::new_v4(), now()).await;
     assert!(matches!(revoked, Err(SessionStoreError::Unavailable)));
-    let authenticated = store.authenticate_cli(TOKEN, "fabro-cli/one", now(), &owner).await;
+    let authenticated = store
+        .authenticate_cli(TOKEN, "fabro-cli/one", now(), &owner)
+        .await;
     assert!(matches!(authenticated, Err(AuthError::Store)));
     fixture.drop().await
 }

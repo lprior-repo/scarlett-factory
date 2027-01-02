@@ -444,7 +444,12 @@ pub(super) async fn list_trace(pool: &PgPool, request: Request, trace: &str) -> 
     .await
 }
 
-pub(super) async fn get_trace_score(pool: &PgPool, request: Request, trace: &str, score_id: &str) -> Response {
+pub(super) async fn get_trace_score(
+    pool: &PgPool,
+    request: Request,
+    trace: &str,
+    score_id: &str,
+) -> Response {
     let auth = match resolve_request_auth(&request) {
         Ok(auth) => auth,
         Err(error) => return auth_failure(request.headers(), error),
@@ -452,12 +457,29 @@ pub(super) async fn get_trace_score(pool: &PgPool, request: Request, trace: &str
     let headers = request.headers().clone();
     let trace_id = hono_decode_component(trace).into_owned();
     let score_id = hono_decode_component(score_id).into_owned();
-    let mut tx = match pool.begin().await { Ok(tx) => tx, Err(_) => return internal_error(&headers) };
-    let sql = format!("SELECT {PROJ_COLS} FROM public.scarlett_scorers WHERE \"userId\" IS NOT DISTINCT FROM $1 AND \"organizationId\" IS NOT DISTINCT FROM $2 AND \"id\" = $3 AND \"traceId\" = $4", PROJ_COLS = PROJ_COLS);
-    let row = sqlx::query_as::<_, ScoreRow>(&sql).bind(&auth.user_id).bind(&auth.org_id).bind(&score_id).bind(&trace_id).fetch_optional(&mut *tx).await;
-    let row = match row { Ok(row) => row, Err(_) => return internal_error(&headers) };
+    let mut tx = match pool.begin().await {
+        Ok(tx) => tx,
+        Err(_) => return internal_error(&headers),
+    };
+    let sql = format!(
+        "SELECT {PROJ_COLS} FROM public.scarlett_scorers WHERE \"userId\" IS NOT DISTINCT FROM $1 AND \"organizationId\" IS NOT DISTINCT FROM $2 AND \"id\" = $3 AND \"traceId\" = $4",
+        PROJ_COLS = PROJ_COLS
+    );
+    let row = sqlx::query_as::<_, ScoreRow>(&sql)
+        .bind(&auth.user_id)
+        .bind(&auth.org_id)
+        .bind(&score_id)
+        .bind(&trace_id)
+        .fetch_optional(&mut *tx)
+        .await;
+    let row = match row {
+        Ok(row) => row,
+        Err(_) => return internal_error(&headers),
+    };
     let _ = tx.rollback().await;
-    let score = row.map(|row| Value::Object(project_row(&row, &auth.org_id))).unwrap_or(Value::Null);
+    let score = row
+        .map(|row| Value::Object(project_row(&row, &auth.org_id)))
+        .unwrap_or(Value::Null);
     native_json(StatusCode::OK, json!({"score": score}), &headers)
 }
 

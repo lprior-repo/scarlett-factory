@@ -195,7 +195,11 @@ fn dev_principal() -> AccessPrincipal {
 }
 
 fn bearer_token(request: &Request) -> Option<&str> {
-    let value = request.headers().get(header::AUTHORIZATION)?.to_str().ok()?;
+    let value = request
+        .headers()
+        .get(header::AUTHORIZATION)?
+        .to_str()
+        .ok()?;
     let (scheme, token) = value.split_once(' ')?;
     if !scheme.eq_ignore_ascii_case("bearer") || token.is_empty() {
         return None;
@@ -340,10 +344,10 @@ pub fn access_router(storage: &ProjectReads) -> Result<Router, access::AccessIni
 }
 
 pub(crate) mod artifacts;
+pub(crate) mod configuration;
 pub(crate) mod control;
 #[path = "control-presenter.rs"]
 mod control_presenter;
-pub(crate) mod fb01;
 pub(crate) mod fb02;
 pub(crate) mod fb04;
 pub(crate) mod fb05;
@@ -353,7 +357,6 @@ pub(crate) mod fb08;
 pub(crate) mod fb09;
 pub(crate) mod fb10;
 pub(crate) mod fb11;
-pub(crate) mod configuration;
 pub(crate) mod fb13;
 pub(crate) mod fb14_catalog;
 pub(crate) mod fb14_charge;

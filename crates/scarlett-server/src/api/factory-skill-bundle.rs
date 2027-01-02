@@ -853,7 +853,10 @@ mod tests {
         let frontmatter = "---\r\nname: demo\r\n---";
         assert_eq!(preview_content(frontmatter), frontmatter);
         assert_eq!(preview_content("---\nname: demo\n"), "---\nname: demo");
-        assert_eq!(preview_content("\u{feff}---\nname: demo\n---\nBody"), "Body");
+        assert_eq!(
+            preview_content("\u{feff}---\nname: demo\n---\nBody"),
+            "Body"
+        );
     }
 
     #[test]
