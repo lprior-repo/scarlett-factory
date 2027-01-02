@@ -13,5 +13,8 @@ pub async fn install(
     sqlx::raw_sql(include_str!("../../../../../migrations/0310-api-credentials.sql"))
         .execute(&mut **transaction)
         .await?;
+    sqlx::raw_sql(include_str!("../../../../../migrations/0330-mcp-tasks.sql"))
+        .execute(&mut **transaction)
+        .await?;
     Ok(())
 }
