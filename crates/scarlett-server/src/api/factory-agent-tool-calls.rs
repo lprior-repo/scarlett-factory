@@ -4,8 +4,11 @@ use super::{
     direct_inbox, factory_request_gate, factory_scarlett_task_tools, json, json_type_name,
     malformed_json, native_json, not_found, registry, resolve_request_auth, root_not_expected,
     root_not_object, route_gate_failure, save_workflow, serialized_read, snapshot_unavailable,
-    workflow_management, workspace_reads,
+    workflow_management,
 };
+
+#[cfg(target_os = "linux")]
+use super::workspace_reads;
 
 pub(in crate::units) fn listing_name(tool_id: &str) -> Option<&'static str> {
     [

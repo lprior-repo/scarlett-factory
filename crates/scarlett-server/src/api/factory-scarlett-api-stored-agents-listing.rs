@@ -14,7 +14,7 @@ use crate::units::{
     },
 };
 
-const PAGE_SIZE: i64 = 100;
+pub(super) const PAGE_SIZE: i64 = 100;
 
 struct Listing {
     status: &'static str,

@@ -29,7 +29,14 @@ pub(super) async fn get_speakers(
     if let Some(response) = route_gate_failure(&request) {
         return response;
     }
-    dispatch(&storage, &agent_id, request.headers(), Action::Speakers).await
+    dispatch(
+        &storage,
+        StoredScope::of(request.extensions()),
+        &agent_id,
+        request.headers(),
+        Action::Speakers,
+    )
+    .await
 }
 
 pub(super) async fn get_listener(

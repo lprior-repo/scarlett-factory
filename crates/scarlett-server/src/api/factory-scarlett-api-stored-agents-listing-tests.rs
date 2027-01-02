@@ -5,7 +5,8 @@ use replay_db_rs::{ReplayDb, ToolPaths};
 use serde_json::Value;
 use sqlx::PgPool;
 
-use super::{STORED_AGENT_PAGE_SIZE, collection};
+use super::listing::{PAGE_SIZE, collection};
+use crate::units::parity::mastra::stored_scope::test_support;
 
 type TestError = Box<dyn Error + Send + Sync>;
 
@@ -14,6 +15,7 @@ async fn fixture() -> Result<(ReplayDb, PgPool), TestError> {
     let storage =
         crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&db.url());
     crate::fresh_schema::ensure_public_schema(&mut *storage.pool.acquire().await?).await?;
+    test_support::scope_raw_inserts(&storage.pool).await?;
     Ok((db, storage.pool))
 }
 
@@ -33,11 +35,11 @@ async fn seed(pool: &PgPool, count: i32) -> Result<(), TestError> {
 }
 
 async fn listing(pool: &PgPool) -> Result<Value, TestError> {
-    listing_response(collection(pool, None, &HeaderMap::new()).await).await
+    listing_response(collection(pool, &test_support::scope(), None, &HeaderMap::new()).await).await
 }
 
 async fn listing_query(pool: &PgPool, query: &str) -> Result<Value, TestError> {
-    listing_response(collection(pool, Some(query), &HeaderMap::new()).await).await
+    listing_response(collection(pool, &test_support::scope(), Some(query), &HeaderMap::new()).await).await
 }
 
 async fn seed_status_agent(
@@ -70,7 +72,7 @@ async fn seed_status_agent(
 }
 
 async fn bad_listing_query(pool: &PgPool, query: &str) -> Result<(), TestError> {
-    let response = collection(pool, Some(query), &HeaderMap::new()).await;
+    let response = collection(pool, &test_support::scope(), Some(query), &HeaderMap::new()).await;
     assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{query}");
     Ok(())
 }
@@ -150,7 +152,7 @@ async fn stored_agent_list_is_bounded_ordered_and_counts_only_eligible_agents()
     sqlx::query("TRUNCATE scarlett_agents CASCADE")
         .execute(&pool)
         .await?;
-    seed(&pool, STORED_AGENT_PAGE_SIZE as i32).await?;
+    seed(&pool, PAGE_SIZE as i32).await?;
     let exact_page = listing(&pool).await?;
     assert_eq!(exact_page["agents"].as_array().map(Vec::len), Some(100));
     assert_eq!(exact_page["total"], 100);
@@ -161,7 +163,7 @@ async fn stored_agent_list_is_bounded_ordered_and_counts_only_eligible_agents()
     sqlx::query("TRUNCATE scarlett_agents CASCADE")
         .execute(&pool)
         .await?;
-    seed(&pool, STORED_AGENT_PAGE_SIZE as i32 + 1).await?;
+    seed(&pool, PAGE_SIZE as i32 + 1).await?;
     let over_page = listing(&pool).await?;
     assert_eq!(over_page["agents"].as_array().map(Vec::len), Some(100));
     assert_eq!(over_page["total"], 101);
