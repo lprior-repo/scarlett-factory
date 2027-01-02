@@ -172,6 +172,35 @@ async fn malformed_run_id_is_a_bad_request_before_run_lookup() {
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     let value = body(response).await;
     assert_eq!(value["errors"][0]["detail"], "Invalid run ID.");
+
+    let response = app
+        .oneshot(request(
+            "GET",
+            "/api/v1/runs/not-a-ulid/pull_request",
+            None,
+            None,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let value = body(response).await;
+    assert_eq!(value["errors"][0]["detail"], "Invalid run ID.");
+}
+
+#[tokio::test]
+async fn request_id_stream_error_drops_stale_content_length() {
+    let stream = futures::stream::iter([
+        Ok::<_, axum::Error>(Bytes::from_static(b"{\"errors\":")),
+        Err(axum::Error::new(std::io::Error::other("stream failed"))),
+    ]);
+    let response = Response::builder()
+        .status(StatusCode::BAD_REQUEST)
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(header::CONTENT_LENGTH, "999")
+        .body(Body::from_stream(stream))
+        .unwrap();
+    let response = with_request_id(response, "request-id".to_owned()).await;
+    assert!(!response.headers().contains_key(header::CONTENT_LENGTH));
 }
 
 #[tokio::test]
@@ -198,6 +227,47 @@ async fn request_id_rewrite_replaces_stale_content_length() {
     assert_eq!(length, bytes.len());
     let value: Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(value["request_id"], request_id);
+    assert_eq!(value["errors"][0]["request_id"], request_id);
+}
+
+#[tokio::test]
+async fn request_id_preserves_success_and_non_envelope_json() {
+    for (status, bytes) in [
+        (StatusCode::OK, &br#"{"status":"pending"}"#[..]),
+        (StatusCode::OK, &br#"[{"status":"pending"}]"#[..]),
+        (StatusCode::BAD_REQUEST, &br#"["not-an-error-envelope"]"#[..]),
+        (StatusCode::BAD_REQUEST, &br#"null"#[..]),
+    ] {
+        let response = Response::builder()
+            .status(status)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(bytes))
+            .unwrap();
+        let response = with_request_id(response, "request-id".to_owned()).await;
+        assert_eq!(
+            to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap()
+                .as_ref(),
+            bytes
+        );
+    }
+}
+
+#[tokio::test]
+async fn oversized_error_body_is_not_emptied() {
+    let detail = "x".repeat((1 << 20) + 1);
+    let response = error_response(ApiError {
+        status: ApiErrorKind::BadRequest,
+        code: None,
+        detail: detail.clone(),
+    });
+    let response = with_request_id(response, "request-id".to_owned()).await;
+    let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    assert!(bytes.len() > 1 << 20);
+    let value: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(value["errors"][0]["detail"], detail);
+    assert_eq!(value["errors"][0]["request_id"], "request-id");
 }
 
 #[tokio::test]
@@ -262,7 +332,9 @@ async fn create_response_omits_absent_result_fields_and_sets_poll_headers() {
         "/api/v1/runs/01ARZ3NDEKTSV4RRFFQ69G5FAV/pull_request/creation"
     );
     assert_eq!(response.headers().get(header::RETRY_AFTER).unwrap(), "1");
+    assert!(response.headers().contains_key("x-request-id"));
     let value = body(response).await;
+    assert!(value.get("request_id").is_none());
     assert_eq!(value["status"], "pending");
     assert!(value.get("pull_request").is_none());
     assert!(value.get("error").is_none());
@@ -431,7 +503,7 @@ async fn webhook_rejects_bodies_over_ten_mebibytes() {
 }
 
 #[tokio::test]
-async fn http_errors_keep_fabro_codes_and_repo_check_needs_no_project() {
+async fn http_errors_keep_fabro_codes_and_repo_check_requires_project() {
     let app = app("project").await;
     let response = app
         .clone()
@@ -485,13 +557,13 @@ async fn http_errors_keep_fabro_codes_and_repo_check_needs_no_project() {
         .unwrap();
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     let value = body(response).await;
-    assert_eq!(value["errors"][0]["detail"], "invalid github repo");
+    assert_eq!(value["errors"][0]["code"], "project_required");
 
     let response = app
         .oneshot(request(
             "GET",
             "/api/v1/repos/github/acme/widgets",
-            None,
+            Some("project"),
             None,
         ))
         .await

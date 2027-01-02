@@ -1,10 +1,11 @@
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
+use crate::auth::identity::percent_decode;
 use crate::fabro::github::{GithubClient, GithubError, PullRequestDetails};
 use crate::fabro::store::{
     CreateValidationError, PullRequestCreation, PullRequestLink, PullRequestStore, RequestCreation,
-    RunFacade, RunFacadeError, RunPullRequestInputs, StoreError,
+    RequestCreationError, RunFacade, RunFacadeError, RunPullRequestInputs, StoreError,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -183,33 +184,36 @@ where
         request: CreateRunPullRequestRequest,
     ) -> Result<(u16, PullRequestCreation), ApiError> {
         let scope = self.runs.scope(external_run_id).await?;
-        if let Some(creation) = self.store.creation(&scope).await?.filter(|creation| {
-            creation.status == crate::fabro::store::PullRequestCreationStatus::Pending
-        }) {
-            return Ok((202, creation));
-        }
-        self.runs
-            .pull_request_inputs(&scope, request.force)
-            .await
-            .map_err(validation_error)?;
-        self.github.as_ref().ok_or_else(integration_unavailable)?;
-        let model = match request.model.filter(|model| !model.trim().is_empty()) {
-            Some(model) => model,
-            None => self
+        let request_model = request
+            .model
+            .filter(|model| !model.trim().is_empty())
+            .map(|model| model.trim().to_owned());
+        let prepare = || async {
+            let inputs = self
                 .runs
-                .default_model()
+                .pull_request_inputs(&scope, request.force)
                 .await
-                .map_err(|error| match error {
+                .map_err(validation_error)?;
+            validate_creation_inputs(&inputs, request.force).map_err(validation_error)?;
+            self.github.as_ref().ok_or_else(integration_unavailable)?;
+            match &request_model {
+                Some(model) => Ok(model.clone()),
+                None => self.runs.default_model().await.map_err(|error| match error {
                     RunFacadeError::Unavailable(detail) => {
                         ApiError::new(ApiErrorKind::BadRequest, None, detail)
                     }
                     other => other.into(),
-                })?,
+                }),
+            }
         };
         match self
             .store
-            .request_creation(&scope, &model, request.force, (self.clock)())
-            .await?
+            .request_creation_with(&scope, request.force, (self.clock)(), prepare)
+            .await
+            .map_err(|error| match error {
+                RequestCreationError::Store(error) => error.into(),
+                RequestCreationError::Prepare(error) => error,
+            })?
         {
             RequestCreation::Accepted(creation) => {
                 self.runs
@@ -488,7 +492,9 @@ fn validation_error(error: CreateValidationError) -> ApiError {
             "unsupported_host",
             format!("Pull request operations support github.com only (got {host})."),
         ),
-        CreateValidationError::InvalidOrigin(detail) => (ApiErrorKind::BadRequest, "", detail),
+        CreateValidationError::InvalidOrigin(detail) => {
+            (ApiErrorKind::BadRequest, "invalid_repo_origin", detail)
+        }
     };
     ApiError::new(status, (!code.is_empty()).then_some(code), detail)
 }
@@ -566,20 +572,51 @@ fn validate_github_origin_path(raw_url: &str) -> Result<(), CreateValidationErro
             "Not a GitHub HTTPS URL identifying one repository".to_owned(),
         )
     };
-    let https = raw_url.strip_prefix("https://").ok_or_else(invalid)?;
-    let without_credentials = https
-        .split_once('@')
-        .map_or(https, |(_, after_credentials)| after_credentials);
-    let path = without_credentials
-        .strip_prefix("github.com/")
-        .ok_or_else(invalid)?
-        .trim_end_matches('/');
-    let path = path.strip_suffix(".git").unwrap_or(path);
+    let origin = url::Url::parse(raw_url).map_err(|_| invalid())?;
+    if origin.scheme() != "https"
+        || origin.host_str() != Some("github.com")
+        || origin.port_or_known_default() != Some(443)
+        || origin.port().is_some_and(|port| port != 443)
+        || !origin.username().is_empty()
+        || origin.password().is_some()
+        || origin.query().is_some()
+        || origin.fragment().is_some()
+    {
+        return Err(invalid());
+    }
+    let path = raw_github_path(raw_url).ok_or_else(invalid)?;
+    let path = path.strip_suffix('/').unwrap_or(path);
     let mut segments = path.split('/');
     let owner = segments.next().filter(|segment| !segment.is_empty());
     let repo = segments.next().filter(|segment| !segment.is_empty());
     if owner.is_none() || repo.is_none() || segments.next().is_some() {
         return Err(invalid());
+    }
+    let owner = owner.ok_or_else(invalid)?;
+    let repo = repo.ok_or_else(invalid)?;
+    for segment in [owner, repo] {
+        validate_origin_segment(segment).map_err(|_| invalid())?;
+    }
+    if repo.strip_suffix(".git").is_some_and(str::is_empty) {
+        return Err(invalid());
+    }
+    Ok(())
+}
+
+fn raw_github_path(raw_url: &str) -> Option<&str> {
+    let authority = raw_url.find("://")? + 3;
+    let remainder = raw_url.get(authority..)?;
+    let path_start = remainder.find('/')?;
+    remainder.get(path_start + 1..)
+}
+
+fn validate_origin_segment(segment: &str) -> Result<(), ()> {
+    if matches!(segment, "." | "..") {
+        return Err(());
+    }
+    let decoded = percent_decode(segment).ok_or(())?;
+    if decoded.contains(['/', '\\']) || matches!(decoded.as_str(), "." | "..") {
+        return Err(());
     }
     Ok(())
 }

@@ -209,6 +209,24 @@ pub enum StoreError {
     InvalidData(String),
 }
 
+#[derive(Debug)]
+pub enum RequestCreationError<E> {
+    Store(StoreError),
+    Prepare(E),
+}
+
+impl<E> From<StoreError> for RequestCreationError<E> {
+    fn from(error: StoreError) -> Self {
+        Self::Store(error)
+    }
+}
+
+impl<E> From<sqlx::Error> for RequestCreationError<E> {
+    fn from(error: sqlx::Error) -> Self {
+        Self::Store(error.into())
+    }
+}
+
 #[derive(Clone)]
 pub struct PullRequestStore {
     pool: PgPool,
@@ -326,6 +344,27 @@ impl PullRequestStore {
         force: bool,
         now: Timestamp,
     ) -> Result<RequestCreation, StoreError> {
+        self.request_creation_with(scope, force, now, || async {
+            Ok::<_, std::convert::Infallible>(model.to_owned())
+        })
+        .await
+        .map_err(|error| match error {
+            RequestCreationError::Store(error) => error,
+            RequestCreationError::Prepare(never) => match never {},
+        })
+    }
+
+    pub async fn request_creation_with<F, Fut, E>(
+        &self,
+        scope: &RunScope,
+        force: bool,
+        now: Timestamp,
+        prepare: F,
+    ) -> Result<RequestCreation, RequestCreationError<E>>
+    where
+        F: FnOnce() -> Fut + Send,
+        Fut: Future<Output = Result<String, E>> + Send,
+    {
         let mut transaction = self.pool.begin().await?;
         lock_run_row(&mut transaction, scope).await?;
         if let Some(link) = read_link(&mut transaction, scope).await? {
@@ -338,6 +377,7 @@ impl PullRequestStore {
                 return Ok(RequestCreation::Pending(creation));
             }
         }
+        let model = prepare().await.map_err(RequestCreationError::Prepare)?;
         let id = new_creation_id(now);
         sqlx::query(
             "INSERT INTO scarlett_api_run_pull_requests \
@@ -352,7 +392,7 @@ impl PullRequestStore {
         .bind(&scope.project_id)
         .bind(scope.run_id)
         .bind(&id)
-        .bind(model)
+        .bind(&model)
         .bind(force)
         .bind(now.as_millisecond())
         .execute(&mut *transaction)
@@ -361,7 +401,7 @@ impl PullRequestStore {
         Ok(RequestCreation::Accepted(PullRequestCreation {
             id,
             status: PullRequestCreationStatus::Pending,
-            model: model.to_owned(),
+            model,
             force,
             requested_at: now,
             updated_at: now,

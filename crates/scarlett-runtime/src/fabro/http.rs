@@ -1,9 +1,10 @@
 use std::future::Future;
 use std::sync::Arc;
 
+use futures::StreamExt as _;
 use uuid::Uuid;
 
-use axum::body::Bytes;
+use axum::body::{Body, Bytes, BytesMut};
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{DefaultBodyLimit, Path, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
@@ -85,7 +86,7 @@ pub const ROUTE_METADATA: [RouteMetadata; 9] = [
         operation: "getGithubRepo",
         method: "GET",
         path: "/api/v1/repos/github/{owner}/{name}",
-        project_scoped: false,
+        project_scoped: true,
     },
 ];
 
@@ -237,14 +238,13 @@ async fn request_context(
         "x-request-id",
         HeaderValue::from_str(&request_id).expect("UUID is a valid header value"),
     );
-    if response.status().is_client_error() || response.status().is_server_error() {
-        with_request_id(response, request_id).await
-    } else {
-        response
-    }
+    with_request_id(response, request_id).await
 }
 
 async fn with_request_id(response: Response, request_id: String) -> Response {
+    if !response.status().is_client_error() && !response.status().is_server_error() {
+        return response;
+    }
     let content_type = response
         .headers()
         .get(header::CONTENT_TYPE)
@@ -259,44 +259,52 @@ async fn with_request_id(response: Response, request_id: String) -> Response {
         return response;
     }
     let (mut parts, body) = response.into_parts();
-    let bytes = match axum::body::to_bytes(body, 1 << 20).await {
-        Ok(bytes) => bytes,
-        Err(_) => {
-            parts.headers.remove(header::CONTENT_LENGTH);
-            return Response::from_parts(parts, axum::body::Body::empty());
-        }
-    };
-    let mut value: serde_json::Value = match serde_json::from_slice(&bytes) {
-        Ok(value) => value,
-        Err(_) => return Response::from_parts(parts, axum::body::Body::from(bytes)),
-    };
-    let Some(object) = value.as_object_mut() else {
-        return Response::from_parts(parts, axum::body::Body::from(bytes));
-    };
-    if let Some(errors) = object
-        .get_mut("errors")
-        .and_then(serde_json::Value::as_array_mut)
-    {
-        for error in errors {
-            if let Some(error) = error.as_object_mut() {
-                error.insert(
-                    "request_id".to_owned(),
-                    serde_json::Value::String(request_id.clone()),
-                );
+    let mut stream = body.into_data_stream();
+    let mut buffered = BytesMut::new();
+    while let Some(chunk) = stream.next().await {
+        match chunk {
+            Ok(chunk) => buffered.extend_from_slice(&chunk),
+            Err(error) => {
+                parts.headers.remove(header::CONTENT_LENGTH);
+                let prefix = futures::stream::iter([Ok::<Bytes, axum::Error>(
+                    std::mem::take(&mut buffered).freeze(),
+                )]);
+                let remainder = futures::stream::once(async move { Err(error) }).chain(stream);
+                return Response::from_parts(parts, Body::from_stream(prefix.chain(remainder)));
             }
         }
     }
-    object.insert(
-        "request_id".to_owned(),
-        serde_json::Value::String(request_id),
-    );
+    let bytes = buffered.freeze();
+    let mut value: serde_json::Value = match serde_json::from_slice(&bytes) {
+        Ok(value) => value,
+        Err(_) => return Response::from_parts(parts, Body::from(bytes)),
+    };
+    let Some(errors) = value
+        .get_mut("errors")
+        .and_then(serde_json::Value::as_array_mut)
+    else {
+        return Response::from_parts(parts, Body::from(bytes));
+    };
+    for error in errors {
+        if let Some(error) = error.as_object_mut() {
+            error.insert(
+                "request_id".to_owned(),
+                serde_json::Value::String(request_id.clone()),
+            );
+        }
+    }
+    if let Some(object) = value.as_object_mut() {
+        object.insert(
+            "request_id".to_owned(),
+            serde_json::Value::String(request_id),
+        );
+    }
     let bytes = serde_json::to_vec(&value).map(Bytes::from).unwrap_or(bytes);
-    let mut parts = parts;
     parts.headers.insert(
         header::CONTENT_LENGTH,
         HeaderValue::from_str(&bytes.len().to_string()).expect("content length is valid"),
     );
-    Response::from_parts(parts, axum::body::Body::from(bytes))
+    Response::from_parts(parts, Body::from(bytes))
 }
 
 pub async fn receive_github_webhook<R, G>(
@@ -440,12 +448,17 @@ where
 pub async fn get_github_repo<R, G>(
     State(state): State<Arc<FabroHttp<R, G>>>,
     Path((owner, name)): Path<(String, String)>,
+    headers: HeaderMap,
 ) -> Response
 where
     R: RunFacade + Clone,
     G: GithubClient + Clone,
 {
-    json_response(state.service(None).repo(&owner, &name).await)
+    let project_id = match project_id(&headers) {
+        Ok(project_id) => project_id,
+        Err(error) => return error_response(error),
+    };
+    json_response(state.service(Some(project_id)).repo(&owner, &name).await)
 }
 
 fn run_project(headers: &HeaderMap, id: &str) -> Result<String, ApiError> {

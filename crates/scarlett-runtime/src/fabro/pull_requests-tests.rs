@@ -6,7 +6,9 @@ use serde_json::Value;
 
 use super::*;
 use crate::fabro::github::{PullRequestAuthor, PullRequestTimestamps, RepositoryDetails};
-use crate::fabro::store::{LinkUrlError, PullRequestCreationStatus, PullRequestLink, RunScope};
+use crate::fabro::store::{
+    CreationOutcome, LinkUrlError, PullRequestCreationStatus, PullRequestLink, RunScope,
+};
 
 #[derive(Clone)]
 struct FakeRuns {
@@ -228,7 +230,8 @@ async fn new_service(
 async fn pending_create_replays_and_enqueue_happens_once() {
     let runs = FakeRuns::ready(scope());
     let enqueued = runs.enqueued.clone();
-    let service = new_service(runs, Some(FakeGithub::default())).await;
+    let mut runs = runs;
+    let service = new_service(runs.clone(), Some(FakeGithub::default())).await;
     let request = CreateRunPullRequestRequest {
         force: false,
         model: Some("model-a".to_owned()),
@@ -250,6 +253,95 @@ async fn pending_create_replays_and_enqueue_happens_once() {
     assert_eq!(replay, first);
     assert_eq!(enqueued.lock().unwrap().len(), 1);
     assert_eq!(service.creation(&scope().external_id).await.unwrap(), first);
+
+    let mut invalid_inputs = clone_valid(&runs.inputs.clone().unwrap());
+    invalid_inputs.diff.clear();
+    invalid_inputs.normalized_origin = "https://github.com:444/acme/widgets".to_owned();
+    runs.inputs = Ok(invalid_inputs);
+    runs.model = Err(RunFacadeError::Unavailable("missing model".to_owned()));
+    let service = PullRequestService::new(runs, service.store.clone(), None);
+    let (status, replay) = service
+        .create(
+            &scope().external_id,
+            CreateRunPullRequestRequest {
+                force: true,
+                model: None,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(status, 202);
+    assert_eq!(replay, first);
+    assert_eq!(enqueued.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn failed_creation_retries_with_a_new_id_and_success_conflicts() {
+    let runs = FakeRuns::ready(scope());
+    let enqueued = runs.enqueued.clone();
+    let service = new_service(runs, Some(FakeGithub::default())).await;
+    let (status, first) = service
+        .create(
+            &scope().external_id,
+            CreateRunPullRequestRequest {
+                force: false,
+                model: None,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(status, 202);
+    let run = enqueued.lock().unwrap().first().unwrap().0.clone();
+    assert!(service
+        .store
+        .complete_creation(
+            &run,
+            &first.id,
+            CreationOutcome::Failed("GitHub unavailable".to_owned()),
+            Timestamp::from_second(1_700_000_001).unwrap(),
+        )
+        .await
+        .unwrap());
+
+    let (status, retry) = service
+        .create(
+            &scope().external_id,
+            CreateRunPullRequestRequest {
+                force: true,
+                model: Some("model-b".to_owned()),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(status, 202);
+    assert_ne!(retry.id, first.id);
+    assert_eq!(retry.model, "model-b");
+    assert!(retry.force);
+    assert_eq!(enqueued.lock().unwrap().len(), 2);
+
+    assert!(service
+        .store
+        .complete_creation(
+            &run,
+            &retry.id,
+            CreationOutcome::Succeeded(link()),
+            Timestamp::from_second(1_700_000_002).unwrap(),
+        )
+        .await
+        .unwrap());
+    let error = service
+        .create(
+            &scope().external_id,
+            CreateRunPullRequestRequest {
+                force: false,
+                model: None,
+            },
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(error.status, ApiErrorKind::Conflict);
+    assert_eq!(error.code.as_deref(), Some("pull_request_exists"));
+    assert_eq!(enqueued.lock().unwrap().len(), 2);
 }
 
 #[tokio::test]
@@ -684,6 +776,8 @@ fn creation_origin_accepts_upstream_github_repository_urls() {
         "https://github.com/acme/widgets",
         "https://github.com/acme/widgets.git",
         "https://github.com/acme/widgets/",
+        "https://github.com:443/acme/widgets",
+        "https://github.com:443/acme/widgets.git",
     ] {
         let inputs = RunPullRequestInputs {
             normalized_origin: origin.to_owned(),
@@ -691,11 +785,32 @@ fn creation_origin_accepts_upstream_github_repository_urls() {
         };
         assert!(validate_creation_inputs(&inputs, false).is_ok(), "{origin}");
     }
-    let inputs = RunPullRequestInputs {
-        normalized_origin: "https://github.com/acme/widgets/issues".to_owned(),
-        ..clone_valid(&valid)
-    };
-    assert!(validate_creation_inputs(&inputs, false).is_err());
+    for origin in [
+        "https://github.com/acme/widgets/issues",
+        "https://github.com/acme/widgets.git/issues",
+        "https://github.com/acme/widgets//",
+        "https://github.com/acme//widgets",
+        "https://github.com/acme/widgets/.",
+        "https://github.com/acme/widgets/%2E",
+        "https://github.com/acme/widgets%2Fissues",
+        "https://github.com/acme/widgets%5Cissues",
+        "https://github.com/acme%2Fwidgets",
+        "https://github.com:444/acme/widgets",
+        "https://user@github.com/acme/widgets",
+        "https://github.com/acme/widgets?x=1",
+        "https://github.com/acme/widgets#fragment",
+    ] {
+        let inputs = RunPullRequestInputs {
+            normalized_origin: origin.to_owned(),
+            ..clone_valid(&valid)
+        };
+        let error = validate_creation_inputs(&inputs, false).unwrap_err();
+        assert!(matches!(error, CreateValidationError::InvalidOrigin(_)), "{origin}");
+        assert_eq!(
+            validation_error(error).code.as_deref(),
+            Some("invalid_repo_origin")
+        );
+    }
 }
 
 #[test]
