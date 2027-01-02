@@ -643,7 +643,7 @@ impl State {
             return false;
         }
         if token.from.get() == 0 {
-            return token.edge.get() == u32::MAX - to.get();
+            return token.sourceless_edge_for(to);
         }
         let Some(edge) = self.live.graph().edges.get(token.edge.as_usize()) else {
             return false;
