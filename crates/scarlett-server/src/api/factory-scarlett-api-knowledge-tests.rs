@@ -479,6 +479,168 @@ async fn knowledge_sequence_search_filters_live_typed_items() -> TestResult {
 }
 
 #[tokio::test]
+async fn knowledge_search_canonical_name_gets_tier_zero() -> TestResult {
+    let fixture = fixture().await?;
+    sqlx::query("INSERT INTO scarlett_knowledge_pages (org_id,project_id,instance_key,id,scope_id,is_scope,name,body,updated_at) VALUES ('local',$1,'main','aa-x','aa-x',FALSE,'Other','refund ticket','2026-01-01T00:00:00Z'),('local',$1,'main','zz-w','zz-w',FALSE,'Ｒｅｆｕｎｄ ticket','refund ticket','2026-01-01T00:00:00Z')")
+        .bind(&fixture.project).execute(&fixture.pool).await?;
+    let (status, body) = request(
+        &fixture,
+        "/api/knowledge/main/search?q=refund%20ticket&limit=1",
+    )
+    .await?;
+    assert_eq!(status, 200);
+    assert_eq!(result_ids(&body), vec!["zz-w"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn knowledge_search_full_width_phrase_does_not_match_canonical_name() -> TestResult {
+    let fixture = fixture().await?;
+    sqlx::query("INSERT INTO scarlett_knowledge_pages (org_id,project_id,instance_key,id,scope_id,is_scope,name) VALUES ('local',$1,'main','aa-m','aa-m',FALSE,'Refund ticket'),('local',$1,'main','zz-w','zz-w',FALSE,'ticket Ｒｅｆｕｎｄ')")
+        .bind(&fixture.project).execute(&fixture.pool).await?;
+    let (status, body) = request(
+        &fixture,
+        "/api/knowledge/main/search?q=%EF%BC%B2%EF%BD%85%EF%BD%86%EF%BD%95%EF%BD%8E%EF%BD%84%20ticket",
+    )
+    .await?;
+    assert_eq!(status, 200);
+    assert_eq!(result_ids(&body), vec!["zz-w", "aa-m"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn knowledge_graph_note_order_follows_walk_not_ids() -> TestResult {
+    let fixture = fixture().await?;
+    scope(&fixture, "root", None, "Root").await?;
+    page(&fixture, "zzz", Some("root"), "root", "Zed").await?;
+    page(&fixture, "aaa", Some("zzz"), "zzz", "Ay").await?;
+    page(&fixture, "target-a", None, "root", "Target A").await?;
+    page(&fixture, "target-z", None, "root", "Target Z").await?;
+    sqlx::query("INSERT INTO scarlett_knowledge_notes (org_id,project_id,instance_key,id,page_id,text,mentions) VALUES ('local',$1,'main','n-z1','zzz','zed note',ARRAY['target-z']),('local',$1,'main','n-a1','aaa','ay note',ARRAY['target-a'])")
+        .bind(&fixture.project).execute(&fixture.pool).await?;
+    let (status, body) = request(&fixture, "/api/knowledge/main/graph?rootId=root").await?;
+    assert_eq!(status, 200);
+    assert_eq!(body["outsideIds"], json!(["target-z", "target-a"]));
+    Ok(())
+}
+
+#[tokio::test]
+async fn knowledge_sequence_cursor_walks_nulls_and_ties_both_directions() -> TestResult {
+    let fixture = fixture().await?;
+    page(&fixture, "channel", None, "channel", "Channel").await?;
+    sqlx::query("INSERT INTO scarlett_knowledge_sequences (org_id,project_id,instance_key,page_id,order_by) VALUES ('local',$1,'main','channel','timeline')")
+        .bind(&fixture.project).execute(&fixture.pool).await?;
+    sqlx::query("INSERT INTO scarlett_knowledge_sequence_items (org_id,project_id,instance_key,id,sequence_id,external_id,occurred_at) VALUES ('local',$1,'main','n1','channel','n1',NULL),('local',$1,'main','n2','channel','n2',NULL),('local',$1,'main','n3','channel','n3',NULL),('local',$1,'main','m1','channel','m1','2026-01-01T00:00:00Z'),('local',$1,'main','m2','channel','m2','2026-01-02T00:00:00Z'),('local',$1,'main','m3','channel','m3','2026-01-03T00:00:00Z'),('local',$1,'main','m4','channel','m4','2026-01-04T00:00:00Z')")
+        .bind(&fixture.project)
+        .execute(&fixture.pool)
+        .await?;
+    let mut seen = Vec::new();
+    let mut cursor = String::new();
+    loop {
+        let suffix = if cursor.is_empty() {
+            String::new()
+        } else {
+            format!("&cursor={cursor}")
+        };
+        let (status, body) = request(
+            &fixture,
+            &format!("/api/knowledge/main/pages/channel/sequence?limit=2&order=asc{suffix}"),
+        )
+        .await?;
+        assert_eq!(status, 200);
+        for item in body["items"].as_array().unwrap() {
+            seen.push(item["id"].as_str().unwrap().to_owned());
+        }
+        match body["nextCursor"].as_str() {
+            Some(next) => cursor = next.to_owned(),
+            None => break,
+        }
+    }
+    assert_eq!(seen, vec!["m1", "m2", "m3", "m4", "n1", "n2", "n3"]);
+    seen.clear();
+    let mut cursor = String::new();
+    loop {
+        let suffix = if cursor.is_empty() {
+            String::new()
+        } else {
+            format!("&cursor={cursor}")
+        };
+        let (status, body) = request(
+            &fixture,
+            &format!("/api/knowledge/main/pages/channel/sequence?limit=2&order=desc{suffix}"),
+        )
+        .await?;
+        assert_eq!(status, 200);
+        for item in body["items"].as_array().unwrap() {
+            seen.push(item["id"].as_str().unwrap().to_owned());
+        }
+        match body["nextCursor"].as_str() {
+            Some(next) => cursor = next.to_owned(),
+            None => break,
+        }
+    }
+    assert_eq!(seen, vec!["n3", "n2", "n1", "m4", "m3", "m2", "m1"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn knowledge_sequence_position_cursor_walks_nulls_and_ties() -> TestResult {
+    let fixture = fixture().await?;
+    page(&fixture, "board", None, "board", "Board").await?;
+    sqlx::query("INSERT INTO scarlett_knowledge_sequences (org_id,project_id,instance_key,page_id,order_by) VALUES ('local',$1,'main','board','position')")
+        .bind(&fixture.project).execute(&fixture.pool).await?;
+    sqlx::query("INSERT INTO scarlett_knowledge_sequence_items (org_id,project_id,instance_key,id,sequence_id,external_id,position) VALUES ('local',$1,'main','p1','board','p1','a'),('local',$1,'main','p2','board','p2','a'),('local',$1,'main','p3','board','p3','b'),('local',$1,'main','p4','board','p4',NULL),('local',$1,'main','p5','board','p5',NULL),('local',$1,'main','p6','board','p6',NULL)")
+        .bind(&fixture.project).execute(&fixture.pool).await?;
+    let mut seen = Vec::new();
+    let mut cursor = String::new();
+    loop {
+        let suffix = if cursor.is_empty() {
+            String::new()
+        } else {
+            format!("&cursor={cursor}")
+        };
+        let (status, body) = request(
+            &fixture,
+            &format!("/api/knowledge/main/pages/board/sequence?limit=2&order=asc{suffix}"),
+        )
+        .await?;
+        assert_eq!(status, 200);
+        for item in body["items"].as_array().unwrap() {
+            seen.push(item["id"].as_str().unwrap().to_owned());
+        }
+        match body["nextCursor"].as_str() {
+            Some(next) => cursor = next.to_owned(),
+            None => break,
+        }
+    }
+    assert_eq!(seen, vec!["p1", "p2", "p3", "p4", "p5", "p6"]);
+    seen.clear();
+    let mut cursor = String::new();
+    loop {
+        let suffix = if cursor.is_empty() {
+            String::new()
+        } else {
+            format!("&cursor={cursor}")
+        };
+        let (status, body) = request(
+            &fixture,
+            &format!("/api/knowledge/main/pages/board/sequence?limit=2&order=desc{suffix}"),
+        )
+        .await?;
+        assert_eq!(status, 200);
+        for item in body["items"].as_array().unwrap() {
+            seen.push(item["id"].as_str().unwrap().to_owned());
+        }
+        match body["nextCursor"].as_str() {
+            Some(next) => cursor = next.to_owned(),
+            None => break,
+        }
+    }
+    assert_eq!(seen, vec!["p6", "p5", "p4", "p3", "p2", "p1"]);
+    Ok(())
+}
+
+#[tokio::test]
 async fn knowledge_graph_bounds_walk_and_skips_deleted_children() -> TestResult {
     let fixture = fixture().await?;
     scope(&fixture, "support", None, "Support").await?;

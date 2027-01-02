@@ -596,7 +596,7 @@ async fn graph_notes(pool: &PgPool, tenant: &Tenant, walked: &[String]) -> DbRes
     if walked.is_empty() {
         return Ok(Vec::new());
     }
-    let rows = sqlx::query("SELECT * FROM scarlett_knowledge_notes WHERE org_id=$1 AND project_id=$2 AND instance_key=$3 AND page_id=ANY($4) AND deleted_at IS NULL ORDER BY page_id,created_at,id LIMIT $5")
+    let rows = sqlx::query("SELECT * FROM scarlett_knowledge_notes WHERE org_id=$1 AND project_id=$2 AND instance_key=$3 AND page_id=ANY($4) AND deleted_at IS NULL ORDER BY array_position($4::text[],page_id),created_at,id LIMIT $5")
         .bind(&tenant.org).bind(&tenant.project).bind(&tenant.key).bind(walked)
         .bind(sql_index(GRAPH_NOTE_LIMIT.saturating_add(1))?)
         .fetch_all(pool).await

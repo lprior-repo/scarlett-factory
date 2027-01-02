@@ -22,11 +22,11 @@ pub(super) type Params = HashMap<String, Vec<String>>;
 pub(super) struct DbTimestamp(pub(super) Timestamp);
 
 impl sqlx::Type<sqlx::Postgres> for DbTimestamp {
-    pub(super) fn type_info() -> sqlx::postgres::PgTypeInfo {
+    fn type_info() -> sqlx::postgres::PgTypeInfo {
         sqlx::postgres::PgTypeInfo::TIMESTAMPTZ
     }
 
-    pub(super) fn compatible(ty: &sqlx::postgres::PgTypeInfo) -> bool {
+    fn compatible(ty: &sqlx::postgres::PgTypeInfo) -> bool {
         *ty == sqlx::postgres::PgTypeInfo::TIMESTAMPTZ
     }
 }
@@ -50,9 +50,7 @@ impl<'q> sqlx::Encode<'q, sqlx::Postgres> for DbTimestamp {
 }
 
 impl<'r> sqlx::Decode<'r, sqlx::Postgres> for DbTimestamp {
-    pub(super) fn decode(
-        value: sqlx::postgres::PgValueRef<'r>,
-    ) -> Result<Self, sqlx::error::BoxDynError> {
+    fn decode(value: sqlx::postgres::PgValueRef<'r>) -> Result<Self, sqlx::error::BoxDynError> {
         match value.format() {
             sqlx::postgres::PgValueFormat::Binary => {
                 let micros = <i64 as sqlx::Decode<'r, sqlx::Postgres>>::decode(value)?;

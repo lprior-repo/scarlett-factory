@@ -5,9 +5,9 @@ use super::{
 use axum::{http::StatusCode, response::Response};
 use jiff::Timestamp;
 use scarlett_runtime::knowledge::{
-    HitKind, SearchRank, SequenceCursor, SequenceTypeFilter, canonical_name, compare_search_hits,
-    decode_sequence_cursor, encode_sequence_cursor, search_term_weights, search_words,
-    sequence_type_filter,
+    HitKind, SearchRank, SequenceCursor, SequenceTypeFilter, compare_search_hits,
+    decode_sequence_cursor, encode_sequence_cursor, search_phrase, search_term_weights,
+    search_words, sequence_type_filter,
 };
 use serde_json::{Value, json};
 use sqlx::{PgPool, Postgres, QueryBuilder, Row, postgres::PgRow};
@@ -28,7 +28,7 @@ fn push_live_knowledge<'a>(
     tenant: &'a Tenant,
     scopes: &'a [String],
 ) {
-    sql.push("WITH live_pages AS (SELECT *,lower(btrim(regexp_replace(name,'\\s+',' ','g'))) AS search_name FROM scarlett_knowledge_pages WHERE org_id=");
+    sql.push("WITH live_pages AS (SELECT *,lower(normalize(btrim(regexp_replace(name,'\\s+',' ','g')),NFKC)) AS search_name FROM scarlett_knowledge_pages WHERE org_id=");
     sql.push_bind(tenant.org.as_str());
     sql.push(" AND project_id=");
     sql.push_bind(tenant.project.as_str());
@@ -86,7 +86,7 @@ pub(super) async fn search_result(
     if words.is_empty() {
         return Ok(json!({"results":[]}));
     }
-    let phrase = canonical_name(query);
+    let phrase = search_phrase(query);
     let mut df_sql = QueryBuilder::<Postgres>::new("");
     push_live_knowledge(&mut df_sql, tenant, &scopes);
     df_sql.push(", corpus AS (SELECT lower(name) AS first_text,lower(coalesce(description,'')) AS second_text,lower(coalesce(body,'')) AS third_text FROM live_pages UNION ALL SELECT lower(text),'','' FROM live_notes)");
@@ -318,6 +318,79 @@ fn push_range(
     }
 }
 
+fn push_sequence_cursor<'a>(
+    sql: &mut QueryBuilder<'a, Postgres>,
+    position: bool,
+    ascending: bool,
+    cursor: SequenceCursor,
+) -> DbResult<()> {
+    let column = if position { "position" } else { "occurred_at" };
+    match cursor {
+        SequenceCursor::Timeline {
+            occurred_at,
+            id: cursor_id,
+        } if !position => {
+            let occurred_at = Timestamp::from_millisecond(occurred_at)
+                .map_err(|_| error(StatusCode::BAD_REQUEST, "Invalid sequence cursor"))?;
+            sql.push(if ascending {
+                " AND (occurred_at IS NULL OR (occurred_at,id) > ("
+            } else {
+                " AND (occurred_at IS NOT NULL AND (occurred_at,id) < ("
+            });
+            sql.push_bind(DbTimestamp(occurred_at));
+            sql.push(",");
+            sql.push_bind(cursor_id);
+            sql.push("))");
+        }
+        SequenceCursor::Position {
+            position: cursor_position,
+            id: cursor_id,
+        } if position => {
+            sql.push(if ascending {
+                " AND (position IS NULL OR (position,id) > ("
+            } else {
+                " AND (position IS NOT NULL AND (position,id) < ("
+            });
+            sql.push_bind(cursor_position);
+            sql.push(",");
+            sql.push_bind(cursor_id);
+            sql.push("))");
+        }
+        SequenceCursor::TimelineNull { id: cursor_id } if !position => {
+            push_null_sequence_cursor(sql, column, ascending, cursor_id);
+        }
+        SequenceCursor::PositionNull { id: cursor_id } if position => {
+            push_null_sequence_cursor(sql, column, ascending, cursor_id);
+        }
+        _ => return Err(error(StatusCode::BAD_REQUEST, "Invalid sequence cursor")),
+    }
+    Ok(())
+}
+
+fn push_null_sequence_cursor<'a>(
+    sql: &mut QueryBuilder<'a, Postgres>,
+    column: &str,
+    ascending: bool,
+    cursor_id: String,
+) {
+    sql.push(" AND ");
+    if !ascending {
+        sql.push("(");
+        sql.push(column);
+        sql.push(" IS NOT NULL OR (");
+    }
+    sql.push(column);
+    sql.push(if ascending {
+        " IS NULL AND id > "
+    } else {
+        " IS NULL AND id < "
+    });
+    sql.push_bind(cursor_id);
+    if !ascending {
+        sql.push("))");
+    }
+}
+
 fn sequence_search_text() -> &'static str {
     "lower(concat_ws(E'\\n',NULLIF(title,''),NULLIF(body,''),COALESCE((SELECT string_agg(link.value->>'title',E'\\n') FROM jsonb_array_elements(CASE WHEN jsonb_typeof(links)='array' THEN links ELSE '[]'::jsonb END) AS link(value) WHERE jsonb_typeof(link.value->'title')='string' AND link.value->>'title'<>''),''),COALESCE((SELECT string_agg(element.value#>>'{}',E'\\n') FROM jsonb_each(CASE WHEN jsonb_typeof(properties)='object' THEN properties ELSE '{}'::jsonb END) AS property CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(property.value)='array' THEN property.value ELSE jsonb_build_array(property.value) END) AS element(value) WHERE jsonb_typeof(element.value)='string'),'')))"
 }
@@ -501,42 +574,15 @@ pub(super) async fn sequence_result(
         push_type_filter(&mut sql, filter);
     }
     if let Some(cursor) = cursor {
-        let operator = if ascending { ">" } else { "<" };
-        match cursor {
-            SequenceCursor::Timeline {
-                occurred_at,
-                id: cursor_id,
-            } if !position => {
-                let occurred_at = Timestamp::from_millisecond(occurred_at)
-                    .map_err(|_| error(StatusCode::BAD_REQUEST, "Invalid sequence cursor"))?;
-                sql.push(" AND (occurred_at,id)");
-                sql.push(operator);
-                sql.push("(");
-                sql.push_bind(DbTimestamp(occurred_at));
-                sql.push(",");
-                sql.push_bind(cursor_id);
-                sql.push(")");
-            }
-            SequenceCursor::Position {
-                position: cursor_position,
-                id: cursor_id,
-            } if position => {
-                sql.push(" AND (position,id)");
-                sql.push(operator);
-                sql.push("(");
-                sql.push_bind(cursor_position);
-                sql.push(",");
-                sql.push_bind(cursor_id);
-                sql.push(")");
-            }
-            _ => return Err(error(StatusCode::BAD_REQUEST, "Invalid sequence cursor")),
-        }
+        push_sequence_cursor(&mut sql, position, ascending, cursor)?;
     }
     sql.push(" ORDER BY ");
     sql.push(if position { "position" } else { "occurred_at" });
-    sql.push(if ascending { " ASC," } else { " DESC," });
-    sql.push("id ");
-    sql.push(if ascending { "ASC" } else { "DESC" });
+    if ascending {
+        sql.push(" ASC NULLS LAST,id ASC");
+    } else {
+        sql.push(" DESC NULLS FIRST,id DESC");
+    }
     sql.push(" LIMIT ");
     sql.push_bind(sql_index(size.saturating_add(1))?);
     let rows = sql
@@ -554,6 +600,7 @@ pub(super) async fn sequence_result(
         Some(encode_sequence_cursor(
             optional_date(row, "occurred_at")?,
             cursor_position.as_deref(),
+            position,
             &string(row, "id")?,
         ))
     } else {
