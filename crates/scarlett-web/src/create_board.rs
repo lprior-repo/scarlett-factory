@@ -3,7 +3,7 @@ use dioxus::prelude::*;
 use gloo_net::http::Request;
 use serde::{Deserialize, Serialize};
 
-use crate::{ErrorNotice, Route, api, board_route, form_text};
+use crate::{api, routes::Route, routes::board_route, shell::ErrorNotice, ui::form_text};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]

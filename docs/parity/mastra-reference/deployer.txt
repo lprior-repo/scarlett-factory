@@ -1,4 +1,4 @@
-mastra-reference:https://mastra.ai/reference/deployer | pending | deployer | parity/source/mastra-reference.md:141 | Deployer | - | -
-mastra-reference:https://mastra.ai/reference/deployer/cloudflare | pending | deployer | parity/source/mastra-reference.md:140 | Cloudflare | - | -
-mastra-reference:https://mastra.ai/reference/deployer/netlify | pending | deployer | parity/source/mastra-reference.md:142 | Netlify | - | -
-mastra-reference:https://mastra.ai/reference/deployer/vercel | pending | deployer | parity/source/mastra-reference.md:143 | Vercel | - | -
+mastra-reference:https://mastra.ai/reference/deployer | pending | deployer | docs/src/content/en/reference/sidebars.js:272 | Deployer | - | -
+mastra-reference:https://mastra.ai/reference/deployer/cloudflare | pending | deployer | docs/src/content/en/reference/sidebars.js:271 | Cloudflare | - | -
+mastra-reference:https://mastra.ai/reference/deployer/netlify | pending | deployer | docs/src/content/en/reference/sidebars.js:273 | Netlify | - | -
+mastra-reference:https://mastra.ai/reference/deployer/vercel | pending | deployer | docs/src/content/en/reference/sidebars.js:274 | Vercel | - | -

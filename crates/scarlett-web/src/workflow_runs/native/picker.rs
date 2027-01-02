@@ -2,7 +2,7 @@ use dioxus::prelude::*;
 use serde::Deserialize;
 
 use super::{RunTarget, valid_uuid};
-use crate::{ErrorNotice, api};
+use crate::{api, shell::ErrorNotice};
 
 #[derive(Deserialize)]
 struct RunPage {

@@ -1,318 +1,12 @@
+use gloo_net::http::Request;
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt::{self, Display};
 
-use gloo_net::http::{Method, Request, RequestBuilder, Response};
-use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
-
-pub(super) const PROJECTS: &str = "/web/factory/projects";
-const URI_COMPONENT: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'_').remove(b'~');
-
-#[derive(Debug)]
-pub(crate) enum ApiError {
-    Transport(gloo_net::Error),
-    Http {
-        status: u16,
-        message: Option<String>,
-    },
-    RandomId,
-}
-
-impl Display for ApiError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Transport(error) => write!(f, "Could not read Factory's response: {error}"),
-            Self::Http {
-                status,
-                message: Some(message),
-            } => write!(f, "{message} ({status})"),
-            Self::Http {
-                status,
-                message: None,
-            } => write!(f, "Factory returned HTTP {status}"),
-            Self::RandomId => f.write_str("The browser could not create a move ID"),
-        }
-    }
-}
-
-impl From<gloo_net::Error> for ApiError {
-    fn from(error: gloo_net::Error) -> Self {
-        Self::Transport(error)
-    }
-}
-
-#[derive(Deserialize)]
-struct Failure {
-    message: Option<String>,
-    error: Option<String>,
-    result: Option<MoveResult>,
-}
-
-pub(super) async fn decode<T: DeserializeOwned>(response: Response) -> Result<T, ApiError> {
-    if response.ok() {
-        return Ok(response.json().await?);
-    }
-    let status = response.status();
-    let message = response.json::<Failure>().await.ok().and_then(|error| {
-        error
-            .message
-            .or_else(|| {
-                error
-                    .result
-                    .and_then(|result| result.reason.or(result.code))
-            })
-            .or(error.error)
-    });
-    Err(ApiError::Http { status, message })
-}
-
-pub(super) async fn get<T: DeserializeOwned>(url: &str) -> Result<T, ApiError> {
-    decode(
-        Request::get(url)
-            .header("accept", "application/json")
-            .send()
-            .await?,
-    )
-    .await
-}
-
-#[derive(Deserialize)]
-pub(super) struct Features {
-    pub knowledge: bool,
-}
-
-pub(super) async fn features() -> Result<Features, ApiError> {
-    get("/web/config/features").await
-}
-
-pub(super) async fn post<T: DeserializeOwned>(
-    url: &str,
-    data: &impl Serialize,
-) -> Result<T, ApiError> {
-    decode(
-        Request::post(url)
-            .header("accept", "application/json")
-            .json(data)?
-            .send()
-            .await?,
-    )
-    .await
-}
-
-pub(super) async fn thread_request<T: DeserializeOwned>(
-    request: gloo_net::http::RequestBuilder,
-    thread: &str,
-    body: Option<&serde_json::Value>,
-) -> Result<T, ApiError> {
-    let request = request
-        .header("accept", "application/json")
-        .header("x-scarlett-thread", thread);
-    let response = match body {
-        Some(body) => request.json(body)?.send().await?,
-        None => request.send().await?,
-    };
-    decode(response).await
-}
-
-pub(super) async fn post_bare<T: DeserializeOwned>(url: &str) -> Result<T, ApiError> {
-    decode(
-        Request::post(url)
-            .header("accept", "application/json")
-            .send()
-            .await?,
-    )
-    .await
-}
-
-pub(super) async fn put<T: DeserializeOwned>(
-    url: &str,
-    data: &impl Serialize,
-) -> Result<T, ApiError> {
-    decode(
-        Request::put(url)
-            .header("accept", "application/json")
-            .json(data)?
-            .send()
-            .await?,
-    )
-    .await
-}
-
-pub(super) async fn patch<T: DeserializeOwned>(
-    url: &str,
-    data: &impl Serialize,
-) -> Result<T, ApiError> {
-    decode(
-        Request::patch(url)
-            .header("accept", "application/json")
-            .json(data)?
-            .send()
-            .await?,
-    )
-    .await
-}
-
-pub(super) async fn delete<T: DeserializeOwned>(url: &str) -> Result<T, ApiError> {
-    decode(
-        Request::delete(url)
-            .header("accept", "application/json")
-            .send()
-            .await?,
-    )
-    .await
-}
-
-pub(super) fn encode(value: &str) -> impl Display + '_ {
-    utf8_percent_encode(value, URI_COMPONENT)
-}
-
-pub(super) fn project_path(id: &str) -> String {
-    format!("{PROJECTS}/{}", encode(id))
-}
-
-pub(super) fn board_path(id: &str, key: &str) -> String {
-    format!("{}/boards/{}", project_path(id), encode(key))
-}
-
-#[derive(Clone, Debug, Deserialize, PartialEq)]
-pub(crate) struct Project {
-    pub id: String,
-    pub name: String,
-}
-
-#[derive(Deserialize)]
-struct ProjectList {
-    projects: Vec<Project>,
-}
-
-#[derive(Deserialize)]
-struct ProjectResponse {
-    project: Project,
-}
-
-#[derive(Serialize)]
-struct CreateProject<'a> {
-    name: &'a str,
-}
-
-// Browsers omit Origin on same-origin GETs. These private, bodyless reads
-// use QUERY so the browser supplies the origin required by the server.
-async fn board_read<T: DeserializeOwned>(url: &str) -> Result<T, ApiError> {
-    let response = RequestBuilder::new(url)
-        .method(Method::QUERY)
-        .header("accept", "application/json")
-        .send()
-        .await?;
-    decode(response).await
-}
-
-pub(crate) async fn projects() -> Result<Vec<Project>, ApiError> {
-    Ok(board_read::<ProjectList>(PROJECTS).await?.projects)
-}
-
-pub(super) async fn project(id: &str) -> Result<Project, ApiError> {
-    Ok(board_read::<ProjectResponse>(&project_path(id))
-        .await?
-        .project)
-}
-
-pub(super) async fn create_project(name: &str) -> Result<Project, ApiError> {
-    Ok(post::<ProjectResponse>(PROJECTS, &CreateProject { name })
-        .await?
-        .project)
-}
-
-#[derive(Clone, Debug, Deserialize, PartialEq)]
-pub(super) struct BoardCatalog {
-    pub boards: Vec<BoardLink>,
-    #[serde(default)]
-    pub problems: Vec<String>,
-}
-
-impl BoardCatalog {
-    pub fn work_needs_repair(&self) -> bool {
-        self.problems
-            .iter()
-            .any(|problem| problem.starts_with("Board 'work' could not be loaded:"))
-    }
-}
-
-#[derive(Clone, Debug, Deserialize, PartialEq)]
-pub(super) struct BoardLink {
-    pub id: String,
-    pub title: String,
-    pub name: Option<String>,
-    #[serde(default)]
-    pub phases: Vec<CatalogPhase>,
-}
-
-#[derive(Clone, Debug, Deserialize, PartialEq)]
-pub(super) struct CatalogPhase {
-    pub id: String,
-    pub title: String,
-    pub name: Option<String>,
-}
-
-pub(super) async fn catalog(id: String) -> Result<BoardCatalog, ApiError> {
-    board_read(&format!("{}/boards", project_path(&id))).await
-}
-
-#[derive(Clone, Debug, Deserialize, PartialEq)]
-pub(super) struct Board {
-    pub name: String,
-    pub description: Option<String>,
-    pub phases: Vec<Phase>,
-    pub problems: Vec<String>,
-    pub source: BoardSource,
-}
-
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
-#[serde(rename_all = "lowercase")]
-pub(super) enum BoardSource {
-    Builtin,
-    App,
-    Stored,
-}
+use super::transport::{ApiError, decode, encode, get, post, project_path};
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct Phase {
-    pub key: String,
-    pub name: String,
-    pub kind: PhaseKind,
-    pub next_phases: Option<Vec<String>>,
-    pub runner: Option<PhaseRunner>,
-}
-
-#[derive(Clone, Debug, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub(super) struct PhaseRunner {
-    pub context: Option<String>,
-    pub skill: Option<String>,
-}
-
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
-#[serde(rename_all = "lowercase")]
-pub(super) enum PhaseKind {
-    Resting,
-    Working,
-    Terminal,
-}
-
-#[derive(Deserialize)]
-struct BoardResponse {
-    board: Board,
-}
-
-pub(super) async fn board(id: &str, key: &str) -> Result<Board, ApiError> {
-    Ok(board_read::<BoardResponse>(&board_path(id, key))
-        .await?
-        .board)
-}
-
-#[derive(Clone, Debug, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub(super) struct CardSession {
+pub(crate) struct CardSession {
     pub session_id: String,
     pub thread_id: String,
 }
@@ -338,14 +32,14 @@ where
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct CardSessionView<'a> {
+pub(crate) struct CardSessionView<'a> {
     pub role: &'a str,
     pub session_id: &'a str,
     pub thread_id: &'a str,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
-pub(super) struct Card {
+pub(crate) struct Card {
     pub id: String,
     #[serde(rename = "workItemId")]
     pub work_item_id: Option<String>,
@@ -368,7 +62,7 @@ pub(super) struct Card {
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct CardMetadata {
+pub(crate) struct CardMetadata {
     pub open_pull_request_number: Option<u64>,
     pub pull_request_head_sha: Option<String>,
     pub reviewed_pull_request_number: Option<u64>,
@@ -378,13 +72,13 @@ pub(super) struct CardMetadata {
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
-pub(super) struct CardWorkItem {
+pub(crate) struct CardWorkItem {
     #[serde(default)]
     pub sources: Vec<CardSource>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
-pub(super) struct CardSource {
+pub(crate) struct CardSource {
     pub url: Option<String>,
     #[serde(default, deserialize_with = "deserialize_or_default")]
     pub metadata: CardSourceMetadata,
@@ -392,7 +86,7 @@ pub(super) struct CardSource {
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct CardSourceMetadata {
+pub(crate) struct CardSourceMetadata {
     pub github_pull_request_number: Option<u64>,
     pub gitlab_merge_request_iid: Option<u64>,
 }
@@ -407,34 +101,13 @@ where
 }
 
 impl Card {
-    pub(super) fn session_views(&self) -> impl Iterator<Item = CardSessionView<'_>> + '_ {
+    pub(crate) fn session_views(&self) -> impl Iterator<Item = CardSessionView<'_>> + '_ {
         self.sessions.iter().map(|(role, session)| CardSessionView {
             role,
             session_id: &session.session_id,
             thread_id: &session.thread_id,
         })
     }
-}
-
-#[derive(Debug, Deserialize)]
-pub(super) struct PhaseView {
-    pub phase: String,
-    pub total: usize,
-    pub cards: Vec<CardStamp>,
-}
-
-#[derive(Debug, Deserialize)]
-pub(super) struct CardStamp {
-    pub id: String,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(super) struct BoardView {
-    pub phases: Vec<PhaseView>,
-    pub board_total: usize,
-    pub matching_total: usize,
-    pub work_items: Vec<Card>,
 }
 
 #[cfg(test)]
@@ -480,44 +153,9 @@ mod card_session_tests {
         }));
     }
 }
-pub(super) async fn board_view(
-    id: &str,
-    key: &str,
-    query: &str,
-    sort: &str,
-    item: Option<&str>,
-    windows: &[(String, usize)],
-) -> Result<BoardView, ApiError> {
-    let path = format!("{}/phases", board_path(id, key));
-    let request = RequestBuilder::new(&path)
-        .method(Method::QUERY)
-        .query([("cards", "true"), ("sort", sort)]);
-    let request = if query.is_empty() {
-        request
-    } else {
-        request.query([("q", query)])
-    };
-    let request = if let Some(item) = item {
-        request.query([("item", item)])
-    } else {
-        request
-    };
-    let windows = windows
-        .iter()
-        .map(|(phase, count)| ("window", format!("{phase}:{count}")));
-    decode(
-        request
-            .query(windows)
-            .header("accept", "application/json")
-            .send()
-            .await?,
-    )
-    .await
-}
-
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct AutomationRunResult {
+pub(crate) struct AutomationRunResult {
     pub status: String,
     pub code: Option<String>,
 }
@@ -533,7 +171,7 @@ struct StartAutomationRun<'a> {
     arguments: Option<&'a str>,
 }
 
-pub(super) fn automation_request_id() -> Result<String, ApiError> {
+pub(crate) fn automation_request_id() -> Result<String, ApiError> {
     web_sys::window()
         .and_then(|window| window.crypto().ok())
         .map(|crypto| crypto.random_uuid())
@@ -565,7 +203,7 @@ fn automation_run_request<'a>(
     )
 }
 
-pub(super) async fn start_automation_run(
+pub(crate) async fn start_automation_run(
     project: &str,
     work_item: &str,
     request_id: String,
@@ -582,7 +220,7 @@ pub(super) async fn start_automation_run(
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct DecisionStatus {
+pub(crate) struct DecisionStatus {
     pub id: String,
     pub work_item_id: Option<String>,
     #[serde(rename = "type")]
@@ -601,7 +239,7 @@ struct DecisionPage {
 
 const MAX_DECISION_PAGES: usize = 20;
 
-pub(super) async fn latest_work_item_decision(
+pub(crate) async fn latest_work_item_decision(
     project: &str,
     work_item_id: &str,
     automation_request_id: Option<&str>,
@@ -680,7 +318,7 @@ fn find_work_item_card(work_items: Vec<Card>, id: &str) -> Option<Card> {
         .find(|card| card.id == id || card.work_item_id.as_deref() == Some(id))
 }
 
-pub(super) async fn card_for_route(project: &str, id: &str) -> Result<Card, ApiError> {
+pub(crate) async fn card_for_route(project: &str, id: &str) -> Result<Card, ApiError> {
     let path = format!("{}/work-items", project_path(project));
     let filtered = get::<WorkItemsResponse>(&format!("{path}?workItemId={}", encode(id))).await?;
     if let Some(card) = find_work_item_card(filtered.work_items, id) {
@@ -735,7 +373,7 @@ mod work_item_response_tests {
     }
 }
 
-pub(super) async fn create_card(
+pub(crate) async fn create_card(
     id: &str,
     board: &str,
     title: &str,
@@ -767,7 +405,7 @@ struct MoveCard<'a> {
 
 #[derive(Deserialize)]
 #[serde(untagged)]
-pub(super) enum MoveResponse {
+pub(crate) enum MoveResponse {
     Settled {
         result: MoveResult,
     },
@@ -778,13 +416,13 @@ pub(super) enum MoveResponse {
 }
 
 #[derive(Deserialize)]
-pub(super) struct MoveResult {
+pub(crate) struct MoveResult {
     pub status: String,
     pub code: Option<String>,
     pub reason: Option<String>,
 }
 
-pub(super) async fn move_card(
+pub(crate) async fn move_card(
     id: &str,
     board: &str,
     card_id: &str,
@@ -810,85 +448,6 @@ pub(super) async fn move_card(
             request_id,
             cause: "Moved in Scarlett",
             reenter,
-        },
-    )
-    .await
-}
-
-#[derive(Deserialize)]
-pub(super) struct ActiveThreads {
-    runs: Vec<ActiveThread>,
-    #[serde(default)]
-    truncated: bool,
-}
-
-#[derive(Deserialize)]
-struct ActiveThread {
-    #[serde(rename = "threadId")]
-    thread_id: String,
-}
-
-impl ActiveThreads {
-    /// A truncated list may leave the thread out, so it counts as possibly running.
-    pub(super) fn may_run(&self, thread_id: &str) -> bool {
-        self.truncated || self.runs.iter().any(|run| run.thread_id == thread_id)
-    }
-}
-
-pub(super) async fn active_threads() -> Result<ActiveThreads, ApiError> {
-    get("/api/agent-controller/code/active-runs").await
-}
-
-pub(super) async fn stop_session(session_id: &str) -> Result<(), ApiError> {
-    post_bare::<serde::de::IgnoredAny>(&format!(
-        "/api/agent-controller/code/sessions/{}/abort",
-        encode(session_id)
-    ))
-    .await
-    .map(|_| ())
-}
-
-pub(super) fn feed_path(id: &str) -> String {
-    format!("{}/feed-events", project_path(id))
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct CreateSession<'a> {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    resource_id: Option<&'a str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    factory_project_id: Option<&'a str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    factory_work_item_id: Option<&'a str>,
-    session_id: &'a str,
-    thread_id: &'a str,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(super) struct CreatedSession {
-    pub(super) session_id: String,
-    pub(super) thread_id: String,
-}
-
-const CREATE_SESSION_PATH: &str = "/api/agent-controller/code/sessions";
-
-pub(super) async fn create_session(
-    session_id: &str,
-    thread_id: &str,
-    resource_id: Option<&str>,
-    factory_project_id: Option<&str>,
-    factory_work_item_id: Option<&str>,
-) -> Result<CreatedSession, ApiError> {
-    post(
-        CREATE_SESSION_PATH,
-        &CreateSession {
-            resource_id,
-            factory_project_id,
-            factory_work_item_id,
-            session_id,
-            thread_id,
         },
     )
     .await
@@ -949,53 +508,6 @@ mod start_automation_run_tests {
                 "expectedRevision": 12,
                 "role": "work",
                 "skillName": "factory-implement"
-            })
-        );
-    }
-}
-
-#[cfg(test)]
-mod create_session_tests {
-    use super::{CREATE_SESSION_PATH, CreateSession};
-
-    #[test]
-    fn create_session_request_keeps_account_resource_and_factory_project_separate() {
-        let request = CreateSession {
-            resource_id: Some("account-user"),
-            factory_project_id: Some("factory-project"),
-            factory_work_item_id: Some("factory-card"),
-            session_id: "draft-session",
-            thread_id: "draft-thread",
-        };
-
-        assert_eq!(CREATE_SESSION_PATH, "/api/agent-controller/code/sessions");
-        assert_eq!(
-            serde_json::to_value(request).unwrap(),
-            serde_json::json!({
-                "resourceId": "account-user",
-                "factoryProjectId": "factory-project",
-                "factoryWorkItemId": "factory-card",
-                "sessionId": "draft-session",
-                "threadId": "draft-thread"
-            })
-        );
-    }
-
-    #[test]
-    fn create_session_request_omits_optional_workspace_associations() {
-        let request = CreateSession {
-            resource_id: None,
-            factory_project_id: None,
-            factory_work_item_id: None,
-            session_id: "draft-session",
-            thread_id: "draft-thread",
-        };
-
-        assert_eq!(
-            serde_json::to_value(request).unwrap(),
-            serde_json::json!({
-                "sessionId": "draft-session",
-                "threadId": "draft-thread"
             })
         );
     }

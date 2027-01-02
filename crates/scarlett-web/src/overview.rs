@@ -2,8 +2,8 @@ use dioxus::prelude::*;
 use serde::Deserialize;
 
 use crate::{
-    ErrorNotice,
     api::{self, ApiError, PROJECTS, encode},
+    shell::ErrorNotice,
 };
 use scarlett_core::operations::OutcomeCounts;
 
@@ -134,14 +134,20 @@ fn duration_ms(ms: f64) -> String {
         "<1 ms".to_owned()
     } else if ms < 1000.0 {
         format!("{:.0} ms", ms.floor())
-    } else if ms < 60_000.0 {
-        format!("{:.1} s", ms / 1000.0)
-    } else if hours < 1.0 {
-        format!("{:.0} min", ms / 60_000.0)
-    } else if hours < 48.0 {
-        format!("{hours:.1} h")
     } else {
-        format!("{:.1} d", hours / 24.0)
+        // Choose the unit from its displayed precision, not the raw duration.
+        let tenths_seconds = (ms / 100.0).round_ties_even();
+        let minutes = (ms / 60_000.0).round_ties_even();
+        let tenths_hours = (hours * 10.0).round_ties_even();
+        if tenths_seconds < 600.0 {
+            format!("{:.1} s", tenths_seconds / 10.0)
+        } else if minutes < 60.0 {
+            format!("{minutes:.0} min")
+        } else if tenths_hours < 480.0 {
+            format!("{:.1} h", tenths_hours / 10.0)
+        } else {
+            format!("{:.1} d", hours / 24.0)
+        }
     }
 }
 
@@ -488,5 +494,15 @@ mod duration_tests {
         assert_eq!(duration_ms(999.9), "999 ms");
         assert_eq!(duration_ms(1000.0), "1.0 s");
         assert_eq!(duration_ms(60_000.0), "1 min");
+    }
+
+    #[test]
+    fn promotes_rounded_unit_boundaries() {
+        assert_eq!(duration_ms(59_949.0), "59.9 s");
+        assert_eq!(duration_ms(59_950.0), "1 min");
+        assert_eq!(duration_ms(3_569_999.0), "59 min");
+        assert_eq!(duration_ms(3_570_000.0), "1.0 h");
+        assert_eq!(duration_ms(172_619_999.0), "47.9 h");
+        assert_eq!(duration_ms(172_620_000.0), "2.0 d");
     }
 }
