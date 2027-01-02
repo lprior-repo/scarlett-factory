@@ -1,0 +1,691 @@
+use dioxus::prelude::*;
+
+use super::client::{Api, ApiError, navigate_local};
+use super::common::{
+    Empty, Failure, Loading, Notice, RunLoadError, RunShell, Steering, TitleEditor, action_message,
+    run_path, runs_path,
+};
+use super::graph::{Direction, native_dot, native_svg, native_svg_linked, zoom};
+use super::list::{ListMode, RunsListScreen};
+use super::logs::CommandLogs;
+use super::model::{ActionResult, EventPage, Page, Run, Stage, selected_stage, timeline_entry};
+use super::questions::Questions;
+use super::usage::UsageView;
+use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
+
+#[component]
+pub fn RunDetailScreen(
+    project: String,
+    api: Api,
+    run_id: String,
+    tab: RunTab,
+    stage_id: Option<String>,
+    graph: Option<scarlett_flow::graph::Graph>,
+) -> Element {
+    let mut revision = use_signal(|| 0u64);
+    let request_api = api.clone();
+    let request_project = project.clone();
+    let request_run_id = run_id.clone();
+    let resource = use_resource(move || {
+        let api = request_api.clone();
+        let project = request_project.clone();
+        let run_id = request_run_id.clone();
+        let _ = revision();
+        async move { api.run(&project, &run_id).await }
+    });
+    let mut notice = use_signal(|| None::<ActionResult>);
+    let mut confirm_delete = use_signal(|| false);
+    let loaded = resource.read();
+    match &*loaded {
+        None => rsx! { Loading { label: "Loading run…" } },
+        Some(Err(error)) => {
+            rsx! { RunLoadError { project: project.clone(), error: error.clone(), run_id: run_id.clone(), on_retry: move |_| revision += 1 } }
+        }
+        Some(Ok(run)) => {
+            let run = run.clone();
+            let id = run.id.clone();
+            let project_id = project.clone();
+            let api_for_actions = api.clone();
+            rsx! {
+                RunShell {
+                    project: project.clone(),
+                    run: run.clone(),
+                    notice: notice(),
+                    on_action: move |action: String| {
+                        if action == "delete-confirm" {
+                            confirm_delete.set(true);
+                            return;
+                        }
+                        notice.set(Some(ActionResult::pending(&action)));
+                        let api = api_for_actions.clone();
+                        let project = project_id.clone();
+                        let id = id.clone();
+                        spawn(async move {
+                            let result = perform_action(&api, &project, &id, &action).await;
+                            match result {
+                                Ok(ActionOutcome::Refresh(message)) => notice.set(Some(ActionResult::success(&action, message))),
+                                Ok(ActionOutcome::Replace(run)) => notice.set(Some(ActionResult::success(&action, format!("Run updated: {}", run.title)))),
+                                Ok(ActionOutcome::Navigate(path, message)) => {
+                                    if navigate_local(&path) {
+                                        notice.set(Some(ActionResult::success(&action, message)));
+                                    } else {
+                                        notice.set(Some(ActionResult::failure(&action, "The action succeeded, but this browser could not open the returned local page. Refresh to see the result.")));
+                                    }
+                                }
+                                Ok(ActionOutcome::Deleted) => {
+                                    let path = runs_path(&project);
+                                    if !navigate_local(&path) {
+                                        notice.set(Some(ActionResult::failure("delete", "Run deleted. Open the runs list to continue.")));
+                                    }
+                                }
+                                Err(error) => notice.set(Some(ActionResult::failure(&action, action_message(&error, &action)))),
+                            }
+                            revision += 1;
+                        });
+                    },
+                    TitleEditor { project: project.clone(), api: api.clone(), run: run.clone(), on_saved: move |_| revision += 1 }
+                    RunTabContent { project: project.clone(), api: api.clone(), run: run.clone(), tab, stage_id: stage_id.clone(), graph: graph.clone() }
+                    if run.status() == "running" || run.current_question.is_some() {
+                        Steering { project: project.clone(), api: api.clone(), run_id: run.id.clone(), enabled: run.status() == "running", on_sent: move |result| notice.set(Some(result)) }
+                    }
+                }
+                if confirm_delete() {
+                    div { class: "s4-dialog-backdrop", role: "presentation",
+                        section { class: "s4-dialog", role: "dialog", aria_modal: "true", aria_labelledby: "s4-delete-title",
+                            h2 { id: "s4-delete-title", "Delete this run?" }
+                            p { "This permanently removes {run.title} and its durable state. This action cannot be undone." }
+                            button { r#type: "button", onclick: move |_| confirm_delete.set(false), "Keep run" }
+                            button { r#type: "button", onclick: move |_| {
+                                confirm_delete.set(false);
+                                notice.set(Some(ActionResult::pending("delete")));
+                                let api = api.clone();
+                                let project = project.clone();
+                                let id = run.id.clone();
+                                spawn(async move {
+                                    match api.delete(&project, &id).await {
+                                        Ok(()) => { navigate_local(&runs_path(&project)); }
+                                        Err(error) => notice.set(Some(ActionResult::failure("delete", action_message(&error, "delete")))),
+                                    }
+                                });
+                            }, "Delete run" }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum RunTab {
+    #[default]
+    Overview,
+    Stages,
+    Children,
+    Usage,
+    PreviewSteps,
+    PreviewGraph,
+    PreviewChanges,
+    PreviewTimeline,
+}
+
+#[component]
+fn RunTabContent(
+    project: String,
+    api: Api,
+    run: Run,
+    tab: RunTab,
+    stage_id: Option<String>,
+    graph: Option<scarlett_flow::graph::Graph>,
+) -> Element {
+    match tab {
+        RunTab::Overview | RunTab::PreviewGraph => {
+            rsx! { GraphScreen { project, api, run_id: run.id, graph } }
+        }
+        RunTab::Stages | RunTab::PreviewSteps => {
+            rsx! { StagesScreen { project, api, run_id: run.id, stage_id, preview: tab == RunTab::PreviewSteps } }
+        }
+        RunTab::Children => {
+            rsx! { RunsListScreen { project, api, mode: ListMode::Children, parent_id: Some(run.id) } }
+        }
+        RunTab::Usage => rsx! { UsageScreen { project, api, run_id: run.id } },
+        RunTab::PreviewChanges => rsx! { ChangesScreen { project, api, run_id: run.id } },
+        RunTab::PreviewTimeline => rsx! { TimelineScreen { project, api, run_id: run.id.clone(), run } },
+    }
+}
+
+#[component]
+pub fn GraphScreen(
+    project: String,
+    api: Api,
+    run_id: String,
+    graph: Option<scarlett_flow::graph::Graph>,
+) -> Element {
+    let mut revision = use_signal(|| 0u64);
+    let request_api = api.clone();
+    let request_project = project.clone();
+    let request_run_id = run_id.clone();
+    let resource = use_resource(move || {
+        let api = request_api.clone();
+        let project = request_project.clone();
+        let run_id = request_run_id.clone();
+        let _ = revision();
+        async move { api.stages(&project, &run_id).await }
+    });
+    let mut direction = use_signal(|| Direction::LeftRight);
+    let mut scale = use_signal(|| 100u16);
+    let loaded = resource.read();
+    let base = format!("{}/stages", run_path(&project, &run_id));
+    rsx! {
+        section { class: "s4-graph-screen", aria_label: "Workflow graph",
+            div { class: "s4-graph-toolbar", role: "toolbar", aria_label: "Graph controls", onkeydown: move |event| {
+                match event.key().to_string().as_str() {
+                    "+" | "=" => scale.set(zoom(scale(), 1, direction())),
+                    "-" => scale.set(zoom(scale(), -1, direction())),
+                    "0" => scale.set(100),
+                    "ArrowRight" | "ArrowDown" => direction.set(Direction::LeftRight),
+                    "ArrowLeft" | "ArrowUp" => direction.set(Direction::TopBottom),
+                    _ => return,
+                }
+                event.prevent_default();
+            },
+                button { r#type: "button", title: "Left to right", aria_pressed: direction() == Direction::LeftRight, onclick: move |_| { direction.set(Direction::LeftRight); scale.set(100); }, "Left to right" }
+                button { r#type: "button", title: "Top to bottom", aria_pressed: direction() == Direction::TopBottom, onclick: move |_| { direction.set(Direction::TopBottom); scale.set(100); }, "Top to bottom" }
+                button { r#type: "button", aria_label: "Fit graph to window", onclick: move |_| scale.set(100), "Fit to window" }
+                button { r#type: "button", aria_label: "Zoom out", disabled: scale() <= 25, onclick: move |_| scale.set(zoom(scale(), -1, direction())), "Zoom out" }
+                button { r#type: "button", aria_label: "Zoom in", disabled: scale() >= if direction() == Direction::LeftRight { 400u16 } else { 200u16 }, onclick: move |_| scale.set(zoom(scale(), 1, direction())), "Zoom in" }
+                output { aria_live: "polite", "{scale()}%" }
+            }
+            match &*loaded {
+                None => rsx! { Loading { label: "Loading workflow graph…" } },
+                Some(Err(error)) => rsx! { Failure { title: "Couldn't render workflow graph", message: error.to_string(), on_retry: move |_| revision += 1 } },
+                Some(Ok(page)) => {
+                    let stages = page.data.clone();
+                    match &graph {
+                        None => rsx! { Empty { title: "No workflow graph", description: "This run doesn't have a renderable graph yet." } },
+                        Some(graph) if graph.nodes.is_empty() => rsx! { Empty { title: "No workflow graph", description: "This run doesn't have a renderable graph yet." } },
+                        Some(graph) => match native_svg_linked(graph, &stages, direction(), &base) {
+                            Err(error) => rsx! { Failure { title: "Couldn't render workflow graph", message: error.to_string(), on_retry: move |_| revision += 1 } },
+                            Ok(svg) => rsx! {
+                                ExportLinks { dot: native_dot(graph, direction()), svg: native_svg(graph, &stages, direction()) }
+                                div { class: "s4-graph-canvas", style: format!("overflow:auto; width:{}%; max-width:none;", scale()),
+                                    div { class: "s4-native-svg", dangerous_inner_html: "{svg}" }
+                                }
+                                StageSidebar { project: project.clone(), run_id: run_id.clone(), stages }
+                            },
+                        },
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[component]
+fn ExportLinks(
+    dot: Result<String, super::graph::GraphError>,
+    svg: Result<String, super::graph::GraphError>,
+) -> Element {
+    rsx! {
+        match (dot, svg) {
+            (Ok(dot), Ok(svg)) => rsx! {
+                a { href: "data:text/vnd.graphviz;charset=utf-8,{data_url(&dot)}", download: "workflow.dot", "Download DOT" }
+                a { href: "data:image/svg+xml;charset=utf-8,{data_url(&svg)}", download: "workflow.svg", "Download SVG" }
+            },
+            (Err(error), _) | (_, Err(error)) => rsx! { span { role: "alert", "Export unavailable: {error}" } },
+        }
+    }
+}
+
+#[component]
+pub fn StageSidebar(project: String, run_id: String, stages: Vec<Stage>) -> Element {
+    let base = format!("{}/stages", run_path(&project, &run_id));
+    rsx! {
+        aside { class: "s4-stage-sidebar", aria_label: "Stages",
+            h2 { "Stages" }
+            nav { aria_label: "Workflow links",
+                a { href: "{base}/source", "Graph Source" }
+                a { href: "{base}/logs", "Run Logs" }
+                a { href: "{base}/events", "Run Events" }
+                a { href: "{base}/artifacts", "Artifacts" }
+                a { href: "{base}/settings", "Run Settings" }
+            }
+            if stages.is_empty() {
+                p { "No stages yet" }
+            } else {
+                ol {
+                    for stage in stages {
+                        li { key: "{stage.id}",
+                            a { href: format!("{base}/{}", super::client::encode(&stage.id)), aria_label: format!("{} — {}", stage.label(), super::graph::stage_status(&stage.status)),
+                                "{stage.label()}"
+                            }
+                            span { class: "s4-status", "{super::graph::stage_status(&stage.status)}" }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[component]
+pub fn StagesScreen(
+    project: String,
+    api: Api,
+    run_id: String,
+    stage_id: Option<String>,
+    preview: bool,
+) -> Element {
+    let mut revision = use_signal(|| 0u64);
+    let request_api = api.clone();
+    let request_project = project.clone();
+    let request_run_id = run_id.clone();
+    let resource = use_resource(move || {
+        let api = request_api.clone();
+        let project = request_project.clone();
+        let run_id = request_run_id.clone();
+        let _ = revision();
+        async move {
+            let stages = api.stages(&project, &run_id).await?;
+            let questions = api.questions(&project, &run_id).await?;
+            Ok::<_, ApiError>((stages, questions))
+        }
+    });
+    let loaded = resource.read();
+    rsx! {
+        section { class: "s4-stages-screen",
+            match &*loaded {
+                None => rsx! { Loading { label: "Loading stages" } },
+                Some(Err(error)) => rsx! { Failure { title: "Could not load", message: error.to_string(), on_retry: move |_| revision += 1 } },
+                Some(Ok((stages, questions))) => {
+                    if stages.data.is_empty() {
+                        rsx! { Empty { title: "No stages yet", description: "Stages will appear here once the run begins executing." } }
+                    } else {
+                        match selected_stage(&stages.data, stage_id.as_deref()) {
+                            Err(()) => rsx! { Empty { title: "Stage not found", description: "This stage occurrence is not available in this run." } },
+                            Ok(selected) => rsx! {
+                                StageSidebar { project: project.clone(), run_id: run_id.clone(), stages: stages.data.clone() }
+                                if let Some(stage) = selected {
+                                    StageActivity { project: project.clone(), api: api.clone(), run_id: run_id.clone(), stage: stage.clone(), questions: questions.clone(), preview }
+                                }
+                            },
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[component]
+pub fn StageActivity(
+    project: String,
+    api: Api,
+    run_id: String,
+    stage: Stage,
+    questions: Page<super::model::Question>,
+    preview: bool,
+) -> Element {
+    let mut revision = use_signal(|| 0u64);
+    let mut tab = use_signal(|| stage.primary_tab().to_owned());
+    let request_api = api.clone();
+    let request_project = project.clone();
+    let request_run_id = run_id.clone();
+    let events = use_resource(move || {
+        let api = request_api.clone();
+        let project = request_project.clone();
+        let run_id = request_run_id.clone();
+        let _ = revision();
+        let _ = tab();
+        async move { api.events(&project, &run_id, None, 100).await }
+    });
+    let context_api = api.clone();
+    let context_project = project.clone();
+    let context_run_id = run_id.clone();
+    let context_stage_id = stage.id.clone();
+    let context_agent = stage.agent();
+    let context = use_resource(move || {
+        let api = context_api.clone();
+        let project = context_project.clone();
+        let run_id = context_run_id.clone();
+        let stage_id = context_stage_id.clone();
+        let _ = revision();
+        async move {
+            if context_agent {
+                Some(api.context_window(&project, &run_id, &stage_id).await)
+            } else {
+                None
+            }
+        }
+    });
+    rsx! {
+        article { class: "s4-stage-activity", aria_label: "Stage activity",
+            h2 { "{stage.label()}" }
+            div { class: "s4-tabs", role: "tablist", aria_label: "Stage activity views",
+                button { r#type: "button", role: "tab", aria_selected: tab() == stage.primary_tab(), onclick: move |_| tab.set(stage.primary_tab().to_owned()), "{stage.primary_tab()}" }
+                if stage.agent() {
+                    button { r#type: "button", role: "tab", aria_selected: tab() == "Context", onclick: move |_| tab.set("Context".to_owned()), "Context" }
+                }
+                button { r#type: "button", role: "tab", aria_selected: tab() == "Events", onclick: move |_| tab.set("Events".to_owned()), "Events" }
+                button { r#type: "button", role: "tab", aria_selected: tab() == "Debug", onclick: move |_| tab.set("Debug".to_owned()), "Debug" }
+            }
+            if tab() == "Events" || tab() == "Debug" {
+                StageEvents { events: events.read().clone(), on_retry: move |_| revision += 1 }
+            } else if stage.handler == "human" || preview && !questions.data.is_empty() {
+                Questions { project: project.clone(), api: api.clone(), run_id: run_id.clone(), questions, on_answered: move |_| revision += 1 }
+            } else if stage.handler == "command" || tab() == "Logs" {
+                CommandLogs { project: project.clone(), api: api.clone(), run_id: run_id.clone(), stage_id: stage.id.clone() }
+            } else if stage.agent() && tab() == "Context" {
+                match &*context.read() {
+                    None => rsx! { Loading { label: "Loading context…" } },
+                    Some(None) => rsx! {},
+                    Some(Some(Err(error))) => rsx! { Failure { title: "Context usage unavailable for this stage.", message: error.to_string(), on_retry: move |_| revision += 1 } },
+                    Some(Some(Ok(value))) => rsx! { pre { "{value}" } },
+                }
+            } else {
+                StageEventSummary { events: events.read().clone(), on_retry: move |_| revision += 1 }
+                dl {
+                    div { dt { "Status" } dd { "{super::graph::stage_status(&stage.status)}" } }
+                    div { dt { "Handler" } dd { "{stage.handler}" } }
+                    div { dt { "Duration" } dd { {stage.wall_time_ms.map_or("—".to_owned(), super::model::duration)} } }
+                    if let Some(resumed) = &stage.resumed_from_stage_id {
+                        div { dt { "Resumed from" } dd { "{resumed}" } }
+                    }
+                    if let Some(visit) = stage.graph_visit {
+                        div { dt { "Graph visit" } dd { "{visit}" } }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[component]
+pub fn StageEvents(
+    events: Option<Result<EventPage, ApiError>>,
+    on_retry: EventHandler<()>,
+) -> Element {
+    rsx! {
+        section { class: "s4-stage-events", aria_label: "Run events",
+            match events {
+                None => rsx! { Loading { label: "Loading events…" } },
+                Some(Err(error)) => rsx! { Failure { title: "Could not load events", message: error.to_string(), on_retry } },
+                Some(Ok(page)) if page.data.is_empty() => rsx! { Empty { title: "No events", description: "This run has not recorded any events yet." } },
+                Some(Ok(page)) => rsx! {
+                    ol {
+                        for event in page.data {
+                            li { key: "{event.stream_seq}",
+                                time { "{event.display_time()}" }
+                                span { "{event.summary()}" }
+                            }
+                        }
+                    }
+                    if page.meta.has_more {
+                        p { role: "status", "More events are available. Live following requires the run attach endpoint, which is not mounted." }
+                    }
+                },
+            }
+        }
+    }
+}
+
+#[component]
+fn StageEventSummary(events: Option<Result<EventPage, ApiError>>, on_retry: EventHandler<()>) -> Element {
+    match events {
+        Some(Ok(page)) if !page.data.is_empty() => rsx! {
+            p { class: "s4-event-count", "{page.data.len()} recent run events" }
+            StageEvents { events: Some(Ok(page)), on_retry }
+        },
+        Some(Err(error)) => rsx! { StageEvents { events: Some(Err(error)), on_retry } },
+        None => rsx! { Loading { label: "Loading events…" } },
+        _ => rsx! {},
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::parity::s4::model::{PageMeta, RunEvent};
+    use serde_json::json;
+
+    fn render(fixture: fn(bool) -> Element, agent: bool) -> String {
+        let mut dom = VirtualDom::new_with_props(fixture, agent);
+        dom.rebuild_in_place();
+        dioxus_ssr::render(&dom)
+    }
+
+    fn stage_fixture(agent: bool) -> Element {
+        let stage = Stage {
+            id: "stage@1".to_owned(),
+            name: "stage".to_owned(),
+            handler: if agent { "agent" } else { "command" }.to_owned(),
+            status: "running".to_owned(),
+            node_id: String::new(),
+            visit: 1,
+            wall_time_ms: None,
+            usage: Default::default(),
+            graph_visit: None,
+            resumed_from_stage_id: None,
+            parallel_group_id: None,
+            parallel_branch_index: None,
+        };
+        rsx! {
+            StageActivity {
+                project: "project".to_owned(),
+                api: Api::http(),
+                run_id: "run".to_owned(),
+                stage,
+                questions: Page::default(),
+                preview: false,
+            }
+        }
+    }
+
+    fn events_fixture(has_more: bool) -> Element {
+        let event: RunEvent = serde_json::from_value(json!({
+            "run_id": "run",
+            "stream_seq": 7,
+            "kind": "platform",
+            "id": "7",
+            "recorded_at": 0,
+            "item": {"record": {"kind": "flow.record", "body": {"message": "hello"}}}
+        }))
+        .unwrap();
+        let page = EventPage {
+            data: vec![event],
+            meta: PageMeta {
+                has_more,
+                ..PageMeta::default()
+            },
+            event_contract_version: 6,
+        };
+        rsx! { StageEvents { events: Some(Ok(page)), on_retry: move |_| {} } }
+    }
+
+    #[test]
+    fn agent_stage_exposes_context_and_command_stage_does_not() {
+        let agent = render(stage_fixture, true);
+        assert!(agent.contains("Context"), "{agent}");
+        assert!(agent.contains("Events"), "{agent}");
+        let command = render(stage_fixture, false);
+        assert!(!command.contains(">Context</button>"), "{command}");
+    }
+
+    #[test]
+    fn stage_events_render_contract_records_and_pagination_state() {
+        let html = render(events_fixture, true);
+        assert!(html.contains("flow.record #7"), "{html}");
+        assert!(html.contains("hello"), "{html}");
+        assert!(html.contains("attach endpoint"), "{html}");
+        let complete = render(events_fixture, false);
+        assert!(!complete.contains("attach endpoint"), "{complete}");
+    }
+}
+
+#[component]
+pub fn UsageScreen(project: String, api: Api, run_id: String) -> Element {
+    let mut revision = use_signal(|| 0u64);
+    let resource = use_resource(move || {
+        let api = api.clone();
+        let project = project.clone();
+        let run_id = run_id.clone();
+        let _ = revision();
+        async move { api.usage(&project, &run_id).await }
+    });
+    rsx! {
+        match &*resource.read() {
+            None => rsx! { Loading { label: "Loading usage…" } },
+            Some(Err(error)) => rsx! { Failure { title: "Could not load usage", message: error.to_string(), on_retry: move |_| revision += 1 } },
+            Some(Ok(usage)) => rsx! { UsageView { usage: usage.clone() } },
+        }
+    }
+}
+
+#[component]
+pub fn ChangesScreen(project: String, api: Api, run_id: String) -> Element {
+    let mut revision = use_signal(|| 0u64);
+    let resource = use_resource(move || {
+        let api = api.clone();
+        let project = project.clone();
+        let run_id = run_id.clone();
+        let _ = revision();
+        async move { api.files(&project, &run_id).await }
+    });
+    rsx! {
+        section { class: "s4-changes",
+            h2 { "Changes" }
+            match &*resource.read() {
+                None => rsx! { Loading { label: "Loading changes…" } },
+                Some(Err(error)) => rsx! { Failure { title: "Could not load changes", message: error.to_string(), on_retry: move |_| revision += 1 } },
+                Some(Ok(page)) if page.data.is_empty() => rsx! { Empty { title: "No changes", description: "This run has not changed any files." } },
+                Some(Ok(page)) => rsx! {
+                    if page.meta.truncated {
+                        Notice { message: "The changed-file list was truncated by the server.".to_owned(), tone: "error" }
+                    }
+                    if page.meta.degraded {
+                        Notice { message: format!("Live diff data is unavailable: {}", page.meta.degraded_reason.as_deref().unwrap_or("the sandbox could not be reached.")), tone: "error" }
+                    }
+                    for file in &page.data {
+                        details { key: "{file.path()}", class: "s4-file-diff",
+                            summary { "{file.path()}" }
+                            if let Some(message) = file.placeholder() {
+                                p { "{message}" }
+                            } else if let Some(patch) = &file.unified_patch {
+                                pre { "{patch}" }
+                            } else {
+                                div { class: "s4-diff-columns",
+                                    section { h3 { "Before" } pre { {file.old_file.contents.as_deref().unwrap_or("")} } }
+                                    section { h3 { "After" } pre { {file.new_file.contents.as_deref().unwrap_or("")} } }
+                                }
+                            }
+                        }
+                    }
+                },
+            }
+        }
+    }
+}
+
+#[component]
+pub fn TimelineScreen(project: String, api: Api, run_id: String, run: Run) -> Element {
+    let mut revision = use_signal(|| 0u64);
+    let resource = use_resource(move || {
+        let api = api.clone();
+        let project = project.clone();
+        let run_id = run_id.clone();
+        let _ = revision();
+        async move { api.stages(&project, &run_id).await }
+    });
+    rsx! {
+        section { class: "s4-timeline", aria_label: "Run timeline",
+            h2 { "Timeline" }
+            match &*resource.read() {
+                None => rsx! { Loading { label: "Loading timeline…" } },
+                Some(Err(error)) => rsx! { Failure { title: "Could not load timeline", message: error.to_string(), on_retry: move |_| revision += 1 } },
+                Some(Ok(page)) => rsx! {
+                    ol {
+                        for stage in &page.data {
+                            li { key: "{stage.id}", class: "s4-timeline-{timeline_entry(stage).0}",
+                                time { {stage.wall_time_ms.map_or("—".to_owned(), super::model::duration)} }
+                                h3 { "{stage.label()}" }
+                                p { "{timeline_entry(stage).1}" }
+                            }
+                        }
+                    }
+                    if run.terminal() {
+                        p { class: "s4-timeline-major", "Run {run.status()}" }
+                        p { "{page.data.len()} steps recorded." }
+                    }
+                },
+            }
+        }
+    }
+}
+
+const DATA_URL: &AsciiSet = &NON_ALPHANUMERIC
+    .remove(b'-')
+    .remove(b'_')
+    .remove(b'.')
+    .remove(b'~');
+
+fn data_url(value: &str) -> String {
+    utf8_percent_encode(value, DATA_URL).to_string()
+}
+
+enum ActionOutcome {
+    Refresh(String),
+    Replace(Run),
+    Navigate(String, String),
+    Deleted,
+}
+
+async fn perform_action(
+    api: &Api,
+    project: &str,
+    id: &str,
+    action: &str,
+) -> Result<ActionOutcome, ApiError> {
+    match action {
+        "cancel" => {
+            let status = api.cancel(project, id).await?;
+            Ok(ActionOutcome::Refresh(if status == 202 {
+                "Cancellation requested.".to_owned()
+            } else {
+                "Run cancelled.".to_owned()
+            }))
+        }
+        "retry" => {
+            let run = api.retry(project, id).await?;
+            let path = run_path(project, &run.id);
+            Ok(ActionOutcome::Navigate(
+                path,
+                "Retry run created.".to_owned(),
+            ))
+        }
+        "archive" => api
+            .archive(project, id)
+            .await
+            .map(|_| ActionOutcome::Refresh("Run archived.".to_owned())),
+        "unarchive" => api
+            .unarchive(project, id)
+            .await
+            .map(|_| ActionOutcome::Refresh("Run restored.".to_owned())),
+        "approve" => api
+            .approve(project, id)
+            .await
+            .map(|_| ActionOutcome::Refresh("Run approved.".to_owned())),
+        "deny" => api
+            .deny(project, id, None)
+            .await
+            .map(|_| ActionOutcome::Refresh("Run denied.".to_owned())),
+        "interrupt" => api
+            .interrupt(project, id)
+            .await
+            .map(|_| ActionOutcome::Refresh("Agent interrupted.".to_owned())),
+        "preview" => {
+            let path = api.preview(project, id, 3000, 3600).await?;
+            Ok(ActionOutcome::Navigate(path, "Preview opened.".to_owned()))
+        }
+        _ => Ok(ActionOutcome::Refresh("Run updated.".to_owned())),
+    }
+}

@@ -31,6 +31,7 @@ mod models;
 mod new_session;
 mod operations;
 mod overview;
+mod parity;
 mod rule_decisions;
 mod schedules;
 mod sessions;
@@ -148,6 +149,26 @@ enum Route {
         board_id: String,
         into: Option<String>,
     },
+    #[route("/factories/:project_id/runs?:query")]
+    ParityRuns { project_id: String, query: String },
+    #[route("/factories/:project_id/runs/:run_id?:query")]
+    ParityRun { project_id: String, run_id: String, query: String },
+    #[route("/factories/:project_id/runs/:run_id/stages?:query")]
+    ParityRunStages { project_id: String, run_id: String, query: String },
+    #[route("/factories/:project_id/runs/:run_id/stages/:stage_id?:query")]
+    ParityRunStage { project_id: String, run_id: String, stage_id: String, query: String },
+    #[route("/factories/:project_id/runs/:run_id/children?:query")]
+    ParityRunChildren { project_id: String, run_id: String, query: String },
+    #[route("/factories/:project_id/runs/:run_id/usage?:query")]
+    ParityRunUsage { project_id: String, run_id: String, query: String },
+    #[route("/factories/:project_id/preview/runs?:query")]
+    ParityPreviewRuns { project_id: String, query: String },
+    #[route("/factories/:project_id/preview/runs/:run_id/:tab?:query")]
+    ParityPreviewRun { project_id: String, run_id: String, tab: String, query: String },
+    #[route("/factories/:project_id/preview/runs/:run_id/steps/:step_id?:query")]
+    ParityPreviewStep { project_id: String, run_id: String, step_id: String, query: String },
+    #[route("/factories/:project_id/preview/runs/:run_id/pair?:query")]
+    ParityRunPair { project_id: String, run_id: String, query: String },
     #[route("/factories/:project_id/overview")]
     Overview { project_id: String },
     #[route("/factories/:project_id/attention")]
@@ -308,6 +329,111 @@ fn AppShell() -> Element {
         Outlet::<Route> {}
         command_palette::CommandPalette { is_open }
     }
+}
+
+fn parity_context(
+    project_id: String,
+    run_id: Option<String>,
+    tab: Option<String>,
+    stage_id: Option<String>,
+    query: &str,
+) -> parity::s4::ScreenContext {
+    let mut values = std::collections::BTreeMap::<String, Vec<String>>::new();
+    for (key, value) in query.split('&').filter_map(|part| part.split_once('=')) {
+        values
+            .entry(key.to_owned())
+            .or_default()
+            .push(value.to_owned());
+    }
+    parity::s4::ScreenContext {
+        project_id,
+        run_id,
+        tab,
+        stage_id,
+        query: values,
+        api: parity::s4::client::Api::http(),
+        graph: None,
+    }
+}
+
+#[component]
+fn ParityRuns(project_id: String, query: String) -> Element {
+    parity::s4::render(
+        parity::s4::ScreenKind::RunsList,
+        parity_context(project_id, None, None, None, &query),
+    )
+}
+
+#[component]
+fn ParityRun(project_id: String, run_id: String, query: String) -> Element {
+    parity::s4::render(
+        parity::s4::ScreenKind::RunOverview,
+        parity_context(project_id, Some(run_id), None, None, &query),
+    )
+}
+
+#[component]
+fn ParityRunStages(project_id: String, run_id: String, query: String) -> Element {
+    parity::s4::render(
+        parity::s4::ScreenKind::RunStages,
+        parity_context(project_id, Some(run_id), None, None, &query),
+    )
+}
+
+#[component]
+fn ParityRunStage(project_id: String, run_id: String, stage_id: String, query: String) -> Element {
+    parity::s4::render(
+        parity::s4::ScreenKind::RunStages,
+        parity_context(project_id, Some(run_id), None, Some(stage_id), &query),
+    )
+}
+
+#[component]
+fn ParityRunChildren(project_id: String, run_id: String, query: String) -> Element {
+    parity::s4::render(
+        parity::s4::ScreenKind::RunChildren,
+        parity_context(project_id, Some(run_id), None, None, &query),
+    )
+}
+
+#[component]
+fn ParityRunUsage(project_id: String, run_id: String, query: String) -> Element {
+    parity::s4::render(
+        parity::s4::ScreenKind::RunUsage,
+        parity_context(project_id, Some(run_id), None, None, &query),
+    )
+}
+
+#[component]
+fn ParityPreviewRuns(project_id: String, query: String) -> Element {
+    parity::s4::render(
+        parity::s4::ScreenKind::PreviewRunsList,
+        parity_context(project_id, None, None, None, &query),
+    )
+}
+
+#[component]
+fn ParityPreviewRun(project_id: String, run_id: String, tab: String, query: String) -> Element {
+    parity::s4::render(
+        parity::s4::ScreenKind::PreviewRun,
+        parity_context(project_id, Some(run_id), Some(tab), None, &query),
+    )
+}
+
+#[component]
+fn ParityPreviewStep(project_id: String, run_id: String, step_id: String, query: String) -> Element {
+    parity::s4::render(
+        parity::s4::ScreenKind::PreviewRun,
+        parity_context(project_id, Some(run_id), Some("steps".to_owned()), Some(step_id), &query),
+    )
+}
+
+#[component]
+fn ParityRunPair(project_id: String, run_id: String, query: String) -> Element {
+    parity::s4::render(
+        parity::s4::ScreenKind::RunPair,
+        parity_context(project_id, Some(run_id), None, None, &query),
+    )
 }
 
 #[component]
@@ -1154,6 +1280,51 @@ mod tests {
             route("/factories/f1/boards/ops/config")
         );
         assert!(matches!(route("/nowhere/at/all"), Route::NotFound { .. }));
+    }
+
+    #[test]
+    fn s4_routes_are_registered_before_not_found() {
+        for path in [
+            "/factories/f1/runs",
+            "/factories/f1/runs/run1",
+            "/factories/f1/runs/run1/stages",
+            "/factories/f1/runs/run1/stages/build%401",
+            "/factories/f1/runs/run1/children",
+            "/factories/f1/runs/run1/usage",
+            "/factories/f1/preview/runs",
+            "/factories/f1/preview/runs/run1/graph",
+            "/factories/f1/preview/runs/run1/steps/build%401",
+            "/factories/f1/preview/runs/run1/pair",
+        ] {
+            assert!(!matches!(route(path), Route::NotFound { .. }), "{path}");
+        }
+    }
+
+    #[test]
+    fn mounted_s4_router_renders_unavailable_instead_of_not_found() {
+        use dioxus::prelude::*;
+        use std::rc::Rc;
+
+        for path in [
+            "/factories/f1/runs",
+            "/factories/f1/runs/run1/stages/build%401",
+            "/factories/f1/preview/runs/run1/pair",
+        ] {
+            fn TestApp(path: String) -> Element {
+                let history = Rc::new(dioxus::history::MemoryHistory::with_initial_path(path));
+                rsx! {
+                    dioxus_router::components::HistoryProvider {
+                        history: move |_| history.clone() as Rc<dyn dioxus::history::History>,
+                        Router::<Route> {}
+                    }
+                }
+            }
+            let mut dom = VirtualDom::new_with_props(TestApp, path.to_owned());
+            dom.rebuild_in_place();
+            let html = dioxus_ssr::render(&dom);
+            assert!(html.contains("Run API unavailable"), "{path}: {html}");
+            assert!(!html.contains("Page not found"), "{path}: {html}");
+        }
     }
 
     #[test]
