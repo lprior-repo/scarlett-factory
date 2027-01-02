@@ -92,7 +92,7 @@ pub(super) async fn prepare(
     project: &str,
 ) -> Result<WorkflowSegment, ApiError> {
     let response: CreatedRun = post_for_project(
-        &format!("{WORKFLOWS}/{workflow_id}/create-run"),
+        &format!("{WORKFLOWS}/{}/create-run", workflow_id.api_path()),
         &json!({}),
         Some(project),
     )
@@ -107,7 +107,11 @@ pub(super) async fn start(
     project: &str,
 ) -> Result<(), ApiError> {
     let _: Acknowledgment = post_for_project(
-        &format!("{WORKFLOWS}/{workflow_id}/start?runId={run_id}"),
+        &format!(
+            "{WORKFLOWS}/{}/start?runId={}",
+            workflow_id.api_path(),
+            run_id.api_path()
+        ),
         &json!({"inputData": input}),
         Some(project),
     )

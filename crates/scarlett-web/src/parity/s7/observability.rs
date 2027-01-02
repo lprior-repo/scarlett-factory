@@ -1,10 +1,15 @@
+use std::fmt;
+
 use dioxus::prelude::*;
 use serde_json::Value;
 
-use super::client::{RequestError, get};
+use super::client::{RequestError, encode, get};
 use super::common::{Empty, ReadFailure, go};
 use super::mastra_model::{Pagination, Trace, TracePage};
-use crate::{routes::Route, workflow_runs::workflow_project};
+use crate::{
+    routes::Route,
+    workflow_runs::{WorkflowSegment, workflow_project},
+};
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ObservabilityFilters {
@@ -18,28 +23,86 @@ pub struct ObservabilityFilters {
     pub page: u64,
 }
 
+fn route_value(value: &str) -> String {
+    encode(&encode(value))
+}
+
+fn decode_route_value(value: &str) -> Option<String> {
+    percent_encoding::percent_decode_str(value)
+        .decode_utf8()
+        .ok()
+        .map(|value| value.into_owned())
+}
+
+fn present(value: String) -> Option<String> {
+    (!value.is_empty()).then_some(value)
+}
+
 impl ObservabilityFilters {
-    pub fn path(&self, per_page: u64) -> String {
-        let mut query = vec![format!("page={}", self.page), format!("perPage={per_page}")];
-        for (key, value) in [
+    fn fields(&self) -> [(&'static str, &Option<String>); 6] {
+        [
             ("entityType", &self.entity_type),
             ("entityId", &self.entity_id),
             ("spanName", &self.span_name),
             ("dateFrom", &self.date_from),
             ("dateTo", &self.date_to),
             ("environment", &self.environment),
-        ] {
+        ]
+    }
+
+    pub fn path(&self, per_page: u64) -> String {
+        let mut query = vec![format!("page={}", self.page), format!("perPage={per_page}")];
+        for (key, value) in self.fields() {
             if let Some(value) = value {
-                query.push(format!("{key}={}", super::client::encode(value)));
+                query.push(format!("{key}={}", encode(value)));
             }
         }
         if !self.search.trim().is_empty() {
-            query.push(format!(
-                "search={}",
-                super::client::encode(self.search.trim())
-            ));
+            query.push(format!("search={}", encode(self.search.trim())));
         }
         format!("/api/observability/traces?{}", query.join("&"))
+    }
+}
+
+impl From<&str> for ObservabilityFilters {
+    fn from(query: &str) -> Self {
+        let mut filters = Self::default();
+        for part in query.split('&') {
+            let Some((key, value)) = part.split_once('=') else {
+                continue;
+            };
+            let Some(value) = decode_route_value(value) else {
+                continue;
+            };
+            match key {
+                "entityType" => filters.entity_type = present(value),
+                "entityId" => filters.entity_id = present(value),
+                "spanName" => filters.span_name = present(value),
+                "dateFrom" => filters.date_from = present(value),
+                "dateTo" => filters.date_to = present(value),
+                "environment" => filters.environment = present(value),
+                "search" => filters.search = value,
+                "page" => filters.page = value.parse().unwrap_or_default(),
+                _ => {}
+            }
+        }
+        filters
+    }
+}
+
+impl fmt::Display for ObservabilityFilters {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut parts = Vec::new();
+        for (key, value) in self.fields() {
+            if let Some(value) = value {
+                parts.push(format!("{key}={}", route_value(value)));
+            }
+        }
+        if !self.search.is_empty() {
+            parts.push(format!("search={}", route_value(&self.search)));
+        }
+        parts.push(format!("page={}", self.page));
+        formatter.write_str(&parts.join("&"))
     }
 }
 
@@ -48,6 +111,18 @@ pub async fn list_traces(
     project: &str,
 ) -> Result<TracePage, RequestError> {
     get(&filters.path(50), project).await
+}
+
+fn traces_route(project: &str, filters: ObservabilityFilters) -> Route {
+    Route::ObservabilityTraces { filters }.in_project(project)
+}
+
+fn trace_route(project: &str, trace_id: String, filters: ObservabilityFilters) -> Route {
+    Route::ObservabilityTrace {
+        trace_id: WorkflowSegment(trace_id),
+        filters,
+    }
+    .in_project(project)
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -62,16 +137,31 @@ struct FilterState {
     page: u64,
 }
 
+impl From<&ObservabilityFilters> for FilterState {
+    fn from(filters: &ObservabilityFilters) -> Self {
+        Self {
+            search: filters.search.clone(),
+            entity_type: filters.entity_type.clone().unwrap_or_default(),
+            entity_id: filters.entity_id.clone().unwrap_or_default(),
+            span_name: filters.span_name.clone().unwrap_or_default(),
+            date_from: filters.date_from.clone().unwrap_or_default(),
+            date_to: filters.date_to.clone().unwrap_or_default(),
+            environment: filters.environment.clone().unwrap_or_default(),
+            page: filters.page,
+        }
+    }
+}
+
 impl FilterState {
     fn query(&self) -> ObservabilityFilters {
         ObservabilityFilters {
             search: self.search.clone(),
-            entity_type: (!self.entity_type.is_empty()).then(|| self.entity_type.clone()),
-            entity_id: (!self.entity_id.is_empty()).then(|| self.entity_id.clone()),
-            span_name: (!self.span_name.is_empty()).then(|| self.span_name.clone()),
-            date_from: (!self.date_from.is_empty()).then(|| self.date_from.clone()),
-            date_to: (!self.date_to.is_empty()).then(|| self.date_to.clone()),
-            environment: (!self.environment.is_empty()).then(|| self.environment.clone()),
+            entity_type: present(self.entity_type.clone()),
+            entity_id: present(self.entity_id.clone()),
+            span_name: present(self.span_name.clone()),
+            date_from: present(self.date_from.clone()),
+            date_to: present(self.date_to.clone()),
+            environment: present(self.environment.clone()),
             page: self.page,
         }
     }
@@ -92,43 +182,61 @@ impl FilterState {
 }
 
 #[component]
-pub fn ObservabilityTraces() -> Element {
-    let mut filters = use_signal(FilterState::default);
-    let mut applied = use_signal(FilterState::default);
+pub fn ObservabilityTraces(filters: ObservabilityFilters) -> Element {
+    rsx! {
+        for filters in [filters] {
+            ObservabilityTracesContent { key: "{filters}", filters }
+        }
+    }
+}
+
+#[component]
+fn ObservabilityTracesContent(filters: ObservabilityFilters) -> Element {
+    let project = workflow_project().0;
+    let initial = FilterState::from(&filters);
+    let mut draft = use_signal(move || initial);
+    let applied = filters.clone();
+    let submit_project = project.clone();
+    let page_project = project.clone();
+    let page_filters = filters.clone();
     rsx! {
         main { class: "s7-observability",
             h1 { "Observability" }
-            p { "Traces across every instrumented Mastra entity." }
-            form { class: "s7-trace-filters", onsubmit: move |event| { event.prevent_default(); applied.set(filters.peek().submitted()); },
+            p { "Traces across every instrumented entity." }
+            form { class: "s7-trace-filters", onsubmit: move |event| {
+                event.prevent_default();
+                let next = draft.peek().submitted().query();
+                go(&traces_route(&submit_project, next).to_string());
+            },
                 label { r#for: "s7-trace-search", "Search" }
-                input { id: "s7-trace-search", r#type: "search", value: "{filters.read().search}", oninput: move |event| filters.write().search = event.value() }
+                input { id: "s7-trace-search", r#type: "search", value: "{draft.read().search}", oninput: move |event| draft.write().search = event.value() }
                 label { r#for: "s7-entity-type", "Entity type" }
-                input { id: "s7-entity-type", value: "{filters.read().entity_type}", placeholder: "workflow_run", oninput: move |event| filters.write().entity_type = event.value() }
+                input { id: "s7-entity-type", value: "{draft.read().entity_type}", placeholder: "workflow_run", oninput: move |event| draft.write().entity_type = event.value() }
                 label { r#for: "s7-entity-id", "Entity ID" }
-                input { id: "s7-entity-id", value: "{filters.read().entity_id}", oninput: move |event| filters.write().entity_id = event.value() }
+                input { id: "s7-entity-id", value: "{draft.read().entity_id}", oninput: move |event| draft.write().entity_id = event.value() }
                 label { r#for: "s7-span-name", "Span name" }
-                input { id: "s7-span-name", value: "{filters.read().span_name}", oninput: move |event| filters.write().span_name = event.value() }
+                input { id: "s7-span-name", value: "{draft.read().span_name}", oninput: move |event| draft.write().span_name = event.value() }
                 label { r#for: "s7-date-from", "From" }
-                input { id: "s7-date-from", r#type: "datetime-local", value: "{filters.read().date_from}", oninput: move |event| filters.write().date_from = event.value() }
+                input { id: "s7-date-from", r#type: "datetime-local", value: "{draft.read().date_from}", oninput: move |event| draft.write().date_from = event.value() }
                 label { r#for: "s7-date-to", "To" }
-                input { id: "s7-date-to", r#type: "datetime-local", value: "{filters.read().date_to}", oninput: move |event| filters.write().date_to = event.value() }
+                input { id: "s7-date-to", r#type: "datetime-local", value: "{draft.read().date_to}", oninput: move |event| draft.write().date_to = event.value() }
                 label { r#for: "s7-environment", "Environment" }
-                input { id: "s7-environment", value: "{filters.read().environment}", oninput: move |event| filters.write().environment = event.value() }
+                input { id: "s7-environment", value: "{draft.read().environment}", oninput: move |event| draft.write().environment = event.value() }
                 button { r#type: "submit", "Filter" }
             }
-            TraceResults { filters: applied.read().clone(), on_page: EventHandler::new(move |page| {
-                applied.set(applied.peek().at_page(page));
-                go(&format!("/observability/traces?page={page}"));
+            TraceResults { filters: applied, on_page: EventHandler::new(move |page| {
+                let next = FilterState::from(&page_filters).at_page(page).query();
+                go(&traces_route(&page_project, next).to_string());
             }) }
         }
     }
 }
 
 #[component]
-fn TraceResults(filters: FilterState, on_page: EventHandler<u64>) -> Element {
+fn TraceResults(filters: ObservabilityFilters, on_page: EventHandler<u64>) -> Element {
     let project = workflow_project().0;
     let mut traces = use_resource(move || {
-        let query = filters.query();
+        let query = filters.clone();
         let project = project.clone();
         async move { list_traces(&query, &project).await }
     });
@@ -146,7 +254,7 @@ fn TraceResults(filters: FilterState, on_page: EventHandler<u64>) -> Element {
                                 thead { tr { th { "Name" } th { "Trace" } th { "Entity" } th { "Started" } th { "Status" } } }
                                 tbody {
                                     for trace in &page.spans {
-                                        TraceRow { key: "{trace.trace_id}", trace: trace.clone() }
+                                        TraceRow { key: "{trace.trace_id}", trace: trace.clone(), filters: filters.clone() }
                                     }
                                 }
                             }
@@ -160,16 +268,19 @@ fn TraceResults(filters: FilterState, on_page: EventHandler<u64>) -> Element {
 }
 
 #[component]
-fn TraceRow(trace: Trace) -> Element {
+fn TraceRow(trace: Trace, filters: ObservabilityFilters) -> Element {
+    let project = workflow_project().0;
     let entity_type = trace.entity_type.clone().unwrap_or_default();
     let entity_id = trace.entity_id.clone().unwrap_or_default();
+    let href = trace_route(&project, trace.trace_id.clone(), filters.clone()).to_string();
+    let entity_href = entity_href(&project, &entity_type, &entity_id);
     rsx! {
         tr {
             td { "{trace.name.clone().unwrap_or_default()}" }
-            td { Link { to: Route::ObservabilityTrace { trace_id: trace.trace_id.clone() }, "{trace.trace_id}" } }
+            td { a { href, "{trace.trace_id}" } }
             td {
                 if !entity_id.is_empty() {
-                    a { href: entity_href(&entity_type, &entity_id), "{entity_id}" }
+                    a { href: entity_href, "{entity_id}" }
                 }
             }
             td { "{trace.started_at.clone().unwrap_or_default()}" }
@@ -178,20 +289,24 @@ fn TraceRow(trace: Trace) -> Element {
     }
 }
 
-fn entity_href(entity_type: &str, entity_id: &str) -> String {
+fn entity_href(project: &str, entity_type: &str, entity_id: &str) -> String {
     match entity_type {
         "workflow_run" => Route::MastraWorkflowDefinition {
-            id: entity_id.to_owned(),
+            id: WorkflowSegment(entity_id.to_owned()),
             tab: Some("graph".into()),
-            run_id: Some(entity_id.to_owned()),
+            run_id: Some(WorkflowSegment(entity_id.to_owned())),
         }
+        .in_project(project)
         .to_string(),
-        "agent" => format!("/agents/{}", super::client::encode(entity_id)),
-        "tool" => format!("/tools/{}", super::client::encode(entity_id)),
-        _ => format!(
-            "/observability/traces?entityId={}",
-            super::client::encode(entity_id)
-        ),
+        "agent" => format!("/agents/{}", encode(entity_id)),
+        "tool" => format!("/tools/{}", encode(entity_id)),
+        _ => {
+            let filters = ObservabilityFilters {
+                entity_id: Some(entity_id.to_owned()),
+                ..Default::default()
+            };
+            traces_route(project, filters).to_string()
+        }
     }
 }
 
@@ -218,24 +333,35 @@ fn TracePagination(page: Pagination, on_page: EventHandler<u64>) -> Element {
 }
 
 #[component]
-pub fn ObservabilityTrace(trace_id: String) -> Element {
+pub fn ObservabilityTrace(trace_id: String, filters: ObservabilityFilters) -> Element {
+    rsx! {
+        for (trace_id, filters) in [(trace_id, filters)] {
+            ObservabilityTraceContent { key: "{trace_id}/{filters}", trace_id, filters }
+        }
+    }
+}
+
+#[component]
+fn ObservabilityTraceContent(trace_id: String, filters: ObservabilityFilters) -> Element {
     let project = workflow_project().0;
     let resource_id = trace_id.clone();
+    let resource_project = project.clone();
     let mut trace = use_resource(move || {
         let id = resource_id.clone();
-        let project = project.clone();
+        let project = resource_project.clone();
         async move {
             get::<Value>(
-                &format!("/api/observability/traces/{}", super::client::encode(&id)),
+                &format!("/api/observability/traces/{}", encode(&id)),
                 &project,
             )
             .await
         }
     });
     let heading = format!("Trace {trace_id}");
+    let list_href = traces_route(&project, filters).to_string();
     rsx! {
         main { class: "s7-trace-detail",
-            nav { aria_label: "Breadcrumb", Link { to: Route::ObservabilityTraces {}, "Traces" } }
+            nav { aria_label: "Breadcrumb", a { href: list_href, "Traces" } }
             h1 { "{heading}" }
             match &*trace.read() {
                 None => rsx! { p { role: "status", "Loading trace" } },
@@ -321,6 +447,39 @@ mod tests {
         assert_eq!(
             query.path(50),
             "/api/observability/traces?page=0&perPage=50"
+        );
+    }
+
+    #[test]
+    fn route_filters_round_trip_special_characters() {
+        let filters = ObservabilityFilters {
+            entity_type: Some("workflow_run".to_owned()),
+            entity_id: Some("a/b&c=d%e f".to_owned()),
+            span_name: Some("step/one&two=three%four five".to_owned()),
+            search: "failed & retry".to_owned(),
+            date_from: Some("2027-01-01T10:00".to_owned()),
+            environment: Some("prod/us east".to_owned()),
+            page: 3,
+            ..Default::default()
+        };
+        let encoded = filters.to_string();
+        assert!(!encoded.contains("a/b&c=d%e f"));
+        let router_decoded = percent_encoding::percent_decode_str(&encoded)
+            .decode_utf8()
+            .unwrap();
+        assert_eq!(ObservabilityFilters::from(router_decoded.as_ref()), filters);
+        assert_eq!(FilterState::from(&filters).query(), filters);
+    }
+
+    #[test]
+    fn route_filters_tolerate_unknown_and_malformed_parts() {
+        let filters = ObservabilityFilters::from("unknown=value&page=not-a-number&entityId=a%2Fb");
+        assert_eq!(filters.page, 0);
+        assert_eq!(filters.entity_id.as_deref(), Some("a/b"));
+        assert_eq!(filters.search, "");
+        assert_eq!(
+            ObservabilityFilters::from(""),
+            ObservabilityFilters::default()
         );
     }
 }

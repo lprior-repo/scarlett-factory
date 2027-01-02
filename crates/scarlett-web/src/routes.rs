@@ -5,11 +5,220 @@ use crate::new_session::{CardNewSession, NewSession, UserNewSession, WorkspaceNe
 use crate::pages::*;
 use crate::parity::s14::agents::{CreateAgent, EditAgent};
 use crate::parity::s14::prompts::{CreatePrompt, EditPrompt, Prompts, PromptsWithoutProject};
-use crate::parity::{RunSandbox, RunTerminal, RunTerminalFull, RunWorkspace, RunWorkspaces};
-use crate::shell::AppShell;
-use crate::workflow_runs::{
-    WorkflowDefinition, WorkflowRun, WorkflowRuns, WorkflowSegment, Workflows,
+use crate::parity::{
+    ProjectRunSandbox, ProjectRunTerminal, RunSandbox, RunTerminal, RunTerminalFull, RunWorkspace,
+    RunWorkspaces,
 };
+use crate::shell::{AppShell, FactoryShell};
+use crate::workflow_runs::{
+    ProjectScope, WorkflowDefinition, WorkflowRun, WorkflowRuns, WorkflowSegment, Workflows,
+};
+
+impl Route {
+    pub(crate) fn project_id(&self) -> Option<&str> {
+        match self {
+            Self::FactoryWorkflows { project_id, .. }
+            | Self::FactoryFabroWorkflowDefinition { project_id, .. }
+            | Self::FactoryMastraWorkflowDefinition { project_id, .. }
+            | Self::FactoryObservabilityTraces { project_id, .. }
+            | Self::FactoryObservabilityTrace { project_id, .. }
+            | Self::FactoryWorkflowDefinition { project_id, .. }
+            | Self::FactoryWorkflowRuns { project_id, .. }
+            | Self::FactoryWorkflowRun { project_id, .. }
+            | Self::FactoryRunSandbox { project_id, .. }
+            | Self::FactoryRunTerminal { project_id, .. }
+            | Self::FactoryRunTerminalFull { project_id, .. } => Some(project_id),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn in_project(self, project_id: &str) -> Self {
+        let project_id = project_id.to_owned();
+        match self {
+            Self::Workflows {
+                source,
+                workflow_id,
+            } => Self::FactoryWorkflows {
+                project_id,
+                source,
+                workflow_id,
+            },
+            Self::FabroWorkflowDefinition { name } => {
+                Self::FactoryFabroWorkflowDefinition { project_id, name }
+            }
+            Self::MastraWorkflowDefinition { id, tab, run_id } => {
+                Self::FactoryMastraWorkflowDefinition {
+                    project_id,
+                    id,
+                    tab,
+                    run_id,
+                }
+            }
+            Self::ObservabilityTraces { filters } => Self::FactoryObservabilityTraces {
+                project_id,
+                filters,
+            },
+            Self::ObservabilityTrace { trace_id, filters } => Self::FactoryObservabilityTrace {
+                project_id,
+                trace_id,
+                filters,
+            },
+            Self::WorkflowDefinition { workflow_id } => Self::FactoryWorkflowDefinition {
+                project_id,
+                workflow_id,
+            },
+            Self::WorkflowRuns { workflow_id, page } => Self::FactoryWorkflowRuns {
+                project_id,
+                workflow_id,
+                page,
+            },
+            Self::WorkflowRun {
+                workflow_id,
+                run_id,
+            } => Self::FactoryWorkflowRun {
+                project_id,
+                workflow_id,
+                run_id,
+            },
+            Self::RunSandbox {
+                workflow_id,
+                run_id,
+                mode,
+            } => Self::FactoryRunSandbox {
+                project_id,
+                workflow_id,
+                run_id,
+                mode,
+            },
+            Self::RunTerminal {
+                workflow_id,
+                run_id,
+                ..
+            } => Self::FactoryRunTerminal {
+                project_id,
+                workflow_id,
+                run_id,
+            },
+            Self::RunTerminalFull {
+                workflow_id,
+                run_id,
+                ..
+            } => Self::FactoryRunTerminalFull {
+                project_id,
+                workflow_id,
+                run_id,
+            },
+            route => route,
+        }
+    }
+}
+
+#[component]
+fn FactoryWorkflowsScreen(
+    project_id: String,
+    source: Option<String>,
+    workflow_id: Option<WorkflowSegment>,
+) -> Element {
+    let child =
+        rsx! { ProjectScope { project: project_id.clone(), Workflows { source, workflow_id } } };
+    rsx! { FactoryShell { project_id, active: "workflows".to_string(), board_context: false, child } }
+}
+
+#[component]
+fn FactoryFabroDefinitionScreen(project_id: String, name: WorkflowSegment) -> Element {
+    let child = rsx! { ProjectScope { project: project_id.clone(), crate::parity::s7::FabroWorkflowDetail { workflow_id: name.as_str().to_owned() } } };
+    rsx! { FactoryShell { project_id, active: "workflows".to_string(), board_context: false, child } }
+}
+
+#[component]
+fn FactoryMastraDefinitionScreen(
+    project_id: String,
+    id: WorkflowSegment,
+    tab: Option<String>,
+    run_id: Option<WorkflowSegment>,
+) -> Element {
+    let child = rsx! { ProjectScope { project: project_id.clone(), crate::parity::s7::MastraWorkflow { workflow_id: id.as_str().to_owned(), run_id: run_id.map(|id| id.as_str().to_owned()), active_tab: tab } } };
+    rsx! { FactoryShell { project_id, active: "workflows".to_string(), board_context: false, child } }
+}
+
+#[component]
+fn FactoryObservabilityScreen(
+    project_id: String,
+    filters: crate::parity::s7::ObservabilityFilters,
+) -> Element {
+    let child = rsx! { ProjectScope { project: project_id.clone(), crate::parity::s7::ObservabilityTraces { filters } } };
+    rsx! { FactoryShell { project_id, active: "workflows".to_string(), board_context: false, child } }
+}
+
+#[component]
+fn FactoryTraceScreen(
+    project_id: String,
+    trace_id: WorkflowSegment,
+    filters: crate::parity::s7::ObservabilityFilters,
+) -> Element {
+    let child = rsx! { ProjectScope { project: project_id.clone(), crate::parity::s7::ObservabilityTrace { trace_id: trace_id.as_str().to_owned(), filters } } };
+    rsx! { FactoryShell { project_id, active: "workflows".to_string(), board_context: false, child } }
+}
+
+#[component]
+fn FactoryDefinitionScreen(project_id: String, workflow_id: WorkflowSegment) -> Element {
+    let child =
+        rsx! { ProjectScope { project: project_id.clone(), WorkflowDefinition { workflow_id } } };
+    rsx! { FactoryShell { project_id, active: "workflows".to_string(), board_context: false, child } }
+}
+
+#[component]
+fn FactoryRunsScreen(
+    project_id: String,
+    workflow_id: WorkflowSegment,
+    page: Option<u32>,
+) -> Element {
+    let child =
+        rsx! { ProjectScope { project: project_id.clone(), WorkflowRuns { workflow_id, page } } };
+    rsx! { FactoryShell { project_id, active: "workflows".to_string(), board_context: false, child } }
+}
+
+#[component]
+fn FactoryRunScreen(
+    project_id: String,
+    workflow_id: WorkflowSegment,
+    run_id: WorkflowSegment,
+) -> Element {
+    let child =
+        rsx! { ProjectScope { project: project_id.clone(), WorkflowRun { workflow_id, run_id } } };
+    rsx! { FactoryShell { project_id, active: "workflows".to_string(), board_context: false, child } }
+}
+
+#[component]
+fn FactorySandboxScreen(
+    project_id: String,
+    workflow_id: WorkflowSegment,
+    run_id: WorkflowSegment,
+    mode: Option<String>,
+) -> Element {
+    let child = rsx! { ProjectScope { project: project_id.clone(), ProjectRunSandbox { project_id: project_id.clone(), workflow_id, run_id, mode } } };
+    rsx! { FactoryShell { project_id, active: "workflows".to_string(), board_context: false, child } }
+}
+
+#[component]
+fn FactoryTerminalScreen(
+    project_id: String,
+    workflow_id: WorkflowSegment,
+    run_id: WorkflowSegment,
+) -> Element {
+    let child = rsx! { ProjectScope { project: project_id.clone(), ProjectRunTerminal { project_id: project_id.clone(), workflow_id, run_id, chromeless: false } } };
+    rsx! { FactoryShell { project_id, active: "workflows".to_string(), board_context: false, child } }
+}
+
+#[component]
+fn FactoryTerminalFullScreen(
+    project_id: String,
+    workflow_id: WorkflowSegment,
+    run_id: WorkflowSegment,
+) -> Element {
+    let child = rsx! { ProjectScope { project: project_id.clone(), ProjectRunTerminal { project_id: project_id.clone(), workflow_id, run_id, chromeless: true } } };
+    rsx! { FactoryShell { project_id, active: "workflows".to_string(), board_context: false, child } }
+}
 
 pub(crate) fn raw_query(location: &str) -> &str {
     location
@@ -569,32 +778,107 @@ pub(crate) enum Route {
         thread_id: String,
         sessionId: Option<String>,
     },
-    #[route("/workflows?:source&:workflow_id")]
+    #[route("/workflows?:source&:workflow_id", crate::pages::Workflows)]
     Workflows {
         source: Option<String>,
-        workflow_id: Option<String>,
+        workflow_id: Option<WorkflowSegment>,
+    },
+    #[route(
+        "/factories/:project_id/workflows?:source&:workflow_id",
+        FactoryWorkflowsScreen
+    )]
+    FactoryWorkflows {
+        project_id: String,
+        source: Option<String>,
+        workflow_id: Option<WorkflowSegment>,
     },
     #[route("/workflows/fabro/:name")]
-    FabroWorkflowDefinition { name: String },
+    FabroWorkflowDefinition { name: WorkflowSegment },
+    #[route(
+        "/factories/:project_id/workflows/fabro/:name",
+        FactoryFabroDefinitionScreen
+    )]
+    FactoryFabroWorkflowDefinition {
+        project_id: String,
+        name: WorkflowSegment,
+    },
     #[route("/workflows/mastra/:id?:tab&:run_id")]
     MastraWorkflowDefinition {
-        id: String,
+        id: WorkflowSegment,
         tab: Option<String>,
-        run_id: Option<String>,
+        run_id: Option<WorkflowSegment>,
     },
-    #[route("/observability/traces")]
-    ObservabilityTraces {},
-    #[route("/observability/traces/:trace_id")]
-    ObservabilityTrace { trace_id: String },
-    #[route("/workflows/:workflow_id")]
+    #[route(
+        "/factories/:project_id/workflows/mastra/:id?:tab&:run_id",
+        FactoryMastraDefinitionScreen
+    )]
+    FactoryMastraWorkflowDefinition {
+        project_id: String,
+        id: WorkflowSegment,
+        tab: Option<String>,
+        run_id: Option<WorkflowSegment>,
+    },
+    #[route("/observability/traces?:..filters")]
+    ObservabilityTraces {
+        filters: crate::parity::s7::ObservabilityFilters,
+    },
+    #[route(
+        "/factories/:project_id/observability/traces?:..filters",
+        FactoryObservabilityScreen
+    )]
+    FactoryObservabilityTraces {
+        project_id: String,
+        filters: crate::parity::s7::ObservabilityFilters,
+    },
+    #[route("/observability/traces/:trace_id?:..filters")]
+    ObservabilityTrace {
+        trace_id: WorkflowSegment,
+        filters: crate::parity::s7::ObservabilityFilters,
+    },
+    #[route(
+        "/factories/:project_id/observability/traces/:trace_id?:..filters",
+        FactoryTraceScreen
+    )]
+    FactoryObservabilityTrace {
+        project_id: String,
+        trace_id: WorkflowSegment,
+        filters: crate::parity::s7::ObservabilityFilters,
+    },
+    #[route("/workflows/:workflow_id", crate::pages::WorkflowDefinition)]
     WorkflowDefinition { workflow_id: WorkflowSegment },
-    #[route("/workflows/:workflow_id/runs?:page")]
+    #[route(
+        "/factories/:project_id/workflows/:workflow_id",
+        FactoryDefinitionScreen
+    )]
+    FactoryWorkflowDefinition {
+        project_id: String,
+        workflow_id: WorkflowSegment,
+    },
+    #[route("/workflows/:workflow_id/runs?:page", crate::pages::WorkflowRuns)]
     WorkflowRuns {
         workflow_id: WorkflowSegment,
         page: Option<u32>,
     },
-    #[route("/workflows/:workflow_id/runs/:run_id")]
+    #[route(
+        "/factories/:project_id/workflows/:workflow_id/runs?:page",
+        FactoryRunsScreen
+    )]
+    FactoryWorkflowRuns {
+        project_id: String,
+        workflow_id: WorkflowSegment,
+        page: Option<u32>,
+    },
+    #[route("/workflows/:workflow_id/runs/:run_id", crate::pages::WorkflowRun)]
     WorkflowRun {
+        workflow_id: WorkflowSegment,
+        run_id: WorkflowSegment,
+    },
+    #[route(
+        "/factories/:project_id/workflows/:workflow_id/runs/:run_id",
+        FactoryRunScreen
+    )]
+    FactoryWorkflowRun {
+        project_id: String,
         workflow_id: WorkflowSegment,
         run_id: WorkflowSegment,
     },
@@ -616,17 +900,45 @@ pub(crate) enum Route {
         run_id: WorkflowSegment,
         mode: Option<String>,
     },
+    #[route(
+        "/factories/:project_id/workflows/:workflow_id/runs/:run_id/sandbox?:mode",
+        FactorySandboxScreen
+    )]
+    FactoryRunSandbox {
+        project_id: String,
+        workflow_id: WorkflowSegment,
+        run_id: WorkflowSegment,
+        mode: Option<String>,
+    },
     #[route("/workflows/:workflow_id/runs/:run_id/terminal?:project")]
     RunTerminal {
         workflow_id: WorkflowSegment,
         run_id: WorkflowSegment,
         project: Option<String>,
     },
+    #[route(
+        "/factories/:project_id/workflows/:workflow_id/runs/:run_id/terminal",
+        FactoryTerminalScreen
+    )]
+    FactoryRunTerminal {
+        project_id: String,
+        workflow_id: WorkflowSegment,
+        run_id: WorkflowSegment,
+    },
     #[route("/workflows/:workflow_id/runs/:run_id/terminal/full?:project")]
     RunTerminalFull {
         workflow_id: WorkflowSegment,
         run_id: WorkflowSegment,
         project: Option<String>,
+    },
+    #[route(
+        "/factories/:project_id/workflows/:workflow_id/runs/:run_id/terminal/full",
+        FactoryTerminalFullScreen
+    )]
+    FactoryRunTerminalFull {
+        project_id: String,
+        workflow_id: WorkflowSegment,
+        run_id: WorkflowSegment,
     },
     #[route("/factories/:project_id/workspaces?:file")]
     RunWorkspaces {
@@ -1236,21 +1548,74 @@ mod tests {
             "/workflows",
             "/workflows?source=scarlett",
             "/workflows?source=fabro",
-            "/workflows?source=fabro&workflow_id=build%2Frelease",
+            "/workflows?source=fabro&workflow_id=build%252Frelease",
             "/workflows?source=mastra",
         ] {
             let parsed = route(path);
-            assert_eq!(parsed.to_string(), path);
             assert_eq!(route(&parsed.to_string()), parsed);
         }
         assert!(matches!(
+            route("/workflows?source=fabro&workflow_id=build%252Frelease"),
+            Route::Workflows {
+                source: Some(source),
+                workflow_id: Some(workflow_id),
+            } if source == "fabro" && workflow_id.as_str() == "build/release"
+        ));
+        assert!(matches!(
             route("/workflows/fabro/build"),
-            Route::FabroWorkflowDefinition { name } if name == "build"
+            Route::FabroWorkflowDefinition { name } if name.as_str() == "build"
         ));
         assert!(matches!(
             route("/workflows/mastra/build"),
-            Route::MastraWorkflowDefinition { id, .. } if id == "build"
+            Route::MastraWorkflowDefinition { id, .. } if id.as_str() == "build"
         ));
+    }
+
+    #[test]
+    fn workflow_routes_round_trip_reserved_characters() {
+        let id = crate::workflow_runs::WorkflowSegment::try_from("a/b&c=d%e f".to_owned()).unwrap();
+        let encoded = "a%252Fb%2526c%253Dd%2525e%2520f";
+        let definition = Route::WorkflowDefinition {
+            workflow_id: id.clone(),
+        };
+        assert_eq!(definition.to_string(), format!("/workflows/{encoded}"));
+        assert_eq!(route(&definition.to_string()), definition);
+        let workflows = Route::Workflows {
+            source: Some("fabro".into()),
+            workflow_id: Some(id.clone()),
+        };
+        assert!(workflows.to_string().contains("workflow_id="));
+        assert_eq!(route(&workflows.to_string()), workflows);
+        let run = Route::MastraWorkflowDefinition {
+            id: id.clone(),
+            tab: Some("graph".into()),
+            run_id: Some(id),
+        };
+        assert!(run.to_string().contains("run_id="));
+        assert_eq!(route(&run.to_string()), run);
+    }
+
+    #[test]
+    fn observability_routes_round_trip_filters_and_project() {
+        let filters = crate::parity::s7::ObservabilityFilters {
+            entity_id: Some("a/b&c=d%e f".into()),
+            search: "failed & retry".into(),
+            page: 2,
+            ..Default::default()
+        };
+        let traces = Route::ObservabilityTraces {
+            filters: filters.clone(),
+        };
+        assert_eq!(route(&traces.to_string()), traces);
+        let scoped = traces.in_project("project one");
+        assert_eq!(scoped.project_id(), Some("project one"));
+        assert_eq!(route(&scoped.to_string()), scoped);
+        let trace = Route::ObservabilityTrace {
+            trace_id: crate::workflow_runs::WorkflowSegment::try_from("trace/a&b".to_owned())
+                .unwrap(),
+            filters,
+        };
+        assert_eq!(route(&trace.to_string()), trace);
     }
 
     #[test]

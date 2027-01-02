@@ -11,6 +11,11 @@ use crate::{
     ui::{DataTable, Pager, PagerNav, Wording, resource_view, resource_view_state},
 };
 
+pub(crate) fn scoped(route: Route) -> Route {
+    let project = consume_context::<WorkflowProject>().0;
+    route.in_project(&project)
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct WorkflowProject(pub(crate) String);
 
@@ -30,7 +35,7 @@ pub(crate) fn ProjectWorkflows(child: Element) -> Element {
 }
 
 #[component]
-fn ProjectScope(project: String, child: Element) -> Element {
+pub(crate) fn ProjectScope(project: String, child: Element) -> Element {
     use_context_provider(|| WorkflowProject(project));
     rsx! { {child} }
 }
@@ -39,7 +44,7 @@ fn ProjectScope(project: String, child: Element) -> Element {
 fn WorkflowProjectPicker(
     projects: Resource<Result<Vec<crate::api::Project>, crate::api::ApiError>>,
 ) -> Element {
-    let mut selected = use_context::<SelectedProject>();
+    let route = use_route::<Route>();
     rsx! {
         main { class: "workflow-history",
             h1 { "Workflows" }
@@ -52,7 +57,7 @@ fn WorkflowProjectPicker(
                     ul { class: "factory-picker-list",
                         for project in projects {
                             li { key: "{project.id}",
-                                button { r#type: "button", onclick: move |_| selected.choose(Some(project.id.clone())), "{project.name}" }
+                                Link { to: route.clone().in_project(&project.id), "{project.name}" }
                             }
                         }
                     }
@@ -71,12 +76,14 @@ pub(super) use definition::WorkflowDefinition;
 pub(crate) use reads::WorkflowSegment;
 
 #[component]
-pub(crate) fn Workflows(source: Option<String>, workflow_id: Option<String>) -> Element {
+pub(crate) fn Workflows(source: Option<String>, workflow_id: Option<WorkflowSegment>) -> Element {
     let source = source.as_deref().unwrap_or("scarlett");
     let child = match (source, workflow_id) {
         ("scarlett", None) => rsx! { NativeWorkflows {} },
         ("fabro", None) => rsx! { crate::parity::s7::FabroWorkflows {} },
-        ("fabro", workflow_id) => rsx! { crate::parity::s7::FabroStart { workflow_id } },
+        ("fabro", workflow_id) => {
+            rsx! { crate::parity::s7::FabroStart { workflow_id: workflow_id.map(|id| id.as_str().to_owned()) } }
+        }
         ("mastra", None) => rsx! { crate::parity::s7::MastraWorkflows {} },
         _ => return rsx! { main { p { role: "alert", "Unknown workflow source." } } },
     };
@@ -85,11 +92,11 @@ pub(crate) fn Workflows(source: Option<String>, workflow_id: Option<String>) -> 
             Link { to: Route::Home {}, "Back to Scarlett" }
             h1 { "Workflows" }
             nav { aria_label: "Workflow source",
-                Link { to: Route::Workflows { source: None, workflow_id: None }, "Scarlett" }
-                Link { to: Route::Workflows { source: Some("fabro".into()), workflow_id: None }, "Fabro" }
-                Link { to: Route::Workflows { source: Some("mastra".into()), workflow_id: None }, "Mastra" }
+                Link { to: scoped(Route::Workflows { source: None, workflow_id: None }), "Scarlett" }
+                Link { to: scoped(Route::Workflows { source: Some("fabro".into()), workflow_id: None }), "Fabro" }
+                Link { to: scoped(Route::Workflows { source: Some("mastra".into()), workflow_id: None }), "Mastra" }
             }
-            ProjectWorkflows { child }
+            {child}
         }
     }
 }
@@ -112,7 +119,7 @@ fn NativeWorkflows() -> Element {
                     for (workflow_id, workflow) in catalog {
                         li { key: "{workflow_id}",
                             Link {
-                                to: Route::WorkflowDefinition { workflow_id: workflow_id.clone() },
+                                to: scoped(Route::WorkflowDefinition { workflow_id: workflow_id.clone() }),
                                 class: "factory-picker-item",
                                 "{workflow.name}"
                             }
@@ -125,21 +132,21 @@ fn NativeWorkflows() -> Element {
 }
 
 fn runs_route(workflow_id: WorkflowSegment, page: u32) -> Route {
+    let project = workflow_project().0;
     Route::WorkflowRuns {
         workflow_id,
         page: (page != 0).then_some(page),
     }
+    .in_project(&project)
 }
 
 #[component]
 pub(crate) fn WorkflowRuns(workflow_id: WorkflowSegment, page: Option<u32>) -> Element {
     let page = page.map_or(0, |page| page);
     rsx! {
-        ProjectWorkflows { child: rsx! {
-            for workflow_id in [workflow_id] {
-                RunList { key: "{workflow_id}/{page}", workflow_id, page }
-            }
-        } }
+        for workflow_id in [workflow_id] {
+            RunList { key: "{workflow_id}/{page}", workflow_id, page }
+        }
     }
 }
 
@@ -156,8 +163,8 @@ fn RunList(workflow_id: WorkflowSegment, page: u32) -> Element {
     });
     rsx! {
         main { class: "workflow-history",
-            Link { to: Route::Workflows { source: None, workflow_id: None }, "All workflows" }
-            Link { to: Route::WorkflowDefinition { workflow_id: workflow_id.clone() }, "Workflow definition" }
+            Link { to: scoped(Route::Workflows { source: None, workflow_id: None }), "All workflows" }
+            Link { to: scoped(Route::WorkflowDefinition { workflow_id: workflow_id.clone() }), "Workflow definition" }
             h1 { "Workflow runs" }
             p { "Workflow: {workflow_id.as_str()}" }
             {resource_view(runs, Wording { loading: "Loading workflow runs…", failure: "Could not load workflow runs" }, |runs| run_list_contents(&workflow_id, page, runs))}
@@ -199,7 +206,7 @@ fn run_list_contents(workflow_id: &WorkflowSegment, page: u32, runs: &RunPage) -
                 tr { key: "{run.run_id}",
                     th { scope: "row",
                         Link {
-                            to: Route::WorkflowRun { workflow_id: workflow_id.clone(), run_id: run.run_id.clone() },
+                            to: scoped(Route::WorkflowRun { workflow_id: workflow_id.clone(), run_id: run.run_id.clone() }),
                             "{run.run_id.as_str()}"
                         }
                     }
@@ -215,22 +222,19 @@ fn run_list_contents(workflow_id: &WorkflowSegment, page: u32, runs: &RunPage) -
 #[component]
 pub(crate) fn WorkflowRun(workflow_id: WorkflowSegment, run_id: WorkflowSegment) -> Element {
     rsx! {
-        ProjectWorkflows { child: rsx! {
-            for (workflow_id, run_id) in [(workflow_id, run_id)] {
-                RunDetails { key: "{workflow_id}/{run_id}", workflow_id, run_id }
-            }
-        } }
+        for (workflow_id, run_id) in [(workflow_id, run_id)] {
+            RunDetails { key: "{workflow_id}/{run_id}", workflow_id, run_id }
+        }
     }
 }
 
 #[component]
 fn RunDetails(workflow_id: WorkflowSegment, run_id: WorkflowSegment) -> Element {
-    let project_id = use_context::<SelectedProject>().get();
     rsx! {
         main { class: "workflow-history",
             nav { aria_label: "Workflow history",
                 Link { to: runs_route(workflow_id.clone(), 0), "Back to workflow runs" }
-                Link { to: Route::Workflows { source: None, workflow_id: None }, "All workflows" }
+                Link { to: scoped(Route::Workflows { source: None, workflow_id: None }), "All workflows" }
             }
             h1 { "Workflow run" }
             dl { class: "workflow-run-meta",
@@ -240,8 +244,8 @@ fn RunDetails(workflow_id: WorkflowSegment, run_id: WorkflowSegment) -> Element 
                 dd { "{run_id.as_str()}" }
             }
             nav { aria_label: "Run screens", class: "flex flex-wrap gap-3",
-                Link { to: Route::RunSandbox { workflow_id: workflow_id.clone(), run_id: run_id.clone(), mode: None }, "Sandbox" }
-                Link { to: Route::RunTerminal { workflow_id: workflow_id.clone(), run_id: run_id.clone(), project: project_id }, "Terminal" }
+                Link { to: scoped(Route::RunSandbox { workflow_id: workflow_id.clone(), run_id: run_id.clone(), mode: None }), "Sandbox" }
+                Link { to: scoped(Route::RunTerminal { workflow_id: workflow_id.clone(), run_id: run_id.clone(), project: None }), "Terminal" }
             }
             RunMonitor { workflow_id, run_id }
         }
@@ -323,7 +327,7 @@ mod tests {
             workflow_id: "team/workflow".parse().unwrap(),
             run_id: "batch/build%2F?#".parse().unwrap(),
         };
-        let direct = "/workflows/team%2Fworkflow/runs/batch%2Fbuild%252F%3F%23";
+        let direct = "/workflows/team%252Fworkflow/runs/batch%252Fbuild%25252F%253F%2523";
         assert_eq!(target.to_string(), direct);
         assert_eq!(direct.parse::<Route>().unwrap(), target);
         assert!(matches!(
@@ -337,7 +341,7 @@ mod tests {
     #[test]
     fn workflow_run_links_keep_a_shared_run_id_scoped_to_its_workflow() {
         for workflow in ["code-agent-input-processor", "code-agent-output-processor"] {
-            let direct = format!("/workflows/{workflow}/runs/shared%2Frun");
+            let direct = format!("/workflows/{workflow}/runs/shared%252Frun");
             let route: Route = direct.parse().unwrap();
             let Route::WorkflowRun {
                 workflow_id,

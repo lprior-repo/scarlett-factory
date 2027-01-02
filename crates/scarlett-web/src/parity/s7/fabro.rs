@@ -6,7 +6,16 @@ use super::common::{Empty, ReadFailure, TabItem, Tabs, go};
 use super::fabro_model::{
     Definition, Workflow, list_runs, load_definition, start_workflow, workflows_at,
 };
-use crate::{routes::Route, workflow_runs::workflow_project};
+use crate::{
+    routes::Route,
+    workflow_runs::{WorkflowSegment, scoped, workflow_project},
+};
+
+fn fabro_route(id: String) -> Route {
+    scoped(Route::FabroWorkflowDefinition {
+        name: WorkflowSegment(id),
+    })
+}
 
 fn now() -> f64 {
     js_sys::Date::now()
@@ -41,7 +50,7 @@ pub fn FabroWorkflows() -> Element {
                             ul { class: "s7-workflow-list",
                                 for (workflow, repos) in workflows {
                                     li { key: "{workflow.id}", class: "s7-workflow-row",
-                                        Link { to: Route::FabroWorkflowDefinition { name: workflow.id.clone() }, "{workflow.title}" }
+                                        Link { to: fabro_route(workflow.id.clone()), "{workflow.title}" }
                                         p { "{workflow.goal}" }
                                         p { "{repos}" }
                                         div { class: "s7-history", aria_label: history_label(&workflow),
@@ -110,7 +119,7 @@ pub fn FabroWorkflowDetail(workflow_id: String) -> Element {
                         h1 { "Workflow" }
                         h2 { "Not found" }
                         p { "This server has no runs of a workflow named {workflow_id}." }
-                        Link { to: Route::Workflows { source: Some("fabro".into()), workflow_id: None }, "All workflows" }
+                        Link { to: scoped(Route::Workflows { source: Some("fabro".into()), workflow_id: None }), "All workflows" }
                     } };
                 };
                 let workflow = workflow.clone();
@@ -131,14 +140,14 @@ pub fn FabroWorkflowDetail(workflow_id: String) -> Element {
                 }).collect::<Vec<_>>();
                 rsx! {
                     main { class: "s7-fabro-detail",
-                        nav { aria_label: "Breadcrumb", Link { to: Route::Workflows { source: Some("fabro".into()), workflow_id: None }, "Workflows" } }
+                        nav { aria_label: "Breadcrumb", Link { to: scoped(Route::Workflows { source: Some("fabro".into()), workflow_id: None }), "Workflows" } }
                         h1 { "{workflow.title}" }
-                        Link { class: "s7-start", to: Route::Workflows { source: Some("fabro".into()), workflow_id: Some(workflow.id.clone()) }, "Start" }
+                        Link { class: "s7-start", to: scoped(Route::Workflows { source: Some("fabro".into()), workflow_id: Some(WorkflowSegment(workflow.id.clone())) }), "Start" }
                         p { "{repos}" }
                         p { "{workflow.path}" }
                         Tabs { items: vec![
-                            TabItem::link("overview", "Overview".to_owned(), Route::FabroWorkflowDefinition { name: workflow.id.clone() }.to_string(), *tab.read() == DetailTab::Overview).selectable(EventHandler::new(move |_| tab.set(DetailTab::Overview))),
-                            TabItem::link("runs", format!("Runs ({})", rows.len()), Route::FabroWorkflowDefinition { name: workflow.id.clone() }.to_string(), *tab.read() == DetailTab::Runs).selectable(EventHandler::new(move |_| tab.set(DetailTab::Runs))),
+                            TabItem::link("overview", "Overview".to_owned(), fabro_route(workflow.id.clone()).to_string(), *tab.read() == DetailTab::Overview).selectable(EventHandler::new(move |_| tab.set(DetailTab::Overview))),
+                            TabItem::link("runs", format!("Runs ({})", rows.len()), fabro_route(workflow.id.clone()).to_string(), *tab.read() == DetailTab::Runs).selectable(EventHandler::new(move |_| tab.set(DetailTab::Runs))),
                         ] }
                         if *tab.read() == DetailTab::Overview {
                             FabroOverview { workflow: workflow.clone() }
@@ -272,7 +281,7 @@ pub fn FabroStart(workflow_id: Option<String>) -> Element {
                             h1 { "Start a workflow" }
                             h2 { "Not found" }
                             p { "This server has no runs of workflow {workflow_id}." }
-                            Link { to: Route::Workflows { source: Some("fabro".into()), workflow_id: None }, "All workflows" }
+                            Link { to: scoped(Route::Workflows { source: Some("fabro".into()), workflow_id: None }), "All workflows" }
                         } };
                     }
                 };
@@ -292,7 +301,7 @@ pub fn FabroStart(workflow_id: Option<String>) -> Element {
                                         button {
                                             r#type: "button",
                                             aria_current: current.then_some("page"),
-                                            onclick: move |_| go(&Route::Workflows { source: Some("fabro".into()), workflow_id: Some(id.clone()) }.to_string()),
+                                            onclick: move |_| go(&scoped(Route::Workflows { source: Some("fabro".into()), workflow_id: Some(WorkflowSegment(id.clone())) }).to_string()),
                                             "{title}"
                                         }
                                     }
@@ -410,13 +419,13 @@ fn StartFields(project: String, workflow: Workflow, definition: Definition) -> E
                 let project = project.clone();
                 spawn(async move {
                     match start_workflow(&workflow, &inputs, &project).await {
-                        Ok(_) => go(&Route::FabroWorkflowDefinition { name: workflow.id.clone() }.to_string()),
+                        Ok(_) => go(&fabro_route(workflow.id.clone()).to_string()),
                         Err(cause) => error.set(Some(format!("Could not start the run: {cause}"))),
                     }
                     busy.set(false);
                 });
             },
-            nav { aria_label: "Breadcrumb", Link { to: Route::Workflows { source: Some("fabro".into()), workflow_id: None }, "Start" } }
+            nav { aria_label: "Breadcrumb", Link { to: scoped(Route::Workflows { source: Some("fabro".into()), workflow_id: None }), "Start" } }
             h1 { "{title}" }
             button { r#type: "submit", disabled: *busy.read(), "Start" }
             p { "{repos}" }

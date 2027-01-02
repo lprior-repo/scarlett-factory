@@ -14,7 +14,7 @@ pub mod observability;
 
 pub use fabro::{FabroStart, FabroWorkflowDetail, FabroWorkflows};
 pub use mastra::{MastraRun, MastraWorkflow, MastraWorkflowTraces, MastraWorkflows};
-pub use observability::{ObservabilityTrace, ObservabilityTraces};
+pub use observability::{ObservabilityFilters, ObservabilityTrace, ObservabilityTraces};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Screen {
@@ -176,9 +176,13 @@ fn ScreenContent(
                 None => rsx! { p { role: "alert", "A workflow ID is required." } },
             }
         }
-        Screen::ObservabilityTraces => rsx! { ObservabilityTraces {} },
+        Screen::ObservabilityTraces => {
+            rsx! { ObservabilityTraces { filters: ObservabilityFilters::default() } }
+        }
         Screen::ObservabilityTrace => match trace_id {
-            Some(trace_id) => rsx! { ObservabilityTrace { trace_id } },
+            Some(trace_id) => {
+                rsx! { ObservabilityTrace { trace_id, filters: ObservabilityFilters::default() } }
+            }
             None => rsx! { p { role: "alert", "A trace ID is required." } },
         },
     }

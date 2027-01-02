@@ -31,12 +31,13 @@ struct StoredDefinition {
 }
 
 async fn load_definition(id: &WorkflowSegment, project: &str) -> Result<Definition, String> {
-    let mut definition: Definition = get_for_project(&format!("{WORKFLOWS}/{id}"), Some(project))
+    let path = id.api_path();
+    let mut definition: Definition = get_for_project(&format!("{WORKFLOWS}/{path}"), Some(project))
         .await
         .map_err(|error: ApiError| error.to_string())?;
     if definition.origin == "dynamic" {
         let stored: StoredDefinition =
-            get_for_project(&format!("/api/stored/workflows/{id}"), Some(project))
+            get_for_project(&format!("/api/stored/workflows/{path}"), Some(project))
                 .await
                 .map_err(|error: ApiError| error.to_string())?;
         if stored.id != *id {
@@ -51,11 +52,9 @@ async fn load_definition(id: &WorkflowSegment, project: &str) -> Result<Definiti
 #[component]
 pub(crate) fn WorkflowDefinition(workflow_id: WorkflowSegment) -> Element {
     rsx! {
-        super::ProjectWorkflows { child: rsx! {
-            for workflow_id in [workflow_id] {
-                DefinitionScreen { key: "{workflow_id}", workflow_id }
-            }
-        } }
+        for workflow_id in [workflow_id] {
+            DefinitionScreen { key: "{workflow_id}", workflow_id }
+        }
     }
 }
 
@@ -74,7 +73,7 @@ fn DefinitionScreen(workflow_id: WorkflowSegment) -> Element {
     rsx! {
         main { class: "workflow-history",
             nav { aria_label: "Workflow navigation",
-                Link { to: Route::Workflows { source: None, workflow_id: None }, "All workflows" }
+                Link { to: super::scoped(Route::Workflows { source: None, workflow_id: None }), "All workflows" }
                 Link { to: runs_route(workflow_id.clone(), 0), "Workflow runs" }
             }
             match &*definition.read() {
@@ -157,7 +156,7 @@ fn StartRun(project: String, workflow_id: WorkflowSegment) -> Element {
                                 prepared.set(Some(run_id.clone()));
                                 let result = actions::start(&workflow_id, &run_id, data, &project).await;
                                 if action.write().finish(&ticket, result).is_some() {
-                                    navigator.push(Route::WorkflowRun { workflow_id, run_id });
+                                    navigator.push(super::scoped(Route::WorkflowRun { workflow_id, run_id }));
                                 }
                             });
                         }
@@ -176,7 +175,7 @@ fn StartRun(project: String, workflow_id: WorkflowSegment) -> Element {
                         RunMonitor { workflow_id: workflow_id.clone(), run_id: run_id.clone() }
                     }
                 } else {
-                    Link { to: Route::WorkflowRun { workflow_id: workflow_id.clone(), run_id: run_id.clone() }, "View prepared run" }
+                    Link { to: super::scoped(Route::WorkflowRun { workflow_id: workflow_id.clone(), run_id: run_id.clone() }), "View prepared run" }
                 }
             }
         }

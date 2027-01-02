@@ -90,9 +90,38 @@ pub(crate) fn RunSandbox(
     run_id: WorkflowSegment,
     mode: Option<String>,
 ) -> Element {
-    let screens = use_context::<RunScreens>();
     let selected_project = use_context::<SelectedProject>();
-    let project_id = selected_project.get();
+    RunSandboxPage {
+        workflow_id,
+        run_id,
+        mode,
+        project_id: selected_project.get(),
+    }
+}
+
+#[component]
+pub(crate) fn ProjectRunSandbox(
+    project_id: String,
+    workflow_id: WorkflowSegment,
+    run_id: WorkflowSegment,
+    mode: Option<String>,
+) -> Element {
+    RunSandboxPage {
+        workflow_id,
+        run_id,
+        mode,
+        project_id: Some(project_id),
+    }
+}
+
+#[component]
+fn RunSandboxPage(
+    workflow_id: WorkflowSegment,
+    run_id: WorkflowSegment,
+    mode: Option<String>,
+    project_id: Option<String>,
+) -> Element {
+    let screens = use_context::<RunScreens>();
     let workflow = workflow_id.as_str().to_owned();
     let run = run_id.as_str().to_owned();
     rsx! {
@@ -149,13 +178,27 @@ pub(crate) fn RunTerminalFull(
 }
 
 #[component]
+pub(crate) fn ProjectRunTerminal(
+    project_id: String,
+    workflow_id: WorkflowSegment,
+    run_id: WorkflowSegment,
+    chromeless: bool,
+) -> Element {
+    RunTerminalContent {
+        workflow_id,
+        run_id,
+        project_id: Some(project_id),
+        chromeless,
+    }
+}
+
+#[component]
 fn RunTerminalPage(
     workflow_id: WorkflowSegment,
     run_id: WorkflowSegment,
     project: Option<String>,
     chromeless: bool,
 ) -> Element {
-    let screens = use_context::<RunScreens>();
     let selected_project = use_context::<SelectedProject>();
     let reactive_project = project.clone();
     use_effect(use_reactive!(|reactive_project| {
@@ -163,7 +206,22 @@ fn RunTerminalPage(
             selected_project.choose(reactive_project.clone());
         }
     }));
-    let project_id = project.or_else(|| selected_project.get());
+    RunTerminalContent {
+        workflow_id,
+        run_id,
+        project_id: project.or_else(|| selected_project.get()),
+        chromeless,
+    }
+}
+
+#[component]
+fn RunTerminalContent(
+    workflow_id: WorkflowSegment,
+    run_id: WorkflowSegment,
+    project_id: Option<String>,
+    chromeless: bool,
+) -> Element {
+    let screens = use_context::<RunScreens>();
     let workflow = workflow_id.as_str().to_owned();
     let run = run_id.as_str().to_owned();
     if chromeless {
@@ -263,11 +321,15 @@ fn RunNav(
         run_id,
         project: project_id.clone(),
     };
+    let scope = |route: crate::Route| match project_id.as_deref() {
+        Some(project_id) => route.in_project(project_id),
+        None => route,
+    };
     rsx! {
         nav { aria_label: "Run screens", class: "flex flex-wrap gap-3",
-            Link { to: details, "Run details" }
-            Link { to: sandbox, "Sandbox" }
-            Link { to: terminal, "Terminal" }
+            Link { to: scope(details), "Run details" }
+            Link { to: scope(sandbox), "Sandbox" }
+            Link { to: scope(terminal), "Terminal" }
             if let Some(project_id) = project_id {
                 Link { to: crate::Route::RunWorkspaces { project_id, file: None }, "Run workspaces" }
             }
