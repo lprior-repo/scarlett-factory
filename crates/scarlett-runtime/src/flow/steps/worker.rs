@@ -1,7 +1,7 @@
 use std::num::NonZeroU8;
 use std::time::Duration;
 
-use futures::{TryStreamExt, stream};
+use futures::{StreamExt, stream};
 
 use scarlett_flow::engine::Outcome;
 use sqlx::PgPool;
@@ -40,7 +40,7 @@ impl Worker {
         let queues = ["local_lease", "sandbox", "judge", "model"];
         assert!(queues.len() == 4);
         assert!(queues.len() > 0);
-        let claims = stream::try_unfold(0, |mut next| async move {
+        let claims = stream::unfold(0, |mut next| async move {
             loop {
                 let mut attempted = 0usize;
                 while attempted < queues.len() {
@@ -58,21 +58,31 @@ impl Worker {
                         Some(value) => value,
                         None => usize::MAX,
                     };
-                    if let Some((claim, deadline)) = self.claim(queue).await? {
-                        return Ok(Some(((queue, claim, deadline), next)));
+                    match self.claim(queue).await {
+                        Ok(Some((claim, deadline))) => {
+                            return Some(((queue, claim, deadline), next));
+                        }
+                        Ok(None) => {}
+                        Err(error) => {
+                            tracing::warn!(%error, queue, "step claim failed");
+                            tokio::time::sleep(Duration::from_millis(250)).await;
+                        }
                     }
                 }
                 tokio::time::sleep(Duration::from_millis(250)).await;
             }
         });
         claims
-            .try_for_each_concurrent(
+            .for_each_concurrent(
                 usize::from(jobs.get()),
                 |(queue, claim, deadline)| async move {
-                    self.process(claim, deadline, queue).await.map(|_| ())
+                    if let Err(error) = self.process(claim, deadline, queue).await {
+                        tracing::warn!(%error, queue, "step processing failed");
+                    }
                 },
             )
-            .await
+            .await;
+        Ok(())
     }
 
     pub async fn tick(&self, requested_queue: &str) -> Result<bool, sqlx::Error> {
@@ -174,11 +184,17 @@ impl Worker {
             else {
                 return Ok(false);
             };
-            match result?.as_deref() {
-                Some("") => {}
-                Some("cancel") => signals.cancel.cancel(),
-                Some("kill") => signals.kill.cancel(),
-                _ => return Ok(false),
+            match result {
+                Ok(Some(value)) => match value.as_str() {
+                    "" => {}
+                    "cancel" => signals.cancel.cancel(),
+                    "kill" => signals.kill.cancel(),
+                    _ => return Ok(false),
+                },
+                Ok(None) => return Ok(false),
+                Err(error) => {
+                    tracing::warn!(%error, "step claim renewal failed");
+                }
             }
         }
     }
