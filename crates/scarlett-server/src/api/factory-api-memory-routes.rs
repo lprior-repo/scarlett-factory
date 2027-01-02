@@ -1,8 +1,9 @@
 use axum::{Router, routing::any};
+use sqlx::PgPool;
 
 use super::*;
 
-pub(super) fn router() -> Router<Original> {
+pub(super) fn router(_pool: &PgPool) -> Router<Original> {
     Router::new()
         .route(
             "/api/memory/threads",

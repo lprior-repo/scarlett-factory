@@ -1,6 +1,5 @@
 pub use crate::domain::stored_agent_schema::helpers::*;
 use serde_json::{Map, Value};
-use std::collections::HashSet;
 
 pub(crate) fn memory_config_valid(map: &Map<String, Value>) -> bool {
     optional(map, "options", |value| {

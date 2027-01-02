@@ -14,11 +14,11 @@ pub(super) fn router() -> Router<Original> {
         )
         .route(
             "/api/stored/mcp-clients",
-            any(factory_scarlett_api_stored_extra::handle),
+            any(factory_scarlett_api_stored_resources::handle),
         )
         .route(
             "/api/stored/mcp-clients/{*path}",
-            any(factory_scarlett_api_stored_extra::handle),
+            any(factory_scarlett_api_stored_resources::handle),
         )
         .route(
             "/api/stored/prompt-blocks",

@@ -1,3 +1,5 @@
+pub mod api_runs;
+pub mod api_vault;
 pub mod environment;
 pub mod provider_registry_sync;
 pub mod session_runtime;
@@ -17,6 +19,7 @@ pub mod daily;
 pub mod dispatcher;
 pub mod embed;
 pub mod events;
+pub mod fabro;
 pub mod feed;
 pub mod fleet_config;
 pub mod fleet_identity;

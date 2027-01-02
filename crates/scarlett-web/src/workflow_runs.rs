@@ -6,8 +6,8 @@ mod reads;
 use dioxus::prelude::*;
 
 use crate::{
+    parity::SelectedProject,
     routes::Route,
-    shell::SelectedProject,
     ui::{DataTable, Pager, PagerNav, Wording, resource_view, resource_view_state},
 };
 
@@ -18,9 +18,9 @@ pub(crate) struct WorkflowProject(pub(crate) String);
 pub(crate) fn ProjectWorkflows(child: Element) -> Element {
     let selected = use_context::<SelectedProject>();
     let projects = use_resource(crate::api::projects);
-    let project = selected.read().clone();
+    let project = selected.get();
     let Some(project) = project else {
-        return rsx! { ProjectPicker { projects } };
+        return rsx! { WorkflowProjectPicker { projects } };
     };
     rsx! {
         ProjectScope { key: "{project}", project,
@@ -36,7 +36,7 @@ fn ProjectScope(project: String, child: Element) -> Element {
 }
 
 #[component]
-fn ProjectPicker(
+fn WorkflowProjectPicker(
     projects: Resource<Result<Vec<crate::api::Project>, crate::api::ApiError>>,
 ) -> Element {
     let mut selected = use_context::<SelectedProject>();
@@ -52,7 +52,7 @@ fn ProjectPicker(
                     ul { class: "factory-picker-list",
                         for project in projects {
                             li { key: "{project.id}",
-                                button { r#type: "button", onclick: move |_| selected.set(Some(project.id.clone())), "{project.name}" }
+                                button { r#type: "button", onclick: move |_| selected.choose(Some(project.id.clone())), "{project.name}" }
                             }
                         }
                     }
@@ -225,6 +225,7 @@ pub(crate) fn WorkflowRun(workflow_id: WorkflowSegment, run_id: WorkflowSegment)
 
 #[component]
 fn RunDetails(workflow_id: WorkflowSegment, run_id: WorkflowSegment) -> Element {
+    let project_id = use_context::<SelectedProject>().get();
     rsx! {
         main { class: "workflow-history",
             nav { aria_label: "Workflow history",
@@ -237,6 +238,10 @@ fn RunDetails(workflow_id: WorkflowSegment, run_id: WorkflowSegment) -> Element 
                 dd { "{workflow_id.as_str()}" }
                 dt { "Run ID" }
                 dd { "{run_id.as_str()}" }
+            }
+            nav { aria_label: "Run screens", class: "flex flex-wrap gap-3",
+                Link { to: Route::RunSandbox { workflow_id: workflow_id.clone(), run_id: run_id.clone(), mode: None }, "Sandbox" }
+                Link { to: Route::RunTerminal { workflow_id: workflow_id.clone(), run_id: run_id.clone(), project: project_id }, "Terminal" }
             }
             RunMonitor { workflow_id, run_id }
         }

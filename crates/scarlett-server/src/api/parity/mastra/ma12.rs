@@ -1,6 +1,9 @@
+#[cfg(test)]
 use axum::Router;
 
-use crate::units::parity::{Operation, router_for};
+use crate::units::parity::Operation;
+#[cfg(test)]
+use crate::units::parity::typed501_router_for;
 
 pub(crate) const OPERATIONS: &[Operation] = &[
     Operation {
@@ -29,7 +32,7 @@ pub(crate) const OPERATIONS: &[Operation] = &[
         method: "GET",
         path: "/api/workspaces/:workspaceId/fs/read",
         slice: "MA12",
-        state: crate::units::parity::State::Typed501,
+        state: crate::units::parity::State::Legacy,
         public: false,
         body_limit: 4718592,
     },
@@ -39,7 +42,7 @@ pub(crate) const OPERATIONS: &[Operation] = &[
         method: "POST",
         path: "/api/workspaces/:workspaceId/fs/write",
         slice: "MA12",
-        state: crate::units::parity::State::Typed501,
+        state: crate::units::parity::State::Legacy,
         public: false,
         body_limit: 4718592,
     },
@@ -49,7 +52,7 @@ pub(crate) const OPERATIONS: &[Operation] = &[
         method: "GET",
         path: "/api/workspaces/:workspaceId/fs/list",
         slice: "MA12",
-        state: crate::units::parity::State::Typed501,
+        state: crate::units::parity::State::Legacy,
         public: false,
         body_limit: 4718592,
     },
@@ -59,7 +62,7 @@ pub(crate) const OPERATIONS: &[Operation] = &[
         method: "DELETE",
         path: "/api/workspaces/:workspaceId/fs/delete",
         slice: "MA12",
-        state: crate::units::parity::State::Typed501,
+        state: crate::units::parity::State::Legacy,
         public: false,
         body_limit: 4718592,
     },
@@ -69,7 +72,7 @@ pub(crate) const OPERATIONS: &[Operation] = &[
         method: "POST",
         path: "/api/workspaces/:workspaceId/fs/mkdir",
         slice: "MA12",
-        state: crate::units::parity::State::Typed501,
+        state: crate::units::parity::State::Legacy,
         public: false,
         body_limit: 4718592,
     },
@@ -79,7 +82,7 @@ pub(crate) const OPERATIONS: &[Operation] = &[
         method: "GET",
         path: "/api/workspaces/:workspaceId/fs/stat",
         slice: "MA12",
-        state: crate::units::parity::State::Typed501,
+        state: crate::units::parity::State::Legacy,
         public: false,
         body_limit: 4718592,
     },
@@ -99,7 +102,7 @@ pub(crate) const OPERATIONS: &[Operation] = &[
         method: "POST",
         path: "/api/workspaces/:workspaceId/index",
         slice: "MA12",
-        state: crate::units::parity::State::Typed501,
+        state: crate::units::parity::State::Legacy,
         public: false,
         body_limit: 4718592,
     },
@@ -215,8 +218,9 @@ pub(crate) const OPERATIONS: &[Operation] = &[
     },
 ];
 
+#[cfg(test)]
 pub(crate) fn router() -> Router {
-    router_for(OPERATIONS)
+    typed501_router_for(OPERATIONS)
 }
 
 #[cfg(test)]
@@ -235,7 +239,10 @@ mod tests {
     {
         assert_eq!(OPERATIONS.len(), 21);
         let app = router();
-        for operation in OPERATIONS {
+        for operation in OPERATIONS
+            .iter()
+            .filter(|operation| operation.state == crate::units::parity::State::Typed501)
+        {
             let request = Request::builder()
                 .method(operation.method)
                 .uri(sample_path(operation.path))

@@ -16,7 +16,7 @@ pub(super) const WORKFLOWS: &str = "/api/workflows";
 pub(crate) struct WorkflowSegment(pub(crate) String);
 
 impl WorkflowSegment {
-    pub(super) fn as_str(&self) -> &str {
+    pub(crate) fn as_str(&self) -> &str {
         &self.0
     }
 }

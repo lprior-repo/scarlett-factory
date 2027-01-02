@@ -1,6 +1,6 @@
 use dioxus::prelude::*;
 
-use crate::{api, routes::Route, shell::SelectedProject};
+use crate::{api, parity::SelectedProject, routes::Route};
 
 #[component]
 pub(crate) fn FactorySwitcher(project_id: String, project_name: String) -> Element {
@@ -61,7 +61,7 @@ pub(crate) fn FactorySwitcher(project_id: String, project_name: String) -> Eleme
                                                     if target == current {
                                                         return;
                                                     }
-                                                    selected_project.set(None);
+                                                    selected_project.choose(None);
                                                     let route = Route::FactoryHome { project_id: target.clone() };
                                                     if let Some(external) = navigator.push(route) {
                                                         tracing::warn!(?external, "Expected local route");

@@ -3,6 +3,7 @@ mod baseline;
 mod clock;
 mod cluster;
 mod config;
+mod durability;
 mod durable;
 mod engine_op;
 mod error;
@@ -22,10 +23,17 @@ use sampler::{Measured, Operation, Plan, measure};
 use seed::Seed;
 use uuid::Uuid;
 
+use crate::cluster::{IDENTITY_ENV, IDENTITY_SETTING, URL_ENV};
+
 const USAGE: &str = "usage: scarlett-latency bench tmpfs|disk [--profile release|production|both] [--only OP] [--scale-percent N] [--limit-us N] [--limit OP=US] [--seed N]\n       scarlett-latency profile tmpfs|disk OPERATION [--profile release|production] [--scale-percent N]\nLAB_PORT names the port of the PostgreSQL cluster the tool starts and removes.";
 
 const fn plan(name: &'static str, warmup: usize, samples: usize, gated: bool) -> Plan {
-    Plan { name, warmup, samples, gated }
+    Plan {
+        name,
+        warmup,
+        samples,
+        gated,
+    }
 }
 
 async fn run_one(
@@ -35,8 +43,9 @@ async fn run_one(
     operation: &mut impl Operation,
 ) -> Result<Measured> {
     let scaled = Plan {
-        warmup: config.scaled(base.warmup),
-        samples: config.scaled(base.samples),
+        warmup: config.warmup(base.warmup),
+        samples: config.samples(base.samples),
+        gated: base.gated || config.has_own_limit(base.name),
         ..base
     };
     measure(scaled, seed, operation).await
@@ -64,7 +73,8 @@ async fn service_rows(
     if config.selected("api_read") {
         let home = scratch_dir(label)?;
         let result = async {
-            let mut api = api_op::ApiRead::start(&config.server_bin, &home, url, label, config.seed).await?;
+            let mut api =
+                api_op::ApiRead::start(&config.server_bin, &home, url, label, config.seed).await?;
             let base = plan("api_read", 500, 20_000, true);
             rows.push(run_one(config, seed, base, &mut api).await?);
             Ok::<(), error::BenchError>(())
@@ -82,12 +92,16 @@ async fn baseline_rows(
     seed: &mut Seed,
     rows: &mut Vec<Measured>,
 ) -> Result<()> {
-    let mut file = baseline::Fdatasync::open(&config.sync_dir, label)?;
-    let base = plan("fdatasync", 200, 5_000, false);
-    rows.push(run_one(config, seed, base, &mut file).await?);
-    let mut commit = baseline::PgCommit::new(config.database_url.as_str()).await?;
-    let base = plan("pg_commit", 200, 5_000, false);
-    rows.push(run_one(config, seed, base, &mut commit).await?);
+    if config.selected("fdatasync") {
+        let mut file = baseline::Fdatasync::open(&config.sync_dir, label)?;
+        let base = plan("fdatasync", 200, 5_000, false);
+        rows.push(run_one(config, seed, base, &mut file).await?);
+    }
+    if config.selected("pg_commit") {
+        let mut commit = baseline::PgCommit::new(config.database_url.as_str()).await?;
+        let base = plan("pg_commit", 200, 5_000, false);
+        rows.push(run_one(config, seed, base, &mut commit).await?);
+    }
     Ok(())
 }
 
@@ -122,9 +136,56 @@ fn scratch_dir(label: &str) -> Result<PathBuf> {
     Ok(dir)
 }
 
+fn verify_identity(found: Option<&str>, expected: &str) -> Result<()> {
+    if !expected.is_empty() && found == Some(expected) {
+        Ok(())
+    } else {
+        Err(error::BenchError::Prerequisite(String::from(
+            "database is not the cluster started by this tool",
+        )))
+    }
+}
+
+fn verify_database_url(actual: &str, expected: &str) -> Result<()> {
+    if actual == expected {
+        Ok(())
+    } else {
+        Err(error::BenchError::Prerequisite(String::from(
+            "database URL is not the cluster started by this tool",
+        )))
+    }
+}
+
+async fn verify_database_at(
+    actual_url: &str,
+    expected_url: &str,
+    expected_identity: &str,
+) -> Result<()> {
+    verify_database_url(actual_url, expected_url)?;
+    let pool = durable::connect(actual_url).await?;
+    let found = sqlx::query_scalar::<_, Option<String>>(&format!(
+        "SELECT current_setting('{IDENTITY_SETTING}', true)"
+    ))
+    .fetch_one(&pool)
+    .await?;
+    pool.close().await;
+    verify_identity(found.as_deref(), expected_identity)
+}
+
+async fn verify_database(config: &Config) -> Result<()> {
+    let expected_url = std::env::var(URL_ENV).map_err(|_| {
+        error::BenchError::Prerequisite(String::from("cluster URL proof is missing"))
+    })?;
+    let expected_identity = std::env::var(IDENTITY_ENV).map_err(|_| {
+        error::BenchError::Prerequisite(String::from("cluster identity proof is missing"))
+    })?;
+    verify_database_at(&config.database_url, &expected_url, &expected_identity).await
+}
+
 async fn run_all(config: &Config, label: &str) -> Result<Vec<Measured>> {
     let mut seed = Seed::new(config.seed);
     let mut rows = Vec::new();
+    verify_database(config).await?;
     durable::install(&config.database_url).await?;
     baseline_rows(config, label, &mut seed, &mut rows).await?;
     pure_rows(config, &mut seed, &mut rows).await?;
@@ -134,25 +195,23 @@ async fn run_all(config: &Config, label: &str) -> Result<Vec<Measured>> {
 }
 
 async fn report_run(config: &Config, profile: &str) -> Result<report::Verdict> {
+    if cfg!(debug_assertions) {
+        return Err(error::BenchError::Prerequisite(String::from(
+            "this binary was built without release optimisation; use the bench subcommand",
+        )));
+    }
+    durability::require(&durable::connect(&config.database_url).await?).await?;
     let label = format!("lat{}", Uuid::new_v4().simple());
-    let load_before = report::load_average()?;
+    let load_before = report::MachineLoad::read()?;
     let cpu_before = report::cpu_counters()?;
     let rows = run_all(config, &label).await?;
     let environment = report::Environment {
         load_before,
-        load_after: report::load_average()?,
+        load_after: report::MachineLoad::read()?,
         busy_percent: report::busy_percent(cpu_before, report::cpu_counters()?)?,
         cpus: report::cpus()?,
     };
     report::render(config, profile, &rows, &environment)
-}
-
-fn database_url_from_env() -> Result<Option<String>> {
-    match std::env::var("DATABASE_URL") {
-        Ok(url) => Ok(Some(url)),
-        Err(std::env::VarError::NotPresent) => Ok(None),
-        Err(error) => Err(error::BenchError::Usage(format!("DATABASE_URL: {error}"))),
-    }
 }
 
 fn split_profile(args: Vec<String>) -> Result<(String, Vec<String>)> {
@@ -166,15 +225,14 @@ fn split_profile(args: Vec<String>) -> Result<(String, Vec<String>)> {
             rest.push(flag);
         }
     }
-    let profile = profile.ok_or_else(|| error::BenchError::Usage(String::from("--profile label is required")))?;
+    let profile = profile
+        .ok_or_else(|| error::BenchError::Usage(String::from("--profile label is required")))?;
     Ok((profile, rest))
 }
 
 async fn measure_main(args: Vec<String>) -> ExitCode {
-    let parsed = split_profile(args).and_then(|(profile, rest)| {
-        let url = database_url_from_env()?;
-        Ok((profile, config::parse(rest.into_iter(), url)?))
-    });
+    let parsed = split_profile(args)
+        .and_then(|(profile, rest)| Ok((profile, config::parse(rest.into_iter(), None)?)));
     let (profile, config) = match parsed {
         Ok(parsed) => parsed,
         Err(error) => {
@@ -193,7 +251,7 @@ async fn measure_main(args: Vec<String>) -> ExitCode {
     for miss in &verdict.misses {
         eprintln!("limit missed: {miss}");
     }
-    if verdict.misses.is_empty() { ExitCode::SUCCESS } else { ExitCode::from(1) }
+    ExitCode::from(verdict.exit_code())
 }
 
 fn main() -> ExitCode {
@@ -203,7 +261,9 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     };
     let rest: Vec<String> = args.collect();
-    if matches!(command.as_str(), "bench" | "profile") && let Err(error) = cluster::install_signal_cleanup() {
+    if matches!(command.as_str(), "bench" | "profile")
+        && let Err(error) = cluster::install_signal_cleanup()
+    {
         eprintln!("{error}");
         return ExitCode::from(2);
     }
@@ -211,7 +271,9 @@ fn main() -> ExitCode {
         "bench" => orchestrate::bench(&rest),
         "profile" => orchestrate::profile(&rest),
         "measure" => return run_measure(rest),
-        other => Err(error::BenchError::Usage(format!("unknown subcommand {other}\n{USAGE}"))),
+        other => Err(error::BenchError::Usage(format!(
+            "unknown subcommand {other}\n{USAGE}"
+        ))),
     };
     match outcome {
         Ok(code) => ExitCode::from(code),
@@ -229,5 +291,36 @@ fn run_measure(args: Vec<String>) -> ExitCode {
             eprintln!("runtime: {error}");
             ExitCode::from(2)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{verify_database_at, verify_identity};
+    use crate::error::BenchError;
+
+    #[tokio::test]
+    async fn foreign_database_url_is_refused_before_connecting() {
+        let result = verify_database_at(
+            "postgres://scarlett@127.0.0.1:1/foreign",
+            "postgres://scarlett@127.0.0.1:2/lab",
+            "lab-token",
+        )
+        .await;
+        assert!(
+            matches!(result, Err(BenchError::Prerequisite(message)) if message.contains("database URL"))
+        );
+    }
+
+    #[test]
+    fn foreign_database_identity_is_refused() {
+        assert!(verify_identity(None, "lab-token").is_err());
+        assert!(verify_identity(Some("foreign-token"), "lab-token").is_err());
+        assert!(verify_identity(Some("lab-token"), "").is_err());
+    }
+
+    #[test]
+    fn started_cluster_identity_is_accepted() {
+        assert!(verify_identity(Some("lab-token"), "lab-token").is_ok());
     }
 }

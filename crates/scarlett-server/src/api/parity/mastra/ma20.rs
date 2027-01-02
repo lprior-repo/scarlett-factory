@@ -1,6 +1,9 @@
+#[cfg(test)]
 use axum::Router;
 
-use crate::units::parity::{Operation, router_for};
+use crate::units::parity::Operation;
+#[cfg(test)]
+use crate::units::parity::typed501_router_for;
 
 pub(crate) const OPERATIONS: &[Operation] = &[
     Operation {
@@ -75,8 +78,9 @@ pub(crate) const OPERATIONS: &[Operation] = &[
     },
 ];
 
+#[cfg(test)]
 pub(crate) fn router() -> Router {
-    router_for(OPERATIONS)
+    typed501_router_for(OPERATIONS)
 }
 
 #[cfg(test)]
@@ -91,11 +95,19 @@ mod tests {
     use crate::units::parity::sample_path;
 
     #[tokio::test]
-    async fn every_ma20_operation_reaches_its_typed_slice() -> Result<(), Box<dyn std::error::Error>>
-    {
+    async fn explicit_ma20_operations_are_not_synthesized_by_the_slice_router()
+    -> Result<(), Box<dyn std::error::Error>> {
         assert_eq!(OPERATIONS.len(), 7);
         let app = router();
-        for operation in OPERATIONS {
+        assert!(
+            OPERATIONS.iter().all(|operation| {
+                operation.state == crate::units::parity::State::ExplicitDispatch
+            })
+        );
+        for operation in OPERATIONS
+            .iter()
+            .filter(|operation| operation.state != crate::units::parity::State::Typed501)
+        {
             let request = Request::builder()
                 .method(operation.method)
                 .uri(sample_path(operation.path))
@@ -103,7 +115,7 @@ mod tests {
             let response = app.clone().oneshot(request).await?;
             assert_eq!(
                 response.status(),
-                StatusCode::NOT_IMPLEMENTED,
+                StatusCode::NOT_FOUND,
                 "{} {}",
                 operation.method,
                 operation.path

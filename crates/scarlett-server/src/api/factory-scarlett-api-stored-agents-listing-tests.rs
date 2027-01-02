@@ -5,7 +5,8 @@ use replay_db_rs::{ReplayDb, ToolPaths};
 use serde_json::Value;
 use sqlx::PgPool;
 
-use super::{STORED_AGENT_PAGE_SIZE, collection};
+use super::listing::{PAGE_SIZE, collection};
+use crate::units::parity::mastra::stored_scope::test_support;
 
 type TestError = Box<dyn Error + Send + Sync>;
 
@@ -14,6 +15,7 @@ async fn fixture() -> Result<(ReplayDb, PgPool), TestError> {
     let storage =
         crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&db.url());
     crate::fresh_schema::ensure_public_schema(&mut *storage.pool.acquire().await?).await?;
+    test_support::scope_raw_inserts(&storage.pool).await?;
     Ok((db, storage.pool))
 }
 
@@ -33,11 +35,11 @@ async fn seed(pool: &PgPool, count: i32) -> Result<(), TestError> {
 }
 
 async fn listing(pool: &PgPool) -> Result<Value, TestError> {
-    listing_response(collection(pool, None, &HeaderMap::new()).await).await
+    listing_response(collection(pool, &test_support::scope(), None, &HeaderMap::new()).await).await
 }
 
 async fn listing_query(pool: &PgPool, query: &str) -> Result<Value, TestError> {
-    listing_response(collection(pool, Some(query), &HeaderMap::new()).await).await
+    listing_response(collection(pool, &test_support::scope(), Some(query), &HeaderMap::new()).await).await
 }
 
 async fn seed_status_agent(
@@ -70,7 +72,7 @@ async fn seed_status_agent(
 }
 
 async fn bad_listing_query(pool: &PgPool, query: &str) -> Result<(), TestError> {
-    let response = collection(pool, Some(query), &HeaderMap::new()).await;
+    let response = collection(pool, &test_support::scope(), Some(query), &HeaderMap::new()).await;
     assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{query}");
     Ok(())
 }
@@ -150,7 +152,7 @@ async fn stored_agent_list_is_bounded_ordered_and_counts_only_eligible_agents()
     sqlx::query("TRUNCATE scarlett_agents CASCADE")
         .execute(&pool)
         .await?;
-    seed(&pool, STORED_AGENT_PAGE_SIZE as i32).await?;
+    seed(&pool, PAGE_SIZE as i32).await?;
     let exact_page = listing(&pool).await?;
     assert_eq!(exact_page["agents"].as_array().map(Vec::len), Some(100));
     assert_eq!(exact_page["total"], 100);
@@ -161,7 +163,7 @@ async fn stored_agent_list_is_bounded_ordered_and_counts_only_eligible_agents()
     sqlx::query("TRUNCATE scarlett_agents CASCADE")
         .execute(&pool)
         .await?;
-    seed(&pool, STORED_AGENT_PAGE_SIZE as i32 + 1).await?;
+    seed(&pool, PAGE_SIZE as i32 + 1).await?;
     let over_page = listing(&pool).await?;
     assert_eq!(over_page["agents"].as_array().map(Vec::len), Some(100));
     assert_eq!(over_page["total"], 101);
@@ -188,6 +190,105 @@ async fn stored_agent_list_is_bounded_ordered_and_counts_only_eligible_agents()
     assert_eq!(second_page["agents"][1]["id"], "stored-list-098");
 
     for query in ["page=not-int", "perPage=0", "page=-1"] {
+        bad_listing_query(&pool, query).await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn stored_agent_list_matches_agent_builder_visibility_order_and_favorites()
+-> Result<(), TestError> {
+    let (_db, pool) = fixture().await?;
+    for (index, (id, author, visibility, metadata)) in [
+        ("filter-owned", "local", "private", r#"{"team":"blue"}"#),
+        ("filter-public", "local", "public", r#"{"team":"red"}"#),
+        (
+            "filter-foreign-private",
+            "another-user",
+            "private",
+            r#"{"team":"blue"}"#,
+        ),
+        (
+            "filter-foreign-public",
+            "another-user",
+            "public",
+            r#"{"team":"blue"}"#,
+        ),
+        ("filter-legacy", "", "", r#"{"team":"blue"}"#),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let author = (!author.is_empty()).then_some(author);
+        let visibility = (!visibility.is_empty()).then_some(visibility);
+        sqlx::query("INSERT INTO scarlett_agents (id,status,\"authorId\",visibility,metadata,\"createdAt\",\"updatedAt\") VALUES ($1,'published',$2,$3,$4::jsonb,TIMESTAMP '2024-03-01' + $5 * INTERVAL '1 day',TIMESTAMP '2024-03-01' + $5 * INTERVAL '1 day')")
+            .bind(id)
+            .bind(author)
+            .bind(visibility)
+            .bind(metadata)
+            .bind(index as i32)
+            .execute(&pool)
+            .await?;
+    }
+    sqlx::query(
+        "UPDATE scarlett_agents SET \"updatedAt\"=TIMESTAMP '2024-03-08' WHERE id='filter-public'",
+    )
+    .execute(&pool)
+    .await?;
+
+    let default_results = listing(&pool).await?;
+    assert_eq!(default_results["total"], 4);
+    let ids: Vec<_> = default_results["agents"]
+        .as_array()
+        .ok_or("agents must be an array")?
+        .iter()
+        .map(|agent| agent["id"].as_str().unwrap_or_default())
+        .collect();
+    assert!(!ids.contains(&"filter-foreign-private"));
+
+    let own = listing_query(&pool, "authorId=local").await?;
+    assert_eq!(own["total"], 2);
+    let foreign = listing_query(&pool, "authorId=another-user").await?;
+    assert_eq!(foreign["total"], 1);
+    assert_eq!(foreign["agents"][0]["id"], "filter-foreign-public");
+    let public = listing_query(&pool, "visibility=public").await?;
+    assert_eq!(public["total"], 3);
+    let metadata = listing_query(&pool, "metadata=%7B%22team%22%3A%22blue%22%7D").await?;
+    assert_eq!(metadata["total"], 3);
+
+    let ordered = listing_query(
+        &pool,
+        "orderBy%5Bfield%5D=updatedAt&orderBy%5Bdirection%5D=ASC&perPage=2&page=0",
+    )
+    .await?;
+    assert_eq!(ordered["agents"][0]["id"], "filter-owned");
+    assert_eq!(ordered["hasMore"], true);
+
+    sqlx::query("INSERT INTO scarlett_favorites (\"userId\",\"entityType\",\"entityId\",\"createdAt\") VALUES ('local','agent','filter-owned',TIMESTAMP '2024-03-03'),('pinned-user','agent','filter-public',TIMESTAMP '2024-03-03')")
+        .execute(&pool)
+        .await?;
+    let favorites = listing_query(&pool, "favoritedOnly=true").await?;
+    assert_eq!(favorites["total"], 1);
+    assert_eq!(favorites["agents"][0]["id"], "filter-owned");
+    assert_eq!(favorites["agents"][0]["isFavorited"], true);
+    let pinned = listing_query(&pool, "favoritedOnly=true&pinFavoritedFor=pinned-user").await?;
+    assert_eq!(pinned["total"], 1);
+    assert_eq!(pinned["agents"][0]["id"], "filter-public");
+    assert_eq!(pinned["agents"][0]["isFavorited"], false);
+    let default_favorite_flag = listing_query(&pool, "authorId=local").await?;
+    assert_eq!(
+        default_favorite_flag["agents"][0]["isFavorited"].is_boolean(),
+        true
+    );
+
+    for query in [
+        "favoritedOnly=invalid",
+        "visibility=private",
+        "metadata=not-json",
+        "orderBy%5Bfield%5D=id%3Bdrop-table",
+        "orderBy%5Bdirection%5D=sideways",
+        "authorId=local&authorId=another-user",
+    ] {
         bad_listing_query(&pool, query).await?;
     }
     Ok(())
