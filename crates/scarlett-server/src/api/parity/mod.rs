@@ -759,30 +759,33 @@ mod registry_tests {
                 assert_eq!(indexed, linear, "{method} {path}");
             }
         }
-        let get = |path: &str| {
-            let operation = DecodedPath::new(path.to_owned())
+        let find = |method: &Method, path: &str| {
+            DecodedPath::new(path.to_owned())
                 .segments()
-                .and_then(|segments| index.find(&Method::GET, segments));
-            operation.map(|operation| operation.path)
+                .and_then(|segments| index.find(method, segments))
+                .map(|operation| (operation.path, operation.state))
         };
-        assert_eq!(get("/api/items/special"), Some("/api/items/special"));
-        assert_eq!(get("/api/items/value"), Some("/api/items/:id"));
-        assert_eq!(get("/api/items/value/deeper"), Some("/api/items/*"));
-        assert_eq!(get("/api/items/a%2Fb"), Some("/api/items/:id"));
-        assert_eq!(get("/api/items/a%2Fb/detail"), Some("/api/items/:id/detail"));
-        assert_eq!(get("/api/items/a%zz"), None);
-        let head = DecodedPath::new("/api/items/special".to_owned())
-            .segments()
-            .and_then(|segments| index.find(&Method::HEAD, segments));
-        assert_eq!(head.map(|operation| operation.path), Some("/api/items/special"));
-        let post = DecodedPath::new("/api/items/special".to_owned())
-            .segments()
-            .and_then(|segments| index.find(&Method::POST, segments));
-        assert_eq!(post.map(|operation| operation.path), Some("/api/items/:id"));
-        let put = DecodedPath::new("/api/items/value".to_owned())
-            .segments()
-            .and_then(|segments| index.find(&Method::PUT, segments));
-        assert!(put.is_none());
+        assert_eq!(
+            find(&Method::GET, "/api/items/special"),
+            Some(("/api/items/special", State::Legacy))
+        );
+        assert_eq!(
+            find(&Method::GET, "/api/items/value/deeper"),
+            Some(("/api/items/*", State::Legacy))
+        );
+        assert_eq!(find(&Method::GET, "/api/items/a%zz"), None);
+        assert_eq!(
+            find(&Method::HEAD, "/api/items/special"),
+            Some(("/api/items/special", State::Legacy))
+        );
+        assert_eq!(
+            find(&Method::POST, "/api/items/special"),
+            Some(("/api/items/:id", State::ExistingSurface))
+        );
+        assert_eq!(
+            find(&Method::PUT, "/api/items/value"),
+            Some(("/api/items/:id", State::ExistingSurface))
+        );
     }
 
     #[test]
