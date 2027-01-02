@@ -76,6 +76,26 @@ pub fn RunDetailScreen(
             let project_id = project.clone();
             let api_for_actions = api.clone();
             let confirmation_action = confirm_action();
+            let confirmation = confirmation_action.as_deref().map(|confirmed| {
+                let (title, description, confirm_label) = match confirmed {
+                    "delete" => (
+                        "Delete this run?".to_owned(),
+                        format!("This permanently removes {} and its durable state. This action cannot be undone.", run.title),
+                        "Delete run",
+                    ),
+                    "cancel" => (
+                        "Cancel this run?".to_owned(),
+                        "This requests cancellation of the running agent. This cannot be undone.".to_owned(),
+                        "Cancel run",
+                    ),
+                    _ => (
+                        "Deny this run?".to_owned(),
+                        "This denies the pending approval request. This cannot be undone.".to_owned(),
+                        "Deny run",
+                    ),
+                };
+                (confirmed.to_owned(), title, description, confirm_label)
+            });
             rsx! {
                 RunShell {
                     project: project.clone(),
@@ -104,24 +124,7 @@ pub fn RunDetailScreen(
                         Steering { project: project.clone(), api: api.clone(), run_id: run.id.clone(), enabled: run.status() == "running", on_sent: move |result| notice.set(Some(result)) }
                     }
                 }
-                if let Some(confirmed) = confirmation_action {
-                    let (title, description, confirm_label) = match confirmed.as_str() {
-                        "delete" => (
-                            "Delete this run?".to_owned(),
-                            format!("This permanently removes {} and its durable state. This action cannot be undone.", run.title),
-                            "Delete run",
-                        ),
-                        "cancel" => (
-                            "Cancel this run?".to_owned(),
-                            "This requests cancellation of the running agent. This cannot be undone.".to_owned(),
-                            "Cancel run",
-                        ),
-                        _ => (
-                            "Deny this run?".to_owned(),
-                            "This denies the pending approval request. This cannot be undone.".to_owned(),
-                            "Deny run",
-                        ),
-                    };
+                if let Some((confirmed, title, description, confirm_label)) = confirmation {
                     crate::ui::Dialog {
                         title,
                         on_close: move |_| confirm_action.set(None),

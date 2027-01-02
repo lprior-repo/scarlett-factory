@@ -501,7 +501,7 @@ mod tests {
             selected.set(Some("project-2".to_owned()));
             assert!(!project_is_current(Some(context), "project-1"));
             assert!(project_is_current(Some(context), "project-2"));
-            None
+            rsx! {}
         }
         let mut dom = dioxus::prelude::VirtualDom::new(fixture);
         dom.rebuild_in_place();

@@ -596,7 +596,7 @@ fn selecting_while_delete_is_pending_invalidates_the_original_dialog_target() {
         updated_at: None,
     });
     assert!(!model.owns_delete_target(stale_target.as_ref().unwrap()));
-    assert_ne!(model.delete_target(), stale_target);
+    assert_ne!(model.delete_target(), stale_target.clone());
     assert!(!model.deleting);
     assert_eq!(model.failed_delete, None);
     assert!(model.retry().is_none());

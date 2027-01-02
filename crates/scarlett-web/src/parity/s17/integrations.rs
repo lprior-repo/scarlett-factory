@@ -347,7 +347,7 @@ fn ConnectionRows(
         let disconnect_id = id.clone();
         let owner = labels.iter().find(|(key, _)| *key == author_key(item)).map(|(_, label)| label.clone()).unwrap_or_else(|| author_label(item));
         let provider = provider.clone();
-        let forced = pinned().as_deref() == Some(disconnect_id.as_str());
+        let forced = pinned().as_deref().map(|value| value.as_str()) == Some(disconnect_id.as_str());
         let confirm_request = DisconnectRequest { provider: provider.clone(), connection: disconnect_id.clone(), force: forced };
         rsx! { li { key: "{id}",
             span { "{connection_label(item)}" }

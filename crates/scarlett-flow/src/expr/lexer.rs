@@ -183,12 +183,9 @@ fn string(b: &[u8], start: usize, quote: u8) -> Result<(Token, usize), String> {
                 .ok_or("invalid string")?;
             out.push(ch);
         }
-        steps = steps.checked_add(1).ok_or("invalid string")?;
-        assert!(steps <= b.len());
         assert!(position <= b.len());
     }
     assert!(position == b.len());
-    assert!(steps <= b.len());
     Err("unterminated string".into())
 }
 
@@ -332,7 +329,6 @@ fn hex4(bytes: &[u8]) -> Result<u16, String> {
         assert!(digit <= 15);
         value = value.checked_mul(16).ok_or("invalid escape")?;
         value = value.checked_add(digit).ok_or("invalid escape")?;
-        steps = steps.checked_add(1).ok_or("invalid escape")?;
         assert!(steps <= bytes.len());
     }
     assert!(steps == bytes.len());

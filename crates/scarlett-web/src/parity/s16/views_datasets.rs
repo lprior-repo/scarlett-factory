@@ -257,7 +257,7 @@ pub(super) async fn import_items(
         Ok(chunks) => chunks,
         Err(message) => return ImportProgress::Invalid { message },
     };
-    let mut confirmed_rows = Some(0);
+    let mut confirmed_rows: Option<usize> = Some(0);
     for chunk in chunks {
         match batch_add_items(project_id, dataset_id, &items[chunk.start..chunk.end]).await {
             Ok(count) => {
@@ -362,7 +362,7 @@ fn JsonBlock(value: Value) -> Element {
 }
 
 #[component]
-pub(super) fn JsonValue(label: String, value: Value) -> Element {
+pub(crate) fn JsonValue(label: String, value: Value) -> Element {
     rsx! { section { h3 { "{label}" }, pre { "{serde_json::to_string_pretty(&value).unwrap_or_else(|_| value.to_string())}" } } }
 }
 
@@ -783,7 +783,7 @@ pub fn dataset_detail(ctx: ScreenContext) -> Element {
 }
 
 #[path = "views_datasets/editing.rs"]
-mod editing;
+pub(crate) mod editing;
 #[path = "views_datasets/versions.rs"]
 mod versions;
 

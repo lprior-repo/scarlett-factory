@@ -133,7 +133,10 @@ pub fn McpServerScreen(
                     section { h2 { "Events" } p { class: "muted", "This Scarlett server does not advertise event capability metadata, so the event feed is unavailable." } }
                 }
                 if tasks_capability {
-                    for key in [format!("{id}:{query.status:?}:{query.surface:?}:{query.client:?}")] {
+                    let status_debug = format!("{:?}", query.status);
+                    let surface_debug = format!("{:?}", query.surface);
+                    let client_debug = format!("{:?}", query.client);
+                    for key in [format!("{id}:{status_debug}:{surface_debug}:{client_debug}")] {
                         McpTasks {
                             key: "{key}",
                             context: context.clone(), server_id: id.clone(), selected: query.task.clone().unwrap_or_default(),

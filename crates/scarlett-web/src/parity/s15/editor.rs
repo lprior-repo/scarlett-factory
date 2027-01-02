@@ -404,14 +404,15 @@ fn EditForm(
                         let project_id = publish_project_id.clone();
                         let publish_scorer_id = scorer_id.clone();
                         let publish_selected = publish_selected_for_spawn.clone();
+                        let publish_version_id = version_id.clone();
                         spawn(async move {
-                            let result = api::activate_version(&project_id, &publish_scorer_id, &version_id).await;
+                            let result = api::activate_version(&project_id, &publish_scorer_id, &publish_version_id).await;
                             publish_pending.set(false);
                             match result {
                                 Ok(_) => {
                                     let exact = publish_selected
                                         .as_ref()
-                                        .is_some_and(|selected| selected.id == version_id);
+                                        .is_some_and(|selected| selected.id == publish_version_id);
                                     if exact {
                                         set_flash(TOAST_VERSION_PUBLISHED);
                                         publish_reload.call(());

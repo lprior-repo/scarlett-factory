@@ -17,7 +17,7 @@ type Hasher = BuildHasherDefault<DefaultHasher>;
 pub const MAX_WAITING: usize = 10_000;
 pub const MAX_CLOUD: usize = 500;
 pub const MAX_CLOUD_CEILING: usize = 10_000;
-pub const MAX_INFLIGHT: usize = MAX_WAITING + MAX_CLOUD + 2 * usize::from(Gpu::SLOTS);
+pub const MAX_INFLIGHT: usize = MAX_WAITING + MAX_CLOUD + 2 * Gpu::SLOTS as usize;
 pub const MAX_SESSIONS: usize = MAX_INFLIGHT;
 pub const MAX_TRIED: usize = 16;
 const MAX_THROTTLE_RETRIES: u8 = 5;
@@ -889,7 +889,7 @@ impl Core {
             }
             Attempt::Local(g) => {
                 req.gpus |= g.bit();
-                if let Some(card) = card_of_mut(&mut self.cards, g) {
+                if let Some(card) = card_of_mut(&mut self.cards, *g) {
                     card.busy = card.busy.saturating_add(1);
                 }
                 self.ledger.local = self.ledger.local.saturating_add(1);
@@ -1031,8 +1031,8 @@ impl Core {
                         && available_fields(cards, *no_local, now, req, *g))
                     .then_some(Attempt::Local(*g)),
                     _ => {
-                        let limit = match cap {
-                            Some(cap) => *cap,
+                        let limit = match *cap {
+                            Some(cap) => cap,
                             None => MAX_CLOUD,
                         };
                         if now >= *paused_until
