@@ -139,6 +139,12 @@ async fn ensure_schemas(
     .execute(&mut **connection)
     .await?;
 
+    ensure_oauth_sessions(connection).await
+}
+
+async fn ensure_oauth_sessions(
+    connection: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+) -> Result<(), sqlx::Error> {
     sqlx::query(
         "CREATE TABLE IF NOT EXISTS oauth_login_sessions (
             session_id TEXT PRIMARY KEY,

@@ -167,7 +167,10 @@ fn append_builtin_models(
     let fast = (codex_oauth && is_codex_fast_model(id)).then(|| {
         let mut fast = out.clone();
         fast.insert("id".into(), Value::String(format!("{id}:fast")));
-        let name = model.model_name.as_deref().unwrap_or("undefined");
+        let name = match model.model_name.as_deref() {
+            Some(name) => name,
+            None => "undefined",
+        };
         fast.insert("modelName".into(), Value::String(format!("{name}:fast")));
         Value::Object(fast)
     });
@@ -346,7 +349,10 @@ fn is_codex_fast_model(id: &str) -> bool {
 }
 
 fn string_field<'a>(value: &'a Value, field: &str) -> &'a str {
-    value.get(field).and_then(Value::as_str).unwrap_or_default()
+    match value.get(field).and_then(Value::as_str) {
+        Some(field) => field,
+        None => "",
+    }
 }
 
 fn insert_optional_string(out: &mut Map<String, Value>, key: &str, value: Option<&str>) {
@@ -357,7 +363,12 @@ fn insert_optional_string(out: &mut Map<String, Value>, key: &str, value: Option
 
 pub(super) fn collation() -> Result<&'static CollatorBorrowed<'static>, ProjectionError> {
     static COLLATOR: LazyLock<Option<CollatorBorrowed<'static>>> =
-        LazyLock::new(|| Collator::try_new(locale!("en-US").into(), Default::default()).ok());
+        LazyLock::new(
+            || match Collator::try_new(locale!("en-US").into(), Default::default()) {
+                Ok(collator) => Some(collator),
+                Err(_) => None,
+            },
+        );
     COLLATOR.as_ref().ok_or(ProjectionError::Collation)
 }
 

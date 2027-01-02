@@ -46,14 +46,19 @@ fn resolve_window(query: Option<&str>, now_ms: i64) -> Window {
         }
     }
     let end_of_today = utc_day_start(now_ms) + DAY_MS;
-    let end_ms = parse_range_param(to.as_deref(), true)
-        .unwrap_or(end_of_today)
-        .min(end_of_today);
+    let parsed_end = parse_range_param(to.as_deref(), true);
+    let end_ms = match parsed_end {
+        Some(end_ms) => end_ms,
+        None => end_of_today,
+    }
+    .min(end_of_today);
     let last = utc_day_start(end_ms - 1);
-    let start_ms = parse_range_param(from.as_deref(), false)
-        .filter(|&time| time < end_ms)
-        .unwrap_or(last - 29 * DAY_MS)
-        .max(last - (MAX_WINDOW_DAYS - 1) * DAY_MS);
+    let parsed_start = parse_range_param(from.as_deref(), false).filter(|&time| time < end_ms);
+    let start_ms = match parsed_start {
+        Some(start_ms) => start_ms,
+        None => last - 29 * DAY_MS,
+    }
+    .max(last - (MAX_WINDOW_DAYS - 1) * DAY_MS);
     Window { start_ms, end_ms }
 }
 

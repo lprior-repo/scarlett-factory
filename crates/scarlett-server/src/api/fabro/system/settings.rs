@@ -187,7 +187,8 @@ impl ServerSettings {
         for provider in self.server.sandbox.providers.values_mut() {
             if let Some(plugin) = provider.plugin.as_mut() {
                 for value in plugin.env.values_mut() {
-                    *value = "[redacted]".to_owned();
+                    value.clear();
+                    value.push_str("[redacted]");
                 }
             }
         }

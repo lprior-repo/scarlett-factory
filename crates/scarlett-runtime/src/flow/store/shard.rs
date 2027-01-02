@@ -292,9 +292,7 @@ pub(super) async fn for_version(
             .fetch_optional(&mut **tx)
             .await?;
     match shard {
-        Some(id) => {
-            Ok(id)
-        }
+        Some(id) => Ok(id),
         None => {
             if slot < 0 || slot >= 64 {
                 return Err(sqlx::Error::Protocol("shard slot out of range".into()));
