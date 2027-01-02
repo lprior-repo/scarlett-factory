@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::sync::Mutex;
 use std::time::Duration;
 
 use scarlett_runtime::embed::semantic_index::{
@@ -688,7 +689,7 @@ impl VectorPgStore {
         let dimension = positive_integer(&body["dimension"], "Dimension")?;
         if dimension > self.config.max_dimension {
             return Err(VectorPgError::new(
-                500,
+                400,
                 format!(
                     "Vector dimension {dimension} exceeds configured maximum {}.",
                     self.config.max_dimension
@@ -780,9 +781,10 @@ impl VectorPgStore {
                         format!("Semantic vector index {:?} does not exist in this store", name.logical),
                     ));
                 }
-                tx.commit().await?;
-                conn.committed = true;
-                return Ok(json!({"success":true}));
+                return Err(VectorPgError::new(
+                    404,
+                    format!("Vector index {:?} does not exist in this store; legacy relations are not adopted", name.logical),
+                ));
             };
             {
                 let state = self.lock_index(&mut tx, &name, oid, LockMode::Exclusive).await?;
@@ -796,7 +798,7 @@ impl VectorPgStore {
                 }
                 let shared: bool = sqlx::query_scalar(&format!(
                     "SELECT EXISTS (SELECT 1 FROM ONLY {} WHERE namespace <> $1)", name.table))
-                    .bind(&self.config.namespace).fetch_one(&mut *tx).await?;
+                    .bind(&self.namespace()).fetch_one(&mut *tx).await?;
                 if shared {
                     return Err(VectorPgError::new(409, format!(
                         "Vector index {:?} is shared with other namespaces; deleting it would remove their rows",
@@ -975,7 +977,7 @@ impl VectorPgStore {
             WHERE NOT EXISTS (SELECT 1 FROM ONLY {table} WHERE namespace = $2 AND vector_id = incoming.id)");
         let additions: i64 = sqlx::query_scalar(&sql)
             .bind(ids)
-            .bind(&self.config.namespace)
+            .bind(&self.namespace())
             .fetch_one(&mut *conn)
             .await?;
         if additions == 0 {
@@ -1022,7 +1024,7 @@ impl VectorPgStore {
             .bind(ids)
             .bind(vectors)
             .bind(meta)
-            .bind(&self.config.namespace)
+            .bind(&self.namespace())
             .bind(self.config.max_metadata_bytes)
             .execute(conn)
             .await?;
@@ -1162,9 +1164,7 @@ impl VectorPgStore {
                 name.table
             );
             let count: i64 = sqlx::query_scalar(&sql)
-                .bind(&self.config.namespace)
-                .fetch_one(&mut *tx)
-                .await?;
+                    .bind(&self.namespace()).fetch_one(&mut *tx).await?;
             tx.commit().await?;
             conn.committed = true;
             Ok(json!({"dimension":state.dimension,"count":count,"metric":state.metric.name()}))
@@ -1340,7 +1340,7 @@ type ChunkArgs<'ids, 'meta> = (Vec<&'ids str>, Vec<String>, Vec<&'meta str>);
 
 impl<'a> Upsert<'a> {
     fn parse(body: &'a Value, config: &VectorPgConfig) -> Result<Self, VectorPgError> {
-        let unknown = || VectorPgError::new(500, "Unknown error");
+        let unknown = || VectorPgError::new(400, "Unknown error");
         let vectors = body["vectors"]
             .as_array()
             .filter(|items| !items.is_empty())
@@ -1356,7 +1356,7 @@ impl<'a> Upsert<'a> {
             .any(|vector| vector_dimension(vector, config.max_dimension).is_none())
         {
             return Err(VectorPgError::new(
-                500,
+                400,
                 "Invalid upsert vector or configured maximum dimension exceeded",
             ));
         }
@@ -1468,7 +1468,7 @@ impl QueryInput {
         };
         if top_k > config.max_top_k {
             return Err(VectorPgError::new(
-                500,
+                400,
                 format!(
                     "Query topK {top_k} exceeds configured maximum {}.",
                     config.max_top_k
@@ -1477,7 +1477,7 @@ impl QueryInput {
         }
         let vector = &body["queryVector"];
         let dimension = vector_dimension(vector, config.max_dimension).ok_or_else(|| {
-            VectorPgError::new(500, "Invalid query vector: expected finite numbers within the configured dimension limit")
+            VectorPgError::new(400, "Invalid query vector: expected finite numbers within the configured dimension limit")
         })?;
         let filter = &body["filter"];
         bound_filter(filter)?;

@@ -176,8 +176,6 @@ impl ApprovalState {
             let key_on_message = approval_key.to_owned();
             let mut own_turn = false;
             events.listen("open", move |_| {
-                pending.set(None);
-                approval_instance.set(None);
                 if opened {
                     settle_live(live);
                     running.set(false);
@@ -441,14 +439,12 @@ impl ApprovalState {
         .await
         {
             Ok(response) if response.ok => {
-                let newer_pending = pending
-                    .peek()
-                    .as_ref()
-                    .is_some_and(|call| call.tool_call_id != id);
-                if !newer_pending {
+                if !pending.peek().as_ref().is_some_and(|call| call.tool_call_id != id) {
                     remember_approval(&approval_key, None);
                     clear_matching(pending, &id);
                     submitted.set(Some((id, approved)));
+                } else {
+                    failure.set(Some("A newer tool request replaced this one. Refresh the session to check its status.".into()));
                 }
             }
             Ok(response) if matches_id(pending, &id) => {
@@ -459,8 +455,8 @@ impl ApprovalState {
                         _ => "The decision was not accepted. Refresh the session to check its status.".into(),
                     }));
             }
-            Err(error) if matches_id(pending, &id) => failure.set(Some(error.to_string())),
-            _ => {}
+            Ok(_) => failure.set(Some("The decision was not accepted. Refresh the session to check its status.".into())),
+            Err(error) => failure.set(Some(error.to_string())),
         }
         submitting.set(false);
     }
@@ -589,6 +585,9 @@ impl ApprovalState {
             ..
         } = self;
         rsx! {
+                if submitting() {
+                    p { role: "status", class: "muted", "data-tool-submitting": "true", "Sending decision…" }
+                }
                 if let Some((id, approved)) = submitted() {
                     p { role: "status", class: "muted", "data-tool-submitted": "{id}",
                         if approved { "Approval sent." } else { "Request denied." }
@@ -700,6 +699,30 @@ fn remember_approval(key: &str, approval: Option<(&str, &str)>) {
     };
 }
 
+fn open_is_reconnect(opened: bool) -> bool {
+    opened
+}
+
+fn decision_outcome(ok: bool, pending_matches: bool, newer_pending: bool) -> DecisionOutcome {
+    if ok && !newer_pending {
+        DecisionOutcome::Accepted
+    } else if ok {
+        DecisionOutcome::Superseded
+    } else if pending_matches {
+        DecisionOutcome::Rejected
+    } else {
+        DecisionOutcome::Stale
+    }
+}
+
+#[derive(Debug, PartialEq)]
+enum DecisionOutcome {
+    Accepted,
+    Superseded,
+    Rejected,
+    Stale,
+}
+
 fn matches_id(pending: Signal<Option<Request>>, id: &str) -> bool {
     pending
         .peek()
@@ -716,6 +739,19 @@ fn clear_matching(mut pending: Signal<Option<Request>>, id: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn open_first_connect_is_not_reconnect_but_second_is() {
+        assert!(!open_is_reconnect(false));
+        assert!(open_is_reconnect(true));
+    }
+
+    #[test]
+    fn decision_outcome_distinguishes_accepted_superseded_and_stale() {
+        assert_eq!(decision_outcome(true, true, false), DecisionOutcome::Accepted);
+        assert_eq!(decision_outcome(true, false, true), DecisionOutcome::Superseded);
+        assert_eq!(decision_outcome(false, true, false), DecisionOutcome::Rejected);
+        assert_eq!(decision_outcome(false, false, false), DecisionOutcome::Stale);
+    }
 
     #[test]
     fn live_message_shows_the_users_own_text_only_during_this_threads_turn() {

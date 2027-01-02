@@ -1890,3 +1890,49 @@ async fn ma17_vector_project_isolation_validation_and_restart() -> Result<(), Bo
     );
     Ok(())
 }
+
+async fn request_ns(router: &Router, method: Method, path: &str, ns: &str, body: Option<Value>) -> Result<Response, Box<dyn Error>> {
+    let builder = Request::builder().method(method).uri(path).header("origin", "http://localhost").header(header::HOST, "localhost").header("x-vector-namespace", ns);
+    let request = match body {
+        Some(value) => builder.header(header::CONTENT_TYPE, "application/json").body(Body::from(value.to_string()))?,
+        None => builder.body(Body::empty())?,
+    };
+    Ok(timeout(REQUEST_LIMIT, router.clone().oneshot(request)).await??)
+}
+
+#[tokio::test]
+#[ignore = "requires disposable PostgreSQL with pgvector via SCARLETT_PGVECTOR_TEST_PREFIX"]
+async fn ma17_vector_contract() -> Result<(), Box<dyn Error>> {
+    let (router, _db) = build_router(true).await?;
+    let base = format!("/api/vector/{STORE_NAME}");
+    post(&router, "create-index", json!({"indexName":"ma17","dimension":4,"metric":"cosine"}), StatusCode::OK).await?;
+    post(&router, "upsert", json!({"indexName":"ma17","ids":["a1"],"vectors":[[1,0,0,0]],"metadata":[{"tag":"a"}]}), StatusCode::OK).await?;
+    let results = post(&router, "query", json!({"indexName":"ma17","queryVector":[1,0,0,0],"topK":1}), StatusCode::OK).await?;
+    assert_eq!(results, json!([{"id":"a1","score":1,"metadata":{"tag":"a"}}]));
+    let response = request(&router, Method::POST, &format!("{base}/upsert"), Some(json!({"indexName":"ma17","vectors":[[1,0,0]]}))).await?;
+    assert_eq!(json_body(response, StatusCode::BAD_REQUEST).await?["error"], json!("Vector dimension mismatch: Index \"ma17\" expects 4 dimensions but got 3 dimensions. Either use a matching embedding model or delete and recreate the index with the new dimension."));
+    let response = request(&router, Method::POST, &format!("{base}/upsert"), Some(json!({"indexName":"ma17","vectors":[[1,0,0,0]],"metadata":[{"a'b":1}]}))).await?;
+    assert_eq!(json_body(response, StatusCode::OK).await?["ids"], json!(["a1"]));
+    let response = request(&router, Method::POST, &format!("{base}/query"), Some(json!({"indexName":"ma17","queryVector":[1,0,0,0],"topK":1,"filter":{"a'b":{"$eq":1}}}))).await?;
+    assert_eq!(json_body(response, StatusCode::BAD_REQUEST).await?["error"], json!("Invalid field key segment: a'b in a'b"));
+    let response = request(&router, Method::POST, &format!("{base}/query"), Some(json!({"indexName":"ghost","queryVector":[1,0,0,0]}))).await?;
+    assert_eq!(json_body(response, StatusCode::NOT_FOUND).await?["error"], json!("Vector index \"ghost\" does not exist in this store; legacy relations are not adopted"));
+    let response = request(&router, Method::DELETE, &format!("{base}/indexes/ghost"), None).await?;
+    assert_eq!(json_body(response, StatusCode::NOT_FOUND).await?["error"], json!("Vector index \"ghost\" does not exist in this store; legacy relations are not adopted"));
+    let response = request(&router, Method::POST, &format!("{base}/query"), Some(json!({"indexName":"ma17","queryVector":[1,0,0,0],"topK":1001}))).await?;
+    assert_eq!(json_body(response, StatusCode::BAD_REQUEST).await?["error"], json!("Query topK 1001 exceeds configured maximum 1000."));
+    let response = request_ns(&router, Method::POST, &format!("{base}/upsert"), "tenant-b", Some(json!({"indexName":"ma17","ids":["b1"],"vectors":[[0,1,0,0]],"metadata":[{"tag":"b"}]}))).await?;
+    assert_eq!(json_body(response, StatusCode::OK).await?["ids"], json!(["b1"]));
+    let response = request_ns(&router, Method::GET, &format!("{base}/indexes/ma17"), "tenant-b", None).await?;
+    assert_eq!(json_body(response, StatusCode::OK).await?, json!({"dimension":4,"count":1,"metric":"cosine"}));
+    let response = request_ns(&router, Method::POST, &format!("{base}/query"), "tenant-b", Some(json!({"indexName":"ma17","queryVector":[1,0,0,0],"topK":10}))).await?;
+    let results = json_body(response, StatusCode::OK).await?;
+    assert_eq!(results.as_array().map(|rows| rows.len()), Some(1));
+    let response = request_ns(&router, Method::POST, &format!("{base}/query"), "tenant-a", Some(json!({"indexName":"ma17","queryVector":[1,0,0,0],"topK":10}))).await?;
+    let results = json_body(response, StatusCode::OK).await?;
+    assert_eq!(results.as_array().map(|rows| rows.len()), Some(0));
+    let response = request(&router, Method::POST, &format!("{base}/query"), Some(json!({"indexName":"ma17","queryVector":[1,0,0,0],"topK":10}))).await?;
+    let results = json_body(response, StatusCode::OK).await?;
+    assert_eq!(results.as_array().map(|rows| rows.len()), Some(1));
+    Ok(())
+}

@@ -130,14 +130,14 @@ fn escape_like_pattern(text: &str) -> String {
 fn parse_field_key(key: &str) -> Result<(), VectorPgError> {
     if key.is_empty() {
         return Err(VectorPgError::new(
-            500,
+            400,
             "Field key cannot be empty".to_owned(),
         ));
     }
     for segment in key.split('.') {
         if !sql_identifier(segment) || segment.len() > 63 {
             return Err(VectorPgError::new(
-                500,
+                400,
                 format!("Invalid field key segment: {segment} in {key}"),
             ));
         }
@@ -161,7 +161,7 @@ fn json_path_key(key: &str) -> Result<String, VectorPgError> {
         return Ok(String::new());
     }
     parse_field_key(key)?;
-    Ok(key.replace('.', ","))
+    Ok(key.replace('\\', "\\\\").replace('\'', "''").replace('.', ","))
 }
 
 fn json_extract_expr(key: &str) -> Result<String, VectorPgError> {
