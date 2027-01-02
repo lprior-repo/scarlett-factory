@@ -12,7 +12,6 @@ pub(super) use reads::*;
 pub(super) use writes::*;
 
 use super::super::{
-    factory_request_auth::resolve_request_auth,
     factory_scarlett_api_stored_agents::models::Selections,
     factory_stored_judge_runtime::published_experiment_pins,
 };
@@ -77,15 +76,15 @@ pub(super) async fn create_experiment(
     storage: &ProjectReads,
     request: Request,
     dataset_id: &str,
+    scope: &EvalScope,
 ) -> Response {
     let pool = &storage.pool;
     let headers = request.headers().clone();
     let selections = request.extensions().get::<Arc<Selections>>().cloned();
-    let scoring_auth = request
+    let scoring_enabled = request
         .extensions()
         .get::<ScoringRuntime>()
-        .filter(|runtime| runtime.enabled())
-        .and_then(|_| resolve_request_auth(&request).ok());
+        .is_some_and(ScoringRuntime::enabled);
     let bytes = match axum::body::to_bytes(request.into_body(), BODY_LIMIT).await {
         Ok(bytes) => bytes,
         Err(_) => {
@@ -254,9 +253,11 @@ pub(super) async fn create_experiment(
                 Option<String>,
             ),
         >(
-            "SELECT \"datasetId\",\"targetType\",\"targetId\",status,\"totalItems\",\"datasetVersion\",\"succeededCount\",\"failedCount\",CASE WHEN \"startedAt\" IS NULL THEN NULL ELSE to_char(\"startedAt\" AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') END,CASE WHEN \"completedAt\" IS NULL THEN NULL ELSE to_char(\"completedAt\" AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') END FROM scarlett_experiments WHERE id=$1",
+            "SELECT \"datasetId\",\"targetType\",\"targetId\",status,\"totalItems\",\"datasetVersion\",\"succeededCount\",\"failedCount\",CASE WHEN \"startedAt\" IS NULL THEN NULL ELSE to_char(\"startedAt\" AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') END,CASE WHEN \"completedAt\" IS NULL THEN NULL ELSE to_char(\"completedAt\" AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') END FROM scarlett_experiments WHERE id=$1 AND \"organizationId\"=$2 AND \"projectId\"=$3",
         )
         .bind(id)
+        .bind(&scope.org_id)
+        .bind(&scope.project_id)
         .fetch_optional(&mut *transaction)
         .await;
         if transaction.commit().await.is_err() {
@@ -433,6 +434,7 @@ pub(super) async fn create_experiment(
             pool,
             &value,
             dataset_id,
+            scope,
             &headers,
             requested_version,
             agent,
@@ -440,16 +442,15 @@ pub(super) async fn create_experiment(
         .await;
     }
     let mut missing = missing_scorer_ids(&value);
-    let pins = match scoring_auth {
-        Some(auth)
-            if !missing.is_empty()
-                && (target_type, target_id)
-                    == (
-                        Some("workflow"),
-                        Some(super::analysis::output_processor::TARGET_ID),
-                    ) =>
-        {
-            match published_experiment_pins(pool, &auth.org_id, &missing).await {
+    let pins = if scoring_enabled
+        && !missing.is_empty()
+        && (target_type, target_id)
+            == (
+                Some("workflow"),
+                Some(super::analysis::output_processor::TARGET_ID),
+            )
+    {
+            match published_experiment_pins(pool, scope, &missing).await {
                 Ok(pins) => pins,
                 Err(error) => {
                     tracing::error!(%error, "Could not resolve stored scorer versions");
@@ -460,8 +461,8 @@ pub(super) async fn create_experiment(
                     );
                 }
             }
-        }
-        _ => serde_json::Map::new(),
+    } else {
+        serde_json::Map::new()
     };
     missing.retain(|id| !pins.contains_key(*id));
     if !missing.is_empty() {
@@ -564,8 +565,8 @@ pub(super) async fn create_experiment(
     .bind(value.get("targetId").and_then(Value::as_str))
     .bind(value.get("scorerIds").filter(|scorers| scorers.as_array().is_some_and(|items| !items.is_empty())).map(Json))
     .bind(experiment_item_count)
-    .bind(locked_organization_id)
-    .bind(locked_project_id)
+    .bind(&scope.org_id)
+    .bind(&scope.project_id)
     .bind((!pins.is_empty()).then_some(Json(pins)))
     .fetch_one(&mut *transaction)
     .await;

@@ -369,7 +369,7 @@ async fn workflows(pool: &PgPool, request: Request, headers: &HeaderMap) -> Resp
                     Ok(_) => return invalid_body(headers),
                     Err(response) => return response,
                 };
-                let (status, body) = save_workflow_definition(pool, &config).await;
+                let (status, body) = save_workflow_definition(pool, &scope, &config).await;
                 native_json(status, body, headers)
             }
             _ => err(

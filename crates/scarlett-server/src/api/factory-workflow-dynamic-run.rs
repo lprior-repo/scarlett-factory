@@ -49,6 +49,7 @@ pub(in crate::units) struct Services<'a> {
     pub storage: &'a ProjectReads,
     pub extensions: &'a axum::http::Extensions,
     pub headers: &'a HeaderMap,
+    pub scope: super::factory_scarlett_eval_scope::EvalScope,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -346,13 +347,21 @@ mod tests {
 
 pub(in crate::units) async fn lookup(
     storage: &ProjectReads,
+    scope: &super::factory_scarlett_eval_scope::EvalScope,
     id: &str,
     headers: &HeaderMap,
 ) -> Result<Value, Response> {
     if super::super::reserved_workflow_id(id) {
         return Err(error(StatusCode::NOT_FOUND, "Workflow not found", headers));
     }
-    match factory_workflow_live_catalog::get_active(&storage.pool, id).await {
+    match factory_workflow_live_catalog::get_active_for_scope(
+        &storage.pool,
+        &scope.org_id,
+        &scope.project_id,
+        id,
+    )
+    .await
+    {
         Ok(Some(definition)) => Ok(definition),
         Ok(None) => Err(error(StatusCode::NOT_FOUND, "Workflow not found", headers)),
         Err(cause) => {
@@ -372,7 +381,13 @@ pub(in crate::units) fn run_new<'a>(
     body: &'a Value,
 ) -> BoxFuture<'a, Result<Value, Response>> {
     Box::pin(async move {
-        let workflow = lookup(services.storage, workflow_id, services.headers).await?;
+        let workflow = lookup(
+            services.storage,
+            &services.scope,
+            workflow_id,
+            services.headers,
+        )
+        .await?;
         let run_id = uuid::Uuid::new_v4().to_string();
         let run = MountedRun {
             pool: &services.storage.pool,
@@ -409,10 +424,20 @@ pub(in crate::units::factory_scarlett_api_workflows) async fn handle(
         run_id,
     };
     let extensions = request.extensions().clone();
+    let scope = match super::super::factory_scarlett_eval_scope::EvalScope::resolve(
+        &storage.pool,
+        &request,
+    )
+    .await
+    {
+        Ok(scope) => scope,
+        Err(response) => return response,
+    };
     let services = Services {
         storage,
         extensions: &extensions,
         headers,
+        scope,
     };
     let body = match workflow_execution_body(request, headers, !streaming).await {
         Ok(body) => body,

@@ -768,7 +768,16 @@ pub(super) async fn handle(
             let workflow = if let Some(registered) = workflows.get(workflow_id) {
                 registered
             } else {
-                definition = match dynamic::lookup(&storage, workflow_id, headers).await {
+                let scope = match super::factory_scarlett_eval_scope::EvalScope::resolve(
+                    &storage.pool,
+                    &request,
+                )
+                .await
+                {
+                    Ok(scope) => scope,
+                    Err(response) => return response,
+                };
+                definition = match dynamic::lookup(&storage, &scope, workflow_id, headers).await {
                     Ok(saved) => saved,
                     Err(response) => return response,
                 };

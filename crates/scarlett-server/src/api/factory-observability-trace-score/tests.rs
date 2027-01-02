@@ -143,10 +143,11 @@ async fn insert_fixture(pool: &PgPool) -> TestResult {
     sqlx::query(
         r#"INSERT INTO public.scarlett_scorer_definitions
            (id,status,"activeVersionId","authorId","organizationId","projectId","createdAt","updatedAt")
-           VALUES ($1,'published',$2,'local','local',NULL,now(),now())"#,
+           VALUES ($1,'published',$2,'local','local',$3,now(),now())"#,
     )
     .bind(SCORER)
     .bind(format!("{SCORER}-v1"))
+    .bind(PROJECT)
     .execute(pool)
     .await?;
     sqlx::query(
@@ -165,10 +166,11 @@ async fn insert_fixture(pool: &PgPool) -> TestResult {
     sqlx::query(
         r#"INSERT INTO public.scarlett_scorer_definitions
            (id,status,"activeVersionId","authorId","organizationId","projectId","createdAt","updatedAt")
-           VALUES ($1,'published',$2,'local','local',NULL,now(),now())"#,
+           VALUES ($1,'published',$2,'local','local',$3,now(),now())"#,
     )
     .bind(RETIRED_SCORER)
     .bind(format!("{RETIRED_SCORER}-v1"))
+    .bind(PROJECT)
     .execute(pool)
     .await?;
     sqlx::query(

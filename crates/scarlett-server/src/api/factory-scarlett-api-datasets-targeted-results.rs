@@ -2,7 +2,9 @@ use chrono::{DateTime, NaiveDateTime, Utc};
 use sqlx::{Postgres, Transaction, types::Json};
 
 use super::super::super::{
-    factory_request_auth::RequestAuth, factory_stored_judge_runtime::resolve_experiment_judges,
+    factory_request_auth::RequestAuth,
+    factory_scarlett_eval_scope::EvalScope,
+    factory_stored_judge_runtime::resolve_experiment_judges,
 };
 use super::super::lock_dataset;
 use super::super::targeted_scoring::{self, Admission, ItemAttempt};
@@ -304,6 +306,7 @@ pub(super) async fn settle(
     attempt: i32,
     captured: Capture,
     execution: Execution,
+    scope: &EvalScope,
     auth: Option<&RequestAuth>,
 ) -> Inspection<Settled> {
     let mut tx = pool.begin().await?;
@@ -346,7 +349,7 @@ pub(super) async fn settle(
         };
         let judges = resolve_experiment_judges(
             &mut tx,
-            &auth.org_id,
+            scope,
             references,
             current.binding.scorer_versions.as_ref(),
         )
@@ -357,6 +360,7 @@ pub(super) async fn settle(
         };
         Some(Admission {
             auth,
+            project_id: &scope.project_id,
             judges,
             target_id,
         })

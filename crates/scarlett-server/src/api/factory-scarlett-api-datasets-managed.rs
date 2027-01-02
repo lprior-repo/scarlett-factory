@@ -291,6 +291,7 @@ pub(super) async fn create_experiment(
     pool: &PgPool,
     request_value: &Value,
     dataset_id: &str,
+    scope: &EvalScope,
     headers: &HeaderMap,
     requested_version: Option<i32>,
     agent: Option<AgentRun>,
@@ -310,8 +311,8 @@ pub(super) async fn create_experiment(
             );
         }
     };
-    let dataset = sqlx::query(r#"SELECT version,"organizationId","projectId","scorerIds" FROM scarlett_datasets WHERE id=$1 FOR UPDATE"#)
-        .bind(dataset_id).fetch_optional(&mut *transaction).await;
+    let dataset = sqlx::query(r#"SELECT version,"organizationId","projectId","scorerIds" FROM scarlett_datasets WHERE id=$1 AND "organizationId"=$2 AND "projectId"=$3 FOR UPDATE"#)
+        .bind(dataset_id).bind(&scope.org_id).bind(&scope.project_id).fetch_optional(&mut *transaction).await;
     let Some(dataset) = (match dataset {
         Ok(dataset) => dataset,
         Err(_) => {
@@ -343,8 +344,6 @@ pub(super) async fn create_experiment(
     }
     let dataset_version: i32 = dataset.get("version");
     let version = requested_version.unwrap_or(dataset_version);
-    let organization_id: Option<String> = dataset.get("organizationId");
-    let project_id: Option<String> = dataset.get("projectId");
     let dataset_scorers: Option<Value> = dataset.get("scorerIds");
     let request_scorers_invalid = request_value
         .get("scorerIds")
@@ -503,7 +502,7 @@ pub(super) async fn create_experiment(
         .bind(request_value.pointer("/grouping/comparisonId").and_then(Value::as_str))
         .bind(request_value.pointer("/grouping/variantId").and_then(Value::as_str))
         .bind(request_value.pointer("/grouping/trialIndex").and_then(Value::as_i64).and_then(|value| i32::try_from(value).ok()))
-        .bind(dataset_id).bind(version).bind(total_items).bind(organization_id).bind(project_id).bind(started_at)
+        .bind(dataset_id).bind(version).bind(total_items).bind(&scope.org_id).bind(&scope.project_id).bind(started_at)
         .bind(target_type).bind(target_id)
         .fetch_one(&mut *transaction).await;
     if inserted.is_err() {

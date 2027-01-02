@@ -25,6 +25,41 @@ pub(super) async fn resolve_read(
 
 const SELECT_ACTIVE: &str = "SELECT to_jsonb(w) AS record FROM scarlett_workflow_definitions w WHERE w.status='active' ORDER BY w.id ASC";
 const SELECT_ACTIVE_BY_ID: &str = "SELECT to_jsonb(w) AS record FROM scarlett_workflow_definitions w WHERE w.id=$1 AND w.status='active'";
+const SELECT_ACTIVE_FOR_SCOPE: &str = "SELECT to_jsonb(w) AS record FROM scarlett_workflow_definitions w WHERE w.status='active' AND w.\"organizationId\"=$1 AND w.\"projectId\"=$2 ORDER BY w.id ASC";
+
+// Idempotent ownership migration for `scarlett_workflow_definitions`, which
+// shipped without org/project columns. The fresh-schema snapshot still lacks
+// them; running this before a scoped read keeps unmigrated databases
+// fail-closed (the scoped query errors rather than leaking rows) instead of
+// falling back to a global scan. Existing rows keep NULL ownership and are
+// therefore invisible to every scoped read until re-saved with ownership.
+async fn ensure_ownership_columns(pool: &PgPool) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        r#"ALTER TABLE public.scarlett_workflow_definitions
+           ADD COLUMN IF NOT EXISTS "organizationId" text,
+           ADD COLUMN IF NOT EXISTS "projectId" text"#,
+    )
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+pub(super) async fn list_active_for_scope(
+    pool: &PgPool,
+    org_id: &str,
+    project_id: &str,
+) -> Result<Vec<Value>, sqlx::Error> {
+    ensure_ownership_columns(pool).await?;
+    sqlx::query(SELECT_ACTIVE_FOR_SCOPE)
+        .bind(org_id)
+        .bind(project_id)
+        .fetch_all(pool)
+        .await?
+        .into_iter()
+        .map(record)
+        .collect()
+}
+
 
 pub(super) async fn list_active(pool: &PgPool) -> Result<Vec<Value>, sqlx::Error> {
     sqlx::query(SELECT_ACTIVE)

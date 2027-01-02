@@ -393,27 +393,22 @@ pub(super) async fn handle(
         && (*id != "cluster-failures" || method != Method::POST)
     {
         if !query_in_scope(&query, &scope) {
-            return if method == Method::DELETE && matches!(rest, [] | ["experiments", _]) {
-                native_json(StatusCode::OK, json!({"success":true}), request.headers())
-            } else {
-                dataset_not_found(request.headers())
-            };
+            return dataset_not_found(request.headers());
         }
-        let validates_body_first = method == Method::POST
-            && matches!(rest, ["items"] | ["items", "batch"]);
-        let scoped_delete = method == Method::DELETE && rest.is_empty();
-        if !validates_body_first && !scoped_delete {
-            match dataset_in_scope(&storage.pool, id, &scope).await {
-                Ok(true) => {}
-                Ok(false) => return dataset_not_found(request.headers()),
-                Err(error) => {
-                    tracing::error!(%error, "Could not check dataset ownership");
-                    return native_json(
-                        StatusCode::INTERNAL_SERVER_ERROR,
-                        json!({"error":"Error getting dataset"}),
-                        request.headers(),
-                    );
-                }
+        // Authorize the parent dataset against the authenticated EvalScope
+        // before any handler parses a body or mutates state. Out-of-scope
+        // and missing datasets are indistinguishable (404); authorized
+        // requests keep their handlers' validation status codes.
+        match dataset_in_scope(&storage.pool, id, &scope).await {
+            Ok(true) => {}
+            Ok(false) => return dataset_not_found(request.headers()),
+            Err(error) => {
+                tracing::error!(%error, "Could not check dataset ownership");
+                return native_json(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    json!({"error":"Error getting dataset"}),
+                    request.headers(),
+                );
             }
         }
     }
@@ -476,11 +471,12 @@ pub(super) async fn handle(
                 dataset_id,
                 experiment_id,
                 item_id,
+                &scope,
             )
             .await
         }
         (Method::POST, [id, "experiments"]) => {
-            create_experiment(State(original), &storage, request, id).await
+            create_experiment(State(original), &storage, request, id, &scope).await
         }
         (Method::POST, [dataset_id, "experiments", experiment_id, "results"]) => {
             submit_result(&storage.pool, &scope, request, dataset_id, experiment_id).await

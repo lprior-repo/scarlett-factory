@@ -314,6 +314,7 @@ impl Engine<'_> {
         let id = definition["id"].as_str().expect("validated workflow id");
         let (status, result) = save_workflow_definition_if_unchanged(
             &self.services.storage.pool,
+            &self.services.scope,
             &definition,
             existing.as_ref(),
         )

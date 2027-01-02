@@ -30,9 +30,9 @@ async fn scorer_registry_lists_only_registered_and_agent_or_workflow_attached_st
         INSERT INTO scarlett_scorer_definitions
             (id,status,"activeVersionId","authorId","organizationId","projectId","createdAt","updatedAt")
         VALUES
-            ('judge-standalone','published','version-standalone','local','local',NULL,now(),now()),
-            ('judge-attached','published','version-attached','local','local',NULL,now(),now()),
-            ('judge-workflow','published','version-workflow','local','local',NULL,now(),now());
+            ('judge-standalone','published','version-standalone','local','local','a1000000-0000-4000-8000-000000000011',now(),now()),
+            ('judge-attached','published','version-attached','local','local','a1000000-0000-4000-8000-000000000011',now(),now()),
+            ('judge-workflow','published','version-workflow','local','local','a1000000-0000-4000-8000-000000000011',now(),now());
         INSERT INTO scarlett_scorer_definition_versions
             (id,"scorerDefinitionId","versionNumber",name,description,type,model,instructions,"createdAt")
         VALUES
@@ -47,12 +47,15 @@ async fn scorer_registry_lists_only_registered_and_agent_or_workflow_attached_st
         VALUES
             ('attached-agent-version','attached-agent',1,'Attached Agent','Use the judge','{}',
              '{"quality":{"scorer":"judge-attached","sampling":{"type":"ratio","rate":1}}}',now());
+        ALTER TABLE public.scarlett_workflow_definitions
+            ADD COLUMN IF NOT EXISTS "organizationId" text,
+            ADD COLUMN IF NOT EXISTS "projectId" text;
         INSERT INTO scarlett_workflow_definitions
-            (id,"inputSchema","outputSchema",graph,status,source,"createdAt","updatedAt")
+            (id,"inputSchema","outputSchema",graph,status,source,"organizationId","projectId","createdAt","updatedAt")
         VALUES
             ('attached-workflow','{}','{}',
              '[{"type":"step","step":{"id":"score","scorers":{"quality":{"scorer":"judge-workflow","sampling":{"type":"ratio","rate":1}}}}}]',
-             'active','dynamic',now(),now());
+             'active','dynamic','local','a1000000-0000-4000-8000-000000000011',now(),now());
     "#)
     .execute(&pool)
     .await?;
@@ -84,6 +87,71 @@ async fn scorer_registry_lists_only_registered_and_agent_or_workflow_attached_st
     .await?;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(standalone, Value::Null);
+    Ok(())
+}
+
+#[tokio::test]
+async fn scorer_registry_isolates_stored_definitions_and_workflow_ids_by_project() -> Result<(), Box<dyn Error>> {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let (router, pool) = fixture(&db).await?;
+    // Project A owns judge-a via wf-a; project B owns judge-b via wf-b.
+    // judge-null (NULL project) and judge-other-org (different org) must
+    // never surface for either project, and wf-a's cross-reference to
+    // judge-b must not leak judge-b into project A's response.
+    sqlx::raw_sql(r#"
+        ALTER TABLE public.scarlett_workflow_definitions
+            ADD COLUMN IF NOT EXISTS "organizationId" text,
+            ADD COLUMN IF NOT EXISTS "projectId" text;
+        INSERT INTO scarlett_scorer_definitions
+            (id,status,"activeVersionId","authorId","organizationId","projectId","createdAt","updatedAt")
+        VALUES
+            ('judge-a','published','version-a','local','local','a1000000-0000-4000-8000-000000000011',now(),now()),
+            ('judge-b','published','version-b','local','local','a1000000-0000-4000-8000-000000000012',now(),now()),
+            ('judge-null','published','version-null','local','local',NULL,now(),now()),
+            ('judge-other-org','published','version-other-org','local','other','a1000000-0000-4000-8000-000000000011',now(),now());
+        INSERT INTO scarlett_scorer_definition_versions
+            (id,"scorerDefinitionId","versionNumber",name,description,type,model,instructions,"createdAt")
+        VALUES
+            ('version-a','judge-a',1,'A','A judge','llm-judge','{"provider":"openai","name":"gpt-4o-mini"}','Score A',now()),
+            ('version-b','judge-b',1,'B','B judge','llm-judge','{"provider":"openai","name":"gpt-4o-mini"}','Score B',now()),
+            ('version-null','judge-null',1,'Null','Null judge','llm-judge','{"provider":"openai","name":"gpt-4o-mini"}','Score null',now()),
+            ('version-other-org','judge-other-org',1,'Other','Other judge','llm-judge','{"provider":"openai","name":"gpt-4o-mini"}','Score other',now());
+        INSERT INTO scarlett_workflow_definitions
+            (id,"inputSchema","outputSchema",graph,status,source,"organizationId","projectId","createdAt","updatedAt")
+        VALUES
+            ('wf-a','{}','{}',
+             '[{"type":"step","step":{"id":"score","scorers":{"quality":{"scorer":"judge-a"},"cross":{"scorer":"judge-b"}}}}]',
+             'active','dynamic','local','a1000000-0000-4000-8000-000000000011',now(),now()),
+            ('wf-b','{}','{}',
+             '[{"type":"step","step":{"id":"score","scorers":{"quality":{"scorer":"judge-b"}}}}]',
+             'active','dynamic','local','a1000000-0000-4000-8000-000000000012',now(),now()),
+            ('wf-null','{}','{}',
+             '[{"type":"step","step":{"id":"score","scorers":{"quality":{"scorer":"judge-null"}}}}]',
+             'active','dynamic',NULL,NULL,now(),now());
+    "#)
+    .execute(&pool)
+    .await?;
+
+    let (status, body) = send_for_project(&router, Method::GET, "/api/scores/scorers", None, LOCAL_PROJECT_ID).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["judge-a"]["workflowIds"], json!(["wf-a"]), "{body}");
+    assert!(body.get("judge-b").is_none(), "{body}");
+    assert!(body.get("judge-null").is_none(), "{body}");
+    assert!(body.get("judge-other-org").is_none(), "{body}");
+
+    let (status, body) = send_for_project(&router, Method::GET, "/api/scores/scorers/judge-b", None, LOCAL_PROJECT_ID).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, Value::Null);
+
+    let (status, body) = send_for_project(&router, Method::GET, "/api/scores/scorers", None, OTHER_PROJECT_ID).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["judge-b"]["workflowIds"], json!(["wf-b"]), "{body}");
+    assert!(body.get("judge-a").is_none(), "{body}");
+    assert!(body.get("judge-null").is_none(), "{body}");
+
+    let (status, body) = send_for_project(&router, Method::GET, "/api/scores/scorers/judge-a", None, OTHER_PROJECT_ID).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, Value::Null);
     Ok(())
 }
 

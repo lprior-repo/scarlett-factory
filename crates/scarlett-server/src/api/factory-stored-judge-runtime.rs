@@ -21,6 +21,7 @@ use tokio::{
 use uuid::{Builder, Uuid};
 
 use super::factory_request_auth::RequestAuth;
+use super::factory_scarlett_eval_scope::EvalScope;
 use super::factory_scarlett_api_agent_generate::{scoring::ScoringInput, valid_model_id};
 
 #[path = "factory-stored-judge-experiment.rs"]
@@ -29,6 +30,10 @@ pub(super) use experiment::{
     ExperimentJudges, ExperimentJudgment, ExperimentScore, judge_experiment,
     published_experiment_pins, resolve_experiment_judges,
 };
+
+#[path = "factory-stored-judge-trace.rs"]
+mod trace;
+use trace::{TraceScoreWrite, TraceSpan, persist_trace_score};
 
 const MAX_REFERENCES: usize = 8;
 const MAX_JUDGES: usize = 4;
@@ -132,6 +137,8 @@ fn completion_endpoint(base: &str) -> Option<Url> {
 
 #[derive(sqlx::FromRow)]
 struct Definition {
+    organization_id: String,
+    project_id: String,
     id: String,
     version_id: String,
     name: String,
@@ -153,27 +160,6 @@ pub(super) struct TraceScorer {
 pub(super) struct TraceScoreTarget {
     pub trace_id: String,
     pub span_id: Option<String>,
-}
-
-#[derive(sqlx::FromRow)]
-struct TraceSpan {
-    trace_id: String,
-    span_id: String,
-    span_type: String,
-    entity_type: Option<String>,
-    entity_id: Option<String>,
-    entity_name: Option<String>,
-    resource_id: Option<String>,
-    input: Value,
-    output: Value,
-}
-
-struct TraceScoreWrite<'a> {
-    auth: &'a RequestAuth,
-    span: &'a TraceSpan,
-    definition: &'a Definition,
-    judged: &'a JudgeOutput,
-    usage: Option<Value>,
 }
 
 impl Definition {
@@ -264,6 +250,7 @@ enum VersionSelection<'a> {
 async fn resolve(
     connection: &mut PgConnection,
     org: &str,
+    project: &str,
     reference: &str,
     selection: VersionSelection<'_>,
 ) -> Result<Option<Definition>, sqlx::Error> {
@@ -272,13 +259,13 @@ async fn resolve(
         VersionSelection::Exact(version) => (None, Some(version)),
     };
     let mut matches = sqlx::query_as::<_, Definition>(
-        r#"SELECT d.id, v.id AS version_id, v.name, v.description, v.type AS scorer_type, v.model, v.instructions, v."scoreRange" AS score_range,
+        r#"SELECT d."organizationId" AS organization_id, d."projectId" AS project_id, d.id, v.id AS version_id, v.name, v.description, v.type AS scorer_type, v.model, v.instructions, v."scoreRange" AS score_range,
                   v."defaultSampling" AS default_sampling
            FROM public.scarlett_scorer_definitions d
            JOIN public.scarlett_scorer_definition_versions v
              ON v.id = COALESCE($4::text, $3::jsonb->>d.id, $3::jsonb->>$2::text, d."activeVersionId")
              AND v."scorerDefinitionId" = d.id
-           WHERE d."organizationId" = $1 AND d."projectId" IS NULL AND d.status = 'published'
+           WHERE d."organizationId" = $1 AND d."projectId" = $5 AND d.status = 'published'
              AND v.type = 'llm-judge' AND (d.id = $2 OR ($4::text IS NULL AND v.name = $2))
              AND v.model->>'provider' = 'openai' AND octet_length(v.model::text) <= 2048
              AND octet_length(d.id) <= 256 AND octet_length(v.name) <= 256
@@ -293,17 +280,25 @@ async fn resolve(
     .bind(reference)
     .bind(pins)
     .bind(exact_version)
+    .bind(project)
     .fetch_all(connection)
     .await?
     .into_iter();
     let first = matches.next();
-    Ok(first.filter(|first| first.id == reference || matches.next().is_none()))
+    Ok(first.filter(|first| {
+        tenancy_matches(org, project, &first.organization_id, &first.project_id)
+            && (first.id == reference || matches.next().is_none())
+    }))
+}
+
+fn tenancy_matches(org: &str, project: &str, definition_org: &str, definition_project: &str) -> bool {
+    definition_org == org && definition_project == project
 }
 
 pub(super) async fn resolve_trace_scorer(
     pool: &PgPool,
     config: &StoredJudgeConfig,
-    org: &str,
+    scope: &EvalScope,
     reference: &str,
 ) -> Result<TraceScorer, TraceScorerError> {
     let deadline = Instant::now() + TOTAL_BUDGET;
@@ -312,13 +307,13 @@ pub(super) async fn resolve_trace_scorer(
         deadline,
         database.run(async |connection| {
             sqlx::query_as::<_, Definition>(
-                r#"SELECT d.id, v.id AS version_id, v.name, v.description, v.type AS scorer_type,
+                r#"SELECT d."organizationId" AS organization_id, d."projectId" AS project_id, d.id, v.id AS version_id, v.name, v.description, v.type AS scorer_type,
                       v.model, v.instructions, v."scoreRange" AS score_range,
                       v."defaultSampling" AS default_sampling
                FROM public.scarlett_scorer_definitions d
                JOIN public.scarlett_scorer_definition_versions v
                  ON v.id = d."activeVersionId" AND v."scorerDefinitionId" = d.id
-               WHERE d."organizationId" = $1 AND d."projectId" IS NULL AND d.status = 'published'
+               WHERE d."organizationId" = $1 AND d."projectId" = $3 AND d.status = 'published'
                  AND d.id = $2
                  AND octet_length(d.id) <= 256 AND octet_length(v.name) <= 256
                  AND coalesce(octet_length(v.description), 0) <= 4096
@@ -327,8 +322,9 @@ pub(super) async fn resolve_trace_scorer(
                  AND coalesce(octet_length(v."scoreRange"::text), 0) <= 1024
                LIMIT 1"#,
             )
-            .bind(org)
+            .bind(&scope.org_id)
             .bind(reference)
+            .bind(&scope.project_id)
             .fetch_optional(connection)
             .await
         }),
@@ -376,11 +372,19 @@ pub(super) async fn execute_trace_scoring(
     pool: PgPool,
     scorer: TraceScorer,
     auth: RequestAuth,
+    project_id: String,
     targets: Vec<TraceScoreTarget>,
     _permit: tokio::sync::SemaphorePermit<'static>,
 ) {
     let deadline = Instant::now() + TOTAL_BUDGET;
-    let run = score_trace_targets(&pool, &scorer, &auth, targets, deadline);
+    let run = score_trace_targets(
+        &pool,
+        &scorer,
+        &auth,
+        &project_id,
+        targets,
+        deadline,
+    );
     if timeout_at(deadline, run).await.is_err() {
         tracing::warn!("trace scoring budget expired; an in-flight score may have committed");
     }
@@ -390,12 +394,13 @@ async fn score_trace_targets(
     pool: &PgPool,
     scorer: &TraceScorer,
     auth: &RequestAuth,
+    project_id: &str,
     targets: Vec<TraceScoreTarget>,
     deadline: Instant,
 ) {
     use futures_util::{StreamExt, stream};
     let mut results = stream::iter(targets)
-        .map(|target| score_one_trace(pool, scorer, auth, target, deadline))
+        .map(|target| score_one_trace(pool, scorer, auth, project_id, target, deadline))
         .buffer_unordered(3);
     while let Some(result) = results.next().await {
         if let Err(reason) = result {
@@ -408,6 +413,7 @@ async fn score_one_trace(
     pool: &PgPool,
     scorer: &TraceScorer,
     auth: &RequestAuth,
+    project_id: &str,
     target: TraceScoreTarget,
     deadline: Instant,
 ) -> Result<(), &'static str> {
@@ -451,6 +457,7 @@ async fn score_one_trace(
             &scorer.definition.id,
             scorer.definition.instructions.trim(),
             &prompt,
+            &auth.org_id,
             project_id,
             scorer.range,
         ),
@@ -468,6 +475,7 @@ async fn score_one_trace(
                 &run_id,
                 TraceScoreWrite {
                     auth,
+                    project_id,
                     span: &span,
                     definition: &scorer.definition,
                     judged: &judged,
@@ -478,86 +486,6 @@ async fn score_one_trace(
         })
         .await
         .map_err(|_| "Trace score persistence failed")?;
-    Ok(())
-}
-
-fn span_entity_type(span_type: &str) -> Option<&'static str> {
-    match span_type {
-        "agent_run" => Some("agent"),
-        "workflow_run" => Some("workflow_run"),
-        "workflow_step" => Some("workflow_step"),
-        "scorer_run" | "scorer_step" => Some("scorer"),
-        "tool_call" | "mcp_tool_call" | "provider_tool_call" => Some("tool"),
-        "rag_ingestion" => Some("rag_ingestion"),
-        "processor_run" => Some("output_processor"),
-        "classifier_evaluation" => Some("classifier"),
-        "mcp_server_request" => Some("mcp_server"),
-        _ => None,
-    }
-}
-
-async fn persist_trace_score(
-    connection: &mut PgConnection,
-    id: &str,
-    run_id: &str,
-    write: TraceScoreWrite<'_>,
-) -> Result<(), sqlx::Error> {
-    let now = chrono::Utc::now();
-    let mut metadata = serde_json::Map::new();
-    if let Some(usage) = write.usage {
-        metadata.insert("judgeUsage".into(), usage);
-    }
-    let evidence = json!({"score":write.judged.score,"reason":write.judged.reason.trim()});
-    sqlx::query(
-        r#"INSERT INTO public.scarlett_scorers
-           (id,"userId","organizationId","scorerId","entityId","entityType","runId","traceId","spanId",
-            scorer,score,reason,input,output,entity,source,"projectId", "analyzeStepResult",metadata,
-            "createdAt","updatedAt","createdAtZ","updatedAtZ")
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,'TEST',$16,$17,$18,$19,$19,$20,$20)"#,
-    )
-    .bind(id)
-    .bind(&write.auth.user_id)
-    .bind(&write.auth.org_id)
-    .bind(&write.definition.id)
-    .bind(write.span.entity_id.as_deref().or(write.span.entity_name.as_deref()).unwrap_or("unknown"))
-    .bind(write.span.entity_type.as_deref().or_else(|| span_entity_type(&write.span.span_type)))
-    .bind(run_id)
-    .bind(&write.span.trace_id)
-    .bind(&write.span.span_id)
-    .bind(write.definition.score_metadata())
-    .bind(write.judged.score)
-    .bind(write.judged.reason.trim())
-    .bind(Json(&write.span.input))
-    .bind(Json(&write.span.output))
-    .bind(json!({"traceId":write.span.trace_id,"spanId":write.span.span_id}))
-    .bind(write.span.resource_id.as_deref())
-    .bind(evidence)
-    .bind((!metadata.is_empty()).then_some(Value::Object(metadata)))
-    .bind(now.naive_utc())
-    .bind(now)
-    .execute(&mut *connection)
-    .await?;
-    let attached = sqlx::query(
-        r#"UPDATE public.scarlett_ai_spans
-           SET links = COALESCE(links, '[]'::jsonb) || jsonb_build_array(
-               jsonb_build_object('type','score','scoreId',$3,'scorerId',$4,'score',$5,'createdAt',$6::timestamptz))
-           WHERE "traceId"=$1 AND "spanId"=$2
-             AND ("organizationId" IS NULL OR "organizationId"=$7)
-             AND ("userId" IS NULL OR "userId"=$8)"#,
-    )
-    .bind(&write.span.trace_id)
-    .bind(&write.span.span_id)
-    .bind(id)
-    .bind(&write.definition.id)
-    .bind(write.judged.score)
-    .bind(now)
-    .bind(&write.auth.org_id)
-    .bind(&write.auth.user_id)
-    .execute(connection)
-    .await?;
-    if attached.rows_affected() != 1 {
-        return Err(sqlx::Error::RowNotFound);
-    }
     Ok(())
 }
 
@@ -619,6 +547,7 @@ async fn score_requested(
                 resolve(
                     connection,
                     &run.auth.org_id,
+                    run.project_id,
                     reference,
                     VersionSelection::ActiveOrPinned(None),
                 )
@@ -738,6 +667,7 @@ struct JudgeOutput {
 fn judge_cache_key(
     judge_id: &str,
     instructions: &str,
+    org_id: &str,
     project_id: &str,
     (min, max): (f64, f64),
 ) -> String {
@@ -745,9 +675,10 @@ fn judge_cache_key(
     let min_bits = min.to_bits().to_string();
     let max_bits = max.to_bits().to_string();
     for field in [
-        "stored-judge-cache-v2",
+        "stored-judge-cache-v3",
         judge_id,
         instructions,
+        org_id,
         project_id,
         &min_bits,
         &max_bits,
@@ -783,10 +714,11 @@ fn build_judge_request(
     judge_id: &str,
     instructions: &str,
     user: &str,
+    org_id: &str,
     project_id: &str,
     (min, max): (f64, f64),
 ) -> Result<(Value, String), &'static str> {
-    let cache_key = judge_cache_key(judge_id, instructions, project_id, (min, max));
+    let cache_key = judge_cache_key(judge_id, instructions, org_id, project_id, (min, max));
     let full_instructions =
         format!("{instructions}\n\nReturn a score between {min} and {max}, inclusive.");
     let request = CompletionRequest::new(Message::user(user))
@@ -840,12 +772,13 @@ async fn evaluate(
     judge_id: &str,
     instructions: &str,
     user: &str,
+    org_id: &str,
     project_id: &str,
     range: (f64, f64),
 ) -> Result<(JudgeOutput, Option<Value>), &'static str> {
     let (min, max) = range;
     let (body, cache_key) =
-        build_judge_request(model, judge_id, instructions, user, project_id, range)?;
+        build_judge_request(model, judge_id, instructions, user, org_id, project_id, range)?;
     let response = gateway
         .client
         .post(gateway.endpoint.clone())
@@ -944,6 +877,7 @@ async fn score_one(
         &definition.id,
         definition.instructions.trim(),
         user,
+        &run.auth.org_id,
         run.project_id,
         (min, max),
     )
@@ -1026,8 +960,8 @@ async fn persist(
     }
     let metadata = (!metadata.is_empty()).then_some(Value::Object(metadata));
     sqlx::query(
-        r#"INSERT INTO public.scarlett_scorers (id, "userId", "organizationId", "scorerId", "entityId", "entityType", "runId", scorer, score, reason, input, output, entity, source, "traceId", "resourceId", "threadId", "analyzeStepResult", metadata, "createdAt", "updatedAt", "createdAtZ", "updatedAtZ")
-           VALUES ($1,$2,$3,$4,$5,'AGENT',$6,$7,$8,$9,$10,$11,$12,'LIVE',$13,$14,$15,$16,$17,$18,$18,$19,$19)
+        r#"INSERT INTO public.scarlett_scorers (id, "userId", "organizationId", "scorerId", "entityId", "entityType", "runId", scorer, score, reason, input, output, entity, source, "traceId", "resourceId", "threadId", "analyzeStepResult", metadata, "createdAt", "updatedAt", "createdAtZ", "updatedAtZ", "projectId")
+           VALUES ($1,$2,$3,$4,$5,'AGENT',$6,$7,$8,$9,$10,$11,$12,'LIVE',$13,$14,$15,$16,$17,$18,$18,$19,$19,$20)
            ON CONFLICT (id) DO NOTHING"#,
     )
     .bind(id)
@@ -1049,249 +983,11 @@ async fn persist(
     .bind(metadata)
     .bind(now.naive_utc())
     .bind(now)
+    .bind(run.project_id)
     .execute(connection)
     .await
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn configured_judge(pairs: &[(&str, &str)]) -> StoredJudgeConfig {
-        StoredJudgeConfig::from_launch(|name| {
-            pairs
-                .iter()
-                .find(|(key, _)| *key == name)
-                .map(|(_, value)| value.to_string())
-        })
-    }
-
-    #[test]
-    fn stored_judge_model_requires_supported_native_provider_identity() {
-        let definition = |model| Definition {
-            id: "judge".to_owned(),
-            version_id: "judge-v1".to_owned(),
-            name: "Judge".to_owned(),
-            description: None,
-            scorer_type: "llm-judge".to_owned(),
-            model,
-            instructions: "Judge the result".to_owned(),
-            score_range: None,
-            default_sampling: None,
-        };
-        assert_eq!(
-            definition(json!({"provider":"openai","name":"fixture-judge"})).model(),
-            Some("fixture-judge")
-        );
-        assert!(
-            definition(json!({
-                "provider":"scarlett",
-                "name":"openai/fixture-judge"
-            }))
-            .model()
-            .is_none()
-        );
-        assert!(
-            definition(json!({
-                "provider":"anthropic",
-                "name":"fixture-judge"
-            }))
-            .model()
-            .is_none()
-        );
-        assert!(
-            definition(json!({
-                "provider":"openai",
-                "name":"anthropic/fixture-judge"
-            }))
-            .model()
-            .is_none()
-        );
-    }
-
-    #[test]
-    fn native_runtime_requires_explicit_opt_in_and_complete_judge_settings() {
-        let runtime = "SCARLETT_STORED_JUDGE_RUNTIME";
-        let url = "SCARLETT_STORED_JUDGE_URL";
-        let key = "SCARLETT_STORED_JUDGE_KEY";
-        assert!(!configured_judge(&[]).enabled());
-        assert!(
-            !configured_judge(&[
-                ("SCARLETT_STORED_JUDGE_RUNTIME", "on"),
-                ("SCARLETT_GATEWAY_URL", "https://gateway.example"),
-                ("SCARLETT_GATEWAY_API_KEY", "fixture")
-            ])
-            .enabled(),
-            "Scarlett settings cannot enable native judge calls"
-        );
-        assert!(!configured_judge(&[(url, "http://127.0.0.1:1/v1"), (key, "fixture")]).enabled());
-        let without_url = configured_judge(&[(runtime, "on"), (key, "fixture")]);
-        let without_key = configured_judge(&[(runtime, "on"), (url, "http://127.0.0.1:1/v1")]);
-        assert!(!without_url.enabled() && !without_key.enabled());
-        assert!(
-            configured_judge(&[
-                (runtime, "on"),
-                (url, "http://127.0.0.1:1/v1"),
-                (key, "fixture")
-            ])
-            .enabled()
-        );
-        assert!(
-            configured_judge(&[
-                (runtime, "on"),
-                (url, "http://127.0.0.1:1/v1  "),
-                (key, "fixture")
-            ])
-            .enabled(),
-            "surrounding endpoint whitespace is trimmed"
-        );
-        assert!(
-            !configured_judge(&[
-                (runtime, "on"),
-                (url, "http://127.0.0.1:1/v1"),
-                (key, " fixture ")
-            ])
-            .enabled(),
-            "invalid key whitespace must disable native judging"
-        );
-    }
-
-    #[test]
-    fn gateway_endpoint_has_one_version_segment_and_rejects_unsafe_bases() {
-        for base in [
-            "https://gateway.example/prefix",
-            "https://gateway.example/prefix/v1/",
-        ] {
-            assert_eq!(
-                completion_endpoint(base).unwrap().as_str(),
-                "https://gateway.example/prefix/v1/chat/completions"
-            );
-        }
-        for base in [
-            "http://example.com/v1",
-            "https://x@host/v1",
-            "https://host/v1?q=1",
-            "https://host/#fragment",
-            "https://host/v1/v1",
-            "https://host/v1/chat/completions",
-        ] {
-            assert!(completion_endpoint(base).is_none(), "{base}");
-        }
-    }
-
-    #[test]
-    fn judge_prompt_enforces_its_own_encoded_byte_limit() {
-        let input = |size| "a".repeat(size);
-        let framing = "Input: \"\"\nOutput: []".len();
-        assert_eq!(
-            scoring_prompt(&input(MAX_PROMPT_BYTES - framing), &[] as &[Value])
-                .unwrap()
-                .len(),
-            MAX_PROMPT_BYTES
-        );
-        assert!(scoring_prompt(&input(MAX_PROMPT_BYTES - framing + 1), &[] as &[Value]).is_err());
-    }
-
-    #[test]
-    fn sampling_uses_a_stable_run_key_and_skips_unsupported_mechanisms() {
-        let ratio = |rate| json!({"type":"ratio", "rate":rate});
-        assert!(sampled(None, None, "abc"));
-        assert!(!sampled(None, Some(&ratio(0.0)), "abc"));
-        assert!(!sampled(None, Some(&ratio(0.5)), "abc"));
-        assert!(sampled(None, Some(&ratio(0.75)), "abc"));
-        assert!(sampled(Some(&ratio(1.0)), Some(&ratio(0.0)), "abc"));
-        assert!(!sampled(Some(&ratio(0.0)), Some(&ratio(1.0)), "abc"));
-        assert!(!sampled(Some(&ratio(2.0)), None, "abc"));
-        assert!(!sampled(Some(&json!({"type":"unknown"})), None, "abc"));
-        assert!(scorer_reference(&json!({"scorer":"canonical", "filter": {}})).is_none());
-    }
-
-    #[test]
-    fn judge_cache_key_is_deterministic_bounded_and_sensitive_to_rubric() {
-        let key_a = judge_cache_key("judge-1", "Score accuracy.", (0.0, 1.0));
-        let key_b = judge_cache_key("judge-1", "Score accuracy.", (0.0, 1.0));
-        let different_id = judge_cache_key("judge-2", "Score accuracy.", (0.0, 1.0));
-        let different_rubric = judge_cache_key("judge-1", "Score clarity.", (0.0, 1.0));
-        let different_range = judge_cache_key("judge-1", "Score accuracy.", (0.0, 10.0));
-
-        assert_eq!(key_a, key_b);
-        assert_ne!(key_a, different_id);
-        assert_ne!(key_a, different_rubric);
-        assert_ne!(key_a, different_range);
-        assert!(key_a.starts_with("judge-"));
-        assert!(key_a.len() <= 64);
-        assert!(
-            key_a
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
-        );
-    }
-
-    #[test]
-    fn judge_request_uses_rig_core_schema_cache_key_and_retention() {
-        let (body, cache_key) = build_judge_request(
-            "gpt-5.4",
-            "judge-1",
-            "Judge the answer.",
-            "Input: hi\nOutput: hello",
-            (0.0, 1.0),
-        )
-        .unwrap();
-        assert_eq!(body["model"], "gpt-5.4");
-        assert_eq!(body["max_completion_tokens"], 768);
-        assert!(body.get("max_tokens").is_none());
-        assert_eq!(body["prompt_cache_key"], cache_key);
-        assert_eq!(body["prompt_cache_retention"], "24h");
-        assert_eq!(body["messages"][0]["role"], "system");
-        assert_eq!(
-            body["messages"][0]["content"],
-            "Judge the answer.\n\nReturn a score between 0 and 1, inclusive."
-        );
-        assert_eq!(body["messages"][1]["role"], "user");
-        assert_eq!(body["messages"][1]["content"], "Input: hi\nOutput: hello");
-        assert_eq!(
-            body["response_format"],
-            json!({
-                "type": "json_schema",
-                "json_schema": {
-                    "name": "judge",
-                    "strict": true,
-                    "schema": {
-                        "type": "object",
-                        "additionalProperties": false,
-                        "required": ["score", "reason"],
-                        "properties": {
-                            "score": {"type": "number"},
-                            "reason": {"type": "string"}
-                        }
-                    }
-                }
-            })
-        );
-
-        let (chat_56, key_56) = build_judge_request(
-            "gpt-5.6",
-            "judge-1",
-            "Judge the answer.",
-            "Input: hi\nOutput: hello",
-            (0.0, 1.0),
-        )
-        .unwrap();
-        assert_eq!(chat_56["prompt_cache_key"], key_56);
-        assert!(chat_56.get("prompt_cache_options").is_none());
-        assert!(chat_56.get("prompt_cache_retention").is_none());
-
-        let (fixture_body, fixture_key) = build_judge_request(
-            "fixture-judge",
-            "judge-1",
-            "Judge the answer.",
-            "Input: hi\nOutput: hello",
-            (0.0, 1.0),
-        )
-        .unwrap();
-        assert_eq!(fixture_body["max_tokens"], 768);
-        assert_eq!(fixture_body["prompt_cache_key"], fixture_key);
-        assert!(fixture_body.get("prompt_cache_options").is_none());
-        assert!(fixture_body.get("prompt_cache_retention").is_none());
-    }
-}
+#[path = "factory-stored-judge-runtime-tests.rs"]
+mod tests;

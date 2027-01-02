@@ -33,7 +33,7 @@ async fn load(pool: &PgPool, scope: &EvalScope) -> Result<Map<String, Value>, sq
            FROM public.scarlett_scorer_definitions d
            JOIN public.scarlett_scorer_definition_versions v
              ON v.id=d."activeVersionId" AND v."scorerDefinitionId"=d.id
-           WHERE d."organizationId"=$1 AND (d."projectId" IS NULL OR d."projectId"=$2)
+           WHERE d."organizationId"=$1 AND d."projectId"=$2
              AND d.status='published' AND v.type='llm-judge' AND v.instructions<>''
              AND v.model->>'provider'<>'' AND v.model->>'name'<>''
            ORDER BY d.id"#,
@@ -72,7 +72,13 @@ async fn load(pool: &PgPool, scope: &EvalScope) -> Result<Map<String, Value>, sq
             );
         }
     }
-    for workflow in super::super::factory_workflow_live_catalog::list_active(pool).await? {
+    for workflow in super::super::factory_workflow_live_catalog::list_active_for_scope(
+        pool,
+        &scope.org_id,
+        &scope.project_id,
+    )
+    .await?
+    {
         let (Some(id), Some(graph)) = (
             workflow.get("id").and_then(Value::as_str),
             workflow.get("graph").and_then(Value::as_array),

@@ -14,6 +14,7 @@ async fn path_request(
         .header("origin", "http://localhost")
         .header("host", "localhost")
         .header("content-type", "application/json")
+        .header("x-scarlett-project", PROJECT_ID)
         .body(Body::from(body.to_string()))?;
     let response = router.clone().oneshot(request).await?;
     let status = response.status();
@@ -32,6 +33,7 @@ async fn empty_body_request(
         .header("origin", "http://localhost")
         .header("host", "localhost")
         .header("content-type", "application/json")
+        .header("x-scarlett-project", PROJECT_ID)
         .body(Body::empty())?;
     let response = router.clone().oneshot(request).await?;
     let status = response.status();
@@ -45,6 +47,7 @@ async fn dataset_and_experiment_reads_do_not_perform_schema_ddl() -> Result<(), 
         crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&db.url());
     let pool = storage.pool.clone();
     let router = crate::units::test_app(storage);
+    seed_projects(&pool).await?;
     let paths = [
         "/api/datasets",
         "/api/experiments",
@@ -76,10 +79,11 @@ async fn dataset_and_experiment_reads_do_not_perform_schema_ddl() -> Result<(), 
 
 async fn seed_dataset(pool: &PgPool, id: &str) -> Result<(), Box<dyn Error>> {
     sqlx::query(
-        "INSERT INTO scarlett_datasets(id,name,version,\"createdAt\",\"updatedAt\") VALUES($1,$2,0,now(),now())",
+        "INSERT INTO scarlett_datasets(id,name,version,\"organizationId\",\"projectId\",\"createdAt\",\"updatedAt\") VALUES($1,$2,0,'local',$3,now(),now())",
     )
     .bind(id)
     .bind(format!("{id} name"))
+    .bind(PROJECT_ID)
     .execute(pool)
     .await?;
     Ok(())
@@ -119,7 +123,7 @@ async fn seed_experiment(
     completed_at: Option<&str>,
 ) -> Result<(), Box<dyn Error>> {
     sqlx::query(
-        "INSERT INTO scarlett_experiments(id,name,status,\"totalItems\",\"succeededCount\",\"failedCount\",\"skippedCount\",\"datasetId\",\"datasetVersion\",\"createdAt\",\"startedAt\",\"completedAt\",\"updatedAt\") VALUES($1,$2,$3,$4,$5,$6,0,$7,0,$8::text::timestamp,$8::text::timestamp,$9::text::timestamp,$8::text::timestamp)",
+        "INSERT INTO scarlett_experiments(id,name,status,\"totalItems\",\"succeededCount\",\"failedCount\",\"skippedCount\",\"datasetId\",\"datasetVersion\",\"organizationId\",\"projectId\",\"createdAt\",\"startedAt\",\"completedAt\",\"updatedAt\") VALUES($1,$2,$3,$4,$5,$6,0,$7,0,'local',$10,$8::text::timestamp,$8::text::timestamp,$9::text::timestamp,$8::text::timestamp)",
     )
     .bind(id)
     .bind(name)
@@ -130,6 +134,7 @@ async fn seed_experiment(
     .bind(dataset_id)
     .bind(created_at)
     .bind(completed_at)
+    .bind(PROJECT_ID)
     .execute(pool)
     .await?;
     Ok(())
@@ -146,7 +151,7 @@ async fn seed_targeted_experiment(
     created_at: &str,
 ) -> Result<(), Box<dyn Error>> {
     sqlx::query(
-        "INSERT INTO scarlett_experiments(id,name,status,\"totalItems\",\"succeededCount\",\"failedCount\",\"skippedCount\",\"datasetId\",\"datasetVersion\",\"targetType\",\"targetId\",\"createdAt\",\"startedAt\",\"updatedAt\") VALUES($1,$2,$3,$4,0,0,0,$5,0,$6,$7,$8::text::timestamp,$8::text::timestamp,$8::text::timestamp)",
+        "INSERT INTO scarlett_experiments(id,name,status,\"totalItems\",\"succeededCount\",\"failedCount\",\"skippedCount\",\"datasetId\",\"datasetVersion\",\"targetType\",\"targetId\",\"organizationId\",\"projectId\",\"createdAt\",\"startedAt\",\"updatedAt\") VALUES($1,$2,$3,$4,0,0,0,$5,0,$6,$7,'local',$9,$8::text::timestamp,$8::text::timestamp,$8::text::timestamp)",
     )
     .bind(id)
     .bind(id)
@@ -156,6 +161,7 @@ async fn seed_targeted_experiment(
     .bind(target_type)
     .bind(target_id)
     .bind(created_at)
+    .bind(PROJECT_ID)
     .execute(pool)
     .await?;
     Ok(())
@@ -243,6 +249,29 @@ async fn dataset_experiment_create_pins_validation_and_start_contract() -> Resul
             json!({"error":"native_route_unavailable"})
         )
     );
+    let (status, controller) = path_request(
+        &router,
+        Method::POST,
+        "/api/datasets/ds/experiments",
+        json!({"start":false,"targetType":"agent-controller","targetId":"code"}),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{controller}");
+    assert_eq!(controller["status"], "pending");
+    assert_eq!(controller["totalItems"], 1);
+    assert_eq!(
+        path_request(
+            &router,
+            Method::POST,
+            "/api/datasets/ds/experiments",
+            json!({"start":false,"targetType":"agent-controller","targetId":"missing-controller"}),
+        )
+        .await?,
+        (
+            StatusCode::NOT_FOUND,
+            json!({"error":"Target not found: agent-controller \"missing-controller\""})
+        )
+    );
     // target pair must be complete; start:false reaches the pair-completeness
     // branch (start:true is rejected earlier as a missing target pair).
     assert_eq!(
@@ -315,7 +344,7 @@ async fn dataset_experiment_create_pins_validation_and_start_contract() -> Resul
         .await?,
         (
             StatusCode::BAD_REQUEST,
-            json!({"error":"Invalid request body","issues":[{"field":"targetType","message":"Invalid option: expected one of \"agent\"|\"workflow\"|\"scorer\""}]})
+            json!({"error":"Invalid request body","issues":[{"field":"targetType","message":"Invalid option: expected one of \"agent\"|\"agent-controller\"|\"workflow\"|\"scorer\""}]})
         )
     );
     assert_eq!(
@@ -329,7 +358,7 @@ async fn dataset_experiment_create_pins_validation_and_start_contract() -> Resul
         (
             StatusCode::BAD_REQUEST,
             json!({"error":"Invalid request body","issues":[
-                {"field":"agentModel","message":"agentModel is only supported when targetType is \"agent\""},
+                {"field":"agentModel","message":"agentModel is only supported when targetType is \"agent\" or \"agent-controller\""},
                 {"field":"agentModel","message":"agentModel is not supported for create-only experiments (start: false)"}
             ]})
         )
@@ -1035,6 +1064,105 @@ async fn dataset_experiment_cross_dataset_isolation() -> Result<(), Box<dyn Erro
     )
     .await?;
     assert_eq!(ds2_after["pagination"]["total"], json!(0));
+    Ok(())
+}
+
+#[tokio::test]
+async fn delete_experiment_trace_cascade_isolated_by_project() -> Result<(), Box<dyn Error>> {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let (router, pool) = mounted_fixture(&db, true).await?;
+    crate::units::observability_store::install(&pool).await?;
+    seed_experiment(
+        &pool,
+        "e-shared",
+        "ds",
+        "shared trace experiment",
+        "running",
+        1,
+        0,
+        0,
+        "2026-01-05 00:00:00",
+        None,
+    )
+    .await?;
+    seed_result(
+        &pool,
+        "r-shared",
+        "e-shared",
+        "it-shared",
+        r#"{"q":"a"}"#,
+        Some(r#"{"answer":"ok"}"#),
+        None,
+        "2026-01-05 00:00:00",
+        "2026-01-05 00:01:00",
+        0,
+        Some(0),
+    )
+    .await?;
+    sqlx::query(
+        r#"UPDATE scarlett_experiment_results SET "traceId"='shared-trace' WHERE id='r-shared'"#,
+    )
+    .execute(&pool)
+    .await?;
+    for (project, span_id) in [
+        (PROJECT_ID, "span-local"),
+        (FOREIGN_PROJECT_ID, "span-foreign"),
+    ] {
+        sqlx::query(
+            r#"INSERT INTO public.scarlett_ai_spans
+                ("traceId","spanId",name,"spanType","isEvent","startedAt","createdAt","organizationId","userId","projectId")
+                VALUES ('shared-trace',$2,'Shared span','agent_run',false,now(),now(),'local','local',$1)"#,
+        )
+        .bind(project)
+        .bind(span_id)
+        .execute(&pool)
+        .await?;
+        sqlx::query(
+            r#"INSERT INTO public.scarlett_observability_events(kind,id,payload,"timestamp")
+                VALUES ('score',$1,$2,now())"#,
+        )
+        .bind(format!("shared-score-{project}"))
+        .bind(json!({"traceId":"shared-trace","organizationId":"local","userId":"local","projectId":project}))
+        .execute(&pool)
+        .await?;
+    }
+
+    assert_eq!(
+        empty_body_request(
+            &router,
+            Method::DELETE,
+            "/api/datasets/ds/experiments/e-shared",
+        )
+        .await?,
+        (StatusCode::OK, json!({"success":true}))
+    );
+    for (project, span_id, expected_spans, expected_events) in [
+        (PROJECT_ID, "span-local", 0, 0),
+        (FOREIGN_PROJECT_ID, "span-foreign", 1, 1),
+    ] {
+        let spans: i64 = sqlx::query_scalar(
+            r#"SELECT count(*) FROM public.scarlett_ai_spans
+               WHERE "traceId"='shared-trace' AND "spanId"=$2 AND "projectId"=$1"#,
+        )
+        .bind(project)
+        .bind(span_id)
+        .fetch_one(&pool)
+        .await?;
+        assert_eq!(spans, expected_spans);
+        let events: i64 = sqlx::query_scalar(
+            r#"SELECT count(*) FROM public.scarlett_observability_events
+               WHERE kind='score' AND payload->>'traceId'='shared-trace' AND payload->>'projectId'=$1"#,
+        )
+        .bind(project)
+        .fetch_one(&pool)
+        .await?;
+        assert_eq!(events, expected_events);
+    }
+    let experiments: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM scarlett_experiments WHERE id='e-shared'")
+            .fetch_one(&pool)
+            .await?;
+    assert_eq!(experiments, 0);
     Ok(())
 }
 

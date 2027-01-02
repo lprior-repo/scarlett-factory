@@ -20,11 +20,15 @@ mod validation;
 async fn resolve_scorer(
     pool: &PgPool,
     config: &StoredJudgeConfig,
-    org_id: &str,
+    scope: &EvalScope,
     scorer_name: &str,
 ) -> Result<factory_stored_judge_runtime::TraceScorer, (StatusCode, Value)> {
-    let error =
-        match factory_stored_judge_runtime::resolve_trace_scorer(pool, config, org_id, scorer_name)
+    let error = match factory_stored_judge_runtime::resolve_trace_scorer(
+        pool,
+        config,
+        scope,
+        scorer_name,
+    )
             .await
         {
             Ok(scorer) => return Ok(scorer),
@@ -87,7 +91,7 @@ pub(super) async fn handle(
             ));
         }
     };
-    let scorer = match resolve_scorer(pool, config, &scope.org_id, &parsed.scorer_name).await {
+    let scorer = match resolve_scorer(pool, config, scope, &parsed.scorer_name).await {
         Ok(scorer) => scorer,
         Err(response) => return Ok(response),
     };

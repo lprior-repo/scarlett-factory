@@ -62,10 +62,11 @@ impl EvalScope {
         let user_id = auth.user_id;
         let org_id = auth.org_id;
         let exists = sqlx::query_scalar::<_, bool>(
-            "SELECT EXISTS(SELECT 1 FROM public.factory_projects WHERE org_id=$1 AND id::text=$2)",
+            "SELECT EXISTS(SELECT 1 FROM public.factory_projects WHERE org_id=$1 AND id::text=$2 AND created_by=$3)",
         )
         .bind(&org_id)
         .bind(&project_id)
+        .bind(&user_id)
         .fetch_one(pool)
         .await;
         match exists {
