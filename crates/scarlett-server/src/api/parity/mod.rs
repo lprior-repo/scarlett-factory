@@ -380,14 +380,14 @@ mod registry_tests {
                 .filter(|operation| operation.state == State::Typed501
                     && operation.family == Family::Fabro)
                 .count(),
-            83
+            84
         );
         assert_eq!(
             OPERATIONS
                 .iter()
                 .filter(|operation| operation.state == State::ExistingSurface)
                 .count(),
-            84
+            83
         );
         let keys = OPERATIONS
             .iter()
@@ -837,17 +837,5 @@ mod registry_tests {
     }
 }
 
-pub mod error;
-pub mod page;
-pub mod principal;
-pub mod project;
-pub mod request_id;
-pub mod scope_audit;
 #[cfg(test)]
 mod tests;
-
-pub use error::{ApiError, ErrorIssue, HttpError};
-pub use page::{Page, PageCursor, PageRequest};
-pub use principal::{ApiPrincipal, CredentialStore, NewCredential, PrincipalKind};
-pub use project::ProjectScope;
-pub use request_id::RequestId;

@@ -1,7 +1,39 @@
 use super::*;
 
 #[tokio::test]
-async fn editor_builder_models_and_settings_report_unconfigured_defaults() -> TestResult {
+async fn editor_settings_and_available_models_use_existing_configuration() -> TestResult {
+    const CHILD: &str = "SCARLETT_AVAILABLE_MODELS_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let (_, module) = module_path!()
+            .split_once("::")
+            .ok_or("missing test module path")?;
+        let test_name =
+            format!("{module}::editor_settings_and_available_models_use_existing_configuration");
+        let output = timeout(
+            Duration::from_secs(60),
+            tokio::process::Command::new(std::env::current_exe()?)
+                .args(["--exact", &test_name, "--nocapture"])
+                .env_clear()
+                .env(
+                    "PATH",
+                    std::env::var_os("PATH").ok_or("missing PostgreSQL tool path")?,
+                )
+                .env(CHILD, "true")
+                .env("OPENAI_API_KEY", "available-models-test-key")
+                .env("SCARLETT_SKIP_DOTENV", "true")
+                .env("SCARLETT_OFFLINE", "true")
+                .kill_on_drop(true)
+                .output(),
+        )
+        .await??;
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            output.status.success() && stdout.contains("1 passed"),
+            "{stdout}\n{stderr}"
+        );
+        return Ok(());
+    }
     let fx = fixture().await?;
     let router = router_for(&fx).await?;
 
@@ -23,15 +55,44 @@ async fn editor_builder_models_and_settings_report_unconfigured_defaults() -> Te
     assert_eq!(status, StatusCode::OK, "{workflow_settings}");
     assert_eq!(workflow_settings, json!({"enabled":false}));
 
-    let (status, available_models) = send(
+    let (status, agents) = send(&router, Method::GET, "/api/agents/providers", None).await?;
+    assert_eq!(status, StatusCode::OK, "{agents}");
+    let expected = agents["providers"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|provider| provider["connected"] == true)
+        .cloned()
+        .collect::<Vec<_>>();
+    let (status, available) = send(
         &router,
         Method::GET,
         "/api/editor/builder/models/available",
         None,
     )
     .await?;
-    assert_eq!(status, StatusCode::OK, "{available_models}");
-    assert_eq!(available_models, json!({"providers":[]}));
+    assert_eq!(status, StatusCode::OK, "{available}");
+    assert_eq!(available["providers"], json!(expected));
+    let providers = available["providers"]
+        .as_array()
+        .ok_or("available providers is not an array")?;
+    assert!(!providers.is_empty(), "configured provider was omitted");
+    assert!(
+        providers
+            .iter()
+            .all(|provider| provider["connected"] == true)
+    );
+    let openai = providers
+        .iter()
+        .find(|provider| provider["id"] == "openai")
+        .ok_or("connected OpenAI provider was omitted")?;
+    assert_eq!(openai["envVar"], "OPENAI_API_KEY");
+    assert!(
+        !openai["models"]
+            .as_array()
+            .ok_or("OpenAI models is not an array")?
+            .is_empty()
+    );
     Ok(())
 }
 

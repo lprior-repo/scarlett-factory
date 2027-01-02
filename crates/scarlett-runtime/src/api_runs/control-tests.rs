@@ -281,9 +281,16 @@ async fn unknown_and_foreign_runs_are_not_found_without_mutation() {
         .unwrap_err();
     assert_eq!(error, ControlError::NotFound);
     let foreign = Scope::new("org", "other").unwrap();
-    let error = execute(&store, &foreign, &id(RUN_A), &actor(), Command::Cancel, None)
-        .await
-        .unwrap_err();
+    let error = execute(
+        &store,
+        &foreign,
+        &id(RUN_A),
+        &actor(),
+        Command::Cancel,
+        None,
+    )
+    .await
+    .unwrap_err();
     assert_eq!(error, ControlError::NotFound);
     assert_eq!(
         store.get_sync(&scope(), &id(RUN_A)).unwrap().status,

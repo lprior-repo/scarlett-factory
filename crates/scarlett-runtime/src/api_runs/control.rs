@@ -143,10 +143,13 @@ impl Actor {
     }
 
     pub fn manages_runs(&self) -> bool {
-        matches!(self, Self::Worker {
-            run_tools: true,
-            ..
-        })
+        matches!(
+            self,
+            Self::Worker {
+                run_tools: true,
+                ..
+            }
+        )
     }
 }
 

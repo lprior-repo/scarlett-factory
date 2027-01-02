@@ -10,8 +10,9 @@ use super::control::{
     Actor, Answer, Applied, Command, ControlChannel, ControlError, ControlKind, ControlStore,
     Question, QuestionId, QuestionType, ResultKind, Run, RunId, Scope, Status, Timeline,
 };
+use super::pg_signal::{LiveChannel, live_channel};
 use super::{ApiRunError, ulid_to_uuid, uuid_to_ulid};
-use crate::flow::owner::{self, Discarded, HoldChange, HoldReason};
+use crate::flow::owner::{self, Discarded, HoldChange, HoldReason, SignalKind, SignalMode};
 use crate::flow::store::types::StepKey;
 
 #[derive(Clone)]
@@ -25,7 +26,7 @@ impl PgControlStore {
     }
 }
 
-fn store_error(error: impl std::fmt::Display) -> ControlError {
+pub(super) fn store_error(error: impl std::fmt::Display) -> ControlError {
     ControlError::Store(error.to_string())
 }
 
@@ -51,6 +52,40 @@ fn unsupported(operation: &str) -> ControlError {
         detail: format!("{operation} is not supported by the flow engine."),
         code: Some("engine_operation_unsupported"),
     }
+}
+
+pub(super) fn coded_conflict(detail: impl Into<String>, code: &'static str) -> ControlError {
+    ControlError::Conflict {
+        detail: detail.into(),
+        code: Some(code),
+    }
+}
+
+fn ensure_controllable(run: &Run, interrupt: bool) -> Result<(), ControlError> {
+    unarchived(run)?;
+    let code = if interrupt {
+        "run_not_interruptible"
+    } else {
+        "run_not_steerable"
+    };
+    let noun = if interrupt { "interrupt" } else { "steer" };
+    match &run.status {
+        Status::Blocked if !interrupt => {
+            return Err(coded_conflict(
+                "Run is blocked on a question; use the interview-answer endpoint instead.",
+                "use_answer_endpoint",
+            ));
+        }
+        Status::Running | Status::Blocked => {}
+        Status::Removing | Status::Failed { .. } | Status::Succeeded | Status::Dead => {
+            return Err(coded_conflict(
+                format!("Run no longer accepts a {noun}."),
+                code,
+            ));
+        }
+        _ => return Err(coded_conflict("Run is not currently running.", code)),
+    }
+    Ok(())
 }
 
 fn decode_id(id: &RunId) -> Result<Uuid, ControlError> {
@@ -95,6 +130,7 @@ fn question_key(id: &QuestionId) -> Result<(i32, i64, i32), ControlError> {
 fn project(
     metadata: super::store::ControlRun,
     snapshot: owner::ControlSnapshot,
+    channel: LiveChannel,
     id: &RunId,
 ) -> Result<Run, ControlError> {
     let status = match snapshot.status.as_str() {
@@ -182,6 +218,14 @@ fn project(
             })
         })
         .collect::<Result<Vec<_>, ControlError>>()?;
+    let control_channel = if channel.worker && matches!(status, Status::Running | Status::Blocked) {
+        ControlChannel::Available {
+            steerable: channel.steerable,
+            live_turn: channel.live_turn,
+        }
+    } else {
+        ControlChannel::None
+    };
     Ok(Run {
         id: id.clone(),
         title: metadata.run.title,
@@ -190,7 +234,7 @@ fn project(
         archived: metadata.run.archived_at.is_some(),
         pending_control: pending_control(&snapshot),
         revision: u64::try_from(snapshot.next_seq.max(0)).unwrap_or(u64::MAX),
-        channel: ControlChannel::None,
+        channel: control_channel,
         checkpoint_push: false,
         questions,
         timeline: Timeline::default(),
@@ -219,14 +263,16 @@ async fn get_in(
     scope: &Scope,
     id: &RunId,
 ) -> Result<Run, ControlError> {
-    let metadata = super::store::get_control_in(&mut **tx, scope, decode_id(id)?)
+    let run_id = decode_id(id)?;
+    let metadata = super::store::get_control_in(&mut **tx, scope, run_id)
         .await
         .map_err(api_error)?;
-    let snapshot = owner::control_snapshot_in(tx, scope.project(), decode_id(id)?)
+    let snapshot = owner::control_snapshot_in(tx, scope.project(), run_id)
         .await
         .map_err(store_error)?
         .ok_or(ControlError::NotFound)?;
-    project(metadata, snapshot, id)
+    let channel = live_channel(tx, scope.project(), run_id).await?;
+    project(metadata, snapshot, channel, id)
 }
 
 fn completed(run: Run) -> Applied {
@@ -329,6 +375,31 @@ async fn cancel(
     let mut applied = completed(get_in(tx, scope, id).await?);
     applied.run.pending_control = Some(ControlKind::Cancel);
     applied.result = ResultKind::Accepted;
+    Ok(applied)
+}
+
+async fn signal(
+    tx: &mut Transaction<'_, Postgres>,
+    scope: &Scope,
+    id: &RunId,
+    run: Run,
+    kind: SignalKind,
+    stage: Option<&str>,
+    text: Option<String>,
+    mode: SignalMode,
+) -> Result<Applied, ControlError> {
+    ensure_controllable(&run, kind == SignalKind::Interrupt)?;
+    if run.channel == ControlChannel::None {
+        return Err(ControlError::Unavailable {
+            detail: "Run has no live worker control channel.".to_owned(),
+            code: Some("worker_control_unavailable"),
+        });
+    }
+    let run_id = decode_id(id)?;
+    let ack =
+        super::pg_signal::record(tx, scope.project(), run_id, kind, stage, text, mode).await?;
+    let mut applied = completed(run);
+    applied.result = ResultKind::Control(ack);
     Ok(applied)
 }
 
@@ -548,6 +619,9 @@ impl ControlStore for PgControlStore {
                             return Err(conflict("Run control request is already pending."));
                         }
                         match run.status {
+                            Status::Running if run.channel == ControlChannel::None => {
+                                return Err(conflict("Run worker is not available."));
+                            }
                             Status::Running | Status::Blocked => {
                                 request_pending(&mut tx, scope, id, "pause").await?;
                                 let mut applied = completed(get_in(&mut tx, scope, id).await?);
@@ -573,8 +647,42 @@ impl ControlStore for PgControlStore {
                         applied.result = ResultKind::Accepted;
                         Ok(applied)
                     }
-                    Command::Steer { .. } => Err(unsupported("Steering")),
-                    Command::Interrupt { .. } => Err(unsupported("Interrupting")),
+                    Command::Steer {
+                        interrupt: true, ..
+                    } => {
+                        ensure_controllable(&run, true)?;
+                        Err(unsupported("Combined steering and interruption"))
+                    }
+                    Command::Steer {
+                        text,
+                        stage,
+                        interrupt: false,
+                    } => {
+                        signal(
+                            &mut tx,
+                            scope,
+                            id,
+                            run,
+                            SignalKind::Steer,
+                            stage.as_deref(),
+                            Some(text),
+                            SignalMode::Cancel,
+                        )
+                        .await
+                    }
+                    Command::Interrupt { text, stage } => {
+                        signal(
+                            &mut tx,
+                            scope,
+                            id,
+                            run,
+                            SignalKind::Interrupt,
+                            stage.as_deref(),
+                            text,
+                            SignalMode::Cancel,
+                        )
+                        .await
+                    }
                     Command::Answer { question, answer } => {
                         answer_question(&mut tx, scope, id, &question, &answer).await
                     }

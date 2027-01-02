@@ -319,7 +319,7 @@ pub(super) async fn transfer_thread(
         .await
         .map_err(|_| ThreadMutationError::Storage)?;
         crate::units::factory_scarlett_api_agent_controller::tool_grants::delete_for_transfer(
-            &mut transaction,
+            &mut *transaction,
             &source_resource,
             thread_id,
         )

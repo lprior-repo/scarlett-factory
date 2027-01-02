@@ -2,10 +2,10 @@ mod answer;
 mod calculation;
 mod control;
 mod diagnostic;
-mod fence;
 mod hold;
+mod fence;
 mod restart;
-mod start;
+mod signal;
 mod submission;
 mod suspend;
 
@@ -20,9 +20,10 @@ pub use hold::{
     Discarded, HoldChange, HoldReason, deny_api, discard, discard_api, hold, holds, release,
 };
 pub use restart::{Restarted, Stop, restart};
-pub use start::{
-    begin_yaml, begin_yaml_in, begin_yaml_with_id, start_calculation, start_yaml,
-    start_yaml_with_id,
+pub use signal::{
+    MAX_PENDING_INTERRUPTS, PendingInterrupt, SignalKind, SignalMode, SignalOutcome, SignalRequest,
+    ack_finished_interrupts, apply_interrupt, apply_interrupt_in, pending_interrupts, request_signal,
+    request_signal_in,
 };
 pub use suspend::{
     Listing, Resumed, Suspension, resume, resume_only, suspension_listing, suspensions,
@@ -31,6 +32,7 @@ pub use suspend::{
 use submission::{Submission, persist_submission, persist_submission_in};
 
 use std::io::{self, Write};
+use std::rc::Rc;
 
 use futures_util::TryStreamExt;
 use scarlett_flow::engine::{Admission, ErrorKind, Outcome, Status, Target};
@@ -154,7 +156,7 @@ pub async fn install(pool: &PgPool) -> Result<Vec<i16>, sqlx::Error> {
     Ok(shards)
 }
 
-const REQUIRED_TABLES: [&str; 16] = [
+const REQUIRED_TABLES: [&str; 19] = [
     "graph",
     "run",
     "record",
@@ -168,10 +170,12 @@ const REQUIRED_TABLES: [&str; 16] = [
     "awakeables",
     "promises",
     "model_receipt",
+    "model_session",
+    "model_turn",
+    "model_turn_steer",
     "effect_receipt",
     "rejection",
     "rejection_overflow",
-    "hold",
 ];
 
 pub async fn missing_tables(pool: &PgPool) -> Result<Vec<String>, sqlx::Error> {
@@ -182,6 +186,220 @@ pub async fn missing_tables(pool: &PgPool) -> Result<Vec<String>, sqlx::Error> {
     .bind(REQUIRED_TABLES.as_slice())
     .fetch_all(pool)
     .await
+}
+
+pub async fn start_yaml(
+    pool: &PgPool,
+    project: &str,
+    key: &str,
+    source: &str,
+    context: Value,
+) -> Result<Uuid, sqlx::Error> {
+    if !valid_name(project) || !valid_name(key) {
+        return Err(invalid("invalid flow start"));
+    }
+    let (graph, input) = prepare_start(source, context)?;
+    store::runs::start_compiled(
+        pool,
+        project,
+        key,
+        source,
+        &graph,
+        ENGINE_VERSION,
+        &input,
+        None,
+    )
+    .await
+}
+
+pub async fn start_calculation(
+    pool: &PgPool,
+    project: &str,
+    key: &str,
+    prepared: PreparedCalculation,
+) -> Result<Uuid, sqlx::Error> {
+    if !valid_name(project) || !valid_name(key) {
+        return Err(invalid("invalid flow start"));
+    }
+    store::runs::start_compiled(
+        pool,
+        project,
+        key,
+        &prepared.source,
+        &prepared.graph,
+        ENGINE_VERSION,
+        &prepared.input,
+        None,
+    )
+    .await
+}
+
+pub async fn start_yaml_with_id(
+    pool: &PgPool,
+    project: &str,
+    key: &str,
+    source: &str,
+    context: Value,
+    parent: Option<Uuid>,
+    requested: Option<store::runs::Requested>,
+) -> Result<Uuid, sqlx::Error> {
+    if !valid_name(project) || !valid_name(key) {
+        return Err(invalid("invalid flow start"));
+    }
+    let (graph, input) = prepare_start(source, context)?;
+    store::runs::start_compiled_with_id(
+        pool,
+        project,
+        key,
+        source,
+        &graph,
+        ENGINE_VERSION,
+        &input,
+        parent,
+        requested,
+    )
+    .await
+}
+
+fn prepare_yaml(
+    project: &str,
+    key: &str,
+    source: &str,
+    context: Value,
+) -> Result<(Vec<u8>, String), store::runs::StartError> {
+    use store::runs::StartError;
+    if !valid_name(project) || !valid_name(key) {
+        return Err(StartError::InvalidArguments);
+    }
+    if !results::safe(&context) {
+        return Err(StartError::Context(std::borrow::Cow::Borrowed(
+            "invalid flow start",
+        )));
+    }
+    let checked = checked_definition(source)
+        .map_err(|error| StartError::Source(error.definition_message()))?;
+    let context = scarlett_flow::yaml::inputs::resolve(checked.graph(), context)
+        .map_err(|message| StartError::Context(message.into()))?;
+    let max_executions = max_executions_u32().map_err(|_| StartError::ContextTooLarge)?;
+    assert!(max_executions > 0);
+    let input = encode(&Event::Started {
+        context: Rc::new(context),
+        entry: None,
+        execution: 0,
+        max_executions,
+    })
+    .map_err(|_| StartError::ContextTooLarge)?;
+    assert!(input.len() <= limits::MAX_PAYLOAD_BYTES);
+    assert!(input.len() > 0);
+    let mut graph = Vec::new();
+    serde_json::to_writer(&mut graph, checked.graph())
+        .map_err(|_| StartError::Source("invalid flow graph"))?;
+    if graph.len() > limits::MAX_WORKFLOW_BYTES {
+        return Err(StartError::Source("flow graph exceeds limit"));
+    }
+    assert!(graph.len() <= limits::MAX_WORKFLOW_BYTES);
+    assert!(graph.len() > 0);
+    Ok((graph, input))
+}
+
+pub async fn begin_yaml(
+    pool: &PgPool,
+    project: &str,
+    key: &str,
+    source: &str,
+    context: Value,
+    requested: Option<store::runs::Requested>,
+) -> Result<store::runs::Begun, store::runs::StartError> {
+    let (graph, input) = prepare_yaml(project, key, source, context)?;
+    store::runs::begin_compiled(
+        pool,
+        project,
+        key,
+        source,
+        &graph,
+        ENGINE_VERSION,
+        &input,
+        None,
+        requested,
+    )
+    .await
+}
+
+pub async fn begin_yaml_in(
+    tx: &mut Transaction<'_, Postgres>,
+    project: &str,
+    key: &str,
+    source: &str,
+    context: Value,
+    requested: Option<store::runs::Requested>,
+) -> Result<store::runs::Accepted, store::runs::StartError> {
+    let (graph, input) = prepare_yaml(project, key, source, context)?;
+    store::runs::begin_compiled_in(
+        tx,
+        project,
+        key,
+        source,
+        &graph,
+        ENGINE_VERSION,
+        &input,
+        None,
+        requested,
+    )
+    .await
+}
+
+pub async fn begin_yaml_with_id(
+    pool: &PgPool,
+    project: &str,
+    key: &str,
+    source: &str,
+    context: Value,
+    requested: store::runs::Requested,
+) -> Result<store::runs::Begun, store::runs::StartError> {
+    let (graph, input) = prepare_yaml(project, key, source, context)?;
+    store::runs::begin_compiled_with_id(
+        pool,
+        project,
+        key,
+        source,
+        &graph,
+        ENGINE_VERSION,
+        &input,
+        None,
+        Some(requested),
+    )
+    .await
+}
+
+fn prepare_start(source: &str, context: Value) -> Result<(Vec<u8>, String), sqlx::Error> {
+    if !results::safe(&context) {
+        return Err(invalid("invalid flow start"));
+    }
+    let checked = definition(source)?;
+    let context = scarlett_flow::yaml::inputs::resolve(checked.graph(), context)
+        .map_err(|message| invalid(&message))?;
+    encode_start(checked, context)
+}
+
+fn encode_start(checked: CheckedGraph, context: Value) -> Result<(Vec<u8>, String), sqlx::Error> {
+    let max_executions = max_executions_u32()?;
+    assert!(max_executions > 0);
+    let input = encode(&Event::started(
+        scarlett_flow::Rules::newest(),
+        Rc::new(context),
+        None,
+        0,
+        max_executions,
+    ))?;
+    assert!(input.len() <= limits::MAX_PAYLOAD_BYTES);
+    assert!(input.len() > 0);
+    let graph = serde_json::to_vec(checked.graph()).map_err(|_| invalid("invalid flow graph"))?;
+    if graph.len() > limits::MAX_WORKFLOW_BYTES {
+        return Err(invalid("flow graph exceeds limit"));
+    }
+    assert!(graph.len() <= limits::MAX_WORKFLOW_BYTES);
+    assert!(graph.len() > 0);
+    Ok((graph, input))
 }
 
 async fn live_step(
@@ -685,10 +903,32 @@ pub async fn cancel_execution(
     run: Uuid,
     execution: i32,
 ) -> Result<bool, sqlx::Error> {
-    let mut tx = pool.begin().await?;
-    let sent = cancel_execution_in(&mut tx, project, run, execution).await?;
-    tx.commit().await?;
-    Ok(sent)
+    sqlx::query_scalar::<_, Uuid>(
+        "SELECT run_id FROM flow.run WHERE project_id = $1 AND run_id = $2",
+    )
+    .bind(project)
+    .bind(run)
+    .fetch_one(pool)
+    .await?;
+    if !valid_name(project) {
+        return Err(invalid("invalid control identity"));
+    }
+    let body = encode(&Event::Cancel(Target::Root))?;
+    persist_submission(
+        pool,
+        project,
+        run,
+        Submission {
+            expected_execution: Some(execution),
+            checked_at: None,
+            request_id: "cancel-execution",
+            body: &body,
+            policy_decision: None,
+            starts_attempt: false,
+            dedicated_cancel: true,
+        },
+    )
+    .await
 }
 
 pub async fn cancel_execution_in(
@@ -839,7 +1079,64 @@ async fn submit(
 }
 
 #[cfg(test)]
-mod send_tests;
+mod send_tests {
+    use super::*;
+
+    #[test]
+    fn policy_dedupe_identity_preserves_kind_firing_and_attempt() -> Result<(), sqlx::Error> {
+        let admitted = Event::Admitted {
+            firing: Some(FiringId::new(1)),
+            attempt: 2,
+            decision: Admission::Admit,
+        };
+        let expected = decision_identity(&admitted);
+        assert!(expected.is_some());
+        assert!(queued_decision(&encode(&admitted)?)? == expected);
+        let blocked = Event::Admitted {
+            firing: Some(FiringId::new(1)),
+            attempt: 2,
+            decision: Admission::Block("reason".into()),
+        };
+        assert!(decision_identity(&blocked) == expected);
+        for event in [
+            Event::Routed {
+                firing: FiringId::new(1),
+                attempt: 2,
+                choices: Vec::new(),
+            },
+            Event::Admitted {
+                firing: None,
+                attempt: 2,
+                decision: Admission::Admit,
+            },
+            Event::Admitted {
+                firing: Some(FiringId::new(2)),
+                attempt: 2,
+                decision: Admission::Admit,
+            },
+            Event::Admitted {
+                firing: Some(FiringId::new(1)),
+                attempt: 3,
+                decision: Admission::Admit,
+            },
+            Event::Cancel(Target::Root),
+        ] {
+            assert!(decision_identity(&event) != expected);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn web_entry_futures_are_send() {
+        fn require_send<T: Send>(_: T) {}
+        let check: fn(&PgPool, PreparedCalculation) = |pool, prepared| {
+            require_send(cancel_execution(pool, "project", Uuid::nil(), 0));
+            require_send(start_yaml(pool, "project", "key", "nodes: {}", Value::Null));
+            require_send(start_calculation(pool, "project", "key", prepared));
+        };
+        let _ = check;
+    }
+}
 
 pub async fn shadow(source: &str, log: &[Record]) -> Result<State, sqlx::Error> {
     let checked = definition(source)?;

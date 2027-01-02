@@ -1,7 +1,7 @@
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use jiff::Timestamp;
-use scarlett_runtime::api_runs::{self, ApiRunError, StoredSettings};
+use scarlett_runtime::api_runs::{self, ApiRunError};
 use serde_json::Value;
 use sqlx::{PgPool, Postgres, QueryBuilder, Row, postgres::PgRow};
 use uuid::Uuid;
@@ -501,14 +501,15 @@ impl RunStore for PgRunStore {
         scope: &Scope,
         id: RunId,
     ) -> Result<(ArchiveOutcome, RunView), StoreError> {
-        let previous = self.get(scope, id).await?;
-        let outcome = if previous.run.archived_at.is_some() {
-            ArchiveOutcome::AlreadyArchived
-        } else {
-            ArchiveOutcome::Archived
-        };
         match api_runs::archive(&self.pool, &Self::runtime_scope(scope)?, Self::uuid(id)).await {
-            Ok(run) => Ok((outcome, self.view(scope, run).await?)),
+            Ok(transition) => {
+                let outcome = if transition.changed {
+                    ArchiveOutcome::Archived
+                } else {
+                    ArchiveOutcome::AlreadyArchived
+                };
+                Ok((outcome, self.view(scope, transition.run).await?))
+            }
             Err(ApiRunError::Active) => {
                 Err(StoreError::Active(self.get(scope, id).await?.run.status))
             }
@@ -521,14 +522,15 @@ impl RunStore for PgRunStore {
         scope: &Scope,
         id: RunId,
     ) -> Result<(ArchiveOutcome, RunView), StoreError> {
-        let previous = self.get(scope, id).await?;
-        let outcome = if previous.run.archived_at.is_some() {
-            ArchiveOutcome::Unarchived
-        } else {
-            ArchiveOutcome::NotArchived
-        };
         match api_runs::unarchive(&self.pool, &Self::runtime_scope(scope)?, Self::uuid(id)).await {
-            Ok(run) => Ok((outcome, self.view(scope, run).await?)),
+            Ok(transition) => {
+                let outcome = if transition.changed {
+                    ArchiveOutcome::Unarchived
+                } else {
+                    ArchiveOutcome::NotArchived
+                };
+                Ok((outcome, self.view(scope, transition.run).await?))
+            }
             Err(ApiRunError::Active) => {
                 Err(StoreError::Active(self.get(scope, id).await?.run.status))
             }
@@ -553,12 +555,9 @@ impl RunStore for PgRunStore {
     }
 
     async fn settings(&self, scope: &Scope, id: RunId) -> Result<Settings, StoreError> {
-        match api_runs::settings(&self.pool, &Self::runtime_scope(scope)?, Self::uuid(id))
+        let settings = api_runs::settings(&self.pool, &Self::runtime_scope(scope)?, Self::uuid(id))
             .await
-            .map_err(map_error)?
-        {
-            StoredSettings::Stored(settings) => Ok(Settings::Stored(settings)),
-            StoredSettings::NotStored => Ok(Settings::NotStored),
-        }
+            .map_err(map_error)?;
+        Ok(Settings::Stored(settings))
     }
 }

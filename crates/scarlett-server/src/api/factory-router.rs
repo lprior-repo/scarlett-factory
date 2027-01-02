@@ -986,8 +986,6 @@ pub(super) fn router_with_provider_registry(
     let skills_base = skills_enabled
         .then(|| configured_loopback_upstream("SCARLETT_SKILLS_SH_API_BASE"))
         .flatten();
-    let github_api = configured_loopback_upstream("SCARLETT_SKILLS_SH_GITHUB_API_BASE");
-    let github_raw = configured_loopback_upstream("SCARLETT_SKILLS_SH_GITHUB_RAW_BASE");
     let boards = factory_board_routes::router(original.clone());
     let integration_readiness = Arc::clone(&projects.integrations_readiness);
     let fabro_pool = projects.pool.clone();
@@ -1036,7 +1034,9 @@ pub(super) fn router_with_provider_registry(
         .merge(factory_web_source_control_routes::router())
         .merge(super::fabro::fb14_mount::router(projects.clone()))
         .merge(super::fabro::fb07::router(projects.pool.clone()))
+        .merge(super::fabro::fb16::router(&projects))
         .merge(super::fabro::fb08::production_router(projects.pool.clone()))
+        .merge(super::fabro::fb11::router(projects.pool.clone()))
         .merge(vault)
         .merge(super::fabro::runs::router(
             super::fabro::runs::production_state(projects.pool.clone()),
@@ -1078,16 +1078,7 @@ pub(super) fn router_with_provider_registry(
     } else {
         routes
     };
-    if github_api.is_some() || github_raw.is_some() {
-        routes.layer(Extension(
-            super::factory_scarlett_api_workspaces::SkillsRegistryGitHub {
-                api: github_api.unwrap_or_else(|| "https://api.github.com".to_owned()),
-                raw: github_raw.unwrap_or_else(|| "https://raw.githubusercontent.com".to_owned()),
-            },
-        ))
-    } else {
-        routes
-    }
+    routes
 }
 
 fn configured_loopback_upstream(name: &str) -> Option<String> {

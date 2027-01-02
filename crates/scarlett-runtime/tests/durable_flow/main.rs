@@ -50,6 +50,7 @@ mod lock_deadlines;
 mod machine_arbitration;
 mod machines;
 mod metrics;
+mod model_signals;
 mod mastra_support;
 mod mastra_abort;
 mod mastra_restart;

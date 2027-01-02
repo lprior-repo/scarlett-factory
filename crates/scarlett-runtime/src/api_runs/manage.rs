@@ -4,7 +4,7 @@ use sqlx::{PgPool, Postgres, Row, Transaction};
 use uuid::Uuid;
 
 use super::status::from_flow;
-use super::{ApiRunError, MAX_TITLE_BYTES, Run, Scope, StoredSettings, check_identity, store};
+use super::{ApiRunError, MAX_TITLE_BYTES, Run, Scope, check_identity, store};
 use crate::flow::store::delete::{Removal, RemovalError, is_deadlock, remove_in_tx};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -187,10 +187,21 @@ pub async fn unlink_parent(pool: &PgPool, scope: &Scope, run: Uuid) -> Result<Ru
     store::get(pool, scope, run).await
 }
 
-pub async fn archive(pool: &PgPool, scope: &Scope, run: Uuid) -> Result<Run, ApiRunError> {
+#[derive(Clone, Debug, PartialEq)]
+pub struct ArchiveTransition {
+    pub run: Run,
+    pub changed: bool,
+}
+
+pub async fn archive(
+    pool: &PgPool,
+    scope: &Scope,
+    run: Uuid,
+) -> Result<ArchiveTransition, ApiRunError> {
     let mut tx = pool.begin().await?;
     let current = lock(&mut tx, scope, run).await?;
-    if current.archived_at.is_none() {
+    let changed = current.archived_at.is_none();
+    if changed {
         if !current.terminal {
             return Err(ApiRunError::Active);
         }
@@ -205,14 +216,20 @@ pub async fn archive(pool: &PgPool, scope: &Scope, run: Uuid) -> Result<Run, Api
         .await?;
         record(&mut tx, scope, run, "run.archived", json!({})).await?;
     }
+    let run = store::get_in(&mut *tx, scope, run).await?;
     tx.commit().await?;
-    store::get(pool, scope, run).await
+    Ok(ArchiveTransition { run, changed })
 }
 
-pub async fn unarchive(pool: &PgPool, scope: &Scope, run: Uuid) -> Result<Run, ApiRunError> {
+pub async fn unarchive(
+    pool: &PgPool,
+    scope: &Scope,
+    run: Uuid,
+) -> Result<ArchiveTransition, ApiRunError> {
     let mut tx = pool.begin().await?;
     let current = lock(&mut tx, scope, run).await?;
-    if current.archived_at.is_some() {
+    let changed = current.archived_at.is_some();
+    if changed {
         sqlx::query(
             "UPDATE public.scarlett_api_runs SET archived_at = NULL
              WHERE org = $1 AND project_id = $2 AND run_id = $3",
@@ -226,8 +243,9 @@ pub async fn unarchive(pool: &PgPool, scope: &Scope, run: Uuid) -> Result<Run, A
     } else if !current.terminal {
         return Err(ApiRunError::Active);
     }
+    let run = store::get_in(&mut *tx, scope, run).await?;
     tx.commit().await?;
-    store::get(pool, scope, run).await
+    Ok(ArchiveTransition { run, changed })
 }
 
 pub async fn delete(
@@ -337,11 +355,7 @@ pub async fn delete(
     }
 }
 
-pub async fn settings(
-    pool: &PgPool,
-    scope: &Scope,
-    run: Uuid,
-) -> Result<StoredSettings, ApiRunError> {
+pub async fn settings(pool: &PgPool, scope: &Scope, run: Uuid) -> Result<Value, ApiRunError> {
     let settings = sqlx::query_scalar::<_, Value>(
         "SELECT settings FROM public.scarlett_api_runs
          WHERE org = $1 AND project_id = $2 AND run_id = $3",
@@ -352,14 +366,5 @@ pub async fn settings(
     .fetch_optional(pool)
     .await?
     .ok_or(ApiRunError::NotFound)?;
-    Ok(
-        if settings
-            .as_object()
-            .is_some_and(|settings| !settings.is_empty())
-        {
-            StoredSettings::Stored(settings)
-        } else {
-            StoredSettings::NotStored
-        },
-    )
+    Ok(settings)
 }

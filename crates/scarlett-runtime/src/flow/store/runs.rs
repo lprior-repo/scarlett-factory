@@ -64,18 +64,17 @@ pub enum Begun {
     Fresh(Box<Fresh>),
 }
 
-pub enum BegunIn {
-    Replayed(Uuid),
-    Fresh {
-        run_id: Uuid,
-        created_at: chrono::DateTime<chrono::Utc>,
-    },
-}
-
 pub struct Fresh {
     pub tx: Transaction<'static, Postgres>,
     pub run_id: Uuid,
     pub created_at: chrono::DateTime<chrono::Utc>,
+}
+
+pub struct Accepted {
+    pub run_id: Uuid,
+    pub created_at: chrono::DateTime<chrono::Utc>,
+    pub graph_digest: [u8; 32],
+    pub fresh: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -162,21 +161,19 @@ pub async fn begin_compiled(
     requested: Option<Requested>,
 ) -> Result<Begun, StartError> {
     let mut tx = pool.begin().await?;
-    match begin_compiled_in(
+    let accepted = begin_compiled_in(
         &mut tx, project, key, source, compiled, version, input, parent, requested,
     )
-    .await?
-    {
-        BegunIn::Replayed(run_id) => {
-            tx.rollback().await?;
-            Ok(Begun::Replayed(run_id))
-        }
-        BegunIn::Fresh { run_id, created_at } => Ok(Begun::Fresh(Box::new(Fresh {
+    .await?;
+    if accepted.fresh {
+        return Ok(Begun::Fresh(Box::new(Fresh {
             tx,
-            run_id,
-            created_at,
-        }))),
+            run_id: accepted.run_id,
+            created_at: accepted.created_at,
+        })));
     }
+    tx.rollback().await?;
+    Ok(Begun::Replayed(accepted.run_id))
 }
 
 pub async fn begin_compiled_in(
@@ -189,7 +186,7 @@ pub async fn begin_compiled_in(
     input: &str,
     parent: Option<Uuid>,
     requested: Option<Requested>,
-) -> Result<BegunIn, StartError> {
+) -> Result<Accepted, StartError> {
     if !start_args_valid(project, key, source, compiled, version) {
         return Err(StartError::InvalidArguments);
     }
@@ -220,8 +217,7 @@ pub async fn begin_compiled_in(
     .fetch_one(&mut **tx)
     .await?;
     if let Some(row) = fetch_existing(tx, project, key).await? {
-        let run_id = check_pins(&row, &pins)?;
-        return Ok(BegunIn::Replayed(run_id));
+        return accepted(&row, &pins, false);
     }
     if !accepting {
         return Err(StartError::Retired);
@@ -242,12 +238,33 @@ pub async fn begin_compiled_in(
         let row = fetch_existing(tx, project, key)
             .await?
             .ok_or(StartError::RowVanished)?;
-        let run_id = check_pins(&row, &pins)?;
-        return Ok(BegunIn::Replayed(run_id));
+        return accepted(&row, &pins, false);
     };
     insert_inbox(tx, shard_id, run_id, input_bytes).await?;
     notify_shard(tx, shard_id).await?;
-    Ok(BegunIn::Fresh { run_id, created_at })
+    Ok(Accepted {
+        run_id,
+        created_at,
+        graph_digest: digest,
+        fresh: true,
+    })
+}
+
+fn accepted(
+    row: &sqlx::postgres::PgRow,
+    pins: &Pins<'_>,
+    fresh: bool,
+) -> Result<Accepted, StartError> {
+    let digest = row.try_get::<&[u8], _>("graph_digest")?;
+    let graph_digest: [u8; 32] = digest
+        .try_into()
+        .map_err(|_| StartError::GraphUnavailable)?;
+    Ok(Accepted {
+        run_id: check_pins(row, pins)?,
+        created_at: row.try_get("created_at")?,
+        graph_digest,
+        fresh,
+    })
 }
 
 struct Pins<'a> {
@@ -273,7 +290,7 @@ async fn fetch_existing(
     assert!(!project.is_empty());
     assert!(!key.is_empty());
     let row = sqlx::query(
-        "SELECT r.run_id, r.graph_digest, g.source, r.engine_version, r.parent_run, i.body
+        "SELECT r.run_id, r.created_at, r.graph_digest, g.source, r.engine_version, r.parent_run, i.body
          FROM flow.run r
          JOIN flow.graph g ON g.digest = r.graph_digest
          LEFT JOIN flow.inbox i ON i.run_id = r.run_id AND i.dedupe_key = 'start'
