@@ -39,6 +39,8 @@ pub(super) struct WorkspaceIndex {
 
 impl WorkspaceIndex {
     pub(super) fn retain_indexed_documents(&mut self) {
+        self.indexed_documents
+            .retain(|path, _| workspace_path_allowed(path));
         self.documents = self.indexed_documents.clone();
         self.fingerprints.clear();
     }
@@ -109,6 +111,9 @@ struct BaseScore {
 impl Checkout {
     pub fn index_document(&self, path: String, content: String) -> Result<(), FsError> {
         let path = WorkspacePath::parse(&path)?.as_str().to_owned();
+        if !workspace_path_allowed(&path) {
+            return Err(FsError::System(Errno::PERM));
+        }
         if content.len() > MAX_DOCUMENT_BYTES {
             return Err(FsError::Limit);
         }
@@ -356,9 +361,30 @@ fn reconcile_workspace_index(
         fingerprints.insert(path.clone(), fingerprint);
         documents.insert(path, document);
     }
+    let (documents, indexed_documents) = retain_indexed_documents(documents, previous)?;
+    Ok(WorkspaceIndex {
+        documents,
+        fingerprints,
+        indexed_documents,
+    })
+}
+
+fn retain_indexed_documents(
+    mut documents: IndexMap<String, Arc<Document>>,
+    previous: Option<&WorkspaceIndex>,
+) -> Result<
+    (
+        IndexMap<String, Arc<Document>>,
+        IndexMap<String, Arc<Document>>,
+    ),
+    FsError,
+> {
     let mut indexed_documents = IndexMap::new();
     if let Some(previous) = previous {
         for (path, document) in &previous.indexed_documents {
+            if !workspace_path_allowed(path) {
+                continue;
+            }
             if documents.contains_key(path) {
                 indexed_documents.insert(path.clone(), Arc::clone(document));
                 continue;
@@ -368,11 +394,7 @@ fn reconcile_workspace_index(
             indexed_documents.insert(path.clone(), Arc::clone(document));
         }
     }
-    Ok(WorkspaceIndex {
-        documents,
-        fingerprints,
-        indexed_documents,
-    })
+    Ok((documents, indexed_documents))
 }
 
 fn fit_document(
@@ -399,46 +421,80 @@ fn fit_document(
 }
 
 fn workspace_path_allowed(path: &str) -> bool {
-    !path.is_empty()
-        && path.split('/').all(|part| {
-            if part.starts_with(".scarlett-write-") || part.starts_with(".skill-stage-") {
-                return false;
-            }
-            let lower = part.to_ascii_lowercase();
-            !matches!(
-                lower.as_str(),
-                ".git"
-                    | ".scarlett-sandbox"
-                    | ".ssh"
-                    | ".aws"
-                    | ".gnupg"
-                    | ".kube"
-                    | ".docker"
-                    | ".azure"
-                    | ".gcloud"
-                    | ".terraform"
-            ) && !lower.starts_with(".env")
-                && !lower.contains("credential")
-                && !lower.contains("secret")
-                && !matches!(
-                    lower.as_str(),
-                    ".netrc"
-                        | ".npmrc"
-                        | ".pypirc"
-                        | ".vault-token"
-                        | "authorized_keys"
-                        | "id_rsa"
-                        | "id_dsa"
-                        | "id_ecdsa"
-                        | "id_ed25519"
-                        | "id_ed25519_sk"
-                        | "identity"
-                )
-                && !matches!(
-                    lower.rsplit('.').next(),
-                    Some("pem" | "key" | "p12" | "pfx" | "crt" | "cer" | "ppk")
-                )
-        })
+    !path.is_empty() && path.split('/').all(sensitive_part_allowed)
+}
+
+fn sensitive_part_allowed(part: &str) -> bool {
+    if part.starts_with(".scarlett-write-") || part.starts_with(".skill-stage-") {
+        return false;
+    }
+    let lower = part.to_ascii_lowercase();
+    if matches!(
+        lower.as_str(),
+        ".git"
+            | ".scarlett-sandbox"
+            | ".ssh"
+            | ".aws"
+            | ".gnupg"
+            | ".kube"
+            | ".docker"
+            | ".azure"
+            | ".gcloud"
+            | ".terraform"
+    ) {
+        return false;
+    }
+    if lower.starts_with(".env")
+        && !matches!(
+            lower.as_str(),
+            ".env.example" | ".env.sample" | ".env.template"
+        )
+    {
+        return false;
+    }
+    if lower.starts_with("client_secret") && lower.ends_with(".json") {
+        return false;
+    }
+    if ["json", "yaml", "yml", "toml"].iter().any(|extension| {
+        lower.ends_with(&format!(".secret.{extension}"))
+            || lower.ends_with(&format!(".secrets.{extension}"))
+    }) {
+        return false;
+    }
+    let stem = lower
+        .split_once('.')
+        .map_or(lower.as_str(), |(stem, _)| stem);
+    if stem.ends_with("-credential") || stem.ends_with("-credentials") {
+        return false;
+    }
+    if matches!(
+        stem,
+        "secret"
+            | "secrets"
+            | "authorized_keys"
+            | "id_rsa"
+            | "id_dsa"
+            | "id_ecdsa"
+            | "id_ed25519"
+            | "id_ed25519_sk"
+            | "identity"
+    ) || matches!(
+        lower.as_str(),
+        ".netrc" | ".npmrc" | ".pypirc" | ".vault-token" | ".git-credentials" | ".gitconfig"
+    ) || matches!(
+        lower
+            .strip_suffix(".yaml")
+            .or_else(|| lower.strip_suffix(".yml"))
+            .or_else(|| lower.strip_suffix(".json"))
+            .unwrap_or(&lower),
+        "kubeconfig" | ".kubeconfig"
+    ) {
+        return false;
+    }
+    !matches!(
+        lower.rsplit('.').next(),
+        Some("pem" | "key" | "p12" | "pfx" | "crt" | "cer" | "ppk" | "jks" | "keystore")
+    )
 }
 
 fn matches(
@@ -497,6 +553,125 @@ fn rank<'a>(
         .collect();
     ranked.sort_by(|(_, left), (_, right)| right.total_cmp(left));
     ranked
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn document(path: &str) -> Arc<Document> {
+        Arc::new(Document::new(path.to_owned(), "sharedneedle".to_owned(), "", path).unwrap())
+    }
+
+    #[test]
+    fn sensitive_name_filter_blocks_credential_files_only() {
+        for (path, allowed) in [
+            (".env", false),
+            ("config/.env.local", false),
+            ("config/.ENV.production", false),
+            (".env.example", true),
+            (".env.sample", true),
+            (".env.template", true),
+            (".envrc", false),
+            (".envrc.local", false),
+            ("config/.envrc.prod", false),
+            ("kubeconfig", false),
+            (".kube/config", false),
+            ("config/kubeconfig.yaml", false),
+            ("KUBECONFIG", false),
+            (".kubeconfig", false),
+            (".git-credentials", false),
+            (".gitconfig", false),
+            ("config/.git-credentials", false),
+            (".environment", true),
+            ("environment", true),
+            ("aws_credentials.json", true),
+            (".aws/credentials", false),
+            ("credentials", false),
+            ("credentials.json", false),
+            ("database.secret.json", false),
+            ("database.secrets.yaml", false),
+            ("database.secret.yml", false),
+            ("database.secrets.toml", false),
+            ("client_secret.json", false),
+            ("client_secret_production.json", false),
+            ("CLIENT_SECRET_PRODUCTION.JSON", false),
+            ("client_secret.txt", true),
+            ("id_rsa", false),
+            ("keys/id_ed25519.pub", false),
+            ("id_ed25519", false),
+            ("id_ecdsa", false),
+            ("id_dsa", false),
+            ("credential", false),
+            ("database.secret.txt", true),
+            ("database.secrets.md", true),
+            ("server.pem", false),
+            ("server.key", false),
+            ("store.p12", false),
+            ("store.pfx", false),
+            ("store.jks", false),
+            ("store.keystore", false),
+            ("SERVER.PEM", false),
+            ("config/server.KEY", false),
+            ("certs/server.CRT", false),
+            (".netrc", false),
+            (".npmrc", false),
+            (".pypirc", false),
+            (".vault-token", false),
+            ("authorized_keys", false),
+            (".ssh/config", false),
+            (".gnupg/pubring.kbx", false),
+            (".git/config", false),
+            (".skill-stage-x/notes.txt", false),
+            (".scarlett-write-x/notes.txt", false),
+            ("secretary.rs", true),
+            ("secret_store.rs", true),
+            ("src/credentials_helper.rs", true),
+            ("docs/secrets-management.md", true),
+            ("src/secretary/notes.txt", true),
+            ("my-credentials.json", false),
+            ("notes.txt", true),
+            ("src/keynote.rs", true),
+            ("my.identity.rs", true),
+        ] {
+            assert_eq!(workspace_path_allowed(path), allowed, "{path}");
+        }
+    }
+
+    #[test]
+    fn reconciliation_drops_filtered_virtual_documents() -> Result<(), FsError> {
+        let mut indexed_documents = IndexMap::new();
+        indexed_documents.insert("virtual.txt".to_owned(), document("virtual.txt"));
+        indexed_documents.insert(
+            "private/.env.local".to_owned(),
+            document("private/.env.local"),
+        );
+        let previous = WorkspaceIndex {
+            documents: indexed_documents.clone(),
+            fingerprints: HashMap::new(),
+            indexed_documents,
+        };
+        let (documents, retained) = retain_indexed_documents(IndexMap::new(), Some(&previous))?;
+        assert!(documents.contains_key("virtual.txt"));
+        assert!(retained.contains_key("virtual.txt"));
+        assert!(!documents.contains_key("private/.env.local"));
+        assert!(!retained.contains_key("private/.env.local"));
+        let mut current = WorkspaceIndex {
+            documents: retained.clone(),
+            fingerprints: HashMap::new(),
+            indexed_documents: retained,
+        };
+        current.indexed_documents.insert(
+            "private/.env.local".to_owned(),
+            document("private/.env.local"),
+        );
+        current.documents = current.indexed_documents.clone();
+        current.retain_indexed_documents();
+        assert!(current.documents.contains_key("virtual.txt"));
+        assert!(!current.documents.contains_key("private/.env.local"));
+        assert!(!current.indexed_documents.contains_key("private/.env.local"));
+        Ok(())
+    }
 }
 
 fn line_range(content: &str, query: &HashSet<&str>) -> Option<(usize, usize)> {
