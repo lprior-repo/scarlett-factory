@@ -18,6 +18,7 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
 use tokio::net::{TcpListener, TcpStream};
 use tower::{Service, ServiceExt};
 
+use crate::connection_metadata::ConnectionMetadata;
 use crate::http1_front::{self, HEADERS_TIMEOUT, Verdict};
 
 const H2_PREFACE: &[u8] = b"PRI * HTTP/2.0\r\n\r\n";
@@ -41,7 +42,8 @@ where
     loop {
         tokio::select! {
             accepted = listener.accept() => match accepted {
-                Ok((stream, _)) => {
+                Ok((stream, peer)) => {
+                    let local = stream.local_addr().ok();
                     if let Err(error) = stream.set_nodelay(true) {
                         eprintln!("Could not enable TCP_NODELAY on HTTP connection: {error}");
                     }
@@ -61,7 +63,11 @@ where
                         };
                         let connection = http1::Builder::new().serve_connection(
                             TokioIo::new(PrefixedIo::new(head, stream)),
-                            TowerToHyperService::new(close_streams_on_shutdown(service, watcher.clone())),
+                            TowerToHyperService::new(close_streams_on_shutdown(
+                                service,
+                                watcher.clone(),
+                                local.map(|local| ConnectionMetadata::new(peer, local)),
+                            )),
                         ).with_upgrades();
                         tokio::pin!(connection);
                         tokio::select! {
@@ -218,6 +224,7 @@ impl AsyncWrite for PrefixedIo {
 fn close_streams_on_shutdown<S>(
     service: S,
     shutdown: tokio::sync::watch::Receiver<()>,
+    connection: Option<ConnectionMetadata>,
 ) -> impl Service<
     Request<Incoming>,
     Response = Response,
@@ -228,9 +235,12 @@ where
     S: Service<Request<Incoming>, Response = Response, Error = Infallible> + Clone + Send + 'static,
     S::Future: Send + 'static,
 {
-    tower::service_fn(move |request: Request<Incoming>| {
+    tower::service_fn(move |mut request: Request<Incoming>| {
         let service = service.clone();
         let shutdown = shutdown.clone();
+        if let Some(connection) = connection {
+            request.extensions_mut().insert(connection);
+        }
         let response: BoxFuture<'static, Result<Response, Infallible>> = Box::pin(async move {
             let response = service.oneshot(request).await?;
             if response
@@ -310,6 +320,35 @@ mod tests {
             });
             response
         })
+    }
+
+    #[tokio::test]
+    async fn accepted_requests_carry_real_connection_addresses() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let observed = std::sync::Arc::new(tokio::sync::Mutex::new(None));
+        let service_observed = observed.clone();
+        let service = service_fn(move |request: Request<Incoming>| {
+            let observed = service_observed.clone();
+            async move {
+                *observed.lock().await = request.extensions().get::<ConnectionMetadata>().copied();
+                Ok::<_, Infallible>(Response::new(Body::empty()))
+            }
+        });
+        let serving = tokio::spawn(serve(listener, service, std::future::pending()));
+        let mut stream = TcpStream::connect(address).await.unwrap();
+        let peer = stream.local_addr().unwrap();
+        stream
+            .write_all(b"GET / HTTP/1.1\r\nhost: localhost\r\nconnection: close\r\n\r\n")
+            .await
+            .unwrap();
+        let mut response = Vec::new();
+        stream.read_to_end(&mut response).await.unwrap();
+        serving.abort();
+        let metadata = observed.lock().await.unwrap();
+        assert_eq!(metadata.peer(), peer);
+        assert_eq!(metadata.local(), address);
+        assert!(metadata.is_loopback());
     }
 
     #[tokio::test]

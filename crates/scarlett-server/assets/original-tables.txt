@@ -2,6 +2,7 @@ audit_events
 channel_account_links
 custom_providers
 controller_pending_invocations
+controller_thread_category_grants
 factory_attention_receipts
 factory_board_definition_versions
 factory_board_item_tombstones

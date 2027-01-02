@@ -6,6 +6,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use uuid::Uuid;
 
+use crate::durability;
 use crate::error::{BenchError, Result};
 
 const READY_ATTEMPTS: usize = 300;
@@ -34,8 +35,10 @@ static LIVE: Mutex<Live> = Mutex::new(Live {
 });
 
 fn live() -> std::sync::MutexGuard<'static, Live> {
-    LIVE.lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
+    match LIVE.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    }
 }
 
 pub fn register_pid(pid: u32) {
@@ -106,11 +109,6 @@ pub fn install_signal_cleanup() -> Result<()> {
     });
     Ok(())
 }
-const DURABILITY: [(&str, &str); 3] = [
-    ("fsync", "on"),
-    ("synchronous_commit", "on"),
-    ("full_page_writes", "on"),
-];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Storage {
@@ -251,7 +249,7 @@ fn server_args(
         format!("{IDENTITY_SETTING}={identity}"),
     ];
     settings.extend(
-        DURABILITY
+        durability::REQUIRED
             .iter()
             .map(|(key, value)| format!("{key}={value}")),
     );
@@ -286,7 +284,15 @@ fn server_args(
 
 impl Cluster {
     pub fn start(spec: &Spec, instrument: bool) -> Result<Self> {
-        for tool in ["initdb", "postgres", "psql", "pg_isready", "kill", "stat"] {
+        for tool in [
+            "initdb",
+            "postgres",
+            "psql",
+            "pg_isready",
+            "kill",
+            "stat",
+            "findmnt",
+        ] {
             require_tool(tool)?;
         }
         let vector = pgvector_dir()?;
@@ -344,6 +350,19 @@ impl Cluster {
                 expected.display()
             )))
         }
+    }
+
+    fn verify_durability(&self) -> Result<()> {
+        for (key, value) in durability::REQUIRED {
+            let found = self.psql(&format!("SELECT current_setting('{key}')"))?;
+            if found.trim() != value {
+                return Err(missing(format!(
+                    "{key} is {} but the benchmark requires {value}",
+                    found.trim()
+                )));
+            }
+        }
+        Ok(())
     }
 
     fn init(&self) -> Result<()> {
@@ -405,19 +424,6 @@ impl Cluster {
         Err(missing(String::from("postgres did not become ready")))
     }
 
-    fn verify_durability(&self) -> Result<()> {
-        for (key, value) in DURABILITY {
-            let found = self.psql(&format!("SELECT current_setting('{key}')"))?;
-            if found.trim() != value {
-                return Err(missing(format!(
-                    "{key} is {} but the benchmark requires {value}",
-                    found.trim()
-                )));
-            }
-        }
-        Ok(())
-    }
-
     pub fn psql(&self, sql: &str) -> Result<String> {
         let output = Command::new("psql")
             .args([
@@ -454,8 +460,21 @@ impl Cluster {
         &self.work
     }
 
-    pub fn filesystem(&self) -> Result<String> {
-        filesystem_type(&self.work)
+    pub fn device(&self) -> Result<String> {
+        let output = Command::new("findmnt")
+            .args(["-no", "SOURCE,FSTYPE", "-T"])
+            .arg(&self.work)
+            .output()?;
+        if !output.status.success() {
+            return Err(missing(format!(
+                "findmnt failed on {}",
+                self.work.display()
+            )));
+        }
+        Ok(String::from_utf8_lossy(&output.stdout)
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" "))
     }
 
     pub fn stop(&mut self) {

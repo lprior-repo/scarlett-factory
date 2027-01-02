@@ -1,6 +1,9 @@
+#[cfg(test)]
 use axum::Router;
 
-use crate::units::parity::{Operation, router_for};
+use crate::units::parity::Operation;
+#[cfg(test)]
+use crate::units::parity::typed501_router_for;
 
 pub(crate) const OPERATIONS: &[Operation] = &[
     Operation {
@@ -9,7 +12,7 @@ pub(crate) const OPERATIONS: &[Operation] = &[
         method: "POST",
         path: "/api/agents/:agentId/send-message",
         slice: "MA03",
-        state: crate::units::parity::State::Typed501,
+        state: crate::units::parity::State::Legacy,
         public: false,
         body_limit: 4718592,
     },
@@ -19,7 +22,7 @@ pub(crate) const OPERATIONS: &[Operation] = &[
         method: "POST",
         path: "/api/agents/:agentId/queue-message",
         slice: "MA03",
-        state: crate::units::parity::State::Typed501,
+        state: crate::units::parity::State::Legacy,
         public: false,
         body_limit: 4718592,
     },
@@ -29,7 +32,7 @@ pub(crate) const OPERATIONS: &[Operation] = &[
         method: "POST",
         path: "/api/agents/:agentId/queue-signal",
         slice: "MA03",
-        state: crate::units::parity::State::Typed501,
+        state: crate::units::parity::State::Legacy,
         public: false,
         body_limit: 4718592,
     },
@@ -49,7 +52,7 @@ pub(crate) const OPERATIONS: &[Operation] = &[
         method: "POST",
         path: "/api/agents/:agentId/runs/:runId/abort",
         slice: "MA03",
-        state: crate::units::parity::State::Typed501,
+        state: crate::units::parity::State::Legacy,
         public: false,
         body_limit: 4718592,
     },
@@ -59,7 +62,7 @@ pub(crate) const OPERATIONS: &[Operation] = &[
         method: "POST",
         path: "/api/agents/:agentId/threads/abort",
         slice: "MA03",
-        state: crate::units::parity::State::Typed501,
+        state: crate::units::parity::State::Legacy,
         public: false,
         body_limit: 4718592,
     },
@@ -109,7 +112,7 @@ pub(crate) const OPERATIONS: &[Operation] = &[
         method: "POST",
         path: "/api/agents/:agentId/threads/signals/cancel",
         slice: "MA03",
-        state: crate::units::parity::State::Typed501,
+        state: crate::units::parity::State::Legacy,
         public: false,
         body_limit: 4718592,
     },
@@ -125,8 +128,9 @@ pub(crate) const OPERATIONS: &[Operation] = &[
     },
 ];
 
+#[cfg(test)]
 pub(crate) fn router() -> Router {
-    router_for(OPERATIONS)
+    typed501_router_for(OPERATIONS)
 }
 
 #[cfg(test)]
@@ -138,14 +142,28 @@ mod tests {
     use tower::ServiceExt;
 
     use super::{OPERATIONS, router};
-    use crate::units::parity::sample_path;
+    use crate::units::parity::{State, sample_path};
+
+    #[test]
+    fn only_subscribe_remains_typed() {
+        assert_eq!(OPERATIONS.len(), 12);
+        for operation in OPERATIONS {
+            let expected = if operation.operation == "SUBSCRIBE_AGENT_THREAD_ROUTE" {
+                State::Typed501
+            } else {
+                State::Legacy
+            };
+            assert_eq!(operation.state, expected, "{}", operation.operation);
+        }
+    }
 
     #[tokio::test]
-    async fn every_ma03_operation_reaches_its_typed_slice() -> Result<(), Box<dyn std::error::Error>>
-    {
-        assert_eq!(OPERATIONS.len(), 12);
+    async fn typed_operations_return_not_implemented() -> Result<(), Box<dyn std::error::Error>> {
         let app = router();
-        for operation in OPERATIONS {
+        for operation in OPERATIONS
+            .iter()
+            .filter(|operation| operation.state == State::Typed501)
+        {
             let request = Request::builder()
                 .method(operation.method)
                 .uri(sample_path(operation.path))

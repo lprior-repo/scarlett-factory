@@ -50,10 +50,6 @@ async fn mounted_skill_catalog_rejects_invalid_paging_before_upstream_fetch() ->
 
     for (path, expected_issue) in [
         (
-            "/api/workspaces/workspace-fixture/skills-sh/search?q=zirconium&limit=0",
-            json!({"field":"limit","message":"Too small: expected number to be >=1"}),
-        ),
-        (
             "/api/workspaces/workspace-fixture/skills-sh/search?q=zirconium&limit=Infinity",
             json!({"field":"limit","message":"Invalid input: expected number, received Infinity"}),
         ),
@@ -66,12 +62,8 @@ async fn mounted_skill_catalog_rejects_invalid_paging_before_upstream_fetch() ->
             json!({"field":"limit","message":"Invalid input: expected int, received number"}),
         ),
         (
-            "/api/workspaces/workspace-fixture/skills-sh/search?q=zirconium&limit=101",
-            json!({"field":"limit","message":"Too big: expected number to be <=100"}),
-        ),
-        (
-            "/api/workspaces/workspace-fixture/skills-sh/popular?limit=101&offset=0",
-            json!({"field":"limit","message":"Too big: expected number to be <=100"}),
+            "/api/workspaces/workspace-fixture/skills-sh/popular?limit=201&offset=0",
+            json!({"field":"limit","message":"Too big: expected number to be <=200"}),
         ),
     ] {
         let (status, body) = send(&router, Method::GET, path, None).await?;
@@ -83,8 +75,6 @@ async fn mounted_skill_catalog_rejects_invalid_paging_before_upstream_fetch() ->
         );
     }
 
-    // The registry pages by `limit`; an offset between page boundaries stays valid and is
-    // served from the page that contains it.
     for (path, expected, upstream) in [
         (
             "/api/workspaces/workspace-fixture/skills-sh/popular?limit=1&offset=0",
@@ -118,16 +108,23 @@ async fn mounted_skill_catalog_rejects_invalid_paging_before_upstream_fetch() ->
         ),
         (
             "/api/workspaces/workspace-fixture/skills-sh/popular?limit=3&offset=-2.5",
-            json!({"count":202,"limit":3,"offset":-2.5,"skills":[
-                {"id":"first-page-0","name":"first-page-0","installs":200,"topSource":"demo/reviews"},
-                {"id":"page-0-1","name":"page-0-1","installs":199,"topSource":"demo/reviews"},
-                {"id":"page-0-2","name":"page-0-2","installs":198,"topSource":"demo/reviews"}
-            ]}),
-            ["/api/skills/all-time/0"].as_slice(),
+            json!({"field":"offset","message":"Invalid input: expected int, received number"}),
+            [].as_slice(),
+        ),
+        (
+            "/api/workspaces/workspace-fixture/skills-sh/popular?limit=3&offset=-2",
+            json!({"field":"offset","message":"Too small: expected number to be >=0"}),
+            [].as_slice(),
         ),
     ] {
         let start = upstream_requests.lock().unwrap().len();
         let (status, body) = send(&router, Method::GET, path, None).await?;
+        if upstream_pages.is_empty() {
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{path}: {body}");
+            assert_eq!(body["issues"][0], expected, "{path}");
+            assert!(upstream_requests.lock().unwrap()[start..].is_empty());
+            continue;
+        }
         assert_eq!(status, StatusCode::OK, "{path}: {body}");
         assert_eq!(body, expected, "{path}");
         let requests = upstream_requests.lock().unwrap();
@@ -145,8 +142,6 @@ async fn mounted_skill_catalog_rejects_invalid_paging_before_upstream_fetch() ->
     Ok(())
 }
 
-/// The `limit`/`offset` schemas the OpenAPI document and the API schema manifest each publish
-/// for a workspace skills.sh read.
 fn published_query_schemas(
     openapi: &Value,
     manifest: &Value,
@@ -188,38 +183,32 @@ fn published_workspace_skills_sh_paging_schema_is_the_enforced_contract() -> Tes
         "/factory-scarlett-api-schema.json"
     )))?;
 
-    // `limit` is the registry page size: an integer in 1..=100, rejected outside that range by
-    // `mounted_skill_catalog_rejects_invalid_paging_before_upstream_fetch`.
-    for leaf in ["search", "popular"] {
-        let (from_openapi, from_manifest) =
-            published_query_schemas(&openapi, &manifest, leaf, "limit")?;
-        assert_eq!(from_openapi, from_manifest, "{leaf}: documents disagree");
-        assert_eq!(from_openapi["type"], "integer", "{leaf}");
-        assert_eq!(from_openapi["default"], 10, "{leaf}");
-        assert_eq!(from_openapi["minimum"], 1, "{leaf}");
-        assert_eq!(from_openapi["maximum"], 100, "{leaf}");
-    }
+    let (search_openapi, search_manifest) =
+        published_query_schemas(&openapi, &manifest, "search", "limit")?;
+    assert_eq!(search_openapi, search_manifest, "search: documents disagree");
+    assert_eq!(search_openapi["type"], "number", "search limit");
+    assert_eq!(search_openapi["default"], 10, "search limit");
+    assert!(search_openapi.get("minimum").is_none(), "{search_openapi}");
+    assert!(search_openapi.get("maximum").is_none(), "{search_openapi}");
 
-    // `offset` is any finite number: the route serves an offset between page boundaries.
-    let (from_openapi, from_manifest) =
+    let (popular_openapi, popular_manifest) =
+        published_query_schemas(&openapi, &manifest, "popular", "limit")?;
+    assert_eq!(popular_openapi, popular_manifest, "popular: documents disagree");
+    assert_eq!(popular_openapi["type"], "integer", "popular limit");
+    assert_eq!(popular_openapi["default"], 10, "popular limit");
+    assert_eq!(popular_openapi["minimum"], 1, "popular limit");
+    assert_eq!(popular_openapi["maximum"], 200, "popular limit");
+
+    let (offset_openapi, offset_manifest) =
         published_query_schemas(&openapi, &manifest, "popular", "offset")?;
     assert_eq!(
-        from_openapi, from_manifest,
+        offset_openapi, offset_manifest,
         "popular offset: documents disagree"
     );
-    assert_eq!(from_openapi["type"], "number");
-    for rule in [
-        "minimum",
-        "maximum",
-        "exclusiveMinimum",
-        "exclusiveMaximum",
-        "multipleOf",
-    ] {
-        assert!(
-            from_openapi.get(rule).is_none(),
-            "popular offset declares {rule}: {from_openapi}"
-        );
-    }
+    assert_eq!(offset_openapi["type"], "integer", "popular offset");
+    assert_eq!(offset_openapi["default"], 0, "popular offset");
+    assert_eq!(offset_openapi["minimum"], 0, "popular offset");
+    assert!(offset_openapi.get("maximum").is_none(), "{offset_openapi}");
     Ok(())
 }
 
@@ -316,6 +305,20 @@ async fn mounted_skills_sh_mutations_validate_payloads_and_reach_workspace_looku
     assert_eq!(invalid_install["issues"][0]["field"], "repo");
     assert_eq!(
         invalid_install["issues"][0]["message"],
+        "Invalid input: expected string, received number"
+    );
+
+    let (status, invalid_mount) = send(
+        &router,
+        Method::POST,
+        "/api/workspaces/workspace-fixture/skills-sh/install",
+        Some(json!({"owner":"example","repo":"skills","skillName":"demo","mount":7})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{invalid_mount}");
+    assert_eq!(invalid_mount["issues"][0]["field"], "mount");
+    assert_eq!(
+        invalid_mount["issues"][0]["message"],
         "Invalid input: expected string, received number"
     );
 

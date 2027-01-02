@@ -1,0 +1,216 @@
+use dioxus::prelude::*;
+
+use super::api::{self, Automation};
+use super::automation_form::{AutomationForm, AutomationFormValues, values_from_run};
+use super::common_ui::{
+    ErrorState, Loading, access_error, automations_path, navigate, request_error,
+};
+
+#[component]
+pub fn AutomationNewScreen(project_id: String) -> Element {
+    let params = super::common_ui::current_query();
+    let source_id = params.get("from_run").map(str::to_owned);
+    let mut busy = use_signal(|| false);
+    let mut error = use_signal(|| None::<String>);
+    let environment_project_id = project_id.clone();
+    let source_project_id = project_id.clone();
+    let environments =
+        use_resource(move || async move { api::environments(&environment_project_id).await });
+    let requested_source_id = source_id.clone();
+    let source = use_resource(move || {
+        let source_id = requested_source_id.clone();
+        async move {
+            let Some(id) = source_id else {
+                return Ok(None);
+            };
+            let run = api::run(&source_project_id, &id).await?;
+            let state = api::run_state(&source_project_id, &id).await.ok();
+            let settings = api::run_settings(&source_project_id, &id).await.ok();
+            Ok::<_, api::RequestError>(Some((run, state, settings)))
+        }
+    });
+    let envs = environments.read();
+    let source_data = source.read();
+    let source_error = source_data
+        .as_ref()
+        .and_then(|result| result.as_ref().err());
+    let loaded_source = source_data
+        .as_ref()
+        .and_then(|result| result.as_ref().ok())
+        .and_then(Option::as_ref);
+    let env_values = envs
+        .as_ref()
+        .and_then(|result| result.as_ref().ok())
+        .cloned()
+        .unwrap_or_default();
+    let values = loaded_source
+        .map(|(run, state, settings)| {
+            values_from_run(run, state.as_ref(), settings.as_ref(), &env_values)
+        })
+        .unwrap_or_default();
+    let env_error = envs
+        .as_ref()
+        .and_then(|result| result.as_ref().err())
+        .map(|error| {
+            request_error(
+                error,
+                "Couldn't load environments. Refresh the page and try again.",
+            )
+        });
+    let path = automations_path(&project_id);
+    let cancel_path = path.clone();
+
+    rsx! {
+        main { class: "s8-page", "data-testid": "automation-new-screen",
+            nav { aria_label: "Breadcrumb", a { href: "{path}", "Automations" } " › New automation" }
+            h1 { "New automation" }
+            p { "Define a workflow that Fabro can run on demand, on a schedule, or via the API. You can refine the graph and per-stage prompts after it's created." }
+            if source_id.is_some() && source_data.is_none() {
+                Loading { message: "Loading source run…".to_owned() }
+            }
+            if source_error.is_some() {
+                p { role: "alert", "The source run could not be loaded. You can still fill it out manually." }
+            }
+            if let Some(Err(cause)) = envs.as_ref() {
+                if let Some(element) = access_error(cause) {
+                    {element}
+                }
+            }
+            AutomationForm {
+                values,
+                environments: env_values,
+                environments_loading: envs.is_none(),
+                environments_error: env_error,
+                submit_label: "Create automation".to_owned(),
+                busy: busy(),
+                error: error(),
+                lock_id_and_target: false,
+                on_change: move |_| error.set(None),
+                on_cancel: move |_| navigate(cancel_path.clone()),
+                on_submit: move |values: AutomationFormValues| {
+                    if busy() { return; }
+                    busy.set(true);
+                    error.set(None);
+                    let destination = automations_path(&project_id);
+                    let request_project_id = project_id.clone();
+                    spawn(async move {
+                        match api::create_automation(&request_project_id, &values.input()).await {
+                            Ok(_) => navigate(destination),
+                            Err(cause) => {
+                                error.set(Some(request_error(&cause, "Couldn't create the automation. Please try again.")));
+                                busy.set(false);
+                            }
+                        }
+                    });
+                },
+            }
+        }
+    }
+}
+
+#[component]
+pub fn AutomationEditScreen(project_id: String, id: String) -> Element {
+    let mut refresh = use_signal(|| 0_u32);
+    let mut busy = use_signal(|| false);
+    let mut error = use_signal(|| None::<String>);
+    let automation_project_id = project_id.clone();
+    let environment_project_id = project_id.clone();
+    let automation_resource = use_resource(move || {
+        let id = id.clone();
+        async move {
+            refresh();
+            api::automation(&automation_project_id, &id).await
+        }
+    });
+    let mut environments =
+        use_resource(move || async move { api::environments(&environment_project_id).await });
+    let current = automation_resource.read();
+    let envs = environments.read();
+
+    rsx! {
+        main { class: "s8-page", "data-testid": "automation-edit-screen",
+            if let Some(Err(cause)) = current.as_ref() {
+                if let Some(element) = access_error(cause) {
+                    {element}
+                } else {
+                    ErrorState {
+                        title: "Automation".to_owned(),
+                        message: "Couldn't load this automation. It may have been deleted.".to_owned(),
+                        on_retry: move |_| *refresh.write() = refresh().wrapping_add(1),
+                    }
+                }
+            } else if current.is_none() || envs.is_none() {
+                Loading { message: "Loading automation…".to_owned() }
+            } else if let (Some(Ok(automation)), Some(Ok(environments))) = (current.as_ref(), envs.as_ref()) {
+                EditForm {
+                    key: "{automation.id}-{automation.revision}",
+                    project_id: project_id.clone(),
+                    automation: automation.clone(),
+                    environments: environments.clone(),
+                    environments_error: None,
+                    busy: busy(),
+                    error: error(),
+                    on_busy: move |value| busy.set(value),
+                    on_error: move |value| error.set(value),
+                }
+            } else if let Some(Err(cause)) = envs.as_ref() {
+                ErrorState { title: "Environments".to_owned(), message: request_error(cause, "Couldn't load environments."), on_retry: move |_| environments.restart() }
+            }
+        }
+    }
+}
+
+#[component]
+fn EditForm(
+    project_id: String,
+    automation: Automation,
+    environments: Vec<api::Environment>,
+    environments_error: Option<String>,
+    busy: bool,
+    error: Option<String>,
+    on_busy: EventHandler<bool>,
+    on_error: EventHandler<Option<String>>,
+) -> Element {
+    let path = automations_path(&project_id);
+    let values = AutomationFormValues::from_automation(&automation);
+    let id = automation.id.clone();
+    let revision = automation.revision.clone();
+    let cancel_path = path.clone();
+    rsx! {
+        nav { aria_label: "Breadcrumb", a { href: "{path}", "Automations" } " › {automation.name}" }
+        h1 { "Edit automation" }
+        AutomationForm {
+            values,
+            environments,
+            environments_loading: false,
+            environments_error,
+            submit_label: "Save changes".to_owned(),
+            busy,
+            error,
+            lock_id_and_target: true,
+            on_change: move |_| on_error.call(None),
+            on_cancel: move |_| navigate(cancel_path.clone()),
+            on_submit: move |values: AutomationFormValues| {
+                if busy { return; }
+                on_busy.call(true);
+                on_error.call(None);
+                let destination = automations_path(&project_id);
+                let id = id.clone();
+                let revision = revision.clone();
+                let request_project_id = project_id.clone();
+                spawn(async move {
+                    match api::replace_automation(&request_project_id, &id, &revision, &values.input()).await {
+                        Ok(_) => {
+                            on_busy.call(false);
+                            navigate(destination);
+                        }
+                        Err(cause) => {
+                            on_error.call(Some(request_error(&cause, "Couldn't update the automation. Please try again.")));
+                            on_busy.call(false);
+                        }
+                    }
+                });
+            },
+        }
+    }
+}

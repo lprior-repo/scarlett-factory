@@ -7,7 +7,7 @@ use crate::{api, shell::ErrorNotice};
 
 mod answer;
 mod cancel;
-mod picker;
+pub(crate) mod picker;
 mod preview;
 mod start;
 mod timeline;

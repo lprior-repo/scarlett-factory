@@ -4,6 +4,7 @@ use sqlx::{Connection as _, PgPool};
 
 use super::factory_js_text::json_type as received;
 use super::factory_scarlett_api_observability::DOMAIN_UNAVAILABLE;
+use super::observability_scope::ObservabilityScope;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Kind {
@@ -31,8 +32,6 @@ const MAX_IDS: usize = 1_000;
 const DELETE_SQL: &str = "DELETE FROM public.scarlett_observability_events
      WHERE kind = $2
        AND id = ANY($1::text[])
-       AND COALESCE(payload->>'organizationId', 'local') = 'local'
-       AND COALESCE(payload->>'userId', 'local') = 'local'
        AND ($3::text IS NULL OR payload->>'organizationId' = $3)
        AND ($4::text IS NULL OR payload->>'resourceId' = $4)";
 const SET_DEADLINE: &str = "SET LOCAL statement_timeout = '4s'";
@@ -132,7 +131,12 @@ fn optional_string(
     }
 }
 
-async fn delete(pool: &PgPool, args: &DeleteArgs, kind: Kind) -> Result<(), String> {
+async fn delete(
+    pool: &PgPool,
+    scope: &ObservabilityScope,
+    args: &DeleteArgs,
+    kind: Kind,
+) -> Result<(), String> {
     let mut connection = pool.acquire().await.map_err(|error| error.to_string())?;
     connection.close_on_drop();
     let mut transaction = connection
@@ -143,7 +147,7 @@ async fn delete(pool: &PgPool, args: &DeleteArgs, kind: Kind) -> Result<(), Stri
         .execute(&mut *transaction)
         .await
         .map_err(|error| error.to_string())?;
-    sqlx::query(DELETE_SQL)
+    sqlx::query(&format!("{DELETE_SQL} AND {}", scope.event_predicate("")))
         .bind(&args.ids)
         .bind(kind.name())
         .bind(args.organization_id.as_deref())
@@ -160,23 +164,23 @@ async fn delete(pool: &PgPool, args: &DeleteArgs, kind: Kind) -> Result<(), Stri
 pub(super) async fn handle(
     pool: &PgPool,
     body: Option<Value>,
-    local: bool,
+    scope: Option<&ObservabilityScope>,
     kind: Kind,
 ) -> Result<(StatusCode, Value), String> {
     let args = match validate(body, kind) {
         Ok(args) => args,
         Err(response) => return Ok(response),
     };
-    if !local {
+    let Some(scope) = scope else {
         return Ok((
             StatusCode::NOT_IMPLEMENTED,
             json!({"error": DOMAIN_UNAVAILABLE}),
         ));
-    }
+    };
     if args.ids.is_empty() {
         return Ok((StatusCode::OK, json!({"success": true})));
     }
-    tokio::time::timeout(QUERY_DEADLINE, delete(pool, &args, kind))
+    tokio::time::timeout(QUERY_DEADLINE, delete(pool, scope, &args, kind))
         .await
         .map_err(|_| "observability signal delete deadline elapsed".to_owned())??;
     Ok((StatusCode::OK, json!({"success": true})))

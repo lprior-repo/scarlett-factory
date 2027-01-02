@@ -230,6 +230,7 @@ pub(super) fn CommandPalette(is_open: Signal<bool>) -> Element {
     }
 }
 
+#[cfg_attr(test, allow(dead_code))]
 struct Shortcut {
     window: web_sys::Window,
     handler: Closure<dyn FnMut(KeyboardEvent)>,
@@ -246,6 +247,7 @@ impl Drop for Shortcut {
     }
 }
 
+#[cfg_attr(test, allow(dead_code))]
 pub(super) fn use_shortcuts(mut is_open: Signal<bool>) {
     use_hook(move || {
         let window = web_sys::window()?;

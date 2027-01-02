@@ -3,6 +3,7 @@ mod baseline;
 mod clock;
 mod cluster;
 mod config;
+mod durability;
 mod durable;
 mod engine_op;
 mod error;
@@ -42,8 +43,9 @@ async fn run_one(
     operation: &mut impl Operation,
 ) -> Result<Measured> {
     let scaled = Plan {
-        warmup: config.scaled(base.warmup),
-        samples: config.scaled(base.samples),
+        warmup: config.warmup(base.warmup),
+        samples: config.samples(base.samples),
+        gated: base.gated || config.has_own_limit(base.name),
         ..base
     };
     measure(scaled, seed, operation).await
@@ -193,13 +195,19 @@ async fn run_all(config: &Config, label: &str) -> Result<Vec<Measured>> {
 }
 
 async fn report_run(config: &Config, profile: &str) -> Result<report::Verdict> {
+    if cfg!(debug_assertions) {
+        return Err(error::BenchError::Prerequisite(String::from(
+            "this binary was built without release optimisation; use the bench subcommand",
+        )));
+    }
+    durability::require(&durable::connect(&config.database_url).await?).await?;
     let label = format!("lat{}", Uuid::new_v4().simple());
-    let load_before = report::load_average()?;
+    let load_before = report::MachineLoad::read()?;
     let cpu_before = report::cpu_counters()?;
     let rows = run_all(config, &label).await?;
     let environment = report::Environment {
         load_before,
-        load_after: report::load_average()?,
+        load_after: report::MachineLoad::read()?,
         busy_percent: report::busy_percent(cpu_before, report::cpu_counters()?)?,
         cpus: report::cpus()?,
     };
@@ -243,11 +251,7 @@ async fn measure_main(args: Vec<String>) -> ExitCode {
     for miss in &verdict.misses {
         eprintln!("limit missed: {miss}");
     }
-    if verdict.misses.is_empty() {
-        ExitCode::SUCCESS
-    } else {
-        ExitCode::from(1)
-    }
+    ExitCode::from(verdict.exit_code())
 }
 
 fn main() -> ExitCode {

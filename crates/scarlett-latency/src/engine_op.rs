@@ -1,14 +1,14 @@
 use std::hint::black_box;
 use std::rc::Rc;
 
-use scarlett_flow::engine::{Admission, Command, Event, Outcome, Out, State, Status, apply, start};
+use scarlett_flow::engine::{Admission, Command, Event, Out, Outcome, State, Status, apply, start};
 use scarlett_flow::ids::FiringId;
 use scarlett_flow::{CheckedGraph, yaml};
 use serde_json::json;
 
 use crate::clock::{Stopwatch, nanos};
-use crate::sampler::Operation;
 use crate::error::{BenchError, Result};
+use crate::sampler::Operation;
 
 const ONE_STEP: &str = "nodes: {only: {step: noop}}\n";
 const MAX_DRIVE_TURNS: usize = 16;
@@ -43,7 +43,11 @@ fn finish_one_step(salt: u64) -> Result<(u64, State)> {
     }
     let (firing, attempt) = step.ok_or_else(|| engine("step never started"))?;
     let outcome = Outcome::new(Status::Success, json!(null));
-    let event = Event::Finished { firing, attempt, outcome };
+    let event = Event::Finished {
+        firing,
+        attempt,
+        outcome,
+    };
     let (state, out) = apply(state, black_box(event), out);
     let elapsed = watch.elapsed();
     black_box(out);
@@ -56,7 +60,9 @@ fn checked_graph() -> Result<CheckedGraph> {
 
 fn started_step(commands: &[Command]) -> Option<(FiringId, u32)> {
     commands.iter().find_map(|command| match command {
-        Command::Start { firing, attempt, .. } => Some((*firing, *attempt)),
+        Command::Start {
+            firing, attempt, ..
+        } => Some((*firing, *attempt)),
         _ => None,
     })
 }

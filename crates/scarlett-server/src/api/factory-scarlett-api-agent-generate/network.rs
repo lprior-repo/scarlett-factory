@@ -18,7 +18,7 @@ const MEMORY_REQUIRED: &str = "Memory is required for the agent network to funct
 const RESOURCE_REQUIRED: &str = "A resource ID is required when using memory. Provide memory.resource in the request body, or configure server auth with mapUserToResourceId to derive it from the authenticated user.";
 const MAX_ITERATIONS: usize = 10;
 
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(in crate::units) struct PendingTool {
     decision: Value,
     results: Vec<Value>,
@@ -46,6 +46,7 @@ struct Network {
     prefetched: Option<String>,
     pending: Option<Value>,
     approval_claim: Option<String>,
+    execution_claim: Option<String>,
     approval_call_id: Option<String>,
     execution_unresolved: bool,
     pending_cursor: Option<super::approval::Cursor>,
@@ -72,10 +73,11 @@ pub(in crate::units) async fn handle(
             request.headers(),
         );
     };
-    let (request, input) = match agents::validate_agent_execution_body(request).await {
-        Ok(parsed) => parsed,
-        Err(response) => return response,
-    };
+    let (request, input) =
+        match agents::validate_capped_agent_execution_body(request, 4_718_592).await {
+            Ok(parsed) => parsed,
+            Err(response) => return response,
+        };
     let (parts, _) = request.into_parts();
     run(storage, auth, parts, agent_id, input, None).await
 }
@@ -84,6 +86,22 @@ pub(in crate::units) async fn decide(
     Extension(storage): Extension<ProjectReads>,
     Path(agent): Path<String>,
     request: Request,
+) -> Response {
+    let action = super::parse_path(request.uri().path()).map(|(_, action)| action);
+    let approved = match action {
+        Some("approve-network-tool-call") => Some(true),
+        Some("decline-network-tool-call") => Some(false),
+        Some("network/approval") => None,
+        _ => return super::plain_not_found(request.headers()),
+    };
+    decide_inner(storage, agent, request, approved).await
+}
+
+async fn decide_inner(
+    storage: ProjectReads,
+    agent: String,
+    request: Request,
+    path_decision: Option<bool>,
 ) -> Response {
     use super::approval::{ClaimError, claim};
     let Ok(auth) = resolve_request_auth(&request) else {
@@ -104,15 +122,58 @@ pub(in crate::units) async fn decide(
     let Ok(bytes) = axum::body::to_bytes(body, 65536).await else {
         return invalid();
     };
-    let Ok(input) = serde_json::from_slice::<Value>(&bytes) else {
-        return invalid();
+    let input = match serde_json::from_slice::<Value>(&bytes) {
+        Ok(Value::Object(input)) => Value::Object(input),
+        Ok(value) => {
+            return super::super::factory_scarlett_api_agents::root_not_object(
+                &value,
+                &parts.headers,
+            );
+        }
+        Err(error) => {
+            return super::super::factory_scarlett_api_agents::malformed_json(
+                &bytes,
+                &error,
+                &parts.headers,
+            );
+        }
     };
-    let approved = match input["decision"].as_str() {
-        Some("approve") => true,
-        Some("decline") => false,
-        _ => return invalid(),
+    let approved = match path_decision {
+        Some(approved) => approved,
+        None => match input["decision"].as_str() {
+            Some("approve") => true,
+            Some("decline") => false,
+            _ => return invalid(),
+        },
     };
-    if ["runId", "threadId", "resourceId"]
+    if path_decision.is_some() {
+        let issues: Vec<Value> = ["runId"]
+            .into_iter()
+            .filter_map(|field| {
+                super::super::factory_scarlett_api_agents::string_schema_issue(
+                    field,
+                    input.get(field),
+                )
+            })
+            .collect();
+        if !issues.is_empty() {
+            return native_json(
+                StatusCode::BAD_REQUEST,
+                json!({"error":"Invalid request body","issues":issues}),
+                &parts.headers,
+            );
+        }
+        if input["runId"].as_str().is_some_and(str::is_empty) {
+            return native_json(
+                StatusCode::BAD_REQUEST,
+                json!({"error":"Run id is required"}),
+                &parts.headers,
+            );
+        }
+        if !agents::agent_is_registered(&agent) {
+            return agents::agent_not_found(&agent, &parts.headers);
+        }
+    } else if ["runId", "threadId", "resourceId"]
         .iter()
         .any(|key| input[*key].as_str().is_none_or(str::is_empty))
     {
@@ -126,12 +187,13 @@ pub(in crate::units) async fn decide(
             json!({"error":"Approval no longer pending"}),
             &parts.headers,
         ),
-        Err(ClaimError::NetworkResumeUncertain) => native_json(
+        Err(ClaimError::ResumeUncertain) => native_json(
             StatusCode::CONFLICT,
-            json!({"error":super::approval::NETWORK_RESUME_UNCERTAIN}),
+            json!({"error":super::approval::RESUME_UNCERTAIN}),
             &parts.headers,
         ),
-        Err(_) => native_json(
+        Err(ClaimError::Admission(response)) => *response,
+        Err(ClaimError::Missing | ClaimError::ForeignThread) => native_json(
             StatusCode::NOT_FOUND,
             json!({"error":"No suspended run"}),
             &parts.headers,
@@ -225,10 +287,12 @@ async fn run(
             .extensions
             .get::<std::sync::Arc<Selections>>()
             .map(AsRef::as_ref);
-        let configured = match Selections::generation(selected, &agent_id, &root, false).await {
-            Ok(configured) => configured,
-            Err(error) => return_after_recovery!(super::selection_unavailable(&error, headers)),
-        };
+        let scope = super::super::parity::mastra::stored_scope::StoredScope::of(&parts.extensions);
+        let configured =
+            match Selections::generation(selected, scope, &agent_id, &root, false).await {
+                Ok(configured) => configured,
+                Err(error) => return_after_recovery!(super::selection_unavailable(&error, headers)),
+            };
         let model = match input["model"].as_str() {
             Some(requested) if super::valid_model_id(requested) => {
                 let provider = configured
@@ -420,9 +484,9 @@ async fn run(
         None => false,
     };
     let mut resume_cursor = if resume { resume_cursor.take() } else { None };
-    let resume = match resume_cursor.take() {
-        Some(mut state) => match state.network.take() {
-            Some(saved) => Some((state, saved)),
+    let resume = match resume_cursor.as_ref() {
+        Some(state) => match state.network.clone() {
+            Some(saved) => Some((state.clone(), saved)),
             None => return memory_error(headers),
         },
         None => None,
@@ -458,6 +522,7 @@ async fn run(
         prefetched: None,
         pending: None,
         approval_claim,
+        execution_claim: None,
         approval_call_id,
         execution_unresolved: false,
         pending_cursor: None,
@@ -616,11 +681,23 @@ async fn restore_claimed_cursor(
     }
     snapshot["status"] = Value::String("suspended".into());
     snapshot["claim"] = Value::Null;
+    let snapshot_object = snapshot
+        .as_object_mut()
+        .ok_or_else(|| sqlx::Error::Protocol("Claimed network approval is not an object".into()))?;
+    for field in [
+        "rollbackIndex",
+        "rollbackCall",
+        "claimExpiresAt",
+        "executionStarted",
+        "executionOwner",
+    ] {
+        snapshot_object.remove(field);
+    }
     let mut tx = pool.begin().await?;
     let changed = sqlx::query(
         r#"UPDATE public.scarlett_workflow_snapshot SET snapshot=$4,"updatedAt"=now(),"updatedAtZ"=now()
            WHERE workflow_name=$1 AND run_id=$2 AND snapshot->>'claim'=$3
-             AND snapshot->>'status'='resuming'"#,
+             AND snapshot->>'status'='resuming' AND NOT snapshot ? 'executionStarted'"#,
     )
     .bind(super::approval::WORKFLOW)
     .bind(&state.run_id)
@@ -634,14 +711,19 @@ async fn restore_claimed_cursor(
         ));
     }
     let journal_changed = sqlx::query(
-        r#"UPDATE public.scarlett_workflow_snapshot SET snapshot=jsonb_set(snapshot,'{status}','\"suspended\"'::jsonb),"updatedAt"=now(),"updatedAtZ"=now()
+        r#"UPDATE public.scarlett_workflow_snapshot SET snapshot=jsonb_set(jsonb_set(snapshot,'{status}','"suspended"'::jsonb),'{epoch}',to_jsonb(COALESCE((snapshot->>'epoch')::int,0)+1)),"updatedAt"=now(),"updatedAtZ"=now()
            WHERE workflow_name=$1 AND run_id=$2 AND snapshot->>'owner'=$3
-             AND snapshot->>'agentId'=$4 AND snapshot->>'status' IN ('running','suspended','aborted')"#,
+             AND snapshot->>'agentId'=$4 AND snapshot->>'status' IN ('running','suspended','aborted')
+             AND NOT EXISTS (SELECT 1 FROM public.scarlett_workflow_snapshot AS approval
+               WHERE approval.workflow_name=$5 AND approval.run_id=$1
+                 AND approval.snapshot->>'status'='resuming'
+                 AND approval.snapshot ? 'executionStarted')"#,
     )
     .bind("native-agent-stream")
     .bind(&state.run_id)
     .bind(&state.owner)
     .bind(&state.agent_id)
+    .bind(super::approval::WORKFLOW)
     .execute(&mut *tx)
     .await?;
     if journal_changed.rows_affected() != 1 {
@@ -700,7 +782,13 @@ async fn persist_frame(
     journal.append_in(&mut tx, &plan).await?;
     if !truncated && let Some(cursor) = network.pending_cursor.as_ref() {
         cursor
-            .persist(&mut *tx, network.approval_claim.as_deref())
+            .persist(
+                &mut *tx,
+                network
+                    .execution_claim
+                    .as_deref()
+                    .or(network.approval_claim.as_deref()),
+            )
             .await?;
     }
     if !truncated && let Some(text) = network.terminal_memory.as_deref() {
@@ -717,7 +805,10 @@ async fn persist_frame(
             other => sqlx::Error::Protocol(other.to_string()),
         })?;
     }
-    if let Some(claim) = network.approval_claim.as_deref()
+    if let Some(claim) = network
+        .execution_claim
+        .as_deref()
+        .or(network.approval_claim.as_deref())
         && status != "running"
         && (status != "suspended" || truncated)
         && !network.execution_unresolved
@@ -738,7 +829,10 @@ async fn persist_frame(
             saved_status == plan.status() && *count == plan.next_index()
         });
         let cursor_committed = if network.execution_unresolved
-            && let Some(claim) = network.approval_claim.as_deref()
+            && let Some(claim) = network
+                .execution_claim
+                .as_deref()
+                .or(network.approval_claim.as_deref())
         {
             sqlx::query_scalar::<_, bool>(
                 "SELECT EXISTS (SELECT 1 FROM public.scarlett_workflow_snapshot WHERE workflow_name=$1 AND run_id=$2 AND snapshot->>'claim'=$3 AND snapshot->>'executionStarted'='true' AND snapshot->>'status'='resuming')",
@@ -759,7 +853,10 @@ async fn persist_frame(
             .fetch_one(&network.storage.pool)
                 .await?
         } else if status != "running"
-            && let Some(claim) = network.approval_claim.as_deref()
+            && let Some(claim) = network
+                .execution_claim
+                .as_deref()
+                .or(network.approval_claim.as_deref())
         {
             !sqlx::query_scalar::<_, bool>(
                 "SELECT EXISTS (SELECT 1 FROM public.scarlett_workflow_snapshot WHERE workflow_name=$1 AND run_id=$2 AND snapshot->>'claim'=$3 AND snapshot->>'status'='resuming')",
@@ -784,6 +881,7 @@ async fn persist_frame(
     }
     if status != "running" && !network.execution_unresolved {
         network.approval_claim = None;
+        network.execution_claim = None;
     }
     network.events.clear();
     if truncated {
@@ -881,6 +979,7 @@ impl Network {
         let job = queue::Generation {
             storage: self.storage.clone(),
             browser: None,
+            browser_scope: None,
             auth: self.auth.clone(),
             judge: self.parts.extensions.get().cloned().unwrap_or_default(),
             #[cfg(test)]
@@ -989,19 +1088,20 @@ impl Network {
         let id = decision["primitiveId"].as_str().unwrap_or_default();
         let primitive = &self.primitives[id];
         let prompt = decision["prompt"].as_str().unwrap_or_default();
-        if let (Some(claim), Some(call_id)) = (
-            self.approval_claim.as_deref(),
-            self.approval_call_id.as_deref(),
-        ) {
-            super::approval::mark_network_execution_started(
-                &self.storage.pool,
-                &self.run_id,
-                claim,
-            )
-            .await
-            .map_err(|error| failure(error.to_string()))?;
-            self.execution_unresolved = true;
-            let result = self.dispatch(primitive, prompt).await;
+        let call_id = self.approval_call_id.clone();
+        if self.execution_claim.is_none()
+            && let Some(claim) = self.approval_claim.as_deref()
+        {
+            self.execution_claim = Some(
+                super::approval::mark_execution_started(&self.storage.pool, &self.run_id, claim)
+                    .await
+                    .map_err(|error| failure(error.to_string()))?,
+            );
+        }
+        self.execution_unresolved = self.execution_claim.is_some() && call_id.is_some();
+        let result = self.dispatch(primitive, prompt).await;
+        if let (Some(claim), Some(call_id)) = (self.execution_claim.as_deref(), call_id.as_deref())
+        {
             let saved = result.clone().map_err(|error| {
                 error.1["error"]
                     .as_str()
@@ -1017,13 +1117,13 @@ impl Network {
                 &saved,
             )
             .await
-            .map_err(|_| failure(super::approval::NETWORK_RESUME_UNCERTAIN))?;
+            .map_err(|_| failure(super::approval::RESUME_UNCERTAIN))?;
             self.execution_unresolved = false;
             self.approval_call_id = None;
-            let result = result?;
-            return self.record(&decision, result).await;
+        } else {
+            self.execution_unresolved = false;
         }
-        let result = self.dispatch(primitive, prompt).await?;
+        let result = result?;
         self.record(&decision, result).await
     }
     async fn record(&mut self, decision: &Value, result: Value) -> Result<(), Failure> {
