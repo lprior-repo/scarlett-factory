@@ -219,6 +219,13 @@ pub struct Activation {
     pub current_task: Option<String>,
 }
 
+fn chunk_message_tokens(chunk: &BufferedChunk) -> f64 {
+    match chunk.message_tokens {
+        Some(tokens) => tokens,
+        None => 0.0,
+    }
+}
+
 pub fn activate(
     chunks: &[BufferedChunk],
     pending_message_tokens: f64,
@@ -230,21 +237,19 @@ pub fn activate(
     if chunks.is_empty() {
         return None;
     }
-    let weights: Vec<f64> = chunks
-        .iter()
-        .map(|c| c.message_tokens.unwrap_or(0.0))
-        .collect();
+    let weights: Vec<f64> = chunks.iter().map(chunk_message_tokens).collect();
     let n = select_chunk_count(&weights, pending_message_tokens, policy);
     let activated = || chunks.iter().take(n);
 
     let observation_sum: f64 = activated().map(|c| c.token_count).sum();
-    let message_sum: f64 = activated().map(|c| c.message_tokens.unwrap_or(0.0)).sum();
+    let message_sum: f64 = activated().map(chunk_message_tokens).sum();
     let observation_tokens = js_round(observation_sum);
     let message_tokens = js_round(message_sum);
     let latest = chunks.get(n.saturating_sub(1))?;
-    let boundary_ms = input_last_observed_ms
-        .or(latest.last_observed_at_ms)
-        .unwrap_or(now_ms);
+    let boundary_ms = match input_last_observed_ms.or(latest.last_observed_at_ms) {
+        Some(ms) => ms,
+        None => now_ms,
+    };
 
     Some(Activation {
         chunks_activated: n,
@@ -275,13 +280,16 @@ pub fn message_boundary(iso_at: &str) -> String {
 }
 
 pub fn max_message_timestamp_ms(created_ms: &[Option<i64>], now_ms: i64) -> i64 {
-    created_ms
+    match created_ms
         .iter()
         .flatten()
         .copied()
         .filter(|ms| *ms > 0)
         .max()
-        .unwrap_or(now_ms)
+    {
+        Some(ms) => ms,
+        None => now_ms,
+    }
 }
 
 pub fn merge_active_observations(
@@ -311,7 +319,10 @@ pub struct NewChunk<'a> {
 
 fn js_json_number(value: f64) -> Value {
     if value.is_finite() && value.fract() == 0.0 && value.abs() < 9.0e15 {
-        Value::from(value as i64)
+        match i64::try_from(value) {
+            Ok(integer) => Value::from(integer),
+            Err(_) => Value::from(value),
+        }
     } else {
         Value::from(value)
     }
@@ -331,7 +342,7 @@ pub fn stored_chunk_json(chunk: &NewChunk<'_>) -> Value {
     obj.insert("messageIds".to_owned(), Value::from(chunk.message_ids));
     obj.insert(
         "messageTokens".to_owned(),
-        js_json_number(js_round(chunk.message_tokens.unwrap_or(0.0))),
+        js_json_number(js_round(chunk_message_tokens(chunk))),
     );
     obj.insert(
         "lastObservedAt".to_owned(),

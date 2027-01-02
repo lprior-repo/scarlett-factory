@@ -32,8 +32,8 @@ pub struct OmMessage {
 #[derive(Default)]
 struct PartCount {
     tokens: u64,
-    overhead_delta: i64,
-    extra_messages: u64,
+    overhead_delta: i32,
+    extra_messages: f64,
 }
 
 impl PartCount {
@@ -48,7 +48,7 @@ impl PartCount {
 pub fn count_message(message: &OmMessage) -> Result<i64, OmError> {
     let mut payload = estimate_text(&message.role);
     let mut overhead = TOKENS_PER_MESSAGE;
-    let mut extra_messages: u64 = 0;
+    let mut extra_messages: f64 = 0.0;
     match &message.content {
         Value::String(_) => {
             payload += count_js_string(&message.content, "message.content")?;
@@ -58,7 +58,7 @@ pub fn count_message(message: &OmMessage) -> Result<i64, OmError> {
                 for part in parts {
                     let count = count_part(part)?;
                     payload += count.tokens;
-                    overhead += count.overhead_delta as f64;
+                    overhead += f64::from(count.overhead_delta);
                     extra_messages += count.extra_messages;
                 }
             } else if let Some(text) = content.get("content") {
@@ -67,10 +67,11 @@ pub fn count_message(message: &OmMessage) -> Result<i64, OmError> {
         }
         _ => {}
     }
-    if extra_messages > 0 {
-        overhead += extra_messages as f64 * TOKENS_PER_MESSAGE;
+    if extra_messages > 0.0 {
+        overhead += extra_messages * TOKENS_PER_MESSAGE;
     }
-    Ok(js_round(payload as f64 + overhead) as i64)
+    let total = js_round(payload as f64 + overhead);
+    i64::try_from(total).map_err(|_| OmError::InvalidField("message token count"))
 }
 
 pub fn count_messages<M: Borrow<OmMessage>>(messages: &[M]) -> Result<i64, OmError> {
@@ -107,7 +108,10 @@ fn count_part(part: &Value) -> Result<PartCount, OmError> {
         return Err(OmError::UnsupportedPart(kind.to_owned()));
     }
     if kind == Some("text") {
-        let text = part.get("text").unwrap_or(&NULL);
+        let text = match part.get("text") {
+            Some(text) => text,
+            None => &NULL,
+        };
         return Ok(PartCount::plain(count_js_string(
             text,
             "message.content.parts[].text",
@@ -138,7 +142,7 @@ fn count_tool_invocation(part: &Value) -> Result<Option<PartCount>, OmError> {
         }
         Some("approval-responded") => {
             let mut count = count_tool_call_signature(invocation)?;
-            count.extra_messages = 1;
+            count.extra_messages = 1.0;
             count.tokens += count_js_string(
                 approval_reason(invocation),
                 "toolInvocation.approval.reason",
@@ -147,7 +151,7 @@ fn count_tool_invocation(part: &Value) -> Result<Option<PartCount>, OmError> {
         }
         Some("result" | "output-denied" | "output-error") => {
             let mut count = count_tool_call_signature(invocation)?;
-            count.extra_messages = 1;
+            count.extra_messages = 1.0;
             match tool_outcome(part)? {
                 ToolOutcome::Result { value, .. } => {
                     count.tokens += estimate_text(&stringify_tool_result(value));
@@ -168,10 +172,11 @@ fn count_tool_invocation(part: &Value) -> Result<Option<PartCount>, OmError> {
 }
 
 fn count_tool_call_signature(invocation: &Value) -> Result<PartCount, OmError> {
-    let mut count = PartCount::plain(count_js_string(
-        invocation.get("toolName").unwrap_or(&NULL),
-        "toolInvocation.toolName",
-    )?);
+    let tool_name = match invocation.get("toolName") {
+        Some(name) => name,
+        None => &NULL,
+    };
+    let mut count = PartCount::plain(count_js_string(tool_name, "toolInvocation.toolName")?);
     if let Some(args) = invocation.get("args") {
         match args {
             Value::String(_) => {
@@ -194,8 +199,12 @@ pub enum ToolOutcome<'a> {
 }
 
 pub fn tool_outcome(part: &Value) -> Result<ToolOutcome<'_>, OmError> {
-    let invocation = &part["toolInvocation"];
-    match invocation["state"].as_str() {
+    let invocation = match part.get("toolInvocation") {
+        Some(invocation) => invocation,
+        None => &NULL,
+    };
+    let state = invocation.get("state").and_then(Value::as_str);
+    match state {
         Some("output-denied") => {
             return Ok(ToolOutcome::Denied(match approval_reason(invocation) {
                 Value::String(text) if !is_blank(text) => text,
@@ -234,10 +243,13 @@ pub fn tool_outcome(part: &Value) -> Result<ToolOutcome<'_>, OmError> {
 }
 
 fn approval_reason(invocation: &Value) -> &Value {
-    invocation
+    match invocation
         .get("approval")
         .and_then(|approval| approval.get("reason"))
-        .unwrap_or(&NULL)
+    {
+        Some(reason) => reason,
+        None => &NULL,
+    }
 }
 
 pub fn tool_error_text_to_string(error_text: Option<&Value>) -> String {
@@ -410,7 +422,10 @@ fn write_newline(indent: Option<usize>, depth: usize, out: &mut String) {
 }
 
 fn write_js_string(text: &str, out: &mut String) {
-    out.push_str(&serde_json::to_string(text).unwrap_or_default());
+    match serde_json::to_string(text) {
+        Ok(encoded) => out.push_str(&encoded),
+        Err(_) => out.push_str(""),
+    }
 }
 
 fn write_js_number(number: &Number, out: &mut String) {
@@ -425,12 +440,17 @@ fn write_js_number(number: &Number, out: &mut String) {
         _ => {
             let text = number.to_string();
             match text.find('e') {
-                Some(position) if !text[position + 1..].starts_with('-') => {
-                    out.push_str(&text[..=position]);
-                    out.push('+');
-                    out.push_str(&text[position + 1..]);
-                }
-                _ => out.push_str(&text),
+                Some(position) => match text.get(position + 1..) {
+                    Some(exponent) if !exponent.starts_with('-') => {
+                        if let Some(prefix) = text.get(..=position) {
+                            out.push_str(prefix);
+                        }
+                        out.push('+');
+                        out.push_str(exponent);
+                    }
+                    _ => out.push_str(&text),
+                },
+                None => out.push_str(&text),
             }
         }
     }
@@ -530,13 +550,16 @@ fn get_unobserved_parts(message: &OmMessage) -> Vec<Value> {
             .filter(|part| part_type(part) != Some("data-om-observation-start"))
             .cloned()
             .collect(),
-        Some(end) => parts[end + 1..]
-            .iter()
-            .filter(|part| {
-                !part_type(part).is_some_and(|kind| kind.starts_with("data-om-observation-"))
-            })
-            .cloned()
-            .collect(),
+        Some(end) => match parts.get(end + 1..) {
+            Some(tail) => tail
+                .iter()
+                .filter(|part| {
+                    !part_type(part).is_some_and(|kind| kind.starts_with("data-om-observation-"))
+                })
+                .cloned()
+                .collect(),
+            None => Vec::new(),
+        },
     }
 }
 
