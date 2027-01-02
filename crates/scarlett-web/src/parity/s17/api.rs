@@ -11,7 +11,10 @@ pub struct ClientError {
 
 impl ClientError {
     pub fn new(status: Option<u16>, message: impl Into<String>) -> Self {
-        Self { status, message: message.into() }
+        Self {
+            status,
+            message: message.into(),
+        }
     }
 }
 
@@ -31,15 +34,30 @@ pub struct RequestSpec {
 
 impl RequestSpec {
     pub fn get(url: impl Into<String>) -> Self {
-        Self { method: "GET", url: url.into(), body: None, project_id: None }
+        Self {
+            method: "GET",
+            url: url.into(),
+            body: None,
+            project_id: None,
+        }
     }
 
     pub fn json(method: &'static str, url: impl Into<String>, body: Value) -> Self {
-        Self { method, url: url.into(), body: Some(body), project_id: None }
+        Self {
+            method,
+            url: url.into(),
+            body: Some(body),
+            project_id: None,
+        }
     }
 
     pub fn delete(url: impl Into<String>) -> Self {
-        Self { method: "DELETE", url: url.into(), body: None, project_id: None }
+        Self {
+            method: "DELETE",
+            url: url.into(),
+            body: None,
+            project_id: None,
+        }
     }
 }
 
@@ -66,7 +84,10 @@ pub struct StudioClient {
 
 impl StudioClient {
     pub fn new(transport: Arc<dyn Transport>) -> Self {
-        Self { transport, project_id: None }
+        Self {
+            transport,
+            project_id: None,
+        }
     }
 
     pub fn http() -> Self {
@@ -88,9 +109,15 @@ impl StudioClient {
     }
 
     pub fn required_project_id(&self) -> Result<&str, ClientError> {
-        self.project_id.as_deref().filter(|project_id| !project_id.trim().is_empty()).ok_or_else(|| {
-            ClientError::new(Some(400), "X-Scarlett-Project is required for project-scoped requests")
-        })
+        self.project_id
+            .as_deref()
+            .filter(|project_id| !project_id.trim().is_empty())
+            .ok_or_else(|| {
+                ClientError::new(
+                    Some(400),
+                    "X-Scarlett-Project is required for project-scoped requests",
+                )
+            })
     }
 
     pub async fn get(&self, url: String) -> Result<Value, ClientError> {
@@ -109,25 +136,44 @@ impl StudioClient {
         Ok(collection(&self.get(AGENTS.into()).await?, "agents"))
     }
 
-    pub async fn execute_tool(&self, id: &str, run_id: &str, data: Value, request_context: Value) -> Result<Value, ClientError> {
+    pub async fn execute_tool(
+        &self,
+        id: &str,
+        run_id: &str,
+        data: Value,
+        request_context: Value,
+    ) -> Result<Value, ClientError> {
         self.execute(RequestSpec::json(
             "POST",
             format!("{TOOLS}/{}/execute?runId={}", encode(id), encode(run_id)),
             json!({"data": data, "requestContext": request_context}),
-        )).await
+        ))
+        .await
     }
 
     pub async fn list_processors(&self) -> Result<Vec<Value>, ClientError> {
-        Ok(collection(&self.get(PROCESSORS.into()).await?, "processors"))
+        Ok(collection(
+            &self.get(PROCESSORS.into()).await?,
+            "processors",
+        ))
     }
 
     pub async fn processor(&self, id: &str) -> Result<Option<Value>, ClientError> {
         optional(self.get(format!("{PROCESSORS}/{}", encode(id))).await)
     }
 
-    pub async fn execute_processor(&self, id: &str, input: ProcessorExecution) -> Result<Value, ClientError> {
+    pub async fn execute_processor(
+        &self,
+        id: &str,
+        input: ProcessorExecution,
+    ) -> Result<Value, ClientError> {
         let body = serde_json::to_value(input).map_err(json_error)?;
-        self.execute(RequestSpec::json("POST", format!("{PROCESSORS}/{}/execute", encode(id)), body)).await
+        self.execute(RequestSpec::json(
+            "POST",
+            format!("{PROCESSORS}/{}/execute", encode(id)),
+            body,
+        ))
+        .await
     }
 
     pub async fn builtin_mcp(&self) -> Result<Value, ClientError> {
@@ -143,57 +189,148 @@ impl StudioClient {
     }
 
     pub async fn mcp_tools(&self, server_id: &str) -> Result<Vec<Value>, ClientError> {
-        Ok(array(&self.get(format!("{}/tools", mcp_path(server_id))).await?, "tools"))
+        Ok(array(
+            &self.get(format!("{}/tools", mcp_path(server_id))).await?,
+            "tools",
+        ))
     }
 
-    pub async fn mcp_tool(&self, server_id: &str, tool_id: &str) -> Result<Option<Value>, ClientError> {
-        optional(self.get(format!("{}/tools/{}", mcp_path(server_id), encode(tool_id))).await)
+    pub async fn mcp_tool(
+        &self,
+        server_id: &str,
+        tool_id: &str,
+    ) -> Result<Option<Value>, ClientError> {
+        optional(
+            self.get(format!("{}/tools/{}", mcp_path(server_id), encode(tool_id)))
+                .await,
+        )
     }
 
-    pub async fn execute_mcp_tool(&self, server_id: &str, tool_id: &str, input: McpToolExecution) -> Result<Value, ClientError> {
+    pub async fn execute_mcp_tool(
+        &self,
+        server_id: &str,
+        tool_id: &str,
+        input: McpToolExecution,
+    ) -> Result<Value, ClientError> {
         let body = serde_json::to_value(input).map_err(json_error)?;
-        self.execute(RequestSpec::json("POST", format!("{}/tools/{}/execute", mcp_path(server_id), encode(tool_id)), body)).await
+        self.execute(RequestSpec::json(
+            "POST",
+            format!("{}/tools/{}/execute", mcp_path(server_id), encode(tool_id)),
+            body,
+        ))
+        .await
     }
 
     pub async fn mcp_task_surfaces(&self, server_id: &str) -> Result<Vec<Value>, ClientError> {
-        Ok(array(&self.get(format!("{}/tasks", mcp_path(server_id))).await?, "surfaces"))
+        Ok(array(
+            &self.get(format!("{}/tasks", mcp_path(server_id))).await?,
+            "surfaces",
+        ))
     }
 
     pub async fn mcp_events(&self, server_id: &str) -> Result<Value, ClientError> {
         self.get(format!("{}/events", mcp_path(server_id))).await
     }
 
-    pub async fn poll_mcp_event(&self, server_id: &str, name: &str, arguments: Value, cursor: Option<&str>) -> Result<Value, ClientError> {
-        self.execute(RequestSpec::json("POST", format!("{}/events/{}/poll", mcp_path(server_id), encode(name)), json!({"arguments": arguments, "cursor": cursor}))).await
+    pub async fn poll_mcp_event(
+        &self,
+        server_id: &str,
+        name: &str,
+        arguments: Value,
+        cursor: Option<&str>,
+    ) -> Result<Value, ClientError> {
+        self.execute(RequestSpec::json(
+            "POST",
+            format!("{}/events/{}/poll", mcp_path(server_id), encode(name)),
+            json!({"arguments": arguments, "cursor": cursor}),
+        ))
+        .await
     }
 
-    pub async fn emit_mcp_event(&self, server_id: &str, name: &str, data: Value) -> Result<Value, ClientError> {
-        self.execute(RequestSpec::json("POST", format!("{}/events/{}/emit", mcp_path(server_id), encode(name)), json!({"data": data}))).await
+    pub async fn emit_mcp_event(
+        &self,
+        server_id: &str,
+        name: &str,
+        data: Value,
+    ) -> Result<Value, ClientError> {
+        self.execute(RequestSpec::json(
+            "POST",
+            format!("{}/events/{}/emit", mcp_path(server_id), encode(name)),
+            json!({"data": data}),
+        ))
+        .await
     }
 
-    pub async fn mcp_tasks(&self, server_id: &str, filters: TaskFilters) -> Result<Value, ClientError> {
+    pub async fn mcp_tasks(
+        &self,
+        server_id: &str,
+        filters: TaskFilters,
+    ) -> Result<Value, ClientError> {
         self.get(tasks_url(server_id, filters)).await
     }
 
-    pub async fn mcp_task(&self, server_id: &str, task_key: &str) -> Result<Option<Value>, ClientError> {
-        let value = self.mcp_tasks(server_id, TaskFilters { key: Some(task_key.to_owned()), limit: Some(1), ..Default::default() }).await?;
+    pub async fn mcp_task(
+        &self,
+        server_id: &str,
+        task_key: &str,
+    ) -> Result<Option<Value>, ClientError> {
+        let value = self
+            .mcp_tasks(
+                server_id,
+                TaskFilters {
+                    key: Some(task_key.to_owned()),
+                    limit: Some(1),
+                    ..Default::default()
+                },
+            )
+            .await?;
         Ok(array(&value, "tasks").into_iter().next())
     }
 
-    pub async fn find_mcp_task(&self, server_id: &str, task_id: &str) -> Result<Option<Value>, ClientError> {
-        match self.execute(RequestSpec::json("POST", format!("{}/tasks/find", mcp_path(server_id)), json!({"taskId": task_id}))).await {
+    pub async fn find_mcp_task(
+        &self,
+        server_id: &str,
+        task_id: &str,
+    ) -> Result<Option<Value>, ClientError> {
+        match self
+            .execute(RequestSpec::json(
+                "POST",
+                format!("{}/tasks/find", mcp_path(server_id)),
+                json!({"taskId": task_id}),
+            ))
+            .await
+        {
             Ok(value) => Ok(value.get("task").cloned()),
             Err(error) if error.status == Some(404) => Ok(None),
             Err(error) => Err(error),
         }
     }
 
-    pub async fn cancel_mcp_task(&self, server_id: &str, task_key: &str) -> Result<Value, ClientError> {
-        self.execute(RequestSpec::json("POST", format!("{}/tasks/{}/cancel", mcp_path(server_id), encode(task_key)), json!({}))).await
+    pub async fn cancel_mcp_task(
+        &self,
+        server_id: &str,
+        task_key: &str,
+    ) -> Result<Value, ClientError> {
+        self.execute(RequestSpec::json(
+            "POST",
+            format!("{}/tasks/{}/cancel", mcp_path(server_id), encode(task_key)),
+            json!({}),
+        ))
+        .await
     }
 
-    pub async fn answer_mcp_task(&self, server_id: &str, task_key: &str, responses: Value) -> Result<Value, ClientError> {
-        self.execute(RequestSpec::json("POST", format!("{}/tasks/{}/input", mcp_path(server_id), encode(task_key)), json!({"inputResponses": responses}))).await
+    pub async fn answer_mcp_task(
+        &self,
+        server_id: &str,
+        task_key: &str,
+        responses: Value,
+    ) -> Result<Value, ClientError> {
+        self.execute(RequestSpec::json(
+            "POST",
+            format!("{}/tasks/{}/input", mcp_path(server_id), encode(task_key)),
+            json!({"inputResponses": responses}),
+        ))
+        .await
     }
 
     pub fn event_stream_url(&self, server_id: &str, name: &str) -> String {
@@ -205,31 +342,72 @@ impl StudioClient {
     }
 
     pub async fn tool_providers(&self) -> Result<Vec<Value>, ClientError> {
-        Ok(array(&self.get("/api/tool-providers".into()).await?, "providers"))
+        Ok(array(
+            &self.get("/api/tool-providers".into()).await?,
+            "providers",
+        ))
     }
 
     pub async fn toolkits(&self, provider: &str) -> Result<Vec<Value>, ClientError> {
-        let value = self.get(format!("/api/tool-providers/{}/toolkits", encode(provider))).await?;
+        let value = self
+            .get(format!("/api/tool-providers/{}/toolkits", encode(provider)))
+            .await?;
         Ok(collection(&value, "data"))
     }
 
-    pub async fn connections(&self, provider: &str, toolkit: &str) -> Result<Vec<Value>, ClientError> {
-        let value = self.get(format!("/api/tool-providers/{}/connections?toolkit={}", encode(provider), encode(toolkit))).await?;
-        let entries = value.get("items").or_else(|| value.get("data")).unwrap_or(&value);
+    pub async fn connections(
+        &self,
+        provider: &str,
+        toolkit: &str,
+    ) -> Result<Vec<Value>, ClientError> {
+        let value = self
+            .get(format!(
+                "/api/tool-providers/{}/connections?toolkit={}",
+                encode(provider),
+                encode(toolkit)
+            ))
+            .await?;
+        let entries = value
+            .get("items")
+            .or_else(|| value.get("data"))
+            .unwrap_or(&value);
         Ok(entries.as_array().cloned().unwrap_or_default())
     }
 
-    pub async fn authorize(&self, provider: &str, input: AuthorizeInput) -> Result<Value, ClientError> {
+    pub async fn authorize(
+        &self,
+        provider: &str,
+        input: AuthorizeInput,
+    ) -> Result<Value, ClientError> {
         let body = serde_json::to_value(input).map_err(json_error)?;
-        self.execute(RequestSpec::json("POST", format!("/api/tool-providers/{}/authorize", encode(provider)), body)).await
+        self.execute(RequestSpec::json(
+            "POST",
+            format!("/api/tool-providers/{}/authorize", encode(provider)),
+            body,
+        ))
+        .await
     }
 
     pub async fn auth_status(&self, provider: &str, auth_id: &str) -> Result<Value, ClientError> {
-        self.get(format!("/api/tool-providers/{}/auth-status/{}", encode(provider), encode(auth_id))).await
+        self.get(format!(
+            "/api/tool-providers/{}/auth-status/{}",
+            encode(provider),
+            encode(auth_id)
+        ))
+        .await
     }
 
-    pub async fn disconnect(&self, provider: &str, connection_id: &str) -> Result<Value, ClientError> {
-        self.execute(RequestSpec::delete(format!("/api/tool-providers/{}/connections/{}", encode(provider), encode(connection_id)))).await
+    pub async fn disconnect(
+        &self,
+        provider: &str,
+        connection_id: &str,
+    ) -> Result<Value, ClientError> {
+        self.execute(RequestSpec::delete(format!(
+            "/api/tool-providers/{}/connections/{}",
+            encode(provider),
+            encode(connection_id)
+        )))
+        .await
     }
 }
 
@@ -284,19 +462,29 @@ pub fn collection(value: &Value, key: &str) -> Vec<Value> {
     if let Some(items) = entries.as_array() {
         return items.clone();
     }
-    entries.as_object().map(|object| {
-        object.iter().map(|(id, item)| {
-            let mut item = item.clone();
-            if item.is_object() && item.get("id").is_none() {
-                item["id"] = Value::String(id.clone());
-            }
-            item
-        }).collect()
-    }).unwrap_or_default()
+    entries
+        .as_object()
+        .map(|object| {
+            object
+                .iter()
+                .map(|(id, item)| {
+                    let mut item = item.clone();
+                    if item.is_object() && item.get("id").is_none() {
+                        item["id"] = Value::String(id.clone());
+                    }
+                    item
+                })
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 pub fn array(value: &Value, key: &str) -> Vec<Value> {
-    value.get(key).and_then(Value::as_array).cloned().unwrap_or_default()
+    value
+        .get(key)
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default()
 }
 
 pub fn text<'a>(value: &'a Value, key: &str) -> &'a str {
@@ -304,14 +492,19 @@ pub fn text<'a>(value: &'a Value, key: &str) -> &'a str {
 }
 
 pub fn display_name(value: &Value) -> &str {
-    ["name", "title", "displayName", "label", "id"].into_iter()
+    ["name", "title", "displayName", "label", "id"]
+        .into_iter()
         .find_map(|key| value.get(key).and_then(Value::as_str))
         .unwrap_or("Unnamed")
 }
 
 pub fn toolkit_slug(value: &Value) -> &str {
     let slug = text(value, "slug");
-    if slug.is_empty() { text(value, "id") } else { slug }
+    if slug.is_empty() {
+        text(value, "id")
+    } else {
+        slug
+    }
 }
 
 pub fn connection_id(value: &Value) -> &str {
@@ -330,7 +523,11 @@ pub fn encode(value: &str) -> String {
 }
 
 pub fn server_version(server: &Value) -> &str {
-    server.get("version_detail").and_then(|detail| detail.get("version")).and_then(Value::as_str).unwrap_or_default()
+    server
+        .get("version_detail")
+        .and_then(|detail| detail.get("version"))
+        .and_then(Value::as_str)
+        .unwrap_or_default()
 }
 
 pub fn mcp_path(server_id: &str) -> String {
@@ -339,7 +536,13 @@ pub fn mcp_path(server_id: &str) -> String {
 
 pub fn tasks_url(server_id: &str, filters: TaskFilters) -> String {
     let mut query = Vec::new();
-    for (key, value) in [("key", filters.key), ("status", filters.status), ("surface", filters.surface), ("client", filters.client), ("cursor", filters.cursor)] {
+    for (key, value) in [
+        ("key", filters.key),
+        ("status", filters.status),
+        ("surface", filters.surface),
+        ("client", filters.client),
+        ("cursor", filters.cursor),
+    ] {
         if let Some(value) = value.filter(|value| !value.is_empty()) {
             query.push(format!("{key}={}", encode(&value)));
         }
@@ -347,16 +550,36 @@ pub fn tasks_url(server_id: &str, filters: TaskFilters) -> String {
     if let Some(limit) = filters.limit {
         query.push(format!("limit={limit}"));
     }
-    let suffix = if query.is_empty() { String::new() } else { format!("?{}", query.join("&")) };
+    let suffix = if query.is_empty() {
+        String::new()
+    } else {
+        format!("?{}", query.join("&"))
+    };
     format!("{}/tasks{suffix}", mcp_path(server_id))
 }
 
 fn optional(result: Result<Value, ClientError>) -> Result<Option<Value>, ClientError> {
     match result {
+        Ok(Value::Null) => Ok(None),
         Ok(value) => Ok(Some(value)),
         Err(error) if error.status == Some(404) => Ok(None),
         Err(error) => Err(error),
     }
+}
+
+pub fn decode_body(status: u16, body: &str) -> Result<Value, ClientError> {
+    if !(200..300).contains(&status) {
+        return Err(ClientError::new(Some(status), error_message(body, status)));
+    }
+    if body.trim().is_empty() {
+        return Ok(Value::Null);
+    }
+    serde_json::from_str(body).map_err(|error| {
+        ClientError::new(
+            Some(status),
+            format!("The server returned an invalid response: {error}"),
+        )
+    })
 }
 
 fn json_error(error: serde_json::Error) -> ClientError {
@@ -365,27 +588,43 @@ fn json_error(error: serde_json::Error) -> ClientError {
 
 async fn execute_http(request: RequestSpec) -> Result<Value, ClientError> {
     use gloo_net::http::{Method, RequestBuilder};
-    let project_id = request.project_id.as_deref().filter(|project_id| !project_id.trim().is_empty()).ok_or_else(|| {
-        ClientError::new(Some(400), "X-Scarlett-Project is required for project-scoped requests")
-    })?;
-    let method = Method::from_bytes(request.method.as_bytes()).map_err(|error| ClientError::new(None, error.to_string()))?;
-    let builder = RequestBuilder::new(&request.url).method(method).header("accept", "application/json").header("X-Scarlett-Project", project_id);
+    let project_id = request
+        .project_id
+        .as_deref()
+        .filter(|project_id| !project_id.trim().is_empty())
+        .ok_or_else(|| {
+            ClientError::new(
+                Some(400),
+                "X-Scarlett-Project is required for project-scoped requests",
+            )
+        })?;
+    let method = Method::from_bytes(request.method.as_bytes())
+        .map_err(|error| ClientError::new(None, error.to_string()))?;
+    let builder = RequestBuilder::new(&request.url)
+        .method(method)
+        .header("accept", "application/json")
+        .header("X-Scarlett-Project", project_id);
     let builder = match request.body {
         Some(body) => builder.json(&body),
         None => builder.body(wasm_bindgen::JsValue::NULL),
-    }.map_err(|error| ClientError::new(None, error.to_string()))?;
-    let response = builder.send().await.map_err(|error| ClientError::new(None, error.to_string()))?;
-    let status = response.status();
-    let body = response.text().await.map_err(|error| ClientError::new(Some(status), error.to_string()))?;
-    let value = serde_json::from_str(&body).unwrap_or(Value::Null);
-    if (200..300).contains(&status) {
-        return if body.trim().is_empty() { Ok(Value::Null) } else { serde_json::from_str(&body).map_err(|error| ClientError::new(Some(status), format!("The server returned an invalid response: {error}"))) };
     }
-    Err(ClientError::new(Some(status), error_message(&value, &body, status)))
+    .map_err(|error| ClientError::new(None, error.to_string()))?;
+    let response = builder
+        .send()
+        .await
+        .map_err(|error| ClientError::new(None, error.to_string()))?;
+    let status = response.status();
+    let body = response
+        .text()
+        .await
+        .map_err(|error| ClientError::new(Some(status), error.to_string()))?;
+    decode_body(status, &body)
 }
 
-fn error_message(value: &Value, body: &str, status: u16) -> String {
-    ["message", "error", "reason"].into_iter()
+fn error_message(body: &str, status: u16) -> String {
+    let value = serde_json::from_str::<Value>(body).unwrap_or(Value::Null);
+    ["message", "error", "reason"]
+        .into_iter()
         .find_map(|key| value.get(key)?.as_str())
         .map(str::to_owned)
         .unwrap_or_else(|| format!("HTTP error! status: {status} - {body}"))
@@ -404,15 +643,21 @@ mod tests {
 
     #[test]
     fn task_filters_are_encoded_and_limit_is_bounded_by_the_caller() {
-        let url = tasks_url("server/a", TaskFilters {
-            key: Some("task/key".into()),
-            status: Some("input_required".into()),
-            surface: Some("tool one".into()),
-            client: None,
-            cursor: Some("next/1".into()),
-            limit: Some(50),
-        });
-        assert_eq!(url, "/api/mcp/server%2Fa/tasks?key=task%2Fkey&status=input_required&surface=tool%20one&cursor=next%2F1&limit=50");
+        let url = tasks_url(
+            "server/a",
+            TaskFilters {
+                key: Some("task/key".into()),
+                status: Some("input_required".into()),
+                surface: Some("tool one".into()),
+                client: None,
+                cursor: Some("next/1".into()),
+                limit: Some(50),
+            },
+        );
+        assert_eq!(
+            url,
+            "/api/mcp/server%2Fa/tasks?key=task%2Fkey&status=input_required&surface=tool%20one&cursor=next%2F1&limit=50"
+        );
     }
 
     #[test]
@@ -423,20 +668,67 @@ mod tests {
             agent_id: Some("agent 1".into()),
             request_context: Some(json!({"tenant": "one"})),
         };
-        assert_eq!(serde_json::to_value(execution).ok(), Some(json!({
-            "phase": "inputStep",
-            "messages": [{"id": "m1", "role": "user", "content": "hello"}],
-            "agentId": "agent 1",
-            "requestContext": {"tenant": "one"}
-        })));
-        let tool = McpToolExecution { data: Some(json!({"x": 1})), resume_data: None, suspend_payload: None };
-        assert_eq!(serde_json::to_value(tool).ok(), Some(json!({"data": {"x": 1}})));
+        assert_eq!(
+            serde_json::to_value(execution).ok(),
+            Some(json!({
+                "phase": "inputStep",
+                "messages": [{"id": "m1", "role": "user", "content": "hello"}],
+                "agentId": "agent 1",
+                "requestContext": {"tenant": "one"}
+            }))
+        );
+        let tool = McpToolExecution {
+            data: Some(json!({"x": 1})),
+            resume_data: None,
+            suspend_payload: None,
+        };
+        assert_eq!(
+            serde_json::to_value(tool).ok(),
+            Some(json!({"data": {"x": 1}}))
+        );
     }
 
     #[test]
     fn http_errors_include_the_status_and_body() {
-        assert_eq!(error_message(&Value::Null, "denied", 403), "HTTP error! status: 403 - denied");
-        assert_eq!(error_message(&json!({"error": "Editor is not configured"}), "", 503), "Editor is not configured");
+        assert_eq!(
+            error_message("denied", 403),
+            "HTTP error! status: 403 - denied"
+        );
+        assert_eq!(
+            error_message("{\"error\":\"Editor is not configured\"}", 503),
+            "Editor is not configured"
+        );
+    }
+
+    #[test]
+    fn optional_details_distinguish_null_from_an_object() {
+        assert_eq!(optional(Ok(Value::Null)).ok(), Some(None));
+        assert_eq!(
+            optional(Ok(json!({"id": "one"}))).ok(),
+            Some(Some(json!({"id": "one"})))
+        );
+        assert_eq!(
+            optional(Err(ClientError::new(Some(404), "missing"))).ok(),
+            Some(None)
+        );
+        assert!(optional(Err(ClientError::new(Some(403), "denied"))).is_err());
+    }
+
+    #[test]
+    fn response_bodies_are_decoded_once() {
+        assert_eq!(decode_body(200, "").ok(), Some(Value::Null));
+        assert_eq!(decode_body(204, " ").ok(), Some(Value::Null));
+        assert_eq!(decode_body(200, "{\"id\":1}").ok(), Some(json!({"id": 1})));
+        assert!(decode_body(200, "not json").is_err());
+        let error = decode_body(403, "{\"error\":\"denied\"}").unwrap_err();
+        assert_eq!(error.status, Some(403));
+        assert_eq!(error.to_string(), "denied");
+        assert!(
+            decode_body(500, "<html>broken</html>")
+                .unwrap_err()
+                .to_string()
+                .contains("500")
+        );
     }
 
     struct RecordingTransport {
@@ -482,7 +774,9 @@ mod tests {
 
     #[test]
     fn project_is_required_without_calling_transport() {
-        let transport = Arc::new(RecordingTransport { request: std::sync::Mutex::new(None) });
+        let transport = Arc::new(RecordingTransport {
+            request: std::sync::Mutex::new(None),
+        });
         let client = StudioClient::new(transport.clone());
         let error = block_on(client.list_tools()).unwrap_err();
         assert_eq!(error.status, Some(400));
@@ -492,7 +786,9 @@ mod tests {
 
     #[test]
     fn project_is_forwarded_to_every_request() {
-        let transport = Arc::new(RecordingTransport { request: std::sync::Mutex::new(None) });
+        let transport = Arc::new(RecordingTransport {
+            request: std::sync::Mutex::new(None),
+        });
         let client = StudioClient::new(transport.clone()).with_project_id("project/one");
         block_on(client.list_tools()).unwrap();
         let request = transport.request.lock().unwrap().take().unwrap();
@@ -510,13 +806,27 @@ mod tests {
         assert_eq!(connection_id(&connections[0]), "connection-1");
         assert_eq!(display_name(&connections[0]), "Personal Gmail");
         let requests = transport.requests.lock().unwrap();
-        assert!(requests.iter().all(|request| request.project_id.as_deref() == Some("project")));
-        assert_eq!(requests[1].url, "/api/tool-providers/composio/connections?toolkit=gmail");
+        assert!(
+            requests
+                .iter()
+                .all(|request| request.project_id.as_deref() == Some("project"))
+        );
+        assert_eq!(
+            requests[1].url,
+            "/api/tool-providers/composio/connections?toolkit=gmail"
+        );
     }
 
     #[test]
     fn task_lookup_uses_key_and_find_uses_raw_id() {
-        let key_url = tasks_url("server", TaskFilters { key: Some("hash/key".into()), limit: Some(1), ..Default::default() });
+        let key_url = tasks_url(
+            "server",
+            TaskFilters {
+                key: Some("hash/key".into()),
+                limit: Some(1),
+                ..Default::default()
+            },
+        );
         assert_eq!(key_url, "/api/mcp/server/tasks?key=hash%2Fkey&limit=1");
     }
 }

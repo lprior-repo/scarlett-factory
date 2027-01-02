@@ -2,7 +2,10 @@ use dioxus::prelude::*;
 use serde_json::Value;
 
 use super::api::{McpToolExecution, display_name, text};
-use super::common::{CopyButton, ErrorNotice, JsonView, Loading, ResourceError, ScreenContext, SearchInput, Tabs, parse_object, query_url, schema};
+use super::common::{
+    CopyButton, ErrorNotice, JsonView, Loading, ResourceError, ScreenContext, SearchInput, Tabs,
+    parse_object, query_url, schema,
+};
 use super::mcp_extras::{McpEvents, McpTasks};
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -26,12 +29,21 @@ impl McpQuery {
             ("client", &self.client),
         ]
         .into_iter()
-        .filter_map(|(key, value)| value.as_ref().filter(|value| !value.is_empty()).map(|value| (key.to_owned(), value.clone())))
+        .filter_map(|(key, value)| {
+            value
+                .as_ref()
+                .filter(|value| !value.is_empty())
+                .map(|value| (key.to_owned(), value.clone()))
+        })
         .collect()
     }
 
     pub fn url(&self, server_id: &str, updates: &[(&str, Option<&str>)]) -> String {
-        query_url(&format!("/mcps/{}", super::api::encode(server_id)), updates, &self.pairs())
+        query_url(
+            &format!("/mcps/{}", super::api::encode(server_id)),
+            updates,
+            &self.pairs(),
+        )
     }
 }
 
@@ -53,7 +65,14 @@ pub fn McpServerScreen(
     surface: Option<String>,
     client: Option<String>,
 ) -> Element {
-    let query = McpQuery { tool, task, event, status, surface, client };
+    let query = McpQuery {
+        tool,
+        task,
+        event,
+        status,
+        surface,
+        client,
+    };
     let resource_client = context.client.clone();
     let resource_id = server_id.clone();
     let mut retry = use_signal(|| 0usize);
@@ -67,12 +86,16 @@ pub fn McpServerScreen(
     let list_navigation = context.navigation.clone();
     let content = match server.read().as_ref() {
         None => rsx! { Loading { label: "MCP server" } },
-        Some(Err(error)) => rsx! { ResourceError { error: error.clone(), resource: "MCP server", onretry: move |_| retry += 1 } },
+        Some(Err(error)) => {
+            rsx! { ResourceError { error: error.clone(), resource: "MCP server", onretry: move |_| retry += 1 } }
+        }
         Some(Ok(None)) => rsx! { p { role: "alert", "Server not found" } },
         Some(Ok(Some(server))) => {
             let id = text(server, "id").to_owned();
-            let tasks_capability = server.get("tasks_capability").and_then(Value::as_bool) == Some(true);
-            let events_capability = server.get("events_capability").and_then(Value::as_bool) == Some(true);
+            let tasks_capability =
+                server.get("tasks_capability").and_then(Value::as_bool) == Some(true);
+            let events_capability =
+                server.get("events_capability").and_then(Value::as_bool) == Some(true);
             let tool_navigation = context.navigation.clone();
             let tool_query = query.clone();
             let tool_server = id.clone();
@@ -133,10 +156,24 @@ pub fn McpServerScreen(
 #[component]
 fn ConnectCard(context: ScreenContext, server: Value) -> Element {
     let id = text(&server, "id");
+    let supports_sse = super::common::has_sse(&server);
+    let supports_http = super::common::has_http(&server);
     let http = super::common::endpoint(&context.origin, id, "mcp");
     let sse = super::common::endpoint(&context.origin, id, "sse");
-    let config = format!("{{\n  \"mcpServers\": {{\n    \"{}\": {{\n      \"command\": \"npx\",\n      \"args\": [\"-y\", \"mcp-remote\", \"{}\"]\n    }}\n  }}\n}}", display_name(&server), http);
-    let tabs = if super::common::has_sse(&server) { vec!["HTTP", "SSE", "CLI"] } else { vec!["HTTP", "CLI"] };
+    let (config_url, config_transport) = if supports_http {
+        (&http, "mcp")
+    } else {
+        (&sse, "sse")
+    };
+    let config = super::common::remote_config(display_name(&server), config_url, config_transport);
+    let mut tabs = Vec::new();
+    if supports_http {
+        tabs.push("HTTP");
+    }
+    if supports_sse {
+        tabs.push("SSE");
+    }
+    tabs.push("CLI");
     let mut selected = use_signal(|| 0usize);
     let index = selected().min(tabs.len() - 1);
     let content = match tabs[index] {
@@ -153,7 +190,13 @@ fn ConnectCard(context: ScreenContext, server: Value) -> Element {
 }
 
 #[component]
-fn McpTools(context: ScreenContext, server_id: String, selected: String, tasks_capability: bool, onselected: EventHandler<String>) -> Element {
+fn McpTools(
+    context: ScreenContext,
+    server_id: String,
+    selected: String,
+    tasks_capability: bool,
+    onselected: EventHandler<String>,
+) -> Element {
     let mut retry = use_signal(|| 0usize);
     let mut surfaces_retry = use_signal(|| 0usize);
     let mut query = use_signal(String::new);
@@ -172,10 +215,19 @@ fn McpTools(context: ScreenContext, server_id: String, selected: String, tasks_c
         let id = surfaces_id.clone();
         let _ = surfaces_retry();
         async move {
-            if tasks_capability { client.mcp_task_surfaces(&id).await } else { Ok(Vec::new()) }
+            if tasks_capability {
+                client.mcp_task_surfaces(&id).await
+            } else {
+                Ok(Vec::new())
+            }
         }
     });
-    let surface_items = surfaces.read().as_ref().and_then(|result| result.as_ref().ok()).cloned().unwrap_or_default();
+    let surface_items = surfaces
+        .read()
+        .as_ref()
+        .and_then(|result| result.as_ref().ok())
+        .cloned()
+        .unwrap_or_default();
     let close_selected = onselected.clone();
     let page_selected = onselected.clone();
     rsx! { section { h2 { "Available tools" }
@@ -185,7 +237,7 @@ fn McpTools(context: ScreenContext, server_id: String, selected: String, tasks_c
             Some(Err(error)) => rsx! { ResourceError { error: error.clone(), resource: "tools", onretry: move |_| retry += 1 } },
             Some(Ok(items)) => {
                 let filtered = items.iter().filter(|tool| super::common::matches_name_or_description(tool, &query())).cloned().collect::<Vec<_>>();
-                let position = filtered.iter().position(|tool| text(tool, "name") == selected || text(tool, "id") == selected).unwrap_or(0);
+                let position = filtered.iter().position(|tool| text(tool, "name") == selected || text(tool, "id") == selected);
                 let page_items = filtered.clone();
                 rsx! {
                     if filtered.is_empty() && !query().is_empty() { p { "No tools match your search" } }
@@ -195,11 +247,12 @@ fn McpTools(context: ScreenContext, server_id: String, selected: String, tasks_c
                             McpToolRow { tool: tool.clone(), surfaces: surface_items.clone(), tasks_capability, onselected: onselected.clone() }
                         } }
                     } }
-                    if !selected.is_empty() {
+                    if !selected.is_empty() && position.is_some() {
                         McpToolDrawer {
                             key: "{selected}", context: context.clone(), server_id: server_id.clone(), id: selected.clone(),
                             onclose: move |_| close_selected.call(String::new()),
                             onpage: move |direction: i32| {
+                                let Some(position) = position else { return; };
                                 if page_items.is_empty() { return; }
                                 let next = (position as i32 + direction * 10).clamp(0, page_items.len() as i32 - 1) as usize;
                                 page_selected.call(text(&page_items[next], "name").to_owned());
@@ -218,10 +271,17 @@ fn McpTools(context: ScreenContext, server_id: String, selected: String, tasks_c
 }
 
 #[component]
-fn McpToolRow(tool: Value, surfaces: Vec<Value>, tasks_capability: bool, onselected: EventHandler<String>) -> Element {
+fn McpToolRow(
+    tool: Value,
+    surfaces: Vec<Value>,
+    tasks_capability: bool,
+    onselected: EventHandler<String>,
+) -> Element {
     let id = text(&tool, "id").to_owned();
     let name = text(&tool, "name").to_owned();
-    let surface = surfaces.iter().find(|surface| text(surface, "name") == name);
+    let surface = surfaces
+        .iter()
+        .find(|surface| text(surface, "name") == name);
     rsx! { tr { key: "{id}", td { a { href: "?tool={super::api::encode(&name)}", onclick: move |event| { event.prevent_default(); onselected.call(name.clone()); }, "{display_name(&tool)}" } }
         td { "{text(&tool, \"description\")}" } td { "{text(&tool, \"toolType\")}" }
         if tasks_capability { td { if let Some(surface) = surface {
@@ -233,7 +293,13 @@ fn McpToolRow(tool: Value, surfaces: Vec<Value>, tasks_capability: bool, onselec
 }
 
 #[component]
-fn McpToolDrawer(context: ScreenContext, server_id: String, id: String, onclose: EventHandler<()>, onpage: EventHandler<i32>) -> Element {
+fn McpToolDrawer(
+    context: ScreenContext,
+    server_id: String,
+    id: String,
+    onclose: EventHandler<()>,
+    onpage: EventHandler<i32>,
+) -> Element {
     let mut tab = use_signal(|| 0usize);
     let mut input = use_signal(|| "{}".to_string());
     let mut result = use_signal(|| Run::Idle);
@@ -250,6 +316,11 @@ fn McpToolDrawer(context: ScreenContext, server_id: String, id: String, onclose:
         async move { client.mcp_tool(&server, &id).await }
     });
     let loaded = tool.read().clone();
+    let selected_tab = if context.can_execute_tools() {
+        tab()
+    } else {
+        0
+    };
     let close = onclose.clone();
     let missing_id = id.clone();
     let action_client = context.client.clone();
@@ -268,8 +339,8 @@ fn McpToolDrawer(context: ScreenContext, server_id: String, id: String, onclose:
             Some(Ok(None)) => rsx! { p { "This server has no tool \"{missing_id}\"." } },
             Some(Ok(Some(tool))) => rsx! {
                 h3 { "{display_name(&tool)}" } p { "{text(&tool, \"description\")}" }
-                Tabs { tabs: vec!["Overview", "Playground"], selected: tab(), disabled: vec![false, !context.can_execute_tools()], onselect: move |index| tab.set(index) }
-                if tab() == 0 { Schema { title: "Input", schema: schema(&tool, "inputSchema"), empty: "This tool takes no input." } }
+                Tabs { tabs: vec!["Overview", "Playground"], selected: selected_tab, disabled: vec![false, !context.can_execute_tools()], onselect: move |index| tab.set(index) }
+                if selected_tab == 0 { Schema { title: "Input", schema: schema(&tool, "inputSchema"), empty: "This tool takes no input." } }
                 else if context.can_execute_tools() {
                     label { r#for: "mcp-tool-input", "Input (JSON object)" }
                     textarea { id: "mcp-tool-input", value: "{input()}", oninput: move |event| input.set(event.value()) }
@@ -313,6 +384,9 @@ mod tests {
             status: Some("failed".into()),
             ..Default::default()
         };
-        assert_eq!(query.url("server/a", &[("tool", None), ("task", Some("key/1"))]), "/mcps/server%2Fa?status=failed&task=key%2F1");
+        assert_eq!(
+            query.url("server/a", &[("tool", None), ("task", Some("key/1"))]),
+            "/mcps/server%2Fa?status=failed&task=key%2F1"
+        );
     }
 }

@@ -2,7 +2,11 @@ use dioxus::prelude::*;
 use serde_json::{Value, json};
 
 use super::api::{display_name, text};
-use super::common::{CopyButton, ErrorNotice, JsonView, Loading, ResourceError, RowKeyboard, SchemaSection, ScreenContext, SearchInput, Tabs, duration, matches, parse_object, query_url, request_id, schema, tool_agents, truncated};
+use super::common::{
+    CopyButton, ErrorNotice, JsonView, Loading, ResourceError, RowKeyboard, SchemaSection,
+    ScreenContext, SearchInput, Tabs, duration, matches, parse_object, query_url, request_id,
+    schema, tool_agents, truncated,
+};
 
 #[derive(Clone, Debug, PartialEq)]
 enum RunState {
@@ -13,7 +17,13 @@ enum RunState {
 }
 
 #[component]
-fn ToolRow(tool: Value, agents: Vec<Value>, index: usize, selected: Signal<usize>, onopen: EventHandler<String>) -> Element {
+fn ToolRow(
+    tool: Value,
+    agents: Vec<Value>,
+    index: usize,
+    selected: Signal<usize>,
+    onopen: EventHandler<String>,
+) -> Element {
     let id = text(&tool, "id").to_owned();
     let description = text(&tool, "description").to_owned();
     let name = truncated(display_name(&tool), 50);
@@ -60,18 +70,21 @@ fn ToolDrawer(context: ScreenContext, id: String, onclose: EventHandler<()>) -> 
         async move { client.tool(&id).await }
     });
     let loaded = tool.read().clone();
+    let selected_tab = if can_run { tab() } else { 0 };
     let missing_id = id.clone();
     let action_client = context.client.clone();
     let content = match loaded {
         None => rsx! { Loading { label: "tool" } },
-        Some(Err(error)) => rsx! { ResourceError { error, resource: "tool", onretry: move |_| retry += 1 } },
+        Some(Err(error)) => {
+            rsx! { ResourceError { error, resource: "tool", onretry: move |_| retry += 1 } }
+        }
         Some(Ok(None)) => rsx! { p { role: "alert", "Tool \"{missing_id}\" not found." } },
         Some(Ok(Some(tool))) => {
             let description = text(&tool, "description").to_owned();
             let has_input = schema(&tool, "inputSchema").is_some();
             rsx! {
-                Tabs { tabs: vec!["Overview", "Playground"], selected: tab(), disabled: vec![false, !can_run], onselect: move |index| tab.set(index) }
-                if tab() == 0 {
+                Tabs { tabs: vec!["Overview", "Playground"], selected: selected_tab, disabled: vec![false, !can_run], onselect: move |index| tab.set(index) }
+                if selected_tab == 0 {
                     section {
                         p { if description.chars().count() > 200 && !expanded() { "{truncated(&description, 200)}" } else { "{description}" } }
                         if description.chars().count() > 200 { button { r#type: "button", onclick: move |_| expanded.toggle(), if expanded() { "Read less" } else { "Read more" } } }
@@ -167,10 +180,16 @@ pub fn ToolsScreen(context: ScreenContext, tool: Option<String>) -> Element {
     let close_navigation = context.navigation.clone();
     let content = match loaded.as_ref() {
         None => rsx! { Loading { label: "tools" } },
-        Some((Err(error), _)) | Some((_, Err(error))) => rsx! { ResourceError { error: error.clone(), resource: "tools", onretry: move |_| retry += 1 } },
+        Some((Err(error), _)) | Some((_, Err(error))) => {
+            rsx! { ResourceError { error: error.clone(), resource: "tools", onretry: move |_| retry += 1 } }
+        }
         Some((Ok(tools), Ok(agents))) => {
             let rows = tool_agents(tools, agents);
-            let filtered = rows.iter().filter(|(tool, _)| matches(tool, &query())).cloned().collect::<Vec<_>>();
+            let filtered = rows
+                .iter()
+                .filter(|(tool, _)| matches(tool, &query()))
+                .cloned()
+                .collect::<Vec<_>>();
             let rows = filtered.iter().enumerate().map(|(index, (tool, agents))| {
                 let navigation = navigation.clone();
                 rsx! { ToolRow {

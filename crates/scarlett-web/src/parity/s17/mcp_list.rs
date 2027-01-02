@@ -2,7 +2,10 @@ use dioxus::prelude::*;
 use serde_json::Value;
 
 use super::api::{array, display_name, text};
-use super::common::{CopyButton, Loading, ResourceError, RowKeyboard, SearchInput, ScreenContext, Tabs, builtin_badge, endpoint, has_sse, matches, snippets, truncated};
+use super::common::{
+    CopyButton, Loading, ResourceError, RowKeyboard, ScreenContext, SearchInput, Tabs,
+    builtin_badge, endpoint, has_http, matches, snippets, truncated,
+};
 
 #[component]
 fn BuiltinCard(context: ScreenContext) -> Element {
@@ -19,14 +22,26 @@ fn BuiltinCard(context: ScreenContext) -> Element {
     let value = match loaded.as_ref() {
         None => return rsx! { Loading { label: "built-in MCP server" } },
         Some(Err(error)) if error.status == Some(404) => return rsx! {},
-        Some(Err(error)) => return rsx! { ResourceError { error: error.clone(), resource: "built-in MCP server", onretry: move |_| descriptor_retry += 1 } },
+        Some(Err(error)) => {
+            return rsx! { ResourceError { error: error.clone(), resource: "built-in MCP server", onretry: move |_| descriptor_retry += 1 } };
+        }
         Some(Ok(value)) => value,
     };
-    let enabled = value.get("enabled").and_then(Value::as_bool).unwrap_or(false);
-    let installed = value.get("mcpPackageInstalled").and_then(Value::as_bool).unwrap_or(false);
+    let enabled = value
+        .get("enabled")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let installed = value
+        .get("mcpPackageInstalled")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
     let auth = value.get("auth").cloned().unwrap_or(Value::Null);
     let protected = text(&auth, "type") == "protected";
-    let url = format!("{}{}", context.origin.trim_end_matches('/'), text(value, "path"));
+    let url = format!(
+        "{}{}",
+        context.origin.trim_end_matches('/'),
+        text(value, "path")
+    );
     let options = snippets(&url, protected);
     let selected = tab().min(options.len() - 1);
     rsx! { section { class: "parity-card", aria_label: "Scarlett (built-in) MCP server",
@@ -53,13 +68,23 @@ pub fn McpsScreen(context: ScreenContext) -> Element {
     let mut query = use_signal(String::new);
     let mut selected = use_signal(|| 0usize);
     let mut retry = use_signal(|| 0usize);
-    let servers = use_resource(move || { let client = client.clone(); let _ = retry(); async move { client.list_mcp_servers().await } });
+    let servers = use_resource(move || {
+        let client = client.clone();
+        let _ = retry();
+        async move { client.list_mcp_servers().await }
+    });
     let loaded = servers.read();
     let content = match loaded.as_ref() {
         None => rsx! { Loading { label: "MCP servers" } },
-        Some(Err(error)) => rsx! { ResourceError { error: error.clone(), resource: "MCP servers", onretry: move |_| retry += 1 } },
+        Some(Err(error)) => {
+            rsx! { ResourceError { error: error.clone(), resource: "MCP servers", onretry: move |_| retry += 1 } }
+        }
         Some(Ok(servers)) => {
-            let filtered = servers.iter().filter(|server| matches(server, &query())).cloned().collect::<Vec<_>>();
+            let filtered = servers
+                .iter()
+                .filter(|server| matches(server, &query()))
+                .cloned()
+                .collect::<Vec<_>>();
             rsx! {
                 SearchInput { id: "mcp-server-search", label: "Search MCP servers", value: query(), onsearch: move |next: String| { query.set(next); selected.set(0); } }
                 if servers.is_empty() { p { "No MCP Servers yet" } }
@@ -78,14 +103,31 @@ pub fn McpsScreen(context: ScreenContext) -> Element {
 }
 
 #[component]
-fn ServerRow(server: Value, index: usize, selected: Signal<usize>, origin: String, project_id: String) -> Element {
+fn ServerRow(
+    server: Value,
+    index: usize,
+    selected: Signal<usize>,
+    origin: String,
+    project_id: String,
+) -> Element {
     let id = text(&server, "id").to_owned();
-    let transport = if has_sse(&server) { "sse" } else { "mcp" };
+    let transport = if has_http(&server) {
+        "mcp"
+    } else {
+        "sse"
+    };
     let url = endpoint(&origin, &id, transport);
     let (agents, default_total, workflows) = tool_counts(&server);
-    let total = server.get("toolCount").and_then(Value::as_u64).map_or(default_total, |count| count as usize);
+    let total = server
+        .get("toolCount")
+        .and_then(Value::as_u64)
+        .map_or(default_total, |count| count as usize);
     let path = format!("/mcps/{}", super::api::encode(&id));
-    let href = if project_id.is_empty() { path.clone() } else { format!("/factories/{}{}", super::api::encode(&project_id), path) };
+    let href = if project_id.is_empty() {
+        path.clone()
+    } else {
+        format!("/factories/{}{}", super::api::encode(&project_id), path)
+    };
     let navigator = use_navigator();
     let key_href = href.clone();
     let click_href = href.clone();
@@ -99,7 +141,17 @@ fn ServerRow(server: Value, index: usize, selected: Signal<usize>, origin: Strin
 
 pub fn tool_counts(value: &Value) -> (usize, usize, usize) {
     let tools = array(value, "tools");
-    (tools.iter().filter(|tool| text(tool, "toolType") == "agent").count(), tools.len(), tools.iter().filter(|tool| text(tool, "toolType") == "workflow").count())
+    (
+        tools
+            .iter()
+            .filter(|tool| text(tool, "toolType") == "agent")
+            .count(),
+        tools.len(),
+        tools
+            .iter()
+            .filter(|tool| text(tool, "toolType") == "workflow")
+            .count(),
+    )
 }
 
 #[cfg(test)]
@@ -108,6 +160,9 @@ mod tests {
     use serde_json::json;
     #[test]
     fn server_tool_counts_use_tool_types() {
-        assert_eq!(tool_counts(&json!({"tools": [{"toolType": "agent"}, {"toolType": "workflow"}]})), (1, 2, 1));
+        assert_eq!(
+            tool_counts(&json!({"tools": [{"toolType": "agent"}, {"toolType": "workflow"}]})),
+            (1, 2, 1)
+        );
     }
 }

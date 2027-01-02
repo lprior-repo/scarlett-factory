@@ -2,8 +2,13 @@ use dioxus::prelude::*;
 use serde_json::{Value, json};
 
 use super::api::{ClientError, StudioClient, TaskFilters, text};
-use super::common::{ErrorNotice, JsonView, Loading, ResourceError, ScreenContext, parse_object, schema};
-use super::mcp_model::{EventFeed, apply_stream_frame, event_deliveries, next_cursor, task_input_requests, task_rows, task_terminal};
+use super::common::{
+    ErrorNotice, JsonView, Loading, ResourceError, ScreenContext, parse_object, schema,
+};
+use super::mcp_model::{
+    EventFeed, MAX_PENDING_SSE_BYTES, apply_stream_frame, event_deliveries, next_cursor, sse_data,
+    take_sse_frame, task_input_requests, task_rows, task_terminal,
+};
 
 #[derive(Clone, Debug, Default, PartialEq)]
 enum FeedState {
@@ -15,7 +20,12 @@ enum FeedState {
 }
 
 #[component]
-pub fn McpEvents(context: ScreenContext, server_id: String, selected: String, onselected: EventHandler<String>) -> Element {
+pub fn McpEvents(
+    context: ScreenContext,
+    server_id: String,
+    selected: String,
+    onselected: EventHandler<String>,
+) -> Element {
     let client = context.client.clone();
     let drawer_context = context.clone();
     let drawer_server = server_id.clone();
@@ -29,9 +39,15 @@ pub fn McpEvents(context: ScreenContext, server_id: String, selected: String, on
     });
     let content = match events.read().as_ref() {
         None => rsx! { Loading { label: "events" } },
-        Some(Err(error)) => rsx! { ResourceError { error: error.clone(), resource: "events", onretry: move |_| retry += 1 } },
+        Some(Err(error)) => {
+            rsx! { ResourceError { error: error.clone(), resource: "events", onretry: move |_| retry += 1 } }
+        }
         Some(Ok(data)) => {
-            let items = data.get("events").and_then(Value::as_array).cloned().unwrap_or_default();
+            let items = data
+                .get("events")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
             let rows = items.iter().map(|event| {
                 let name = text(event, "name").to_owned();
                 let href_name = name.clone();
@@ -42,14 +58,18 @@ pub fn McpEvents(context: ScreenContext, server_id: String, selected: String, on
                     "{name}"
                 } } td { "{text(event, \"description\")}" } td { "{event_deliveries(event)}" } } }
             }).collect::<Vec<_>>();
-            let drawer = if selected.is_empty() { None } else { items.iter().find(|event| text(event, "name") == selected).map(|event| rsx! {
+            let drawer = if selected.is_empty() {
+                None
+            } else {
+                items.iter().find(|event| text(event, "name") == selected).map(|event| rsx! {
                 McpEventDrawer {
                     key: "{selected}",
                     context: drawer_context.clone(), server_id: drawer_server.clone(), event: event.clone(),
                     test_emit: data.get("testEmit").and_then(Value::as_bool).unwrap_or(false),
                     onclose: onselected.clone(),
                 }
-            }) };
+            })
+            };
             rsx! {
                 if items.is_empty() { p { "This server declares no events." } } else { table {
                     thead { tr { th { "Name" } th { "Description" } th { "Delivery" } } }
@@ -63,13 +83,21 @@ pub fn McpEvents(context: ScreenContext, server_id: String, selected: String, on
 }
 
 #[component]
-fn McpEventDrawer(context: ScreenContext, server_id: String, event: Value, test_emit: bool, onclose: EventHandler<String>) -> Element {
+fn McpEventDrawer(
+    context: ScreenContext,
+    server_id: String,
+    event: Value,
+    test_emit: bool,
+    onclose: EventHandler<String>,
+) -> Element {
     let name = text(&event, "name").to_owned();
     let delivery = event_deliveries(&event);
     let can_stream = delivery.split(", ").any(|kind| kind == "push");
     let mut feed = use_signal(|| FeedState::Idle);
     let mut warning = use_signal(|| None::<String>);
     let mut generation = use_signal(|| 0u64);
+    let mut emit_generation = use_signal(|| 0u64);
+    let mut stream_abort = use_signal(|| None::<web_sys::AbortController>);
     let mut arguments = use_signal(|| "{}".to_string());
     let mut payload = use_signal(|| "{}".to_string());
     let mut emitting = use_signal(|| false);
@@ -85,19 +113,31 @@ fn McpEventDrawer(context: ScreenContext, server_id: String, event: Value, test_
     let emit_name = name.clone();
     let keyboard_close = onclose.clone();
     let current_feed = feed();
-    let occurrences = match &current_feed { FeedState::Ready(feed) => feed.items.clone(), _ => Vec::new() };
-    let cursor = match &current_feed { FeedState::Ready(feed) => feed.cursor.clone(), _ => None };
-    let feed_status = match &current_feed { FeedState::Ready(feed) => feed.status(), _ => "Stopped" };
+    let occurrences = match &current_feed {
+        FeedState::Ready(feed) => feed.items.clone(),
+        _ => Vec::new(),
+    };
+    let cursor = match &current_feed {
+        FeedState::Ready(feed) => feed.cursor.clone(),
+        _ => None,
+    };
+    let feed_status = match &current_feed {
+        FeedState::Ready(feed) => feed.status(),
+        _ => "Stopped",
+    };
     let gap = matches!(&current_feed, FeedState::Ready(feed) if feed.gap);
-    let busy = matches!(current_feed, FeedState::Busy);
+    let busy = matches!(current_feed, FeedState::Busy)
+        || matches!(&current_feed, FeedState::Ready(feed) if feed.listening);
     rsx! { aside { class: "parity-drawer", role: "dialog", aria_label: "Event details", tabindex: "0",
         onkeydown: move |event: Event<KeyboardData>| if event.key() == Key::Escape {
             event.prevent_default();
             generation += 1;
+            if let Some(controller) = stream_abort.take() { controller.abort(); }
             keyboard_close.call(String::new());
         },
         header { h2 { "{name}" } button { r#type: "button", aria_label: "Close event", onclick: move |_| {
             generation += 1;
+            if let Some(controller) = stream_abort.take() { controller.abort(); }
             onclose.call(String::new());
         }, "×" } }
         p { "{text(&event, \"description\")}" } p { "Delivery: {delivery}" }
@@ -114,26 +154,34 @@ fn McpEventDrawer(context: ScreenContext, server_id: String, event: Value, test_
                 let prior = match feed() { FeedState::Ready(feed) => feed, _ => EventFeed::default() };
                 generation += 1;
                 let current = generation();
-                feed.set(FeedState::Busy);
+                let controller = web_sys::AbortController::new().ok();
+                stream_abort.set(controller.clone());
+                let mut initial = prior;
+                initial.listening = true;
+                feed.set(FeedState::Ready(initial.clone()));
                 spawn(async move {
-                    let body = StudioClient::event_request_body(arguments, prior.cursor.as_deref());
-                    let result = stream_event(&client, &server, &name, body).await;
+                    let body = StudioClient::event_request_body(arguments, initial.cursor.clone().as_deref());
+                    let next = std::rc::Rc::new(std::cell::RefCell::new(initial));
+                    let stream_feed = next.clone();
+                    let result = stream_event(&client, &server, &name, body, controller.as_ref(), move |frame| {
+                        if generation() != current { return; }
+                        let mut next = stream_feed.borrow_mut();
+                        if let Some(message) = apply_stream_frame(&mut next, frame) { warning.set(Some(message)); }
+                        feed.set(FeedState::Ready((*next).clone()));
+                    }).await;
                     if generation() != current { return; }
-                    match result {
-                        Ok(frames) => {
-                            let mut next = prior;
-                            next.listening = true;
-                            for frame in frames {
-                                if let Some(message) = apply_stream_frame(&mut next, &frame) { warning.set(Some(message)); }
-                            }
-                            next.listening = false;
-                            feed.set(FeedState::Ready(next));
-                        }
-                        Err(error) => feed.set(FeedState::Failed(error)),
-                    }
+                    stream_abort.set(None);
+                    let mut next = next.borrow_mut();
+                    apply_stream_frame(&mut next, &json!({"type": "terminated"}));
+                    if let Err(error) = result { warning.set(Some(error)); }
+                    feed.set(FeedState::Ready((*next).clone()));
                 });
             }, if busy { "Connecting…" } else { "Start" } }
-            button { r#type: "button", disabled: !busy, onclick: move |_| { generation += 1; feed.set(FeedState::Idle); }, "Stop" }
+            button { r#type: "button", disabled: !busy, onclick: move |_| {
+                generation += 1;
+                if let Some(controller) = stream_abort.take() { controller.abort(); }
+                feed.set(FeedState::Idle);
+            }, "Stop" }
         } else {
             button { r#type: "button", disabled: busy, onclick: move |_| {
                 let arguments = match parse_object(&arguments()) { Ok(value) => value, Err(error) => { feed.set(FeedState::Failed(error)); return; } };
@@ -167,11 +215,11 @@ fn McpEventDrawer(context: ScreenContext, server_id: String, event: Value, test_
                     let client = emit_client.clone();
                     let server = emit_server.clone();
                     let name = emit_name.clone();
-                    generation += 1;
-                    let current = generation();
+                    emit_generation += 1;
+                    let current = emit_generation();
                     spawn(async move {
                         let result = client.emit_mcp_event(&server, &name, data).await.map(|_| ()).map_err(|error| error.to_string());
-                        if generation() == current { emit_result.set(Some(result)); emitting.set(false); }
+                        if emit_generation() == current { emit_result.set(Some(result)); emitting.set(false); }
                     });
                 }, if emitting() { "Sending…" } else { "Send test event" } }
                 match emit_result() { Some(Ok(())) => rsx! { p { role: "status", "Test event sent." } }, Some(Err(error)) => rsx! { ErrorNotice { message: error, onretry: move |_| emit_result.set(None) } }, None => rsx! {} }
@@ -190,18 +238,29 @@ fn McpEventDrawer(context: ScreenContext, server_id: String, event: Value, test_
 fn event_error(error: ClientError) -> String {
     match error.status {
         Some(401) => "Session Expired. Please log in again before reading events.".to_owned(),
-        Some(403) => "Permission Denied. You do not have permission to read these events.".to_owned(),
+        Some(403) => {
+            "Permission Denied. You do not have permission to read these events.".to_owned()
+        }
         _ => error.to_string(),
     }
 }
 
-async fn stream_event(client: &StudioClient, server_id: &str, name: &str, body: Value) -> Result<Vec<Value>, String> {
-    use wasm_bindgen::JsCast;
-    use wasm_bindgen_futures::JsFuture;
-    let project = client.required_project_id().map_err(|error| error.to_string())?;
+async fn stream_event(
+    client: &StudioClient,
+    server_id: &str,
+    name: &str,
+    body: Value,
+    controller: Option<&web_sys::AbortController>,
+    mut on_frame: impl FnMut(&Value),
+) -> Result<(), String> {
+    let project = client
+        .required_project_id()
+        .map_err(|error| error.to_string())?;
+    let signal = controller.map(web_sys::AbortController::signal);
     let response = gloo_net::http::Request::post(&client.event_stream_url(server_id, name))
         .header("accept", "text/event-stream")
         .header("X-Scarlett-Project", project)
+        .abort_signal(signal.as_ref())
         .json(&body)
         .map_err(|error| error.to_string())?
         .send()
@@ -214,33 +273,76 @@ async fn stream_event(client: &StudioClient, server_id: &str, name: &str, body: 
             status => format!("Event stream failed with status {status}"),
         });
     }
-    let body = response.body().ok_or_else(|| "Response body is null".to_owned())?;
-    let reader = web_sys::ReadableStreamDefaultReader::new(&body).map_err(|_| "Could not read event stream".to_owned())?;
-    let decoder = web_sys::TextDecoder::new().map_err(|_| "Could not create stream decoder".to_owned())?;
-    let mut buffer = String::new();
-    let mut frames = Vec::new();
+    let body = response
+        .body()
+        .ok_or_else(|| "Response body is null".to_owned())?;
+    let reader = web_sys::ReadableStreamDefaultReader::new(&body)
+        .map_err(|_| "Could not read event stream".to_owned())?;
+    let result = read_event_stream(&reader, &mut on_frame).await;
+    let _ = reader.cancel();
+    reader.release_lock();
+    result
+}
+
+async fn read_event_stream(
+    reader: &web_sys::ReadableStreamDefaultReader,
+    on_frame: &mut impl FnMut(&Value),
+) -> Result<(), String> {
+    use wasm_bindgen::JsCast;
+    use wasm_bindgen_futures::JsFuture;
+    let decoder =
+        web_sys::TextDecoder::new().map_err(|_| "Could not create stream decoder".to_owned())?;
+    let options = web_sys::TextDecodeOptions::new();
+    options.set_stream(true);
+    let mut pending = String::new();
     loop {
-        let result = JsFuture::from(reader.read()).await.map_err(|_| "Event stream interrupted".to_owned())?;
-        let done = js_sys::Reflect::get(&result, &"done".into()).ok().and_then(|value| value.as_bool()).unwrap_or(false);
-        if done { break; }
+        let result = JsFuture::from(reader.read())
+            .await
+            .map_err(|_| "Event stream interrupted".to_owned())?;
+        let done = js_sys::Reflect::get(&result, &"done".into())
+            .ok()
+            .and_then(|value| value.as_bool())
+            .unwrap_or(false);
+        if done {
+            break;
+        }
         let bytes = js_sys::Reflect::get(&result, &"value".into())
             .map_err(|_| "Invalid stream chunk".to_owned())?
             .dyn_into::<js_sys::Uint8Array>()
             .map_err(|_| "Invalid stream chunk".to_owned())?;
-        let options = web_sys::TextDecodeOptions::new();
-        options.set_stream(true);
-        let chunk = decoder.decode_with_js_u8_array_and_options(&bytes, &options).map_err(|_| "Invalid event stream encoding".to_owned())?;
-        buffer.push_str(&chunk);
-        while let Some(end) = buffer.find("\n\n") {
-            let block = buffer[..end].to_owned();
-            buffer.drain(..end + 2);
-            for line in block.lines().filter(|line| line.starts_with("data:")) {
-                let data = line.trim_start_matches("data:").trim();
-                if data != "[DONE]" { frames.push(serde_json::from_str(data).map_err(|error| format!("Invalid event frame: {error}"))?); }
-            }
+        pending.push_str(
+            &decoder
+                .decode_with_js_u8_array_and_options(&bytes, &options)
+                .map_err(|_| "Invalid event stream encoding".to_owned())?,
+        );
+        while let Some(frame) = take_sse_frame(&mut pending) {
+            accept_event_frame(&frame, on_frame)?;
+        }
+        if pending.len() > MAX_PENDING_SSE_BYTES {
+            return Err("Event stream exceeded the pending frame size limit".to_owned());
         }
     }
-    Ok(frames)
+    if !pending.trim().is_empty() {
+        accept_event_frame(&pending, on_frame)?;
+    }
+    Ok(())
+}
+
+fn accept_event_frame(frame: &str, on_frame: &mut impl FnMut(&Value)) -> Result<(), String> {
+    let Some(data) = sse_data(frame) else {
+        return if frame.len() > MAX_PENDING_SSE_BYTES {
+            Err("Event stream contained an oversized frame".to_owned())
+        } else {
+            Ok(())
+        };
+    };
+    if data == "[DONE]" {
+        return Ok(());
+    }
+    let value =
+        serde_json::from_str(&data).map_err(|error| format!("Invalid event frame: {error}"))?;
+    on_frame(&value);
+    Ok(())
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -273,16 +375,25 @@ pub fn McpTasks(
         let filters = TaskFilters {
             status: resource_status.clone().filter(|value| !value.is_empty()),
             surface: resource_surface.clone().filter(|value| !value.is_empty()),
-            client: resource_client_filter.clone().filter(|value| !value.is_empty()),
+            client: resource_client_filter
+                .clone()
+                .filter(|value| !value.is_empty()),
             limit: Some(50),
             ..Default::default()
         };
         let _ = retry();
         async move {
-            client.mcp_tasks(&server, filters).await.map(|value| TaskPage {
-                tasks: task_rows(&value), cursor: next_cursor(&value),
-                unavailable: value.get("unavailable").and_then(Value::as_str).map(str::to_owned),
-            })
+            client
+                .mcp_tasks(&server, filters)
+                .await
+                .map(|value| TaskPage {
+                    tasks: task_rows(&value),
+                    cursor: next_cursor(&value),
+                    unavailable: value
+                        .get("unavailable")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned),
+                })
         }
     });
     let mut extra_pages = use_signal(Vec::<TaskPage>::new);
@@ -300,12 +411,24 @@ pub fn McpTasks(
     let mut find_result = use_signal(|| None::<Result<Option<Value>, ClientError>>);
     let content = match tasks.read().as_ref() {
         None => rsx! { Loading { label: "tasks" } },
-        Some(Err(error)) => rsx! { ResourceError { error: error.clone(), resource: "tasks", onretry: move |_| { retry += 1; extra_pages.set(Vec::new()); more_error.set(None); } } },
+        Some(Err(error)) => {
+            rsx! { ResourceError { error: error.clone(), resource: "tasks", onretry: move |_| { retry += 1; extra_pages.set(Vec::new()); more_error.set(None); } } }
+        }
         Some(Ok(page)) => {
             let extras = extra_pages();
-            let page_tasks = std::iter::once(page).chain(extras.iter()).flat_map(|page| page.tasks.clone()).collect::<Vec<_>>();
-            let cursor = extras.last().and_then(|page| page.cursor.clone()).or_else(|| page.cursor.clone());
-            let unavailable = extras.iter().rev().find_map(|page| page.unavailable.clone()).or_else(|| page.unavailable.clone());
+            let page_tasks = std::iter::once(page)
+                .chain(extras.iter())
+                .flat_map(|page| page.tasks.clone())
+                .collect::<Vec<_>>();
+            let cursor = extras
+                .last()
+                .and_then(|page| page.cursor.clone())
+                .or_else(|| page.cursor.clone());
+            let unavailable = extras
+                .iter()
+                .rev()
+                .find_map(|page| page.unavailable.clone())
+                .or_else(|| page.unavailable.clone());
             let rows = page_tasks.iter().map(|task| {
                 let key = text(task, "taskKey").to_owned();
                 let open = onselected.clone();
@@ -411,7 +534,12 @@ pub fn McpTasks(
 }
 
 #[component]
-fn McpTaskDrawer(context: ScreenContext, server_id: String, task_key: String, onclose: EventHandler<String>) -> Element {
+fn McpTaskDrawer(
+    context: ScreenContext,
+    server_id: String,
+    task_key: String,
+    onclose: EventHandler<String>,
+) -> Element {
     let client = context.client.clone();
     let id = server_id.clone();
     let key = task_key.clone();
@@ -424,7 +552,12 @@ fn McpTaskDrawer(context: ScreenContext, server_id: String, task_key: String, on
         let server = id.clone();
         let key = key.clone();
         let _ = retry();
-        async move { client.mcp_task(&server, &key).await.map_err(|error| error.to_string()) }
+        async move {
+            client
+                .mcp_task(&server, &key)
+                .await
+                .map_err(|error| error.to_string())
+        }
     });
     let loaded = task.read().clone();
     let close = onclose.clone();
@@ -487,7 +620,18 @@ fn McpTaskDrawer(context: ScreenContext, server_id: String, task_key: String, on
 }
 
 #[component]
-fn TaskInputRequest(request_key: String, request: Value, task: Value, server_id: String, context: ScreenContext, can_edit: bool, pending: Signal<bool>, action_error: Signal<Option<String>>, mut action_generation: Signal<u64>, onchanged: EventHandler<()>) -> Element {
+fn TaskInputRequest(
+    request_key: String,
+    request: Value,
+    task: Value,
+    server_id: String,
+    context: ScreenContext,
+    can_edit: bool,
+    pending: Signal<bool>,
+    action_error: Signal<Option<String>>,
+    mut action_generation: Signal<u64>,
+    onchanged: EventHandler<()>,
+) -> Element {
     let mut answer = use_signal(|| "{}".to_owned());
     let client = context.client.clone();
     let key = request_key;
@@ -546,7 +690,11 @@ fn TaskInputRequest(request_key: String, request: Value, task: Value, server_id:
 }
 
 fn request_error(message: &str) -> String {
-    if message == "Task not found" { "The task is no longer waiting for this; the list has been refreshed.".into() } else { message.into() }
+    if message == "Task not found" {
+        "The task is no longer waiting for this; the list has been refreshed.".into()
+    } else {
+        message.into()
+    }
 }
 
 #[cfg(test)]

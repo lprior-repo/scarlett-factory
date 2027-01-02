@@ -18,9 +18,20 @@ pub(crate) fn StoredAgents() -> Element {
 }
 
 fn s17_context(project_id: &str) -> crate::parity::s17::ScreenContext {
-    use crate::parity::s17::{Capabilities, Navigation, StudioClient, ScreenContext};
+    use crate::parity::s17::{Capabilities, Navigation, ScreenContext, StudioClient};
     let navigator = use_navigator();
-    let base = format!("/factories/{}", crate::parity::s17::encode_segment(project_id));
+    let local = web_sys::window()
+        .and_then(|window| window.location().hostname().ok())
+        .is_some_and(|host| host == "localhost" || host == "127.0.0.1" || host == "::1");
+    let capabilities = crate::parity::s17::Capabilities {
+        can_execute_tools: local,
+        can_edit_mcp: local,
+        tool_provider_admin: local,
+    };
+    let base = format!(
+        "/factories/{}",
+        crate::parity::s17::encode_segment(project_id)
+    );
     let navigation = Navigation::new(move |path: &str, replace: bool| {
         if replace {
             let _ = navigator.replace(path.to_owned());
@@ -28,7 +39,12 @@ fn s17_context(project_id: &str) -> crate::parity::s17::ScreenContext {
             let _ = navigator.push(path.to_owned());
         }
     });
-    ScreenContext::new(StudioClient::http().with_project_id(project_id.to_owned()), navigation, base, Capabilities::LOOPBACK_LOCAL)
+    ScreenContext::new(
+        StudioClient::http().with_project_id(project_id.to_owned()),
+        navigation,
+        base,
+        capabilities,
+    )
 }
 
 #[component]
