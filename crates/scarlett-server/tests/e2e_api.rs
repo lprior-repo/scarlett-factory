@@ -3,6 +3,7 @@ mod cases;
 mod e2e_support;
 mod contracts;
 mod isolation;
+mod fabro;
 mod journeys;
 mod safety;
 
