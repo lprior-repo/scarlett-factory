@@ -300,6 +300,31 @@ async fn worker_principals_are_forbidden() {
 }
 
 #[tokio::test]
+async fn an_answered_request_conflicts_instead_of_overwriting_its_grant() {
+    let vault = Arc::new(FakeVault::new(request()));
+    let payload = body(json!({"hosts": ["api.acme.test"]}));
+    let (status, _) = call(
+        Some(vault.clone()),
+        Some((principal(), scope(project_id()))),
+        payload.clone(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, json) = call(
+        Some(vault.clone()),
+        Some((principal(), scope(project_id()))),
+        payload,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(
+        json,
+        json!({"error": "Credential request was already answered"})
+    );
+    assert_eq!(vault.grants.lock().expect("grants lock").len(), 1);
+}
+
+#[tokio::test]
 async fn missing_vault_is_not_found() {
     let (status, json) = call(
         None,
@@ -374,7 +399,7 @@ async fn allows_narrowing_hosts() {
 }
 
 #[tokio::test]
-async fn wildcard_request_hosts_cover_narrower_submitted_hosts() {
+async fn wildcard_ticket_only_accepts_the_exact_requested_host() {
     let mut wildcard = request();
     wildcard.hosts = vec!["*.acme.test".to_owned()];
     let vault = Arc::new(FakeVault::new(wildcard));
@@ -384,19 +409,31 @@ async fn wildcard_request_hosts_cover_narrower_submitted_hosts() {
         body(json!({"hosts": ["api.acme.test"]})),
     )
     .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        json,
+        json!({"error": "Hosts were not requested: api.acme.test"})
+    );
+    assert!(vault.grants.lock().expect("grants lock").is_empty());
+    let (status, json) = call(
+        Some(vault.clone()),
+        Some((principal(), scope(project_id()))),
+        body(json!({"hosts": ["*.acme.test"]})),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(
         json,
-        json!({"grantId": "ticket-1", "hosts": ["api.acme.test"]})
+        json!({"grantId": "ticket-1", "hosts": ["*.acme.test"]})
     );
     assert_eq!(
         vault.grants.lock().expect("grants lock")[0].hosts,
-        ["api.acme.test".to_owned()]
+        ["*.acme.test".to_owned()]
     );
 }
 
 #[tokio::test]
-async fn rejects_hosts_outside_requested_wildcard_coverage() {
+async fn rejects_hosts_not_listed_on_the_request() {
     let mut wildcard = request();
     wildcard.hosts = vec!["*.acme.test".to_owned()];
     let vault = Arc::new(FakeVault::new(wildcard));

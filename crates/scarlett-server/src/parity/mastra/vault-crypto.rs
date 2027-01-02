@@ -147,6 +147,16 @@ impl VaultKeys {
         Ok(self.sign(format!("{AUTHORITY_PREFIX}{canonical}").as_bytes()))
     }
 
+    pub(crate) fn verify_authority(&self, record: &Value, key_id: &str, mac: &str) -> bool {
+        if key_id != KEY_ID {
+            return false;
+        }
+        let Ok(canonical) = canonical_authority(record) else {
+            return false;
+        };
+        self.verify_grant_mac(format!("{AUTHORITY_PREFIX}{canonical}").as_bytes(), mac)
+    }
+
     pub(crate) fn seal(&self, secret: &str, grant_id: &str) -> Result<String, VaultCryptoError> {
         let mut iv = [0_u8; IV_BYTES];
         SystemRandom::new()
@@ -385,7 +395,6 @@ pub(crate) fn host_covers(outer: &str, inner: &str) -> bool {
     outer == inner || (outer.starts_with("*.") && host_matches(&outer, &inner[2..]))
 }
 
-#[cfg(test)]
 pub(crate) fn hosts_covered(outer: &[String], inner: &[String]) -> bool {
     inner
         .iter()
