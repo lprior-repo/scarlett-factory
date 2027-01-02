@@ -13,7 +13,7 @@ pub(in crate::units) async fn list_agents(
     if let Some(response) = route_gate_failure(&request) {
         return response;
     }
-    let scope = match StoredScope::require(request.extensions(), request.headers()) {
+    let scope = match StoredScope::require(&storage.pool, &request, request.headers()).await {
         Ok(scope) => scope,
         Err(refused) => return *refused,
     };
@@ -125,7 +125,7 @@ pub(in crate::units) async fn list_agents_light(
     if let Some(response) = route_gate_failure(&request) {
         return response;
     }
-    let scope = match StoredScope::require(request.extensions(), request.headers()) {
+    let scope = match StoredScope::require(&storage.pool, &request, request.headers()).await {
         Ok(scope) => scope,
         Err(refused) => return *refused,
     };

@@ -384,7 +384,7 @@ pub(in crate::units) async fn get_agent_tool(
     if let Some(response) = route_gate_failure(&request) {
         return response;
     }
-    let scope = match StoredScope::require(request.extensions(), request.headers()) {
+    let scope = match StoredScope::require(&storage.pool, &request, request.headers()).await {
         Ok(scope) => scope,
         Err(refused) => return *refused,
     };
@@ -445,7 +445,7 @@ pub(in crate::units) async fn execute_agent_tool(
     if request.method() != Method::POST {
         return factory_request_gate::not_found(&request);
     }
-    let scope = match StoredScope::require(request.extensions(), request.headers()) {
+    let scope = match StoredScope::require(&storage.pool, &request, request.headers()).await {
         Ok(scope) => scope,
         Err(refused) => return *refused,
     };

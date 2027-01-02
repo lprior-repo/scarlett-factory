@@ -50,7 +50,7 @@ pub(in crate::units) async fn get_agent(
     if let Some(response) = route_gate_failure(&request) {
         return response;
     }
-    let scope = match StoredScope::require(request.extensions(), request.headers()) {
+    let scope = match StoredScope::require(&storage.pool, &request, request.headers()).await {
         Ok(scope) => scope,
         Err(refused) => return *refused,
     };
@@ -112,7 +112,7 @@ pub(in crate::units) async fn get_agent_plan(
     if let Some(response) = route_gate_failure(&request) {
         return response;
     }
-    let scope = match StoredScope::require(request.extensions(), request.headers()) {
+    let scope = match StoredScope::require(&storage.pool, &request, request.headers()).await {
         Ok(scope) => scope,
         Err(refused) => return *refused,
     };

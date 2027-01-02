@@ -322,7 +322,7 @@ pub(in crate::units) async fn handle(
     }
     let id = params.agent_id;
     let headers = request.headers().clone();
-    let scope = match StoredScope::require(request.extensions(), &headers) {
+    let scope = match StoredScope::require(&storage.pool, &request, &headers).await {
         Ok(scope) => scope,
         Err(refused) => return *refused,
     };
