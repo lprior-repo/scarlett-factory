@@ -5,6 +5,8 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::{Mutex, OnceLock};
 #[path = "factory-agent-thread-handoff.rs"]
 mod handoff;
+#[path = "factory-agent-thread-lease.rs"]
+pub(crate) mod lease;
 pub(super) use handoff::{RunTarget, ThreadRunError, ThreadWorkAdmission};
 #[path = "factory-agent-thread-inbox.rs"]
 mod inbox;
@@ -204,7 +206,9 @@ impl Drop for ThreadRunGuard {
 }
 
 pub(super) fn storage_instance_id(storage: &ProjectReads) -> usize {
-    std::sync::Arc::as_ptr(&storage.sessions) as usize
+    let instance = std::sync::Arc::as_ptr(&storage.sessions) as usize;
+    lease::register_pool(instance, &storage.pool);
+    instance
 }
 
 pub(super) fn thread_is_deleting(storage: &ProjectReads, resource: &str, thread: &str) -> bool {
@@ -266,7 +270,7 @@ pub(super) async fn abort_thread(
     expected_run_id: Option<&str>,
     clear_pending: bool,
 ) -> Result<bool, ThreadRunError> {
-    handoff::abort_thread(
+    let local = handoff::abort_thread(
         storage_instance,
         agent_id,
         resource_id,
@@ -275,8 +279,55 @@ pub(super) async fn abort_thread(
         clear_pending,
         None,
     )
-    .await
+    .await;
+    if let Some(pool) = lease::pool_for(storage_instance)
+        && let Err(error) = lease::request_abort(
+            &pool,
+            agent_id,
+            resource_id,
+            thread_id,
+            expected_run_id,
+        )
+        .await
+    {
+        tracing::warn!(%error, "Could not flag remote thread lease for abort");
+    }
+    local
 }
+pub(super) async fn abort_thread_scoped(
+    storage_instance: usize,
+    scope: (&str, uuid::Uuid),
+    agent_id: &str,
+    resource_id: Option<&str>,
+    thread_id: &str,
+    expected_run_id: Option<&str>,
+    clear_pending: bool,
+) -> Result<bool, ThreadRunError> {
+    let local = handoff::abort_thread(
+        storage_instance,
+        agent_id,
+        resource_id,
+        thread_id,
+        expected_run_id,
+        clear_pending,
+    )
+    .await;
+    if let Some(pool) = lease::pool_for(storage_instance)
+        && let Err(error) = lease::request_abort_scoped(
+            &pool,
+            scope,
+            agent_id,
+            resource_id,
+            thread_id,
+            expected_run_id,
+        )
+        .await
+    {
+        tracing::warn!(%error, "Could not flag remote thread lease for abort");
+    }
+    local
+}
+
 pub(super) fn begin_standalone_run(
     storage_instance: usize,
     agent_id: &str,
@@ -442,7 +493,13 @@ pub(super) async fn abort_run(
         org_id: org_id.to_owned(),
         project_id,
     };
-    handoff::abort_run(storage_instance, agent_id, run_id, &tenant).await
+    let local = handoff::abort_run(storage_instance, agent_id, run_id, &tenant).await;
+    if let Some(pool) = lease::pool_for(storage_instance)
+        && let Err(error) = lease::request_abort_run(&pool, agent_id, run_id).await
+    {
+        tracing::warn!(%error, "Could not flag remote run lease for abort");
+    }
+    local
 }
 
 pub(super) fn resolve_active_thread_run(

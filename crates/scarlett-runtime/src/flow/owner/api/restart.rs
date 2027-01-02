@@ -168,6 +168,71 @@ async fn recorded(
     }
 }
 
+#[derive(Default)]
+struct Outcomes {
+    requeued: Vec<StepKey>,
+    failed: Vec<StepKey>,
+    stopped: Vec<(StepKey, Stop)>,
+    completed: Vec<StepKey>,
+    unresolved: Vec<StepKey>,
+}
+
+impl Outcomes {
+    fn push(&mut self, key: StepKey, outcome: Outcome) {
+        match outcome {
+            Outcome::Requeued => self.requeued.push(key),
+            Outcome::Failed => self.failed.push(key),
+            Outcome::Stopped(stop) => self.stopped.push((key, stop)),
+            Outcome::Completed => self.completed.push(key),
+            Outcome::Unresolved => self.unresolved.push(key),
+        }
+    }
+
+    fn into_restarted(self) -> Restarted {
+        if !self.unresolved.is_empty() {
+            return Restarted::Uncertain {
+                requeued: self.requeued,
+                failed: self.failed,
+                stopped: self.stopped,
+                completed: self.completed,
+                unresolved: self.unresolved,
+            };
+        }
+        if !self.completed.is_empty() {
+            return Restarted::Recovered {
+                requeued: self.requeued,
+                failed: self.failed,
+                stopped: self.stopped,
+                completed: self.completed,
+            };
+        }
+        if self.stopped.is_empty() {
+            Restarted::Resumed {
+                requeued: self.requeued,
+                failed: self.failed,
+            }
+        } else {
+            Restarted::Interrupted {
+                requeued: self.requeued,
+                failed: self.failed,
+                stopped: self.stopped,
+            }
+        }
+    }
+}
+
+async fn classify_steps(
+    tx: &mut Transaction<'_, Postgres>,
+    before: Vec<InFlight>,
+) -> Result<Outcomes, sqlx::Error> {
+    let mut outcomes = Outcomes::default();
+    for step in before {
+        let result = outcome(tx, step.key).await?;
+        outcomes.push(step.key, result);
+    }
+    Ok(outcomes)
+}
+
 pub async fn restart(pool: &PgPool, project: &str, run: Uuid) -> Result<Restarted, sqlx::Error> {
     if !valid_name(project) {
         return Err(invalid("invalid restart project"));
@@ -211,20 +276,7 @@ pub async fn restart(pool: &PgPool, project: &str, run: Uuid) -> Result<Restarte
         return Ok(Restarted::Idle);
     }
     store::expiry::resolve_run(&mut tx, run, ENGINE_VERSION, MAX_IN_FLIGHT).await?;
-    let mut requeued = Vec::new();
-    let mut failed = Vec::new();
-    let mut stopped = Vec::new();
-    let mut completed = Vec::new();
-    let mut unresolved = Vec::new();
-    for step in before {
-        match outcome(&mut tx, step.key).await? {
-            Outcome::Requeued => requeued.push(step.key),
-            Outcome::Failed => failed.push(step.key),
-            Outcome::Stopped(stop) => stopped.push((step.key, stop)),
-            Outcome::Completed => completed.push(step.key),
-            Outcome::Unresolved => unresolved.push(step.key),
-        }
-    }
+    let outcomes = classify_steps(&mut tx, before).await?;
     sqlx::query(
         "SELECT pg_notify('scarlett_flow', r.shard::text) FROM flow.run r WHERE r.run_id = $1",
     )
@@ -232,29 +284,5 @@ pub async fn restart(pool: &PgPool, project: &str, run: Uuid) -> Result<Restarte
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
-    if unresolved.is_empty() {
-        return Ok(if !completed.is_empty() {
-            Restarted::Recovered {
-                requeued,
-                failed,
-                stopped,
-                completed,
-            }
-        } else if stopped.is_empty() {
-            Restarted::Resumed { requeued, failed }
-        } else {
-            Restarted::Interrupted {
-                requeued,
-                failed,
-                stopped,
-            }
-        });
-    }
-    Ok(Restarted::Uncertain {
-        requeued,
-        failed,
-        stopped,
-        completed,
-        unresolved,
-    })
+    Ok(outcomes.into_restarted())
 }

@@ -22,7 +22,7 @@ async fn stored_agent_workspace_reference_is_limited_to_its_project() -> TestRes
     let other = "7b000000-0000-4000-8000-000000000007";
     sqlx::query(
         "INSERT INTO factory_projects (id,org_id,created_by,name,created_at,updated_at) \
-         VALUES ($1,'local','local','Project B',now(),now())",
+         VALUES ($1::uuid,'local','local','Project B',now(),now())",
     )
     .bind(other)
     .execute(&fx.pool)

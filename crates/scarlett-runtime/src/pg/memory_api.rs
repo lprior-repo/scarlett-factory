@@ -1,6 +1,6 @@
 use serde_json::Value;
 use sqlx::PgPool;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use uuid::Uuid;
 
 use super::scarlett_memory::{MemoryError, NewMessage, NewThread, Order};
@@ -305,13 +305,13 @@ const BEGIN_READ_COMMITTED: &str = "SET TRANSACTION ISOLATION LEVEL READ COMMITT
 
 const DISCOVER_MESSAGES: &str = r#"SELECT id, thread_id, "resourceId" FROM scarlett_messages WHERE id = ANY($1) AND org_id=$2 AND project_id=$3"#;
 
-const LOCK_THREAD: &str = r#"SELECT id, "resourceId" FROM scarlett_threads WHERE id = $1 AND org_id=$2 AND project_id=$3 FOR UPDATE"#;
+const LOCK_THREADS: &str = r#"SELECT id, "resourceId" FROM scarlett_threads WHERE id = ANY($1) AND org_id=$2 AND project_id=$3 ORDER BY id COLLATE "C" FOR UPDATE"#;
 
-const LOCK_MESSAGE_TUPLE: &str = r#"SELECT id FROM scarlett_messages WHERE id = $1 AND thread_id = $2 AND "resourceId" IS NOT DISTINCT FROM $3 AND org_id=$4 AND project_id=$5 FOR UPDATE"#;
+const LOCK_MESSAGES: &str = r#"SELECT id, thread_id, "resourceId" FROM scarlett_messages WHERE id = ANY($1) AND org_id=$2 AND project_id=$3 ORDER BY id COLLATE "C" FOR UPDATE"#;
 
 const DELETE_MESSAGE_TUPLE: &str = r#"DELETE FROM scarlett_messages WHERE id = $1 AND thread_id = $2 AND "resourceId" IS NOT DISTINCT FROM $3 AND org_id=$4 AND project_id=$5"#;
 
-const BUMP_THREAD: &str = r#"UPDATE scarlett_threads SET "updatedAt"=NOW(),"updatedAtZ"=NOW() WHERE id=$1 AND org_id=$2 AND project_id=$3"#;
+const BUMP_THREADS: &str = r#"UPDATE scarlett_threads SET "updatedAt"=NOW(),"updatedAtZ"=NOW() WHERE id=ANY($1) AND org_id=$2 AND project_id=$3 RETURNING id"#;
 
 const INSERT_MESSAGE: &str = concat!(
     "INSERT INTO scarlett_messages (id, thread_id, content, role, type, \"createdAt\", \"createdAtZ\", \"resourceId\", org_id, project_id) ",
@@ -333,11 +333,9 @@ JOIN scarlett_threads child ON child."parentThreadId"=parent.id AND child.org_id
 WHERE parent.id=ANY($1) AND parent.org_id=$2 AND parent.project_id=$3
 "#;
 
-const STORED_MESSAGE_STATE: &str = r#"SELECT COALESCE("createdAtZ","createdAt" AT TIME ZONE 'UTC'),content=$2::jsonb AND role=$3 FROM scarlett_messages WHERE id=$1 AND thread_id=$4 AND org_id=$5 AND project_id=$6"#;
+const BRANCH_MESSAGE_STATES: &str = r#"SELECT u.ord,COALESCE(m."createdAtZ",m."createdAt" AT TIME ZONE 'UTC'),CASE WHEN m.id IS NULL THEN NULL ELSE public.scarlett_message_content(m.content)=public.scarlett_message_content(u.content) AND m.role=u.role END,CASE WHEN m.id IS NULL THEN COALESCE(u.created_at::timestamptz,NOW()) ELSE COALESCE(m."createdAtZ",m."createdAt" AT TIME ZONE 'UTC',NOW()) END FROM unnest($1::text[],$2::text[],$3::text[],$4::text[],$5::text[],$6::bool[]) WITH ORDINALITY AS u(id,thread_id,content,role,created_at,discovered,ord) LEFT JOIN scarlett_messages m ON u.discovered AND m.id=u.id AND m.thread_id=u.thread_id AND m.org_id=$7 AND m.project_id=$8"#;
 
-const STORED_MESSAGE_TIME: &str = r#"SELECT COALESCE("createdAtZ","createdAt" AT TIME ZONE 'UTC') FROM scarlett_messages WHERE id=$1 AND thread_id=$2 AND org_id=$3 AND project_id=$4"#;
-
-const NEW_MESSAGE_TIME: &str = r#"SELECT COALESCE($1::timestamptz,NOW())"#;
+const STORED_MESSAGE_TIMES: &str = r#"SELECT id,COALESCE("createdAtZ","createdAt" AT TIME ZONE 'UTC') FROM scarlett_messages WHERE id=ANY($1) AND org_id=$2 AND project_id=$3"#;
 
 const UPDATE_MESSAGE: &str = concat!(
     "UPDATE scarlett_messages SET content=$3, role=$4, type=",
@@ -443,7 +441,8 @@ struct BranchPoint {
 }
 
 fn at_or_before(id: &str, created_at: chrono::DateTime<chrono::Utc>, point: &BranchPoint) -> bool {
-    created_at < point.created_at || (created_at == point.created_at && id <= point.message_id)
+    created_at < point.created_at
+        || (created_at == point.created_at && id <= point.message_id.as_str())
 }
 
 async fn branch_points(
@@ -477,34 +476,72 @@ async fn validate_save_branches(
     thread_ids: &[String],
 ) -> Result<(), MemoryError> {
     let points = branch_points(tx, scope, thread_ids).await?;
-    for message in messages {
-        let stored = if discovered.contains_key(message.id) {
-            sqlx::query_as::<_, (chrono::DateTime<chrono::Utc>, bool)>(STORED_MESSAGE_STATE)
-                .bind(message.id)
-                .bind(message.content)
-                .bind(message.role)
-                .bind(message.thread_id)
-                .bind(scope.org_id())
-                .bind(scope.project_id())
-                .fetch_optional(&mut **tx)
-                .await?
-        } else {
-            None
+    let rows = sqlx::query_as::<
+        _,
+        (
+            i64,
+            Option<chrono::DateTime<chrono::Utc>>,
+            Option<bool>,
+            chrono::DateTime<chrono::Utc>,
+        ),
+    >(BRANCH_MESSAGE_STATES)
+    .bind(
+        messages
+            .iter()
+            .map(|message| message.id.to_owned())
+            .collect::<Vec<_>>(),
+    )
+    .bind(
+        messages
+            .iter()
+            .map(|message| message.thread_id.to_owned())
+            .collect::<Vec<_>>(),
+    )
+    .bind(
+        messages
+            .iter()
+            .map(|message| message.content.to_owned())
+            .collect::<Vec<_>>(),
+    )
+    .bind(
+        messages
+            .iter()
+            .map(|message| message.role.to_owned())
+            .collect::<Vec<_>>(),
+    )
+    .bind(
+        messages
+            .iter()
+            .map(|message| message.created_at)
+            .collect::<Vec<_>>(),
+    )
+    .bind(
+        messages
+            .iter()
+            .map(|message| discovered.contains_key(message.id))
+            .collect::<Vec<_>>(),
+    )
+    .bind(scope.org_id())
+    .bind(scope.project_id())
+    .fetch_all(&mut **tx)
+    .await?;
+    let mut states = vec![None; messages.len()];
+    for (ord, stored_at, unchanged, result_at) in rows {
+        states[(ord - 1) as usize] = Some((stored_at.zip(unchanged), result_at));
+    }
+    for (message, state) in messages.iter().zip(states) {
+        let Some((stored, result_at)) = state else {
+            continue;
         };
-        let (created_at, unchanged) = match &stored {
-            Some((created_at, unchanged)) => (*created_at, *unchanged),
-            None => (
-                sqlx::query_scalar::<_, chrono::DateTime<chrono::Utc>>(NEW_MESSAGE_TIME)
-                    .bind(message.created_at)
-                    .fetch_one(&mut **tx)
-                    .await?,
-                false,
-            ),
+        let (created_at, unchanged) = match stored {
+            Some((created_at, unchanged)) => (created_at, unchanged),
+            None => (result_at, false),
         };
         for point in points.get(message.thread_id).into_iter().flatten() {
-            let stored_at_or_before = stored
-                .as_ref()
-                .is_some_and(|(stored_at, _)| at_or_before(message.id, *stored_at, point));
+            let stored_at_or_before = match stored {
+                Some((stored_at, _)) => at_or_before(message.id, stored_at, point),
+                None => false,
+            };
             let result_at_or_before = at_or_before(message.id, created_at, point);
             if (point.own && result_at_or_before)
                 || (result_at_or_before && (!stored_at_or_before || !unchanged))
@@ -523,15 +560,20 @@ async fn validate_delete_branches(
     thread_ids: &[String],
 ) -> Result<(), MemoryError> {
     let points = branch_points(tx, scope, thread_ids).await?;
+    let ids = discovered.keys().cloned().collect::<Vec<_>>();
+    let rows = sqlx::query_as::<_, (String, chrono::DateTime<chrono::Utc>)>(
+        STORED_MESSAGE_TIMES,
+    )
+    .bind(&ids)
+    .bind(scope.org_id())
+    .bind(scope.project_id())
+    .fetch_all(&mut **tx)
+    .await?;
+    let stored = rows.into_iter().collect::<HashMap<_, _>>();
     for (id, (_, thread_id, _)) in discovered {
-        let created_at =
-            sqlx::query_scalar::<_, chrono::DateTime<chrono::Utc>>(STORED_MESSAGE_TIME)
-                .bind(id)
-                .bind(thread_id)
-                .bind(scope.org_id())
-                .bind(scope.project_id())
-                .fetch_one(&mut **tx)
-                .await?;
+        let Some(created_at) = stored.get(id).copied() else {
+            return Err(sqlx::Error::RowNotFound.into());
+        };
         if points
             .get(thread_id)
             .into_iter()
@@ -578,19 +620,13 @@ async fn lock_threads(
     scope: &MemoryScope,
     ids: &[String],
 ) -> Result<HashMap<String, Option<String>>, MemoryError> {
-    let mut locked = HashMap::with_capacity(ids.len());
-    for thread_id in ids {
-        let row = sqlx::query_as::<_, (String, Option<String>)>(LOCK_THREAD)
-            .bind(thread_id)
-            .bind(scope.org_id())
-            .bind(scope.project_id())
-            .fetch_optional(&mut **tx)
-            .await?;
-        if let Some((id, resource)) = row {
-            locked.insert(id, resource);
-        }
-    }
-    Ok(locked)
+    let rows = sqlx::query_as::<_, (String, Option<String>)>(LOCK_THREADS)
+        .bind(ids)
+        .bind(scope.org_id())
+        .bind(scope.project_id())
+        .fetch_all(&mut **tx)
+        .await?;
+    Ok(rows.into_iter().collect())
 }
 
 fn revalidate_destinations<'a>(
@@ -618,20 +654,32 @@ async fn revalidate_sources(
     discovered: &BTreeMap<String, Discovered>,
     locked: &HashMap<String, Option<String>>,
 ) -> Result<(), MemoryError> {
-    for (id, (_, thread_id, resource)) in discovered {
+    for (_, thread_id, resource) in discovered.values() {
         match locked.get(thread_id.as_str()) {
             Some(parent_resource) if parent_resource.as_deref() == resource.as_deref() => {}
             _ => return Err(MemoryError::MessageScope),
         }
-        let locked_tuple = sqlx::query(LOCK_MESSAGE_TUPLE)
-            .bind(id)
-            .bind(thread_id)
-            .bind(resource.as_deref())
-            .bind(scope.org_id())
-            .bind(scope.project_id())
-            .fetch_optional(&mut **tx)
-            .await?;
-        if locked_tuple.is_none() {
+    }
+    if discovered.is_empty() {
+        return Ok(());
+    }
+    let ids = discovered.keys().cloned().collect::<Vec<_>>();
+    let rows = sqlx::query_as::<_, Discovered>(LOCK_MESSAGES)
+        .bind(&ids)
+        .bind(scope.org_id())
+        .bind(scope.project_id())
+        .fetch_all(&mut **tx)
+        .await?;
+    if rows.len() != discovered.len() {
+        return Err(MemoryError::MessageScope);
+    }
+    for (id, thread_id, resource) in rows {
+        let Some((_, expected_thread, expected_resource)) = discovered.get(&id) else {
+            return Err(MemoryError::MessageScope);
+        };
+        if &thread_id != expected_thread
+            || resource.as_deref() != expected_resource.as_deref()
+        {
             return Err(MemoryError::MessageScope);
         }
     }
@@ -657,15 +705,19 @@ async fn bump_threads(
     scope: &MemoryScope,
     thread_ids: Vec<String>,
 ) -> Result<(), MemoryError> {
-    for thread_id in thread_ids {
-        let bumped = sqlx::query(BUMP_THREAD)
-            .bind(&thread_id)
-            .bind(scope.org_id())
-            .bind(scope.project_id())
-            .execute(&mut **tx)
-            .await?;
-        if bumped.rows_affected() == 0 {
-            return Err(MemoryError::ThreadNotFound(thread_id.to_owned()));
+    let bumped = sqlx::query_scalar::<_, String>(BUMP_THREADS)
+        .bind(&thread_ids)
+        .bind(scope.org_id())
+        .bind(scope.project_id())
+        .fetch_all(&mut **tx)
+        .await?;
+    if bumped.len() != thread_ids.len() {
+        let bumped = bumped.into_iter().collect::<HashSet<_>>();
+        if let Some(missing) = thread_ids
+            .iter()
+            .find(|thread_id| !bumped.contains(thread_id.as_str()))
+        {
+            return Err(MemoryError::ThreadNotFound(missing.clone()));
         }
     }
     Ok(())

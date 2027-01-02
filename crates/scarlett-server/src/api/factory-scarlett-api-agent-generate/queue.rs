@@ -14,6 +14,7 @@ use super::super::{
     factory_stored_judge_runtime::StoredJudgeConfig,
     parity::mastra::stored_scope::StoredScope,
 };
+use super::super::parity::ProjectScope;
 use super::{ProjectReads, ToolPolicy, memory, native_json};
 use scarlett_runtime::pg::memory_api::MemoryScope;
 
@@ -42,6 +43,7 @@ pub(super) struct Generation {
     pub run_id: String,
     pub is_stream: bool,
     pub resume: Option<super::approval::Cursor>,
+    pub scope: Option<ProjectScope>,
 }
 
 pub(super) struct Pending {

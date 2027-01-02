@@ -45,7 +45,10 @@ pub fn pending_phase_outcome<'a>(
     let reported = metadata
         .get("phaseOutcome")
         .and_then(|value| reported(value, stage, entered_at));
-    let exit_tool = phase.get("exitTool").unwrap_or(&Value::Null);
+    let exit_tool = match phase.get("exitTool") {
+        Some(exit_tool) => exit_tool,
+        None => &Value::Null,
+    };
     let exit = field(exit_tool, "id")
         .or_else(|| exit_tool.as_str())
         .zip(metadata.get("phaseExit"))
@@ -106,10 +109,10 @@ pub fn phase_outcomes<'a>(
         let to = entry.as_str()?;
         (to != stage).then(|| Outcome {
             key: to,
-            label: phases
-                .get(to)
-                .and_then(|phase| field(phase, "name"))
-                .unwrap_or(to),
+            label: match phases.get(to).and_then(|phase| field(phase, "name")) {
+                Some(name) => name,
+                None => to,
+            },
             to,
         })
     })
@@ -184,11 +187,13 @@ fn iso_millis(date: &str) -> Option<i64> {
     if let Ok(date) = DateTime::parse_from_rfc3339(date) {
         return Some(date.timestamp_millis());
     }
-    Some(
-        NaiveDate::parse_from_str(date, "%Y-%m-%d")
-            .ok()?
-            .and_hms_opt(0, 0, 0)?
-            .and_utc()
-            .timestamp_millis(),
-    )
+    let day = match NaiveDate::parse_from_str(date, "%Y-%m-%d") {
+        Ok(day) => day,
+        Err(_) => return None,
+    };
+    let midnight = match day.and_hms_opt(0, 0, 0) {
+        Some(midnight) => midnight,
+        None => return None,
+    };
+    Some(midnight.and_utc().timestamp_millis())
 }

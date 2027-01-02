@@ -11,7 +11,7 @@ use uuid::Uuid;
 use super::ENGINE_VERSION;
 use crate::flow::steps::{Job, failure, results};
 use crate::flow::store::types::{ShardLease, StepKey};
-use crate::flow::store::{codec, shard, waits};
+use crate::flow::store::{codec, holds, shard, waits};
 
 const PAGE: usize = 64;
 const PAGE_LIMIT: i64 = 64;
@@ -308,7 +308,7 @@ async fn launch(
     .bind(&start.parent_digest)
     .fetch_optional(&mut *tx)
     .await?;
-    if pending.is_none() {
+    if pending.is_none() || holds::held(&mut tx, key.run_id).await? {
         return Ok(false);
     }
     sqlx::query(

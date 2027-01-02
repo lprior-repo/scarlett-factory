@@ -13,29 +13,23 @@ pub fn positive_id(value: &Value) -> Option<u64> {
     if text.is_empty() || !text.bytes().all(|byte| byte.is_ascii_digit()) {
         return None;
     }
-    let digits = text.strip_prefix('0').unwrap_or(&text);
+    let digits = match text.strip_prefix('0') {
+        Some(digits) => digits,
+        None => &text,
+    };
     if digits.len() != text.len() || digits.is_empty() {
         return None;
     }
-    let id = text.parse::<u64>().ok()?;
+    let id = match text.parse::<u64>() {
+        Ok(id) => id,
+        Err(_) => return None,
+    };
     (id > 0 && id <= MAX_SAFE_INTEGER).then_some(id)
 }
 
-pub fn listed_merge_request_event(project: &Value, merge_request: &Value) -> Value {
-    let iid = js_number(merge_request.get("id"));
-    let host = get_or_null(project, "host");
-    let project_id = get_or_null(project, "projectId");
-    let project_path = get_or_null(project, "projectPath");
-    let created_at = get_or_null(merge_request, "createdAt");
-    let delivery_id = format!(
-        "poll:merge-request:{}:{}:{}:{}",
-        js_string_value(&host),
-        js_string_value(&project_id),
-        js_string_value(&iid),
-        js_string_value(&created_at)
-    );
+fn merge_request_attributes(merge_request: &Value, iid: Value) -> Map<String, Value> {
     let mut object_attributes = Map::new();
-    object_attributes.insert("iid".to_owned(), iid.clone());
+    object_attributes.insert("iid".to_owned(), iid);
     object_attributes.insert("action".to_owned(), Value::String("open".to_owned()));
     object_attributes.insert("state".to_owned(), Value::String("opened".to_owned()));
     copy_if_present(merge_request, "title", &mut object_attributes);
@@ -79,15 +73,36 @@ pub fn listed_merge_request_event(project: &Value, merge_request: &Value) -> Val
         "reviewers".to_owned(),
         usernames(merge_request.get("requestedReviewers")),
     );
-    object_attributes.insert(
-        "labels".to_owned(),
-        merge_request
-            .get("labels")
-            .filter(|labels| !labels.is_null())
-            .cloned()
-            .unwrap_or_else(|| Value::Array(Vec::new())),
-    );
+    object_attributes.insert("labels".to_owned(), labels_or_empty(merge_request));
+    object_attributes
+}
 
+fn labels_or_empty(value: &Value) -> Value {
+    match value
+        .get("labels")
+        .filter(|labels| !labels.is_null())
+        .cloned()
+    {
+        Some(labels) => labels,
+        None => Value::Array(Vec::new()),
+    }
+}
+
+fn poll_payload(project: Value, object_attributes: Map<String, Value>) -> Map<String, Value> {
+    let mut payload = Map::new();
+    payload.insert(
+        "user_username".to_owned(),
+        Value::String(POLLED_ACTOR.to_owned()),
+    );
+    payload.insert("project".to_owned(), project);
+    payload.insert(
+        "object_attributes".to_owned(),
+        Value::Object(object_attributes),
+    );
+    payload
+}
+
+fn merge_request_project(host: &Value, project_id: Value, project_path: &Value) -> Value {
     let mut project_payload = Map::new();
     project_payload.insert("id".to_owned(), project_id);
     project_payload.insert("path_with_namespace".to_owned(), project_path.clone());
@@ -95,21 +110,29 @@ pub fn listed_merge_request_event(project: &Value, merge_request: &Value) -> Val
         "web_url".to_owned(),
         Value::String(format!(
             "https://{}/{}",
-            js_string_value(&host),
-            js_string_value(&project_path)
+            js_string_value(host),
+            js_string_value(project_path)
         )),
     );
-    let mut payload = Map::new();
-    payload.insert(
-        "user_username".to_owned(),
-        Value::String(POLLED_ACTOR.to_owned()),
-    );
-    payload.insert("project".to_owned(), Value::Object(project_payload));
-    payload.insert(
-        "object_attributes".to_owned(),
-        Value::Object(object_attributes),
-    );
+    Value::Object(project_payload)
+}
 
+pub fn listed_merge_request_event(project: &Value, merge_request: &Value) -> Value {
+    let iid = js_number(merge_request.get("id"));
+    let host = get_or_null(project, "host");
+    let project_id = get_or_null(project, "projectId");
+    let project_path = get_or_null(project, "projectPath");
+    let created_at = get_or_null(merge_request, "createdAt");
+    let delivery_id = format!(
+        "poll:merge-request:{}:{}:{}:{}",
+        js_string_value(&host),
+        js_string_value(&project_id),
+        js_string_value(&iid),
+        js_string_value(&created_at)
+    );
+    let object_attributes = merge_request_attributes(merge_request, iid);
+    let project = merge_request_project(&host, project_id, &project_path);
+    let payload = poll_payload(project, object_attributes);
     let mut event = Map::new();
     event.insert(
         "event".to_owned(),
@@ -122,11 +145,14 @@ pub fn listed_merge_request_event(project: &Value, merge_request: &Value) -> Val
 }
 
 pub fn listed_issue_event(issue: &Value) -> Option<Value> {
-    let source_id = issue
+    let source_id = match issue
         .get("sourceId")
         .filter(|value| !value.is_null())
         .and_then(Value::as_str)
-        .unwrap_or_default();
+    {
+        Some(source_id) => source_id,
+        None => "",
+    };
     let source = decode_source_id(source_id)?;
     let host = source.host.as_deref().filter(|host| !host.is_empty())?;
     let project_id = positive_id(&Value::String(source.project_id))?;
@@ -150,14 +176,7 @@ pub fn listed_issue_event(issue: &Value) -> Option<Value> {
             username_object(issue.get("authorUsername")),
         );
     }
-    object_attributes.insert(
-        "labels".to_owned(),
-        issue
-            .get("labels")
-            .filter(|labels| !labels.is_null())
-            .cloned()
-            .unwrap_or_else(|| Value::Array(Vec::new())),
-    );
+    object_attributes.insert("labels".to_owned(), labels_or_empty(issue));
 
     let mut project_payload = Map::new();
     let web_url = format!("https://{host}/{}", js_string_value(&project_path));
@@ -254,7 +273,7 @@ fn username_object(username: Option<&Value>) -> Value {
 }
 
 fn usernames(values: Option<&Value>) -> Value {
-    let entries = values
+    let entries = match values
         .filter(|value| !value.is_null())
         .and_then(Value::as_array)
         .map(|values| {
@@ -262,48 +281,73 @@ fn usernames(values: Option<&Value>) -> Value {
                 .iter()
                 .map(|username| username_object(Some(username)))
                 .collect()
-        })
-        .unwrap_or_default();
+        }) {
+        Some(entries) => entries,
+        None => Vec::new(),
+    };
     Value::Array(entries)
 }
 
 fn get_or_null(value: &Value, field: &str) -> Value {
-    value.get(field).cloned().unwrap_or(Value::Null)
+    match value.get(field).cloned() {
+        Some(value) => value,
+        None => Value::Null,
+    }
 }
 
 use crate::domain::js_text::js_truthy;
 
 fn js_string(value: &Value) -> Option<String> {
-    match value {
-        Value::String(value) => Some(value.clone()),
-        Value::Number(value) => {
-            let number = value.as_f64()?;
-            if !number.is_finite() {
-                return None;
-            }
-            Some(ryu_js::Buffer::new().format(number).to_owned())
+    if let Value::Number(value) = value {
+        let number = value.as_f64()?;
+        if !number.is_finite() {
+            return None;
         }
-        Value::Bool(value) => Some(value.to_string()),
-        Value::Null => Some(String::new()),
-        Value::Array(values) => Some(
-            values
-                .iter()
-                .map(|value| {
-                    if value.is_null() {
-                        String::new()
-                    } else {
-                        js_string(value).unwrap_or_default()
+        return Some(ryu_js::Buffer::new().format(number).to_owned());
+    }
+    let mut output = String::new();
+    write_js_string(value, &mut output);
+    Some(output)
+}
+
+fn write_js_string(value: &Value, output: &mut String) {
+    enum Part<'a> {
+        Value(&'a Value),
+        Comma,
+    }
+
+    let mut parts = vec![Part::Value(value)];
+    while let Some(part) = parts.pop() {
+        match part {
+            Part::Comma => output.push(','),
+            Part::Value(Value::String(value)) => output.push_str(value),
+            Part::Value(Value::Number(value)) => {
+                if let Some(number) = value.as_f64().filter(|number| number.is_finite()) {
+                    output.push_str(ryu_js::Buffer::new().format(number));
+                }
+            }
+            Part::Value(Value::Bool(value)) => {
+                output.push_str(if *value { "true" } else { "false" });
+            }
+            Part::Value(Value::Null) => {}
+            Part::Value(Value::Array(values)) => {
+                for (index, value) in values.iter().enumerate().rev() {
+                    parts.push(Part::Value(value));
+                    if index > 0 {
+                        parts.push(Part::Comma);
                     }
-                })
-                .collect::<Vec<_>>()
-                .join(","),
-        ),
-        Value::Object(_) => Some("[object Object]".to_owned()),
+                }
+            }
+            Part::Value(Value::Object(_)) => output.push_str("[object Object]"),
+        }
     }
 }
 
 fn js_string_value(value: &Value) -> String {
-    js_string(value).unwrap_or_default()
+    match js_string(value) {
+        Some(value) => value,
+        None => String::new(),
+    }
 }
 
 fn js_number(value: Option<&Value>) -> Value {
@@ -324,7 +368,10 @@ fn js_number(value: Option<&Value>) -> Value {
         },
         Value::Array(values) if values.is_empty() => 0.0,
         Value::Array(values) if values.len() == 1 => {
-            let text = values.first().and_then(js_string).unwrap_or_default();
+            let text = match values.first().and_then(js_string) {
+                Some(text) => text,
+                None => String::new(),
+            };
             if text.trim().is_empty() {
                 0.0
             } else if let Ok(number) = text.trim().parse::<f64>() {
@@ -339,11 +386,12 @@ fn js_number(value: Option<&Value>) -> Value {
         return Value::Null;
     }
     if number.fract() == 0.0 && number.abs() < 9_007_199_254_740_992.0 {
-        return Value::from(number as i64);
+        return Value::from(crate::contracts::float_to_i64(number));
     }
-    Number::from_f64(number)
-        .map(Value::Number)
-        .unwrap_or(Value::Null)
+    match Number::from_f64(number) {
+        Some(number) => Value::Number(number),
+        None => Value::Null,
+    }
 }
 
 #[cfg(test)]

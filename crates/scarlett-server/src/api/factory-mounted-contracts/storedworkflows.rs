@@ -365,6 +365,122 @@ async fn save_workflow_persists_and_reads_back_definition() -> TestResult {
 }
 
 #[tokio::test]
+async fn stored_workflows_are_isolated_by_org_and_project() -> TestResult {
+    use crate::units::parity::mastra::stored_scope::StoredScope;
+
+    let fx = fixture().await?;
+    let project = |id: &str| uuid::Uuid::parse_str(id).expect("valid project id");
+    let router_for_scope = |org: &str, project: &str| {
+        integration_router(&fx, &[]).layer(axum::Extension(StoredScope::new(
+            org,
+            project(project),
+            "local",
+        )))
+    };
+    let first = router_for_scope("local", "00000000-0000-4000-8000-000000000001");
+    let second = router_for_scope("org", "11111111-1111-1111-1111-111111111111");
+    let id = "scope-isolated-workflow";
+    let definition = |description: &str| {
+        json!({
+            "id": id,
+            "description": description,
+            "inputSchema": {"type": "object"},
+            "outputSchema": {"type": "object"},
+            "graph": [{"type": "sleep", "id": "pause", "duration": 1}]
+        })
+    };
+
+    let (status, saved) = send(
+        &first,
+        Method::POST,
+        "/api/stored/workflows",
+        Some(definition("first project")),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+
+    let (status, missing) = send(
+        &second,
+        Method::GET,
+        &format!("/api/stored/workflows/{id}"),
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{missing}");
+    let (status, listing) = send(&second, Method::GET, "/api/stored/workflows", None).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(listing, json!({"workflows": [], "total": 0}));
+
+    let (status, saved) = send(
+        &second,
+        Method::POST,
+        "/api/stored/workflows",
+        Some(definition("second project")),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    for (router, expected) in [(&first, "first project"), (&second, "second project")] {
+        let (status, detail) = send(
+            router,
+            Method::GET,
+            &format!("/api/stored/workflows/{id}"),
+            None,
+        )
+        .await?;
+        assert_eq!(status, StatusCode::OK, "{detail}");
+        assert_eq!(detail["description"], expected);
+        assert!(detail.get("org_id").is_none() && detail.get("project_id").is_none());
+    }
+
+    sqlx::query(
+        r#"INSERT INTO scarlett_workflow_definitions
+            (id, description, "inputSchema", "outputSchema", graph, status, source, "createdAt", "updatedAt")
+           VALUES ('unscoped-legacy-workflow', 'legacy', '{}', '{}', '[]', 'active', 'test', now(), now())"#,
+    )
+    .execute(&fx.pool)
+    .await?;
+    for router in [&first, &second] {
+        let (status, missing) = send(
+            router,
+            Method::GET,
+            "/api/stored/workflows/unscoped-legacy-workflow",
+            None,
+        )
+        .await?;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{missing}");
+        let (status, listing) = send(router, Method::GET, "/api/stored/workflows", None).await?;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(listing["total"], 1);
+    }
+
+    let (status, deleted) = send(
+        &second,
+        Method::DELETE,
+        &format!("/api/stored/workflows/{id}"),
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{deleted}");
+    let (status, kept) = send(
+        &first,
+        Method::GET,
+        &format!("/api/stored/workflows/{id}"),
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{kept}");
+    let (status, missing) = send(
+        &second,
+        Method::GET,
+        &format!("/api/stored/workflows/{id}"),
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{missing}");
+    Ok(())
+}
+
+#[tokio::test]
 async fn save_workflow_rejects_invalid_definition_without_persisting() -> TestResult {
     let fx = fixture().await?;
     let router = router_for(&fx).await?;

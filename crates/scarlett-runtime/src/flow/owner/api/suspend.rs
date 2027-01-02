@@ -186,7 +186,7 @@ pub async fn resume(
     let verdict = decide(&mut tx, key, status, &body).await?;
     match verdict {
         Decision::Queue => {
-            let accepted = store::waits::answer_locked(tx, project, key, &body).await?;
+            let accepted = store::waits::answer_locked(&mut tx, project, key, &body).await?;
             Ok(if accepted {
                 Resumed::Accepted
             } else {

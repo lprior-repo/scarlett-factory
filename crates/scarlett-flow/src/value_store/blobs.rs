@@ -14,7 +14,6 @@ impl ValueStore {
     }
     pub fn blob(&self, id: BlobId) -> Result<&[u8], String> {
         let index = id.as_usize();
-        assert!(index < usize::MAX);
         let slice = self
             .blobs
             .get(index)

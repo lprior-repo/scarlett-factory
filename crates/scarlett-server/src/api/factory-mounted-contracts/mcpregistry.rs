@@ -1,6 +1,49 @@
 use super::*;
 
 #[tokio::test]
+async fn stored_default_project_scopes_rest_without_a_header() -> TestResult {
+    let fx = fixture().await?;
+    seed_mcp_project(&fx, "local", PROJECT).await?;
+    seed_mcp_credential(&fx, PROJECT, Some(uuid::Uuid::parse_str(PROJECT)?)).await?;
+    let router = with_mcp_credential(
+        mount(
+            router_for(&fx).await?,
+            Settings::new(None, ORIGIN, None, false, false),
+        ),
+        PROJECT,
+    )?;
+    let (status, listing) = send(&router, Method::GET, "/api/mcp/v0/servers", None).await?;
+    assert_eq!(status, StatusCode::OK, "{listing}");
+    assert_eq!(listing["servers"][0]["id"], "scarlett");
+    let (status, tools) = send(&router, Method::GET, "/api/mcp/scarlett/tools", None).await?;
+    assert_eq!(status, StatusCode::OK, "{tools}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn configured_operator_with_deleted_project_is_not_found() -> TestResult {
+    let fx = fixture().await?;
+    let settings = Settings::new(Some(TOKEN), ORIGIN, None, false, false)
+        .and_then(|settings| settings.with_operator_project(Some(PROJECT)));
+    let router = mount(router_for(&fx).await?, settings);
+    let request = Request::builder()
+        .method(Method::POST)
+        .uri("/api/mcp")
+        .header(header::HOST, "localhost:4111")
+        .header(header::ORIGIN, ORIGIN)
+        .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(
+            json!({"jsonrpc":"2.0","id":1,"method":"ping"}).to_string(),
+        ))?;
+    let response = router.oneshot(request).await?;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    let body: Value = serde_json::from_slice(&to_bytes(response.into_body(), 65536).await?)?;
+    assert_eq!(body["code"], "project_not_found", "{body}");
+    Ok(())
+}
+
+#[tokio::test]
 async fn configured_native_mcp_server_registry_tools_and_resources() -> TestResult {
     let fx = fixture().await?;
     let unmounted_router = router_for(&fx).await?;
@@ -149,6 +192,7 @@ async fn configured_native_mcp_server_registry_tools_and_resources() -> TestResu
     let (status, other) = send(&router, Method::GET, "/api/mcp/another/tools", None).await?;
     assert_eq!(status, StatusCode::NOT_FOUND, "{other}");
     assert_eq!(other["error"], "MCP server with ID 'another' not found");
+    let unmounted_router = mcp_authenticated(&fx, unmounted_router, PROJECT).await?;
     let (status, retired) = send(
         &unmounted_router,
         Method::GET,
@@ -244,23 +288,52 @@ async fn protected_registry_enforces_operator_token_origin_and_read_only_on_both
             format!("Bearer resource_metadata=\"{ORIGIN}{META}/api/mcp\"")
         );
     }
-    for (origin, token, name, expected) in [
-        ("https://another.example", TOKEN, "get_agent", 401),
-        (ORIGIN, "wrong", "get_agent", 401),
-        (ORIGIN, TOKEN, "call_agent", 500),
-        (ORIGIN, TOKEN, "get_agent", 200),
+    for path in [
+        "/api/mcp/scarlett/tools/get_agent/execute",
+        "/api/mcp/v0/servers",
+        "/api/mcp/builtin",
     ] {
         let req = Request::builder()
-            .method(Method::POST)
-            .uri(format!("/api/mcp/scarlett/tools/{name}/execute?readonly=0"))
+            .method(if path.ends_with("execute") {
+                Method::POST
+            } else {
+                Method::GET
+            })
+            .uri(path)
             .header(header::HOST, "localhost:4111")
-            .header(header::ORIGIN, origin)
-            .header(header::AUTHORIZATION, format!("Bearer {token}"))
+            .header(header::ORIGIN, ORIGIN)
+            .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
             .header(header::CONTENT_TYPE, "application/json")
             .body(Body::from(
                 json!({"data":{"agentId":"code-agent"}}).to_string(),
             ))?;
         let response = router.clone().oneshot(req).await?;
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED, "{path}");
+        assert_eq!(
+            response.headers()[header::WWW_AUTHENTICATE],
+            format!("Bearer resource_metadata=\"{ORIGIN}{META}/api/mcp\"")
+        );
+    }
+    seed_mcp_project(&fx, "local", PROJECT).await?;
+    seed_mcp_credential(&fx, PROJECT, None).await?;
+    let credential = with_mcp_credential(router.clone(), PROJECT)?;
+    for name in ["call_agent", "get_agent"] {
+        let expected = if name == "call_agent" { 500 } else { 200 };
+        let req = Request::builder()
+            .method(Method::POST)
+            .uri(format!("/api/mcp/scarlett/tools/{name}/execute?readonly=0"))
+            .header(header::HOST, "localhost:4111")
+            .header(header::ORIGIN, ORIGIN)
+            .header(
+                header::AUTHORIZATION,
+                format!("Bearer {}", mcp_credential_token(PROJECT)),
+            )
+            .header("x-scarlett-project", PROJECT)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                json!({"data":{"agentId":"code-agent"}}).to_string(),
+            ))?;
+        let response = credential.clone().oneshot(req).await?;
         assert_eq!(response.status().as_u16(), expected, "{name}");
         let body: Value =
             serde_json::from_slice(&to_bytes(response.into_body(), 1_048_576).await?)?;
@@ -270,6 +343,64 @@ async fn protected_registry_enforces_operator_token_origin_and_read_only_on_both
         if expected == 500 {
             assert_eq!(body["error"], "Unknown tool: call_agent");
         }
+    }
+    for (origin, token, expected) in [
+        ("https://another.example", TOKEN, 401),
+        (ORIGIN, "wrong", 401),
+        (ORIGIN, TOKEN, 200),
+    ] {
+        for path in ["/api/mcp", "/api/mcp/scarlett/mcp"] {
+            let req = Request::builder()
+                .method(Method::POST)
+                .uri(format!("{path}?readonly=0"))
+                .header(header::HOST, "localhost:4111")
+                .header(header::ORIGIN, origin)
+                .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    tool("get_agent", json!({"agentId":"code-agent"})).to_string(),
+                ))?;
+            let response = router.clone().oneshot(req).await?;
+            assert_eq!(
+                response.status().as_u16(),
+                expected,
+                "{path} {origin} {token}"
+            );
+            if expected == 200 {
+                let body: Value =
+                    serde_json::from_slice(&to_bytes(response.into_body(), 1_048_576).await?)?;
+                assert_eq!(body["result"]["structuredContent"]["name"], "Code Agent");
+            }
+        }
+    }
+    for path in ["/api/mcp/", "/api/mcp/scarlett/mcp/", "/api/mcp/other"] {
+        let req = Request::builder()
+            .method(Method::POST)
+            .uri(path)
+            .header(header::HOST, "localhost:4111")
+            .header(header::ORIGIN, ORIGIN)
+            .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                json!({"jsonrpc":"2.0","id":1,"method":"ping"}).to_string(),
+            ))?;
+        let response = router.clone().oneshot(req).await?;
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED, "{path}");
+    }
+    for path in ["/%61pi/mcp", "/%61pi/mcp/scarlett/mcp"] {
+        let req = Request::builder()
+            .method(Method::POST)
+            .uri(path)
+            .header(header::HOST, "localhost:4111")
+            .header(header::ORIGIN, ORIGIN)
+            .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                json!({"jsonrpc":"2.0","id":1,"method":"ping"}).to_string(),
+            ))?;
+        let response = crate::units::route_on_hono_path(req);
+        let response = router.clone().oneshot(response).await?;
+        assert_eq!(response.status(), StatusCode::OK, "{path}");
     }
     Ok(())
 }

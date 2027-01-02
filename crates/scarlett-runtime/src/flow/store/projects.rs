@@ -50,10 +50,8 @@ pub async fn records(
             return Err(sqlx::Error::Protocol("record count mismatch".into()));
         }
         for (offset, record) in decoded.into_iter().enumerate() {
-            let offset_seq = match i64::try_from(offset) {
-                Ok(v) => v,
-                Err(_) => panic!("offset exceeds i64 range"),
-            };
+            let offset_seq = i64::try_from(offset)
+                .map_err(|_| sqlx::Error::Protocol("record offset overflow".into()))?;
             if first_seq.saturating_add(offset_seq) <= after {
                 continue;
             }

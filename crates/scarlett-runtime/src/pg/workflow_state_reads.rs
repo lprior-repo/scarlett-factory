@@ -105,18 +105,35 @@ pub(super) async fn load_referenced_state_bounded(
     reference: &StateRef,
     budget: &mut JournalReadBudget,
 ) -> Result<Option<Value>, WorkflowStateReadError> {
-    state_at(tx, reference.clone().into(), None, Some(budget)).await
+    let version = RunVersion {
+        workflow_name: Cow::Borrowed(&reference.workflow_name),
+        run_id: Cow::Borrowed(&reference.run_id),
+        seq: Some(reference.seq),
+        draft: reference.draft,
+    };
+    state_at(tx, version, None, Some(budget)).await
 }
 
-async fn state_at(
+fn owned_parent(parent: &StateRef) -> RunVersion<'static> {
+    RunVersion {
+        workflow_name: Cow::Owned(parent.workflow_name.clone()),
+        run_id: Cow::Owned(parent.run_id.clone()),
+        seq: Some(parent.seq),
+        draft: parent.draft,
+    }
+}
+
+async fn state_at<'a>(
     tx: &mut Transaction<'_, Postgres>,
-    mut current: RunVersion<'_>,
+    current: RunVersion<'a>,
     keys: Option<&[String]>,
     mut budget: Option<&mut JournalReadBudget>,
 ) -> Result<Option<Value>, WorkflowStateReadError> {
     let mut parents = HashSet::new();
     let mut children = Vec::new();
-    let mut state = loop {
+    let mut next = Some(current);
+    let mut state = None;
+    while let Some(current) = next {
         if parents.contains(&current) {
             return Err(WorkflowStateReadError::ReferenceCycle {
                 workflow_name: current.workflow_name.into_owned(),
@@ -135,28 +152,35 @@ async fn state_at(
                 )
                 .await?;
         }
-        let Some(rows) = fetch_state_entries(tx, &current, keys).await? else {
-            break None;
+        next = match fetch_state_entries(tx, &current, keys).await? {
+            None => None,
+            Some(rows) => {
+                let entries = rows
+                    .into_iter()
+                    .map(StateEntry::decode)
+                    .collect::<Result<Vec<_>, _>>()?;
+                if budget.is_some() {
+                    JournalReadBudget::check_paths(&entries)?;
+                }
+                let at = current.seq.map(|seq| StateVersion {
+                    seq,
+                    draft: current.draft,
+                });
+                match state_base_of(&entries, at.as_ref())? {
+                    Some(parent) => {
+                        let parent = owned_parent(parent);
+                        parents.insert(current);
+                        children.push((entries, at));
+                        Some(parent)
+                    }
+                    None => {
+                        state = Some(materialize_state(&entries, at.as_ref(), None)?);
+                        None
+                    }
+                }
+            }
         };
-        let entries = rows
-            .into_iter()
-            .map(StateEntry::decode)
-            .collect::<Result<Vec<_>, _>>()?;
-        if budget.is_some() {
-            JournalReadBudget::check_paths(&entries)?;
-        }
-        let at = current.seq.map(|seq| StateVersion {
-            seq,
-            draft: current.draft,
-        });
-        let Some(parent) = state_base_of(&entries, at.as_ref())? else {
-            break Some(materialize_state(&entries, at.as_ref(), None)?);
-        };
-        let parent = parent.clone();
-        parents.insert(current);
-        children.push((entries, at));
-        current = parent.into();
-    };
+    }
     for (entries, at) in children.into_iter().rev() {
         state = Some(materialize_state(&entries, at.as_ref(), state.as_ref())?);
     }

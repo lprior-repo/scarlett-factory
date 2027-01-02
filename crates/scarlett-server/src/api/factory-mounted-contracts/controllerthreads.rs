@@ -36,6 +36,7 @@ async fn invalid_controller_thread_switch_does_not_open_a_live_stream() -> TestR
         Some(&json!({"sessionId":session,"resourceId":"local","threadId":current})),
         false,
         &startup_headers,
+        None,
     )
     .await;
     assert_eq!(started.status(), StatusCode::OK);
@@ -61,6 +62,7 @@ async fn invalid_controller_thread_switch_does_not_open_a_live_stream() -> TestR
                         &session,
                         Some(&body),
                         &headers,
+                        None,
                     )
                     .await
                 }
@@ -178,6 +180,7 @@ async fn clone_binding_prepare_failure_rolls_back_before_retry() -> TestResult {
         Some(&json!({"sessionId": session, "resourceId": "local", "threadId": source})),
         false,
         &startup_headers,
+        None,
     )
     .await;
     assert_eq!(started.status(), StatusCode::OK);
@@ -222,6 +225,7 @@ async fn clone_binding_prepare_failure_rolls_back_before_retry() -> TestResult {
                     &session,
                     Some(&body),
                     &headers,
+                    None,
                 )
                 .await
             }

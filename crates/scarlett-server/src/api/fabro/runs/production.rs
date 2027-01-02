@@ -3,10 +3,9 @@ use axum::extract::Request;
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use super::access::{Access, Caller, CallerKind, Scope};
-use super::codec::RunId;
-use super::error::ApiError;
 use crate::units::ProjectReads;
+use crate::units::fabro::runs::access::{Access, Caller, CallerKind, Scope};
+use crate::units::fabro::runs::{ApiError, RunId};
 use crate::units::parity::{ApiPrincipal, PrincipalKind, ProjectScope};
 
 fn parity_error(error: crate::units::parity::ApiError) -> ApiError {
@@ -29,9 +28,8 @@ pub struct ProductionCaller {
     pool: PgPool,
 }
 
-#[async_trait]
 impl Access for ProductionAccess {
-    async fn authenticate(&self, request: &Request) -> Result<Box<dyn Caller>, ApiError> {
+    fn authenticate(&self, request: &Request) -> Result<Box<dyn Caller>, ApiError> {
         let principal = request
             .extensions()
             .get::<ApiPrincipal>()

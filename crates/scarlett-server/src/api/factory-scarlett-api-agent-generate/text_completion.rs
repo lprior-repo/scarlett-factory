@@ -7,7 +7,7 @@ use axum::http::HeaderMap;
 use scarlett_runtime::turn::turn_wire::WireKind;
 use serde_json::{Value, json};
 
-pub(super) use scarlett_runtime::turn::complete_text::anthropic_content as anthropic_text;
+pub(super) use scarlett_runtime::turn::provider_reply::anthropic_content as anthropic_text;
 
 pub(super) fn generated_parts(
     turns: &[Turn<'_>],
@@ -297,7 +297,7 @@ pub(super) fn anthropic_warnings(model_id: &str, mut warnings: Vec<Value>) -> Ve
     if scarlett_runtime::turn::rig_boundary::anthropic_max_output_tokens(model_id).is_some() {
         return warnings;
     }
-    let limit = scarlett_runtime::turn::complete_text::anthropic_output_cap(model_id);
+    let limit = scarlett_runtime::turn::provider_reply::anthropic_output_cap(model_id);
     warnings.insert(0, json!({
         "type":"compatibility",
         "feature":"maxOutputTokens",

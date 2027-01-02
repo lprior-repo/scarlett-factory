@@ -1060,6 +1060,7 @@ impl Network {
             run_id: format!("{}:routing:{iteration}", self.run_id),
             is_stream: false,
             resume: None,
+            scope: self.parts.extensions.get().cloned(),
         };
         let (status, body) = invoke::response_json(super::execute(job, None, None).await)
             .await
@@ -1220,6 +1221,12 @@ impl Network {
         Ok(())
     }
     async fn dispatch(&self, primitive: &Value, prompt: &str) -> Result<Value, Failure> {
+        let Some(scope) =
+            super::super::parity::mastra::stored_scope::StoredScope::of(&self.parts.extensions)
+                .cloned()
+        else {
+            return Err(failure("Project scope required"));
+        };
         let services = dynamic::Services {
             storage: &self.storage,
             extensions: &self.parts.extensions,
@@ -1285,7 +1292,7 @@ impl Network {
                 if let Some(context) = self.input.get("requestContext") {
                     body["requestContext"] = context.clone();
                 }
-                match dynamic::run_new(&services, id, &body).await {
+                match dynamic::run_new(&services, &scope, id, &body).await {
                     Ok(value) => Ok(value),
                     Err(response) => Err(invoke::response_json(response).await.map_err(failure)?),
                 }

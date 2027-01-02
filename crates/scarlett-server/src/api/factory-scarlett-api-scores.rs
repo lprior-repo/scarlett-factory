@@ -18,6 +18,8 @@ use super::{Original, ProjectReads, hono_decode_component, native_json};
 
 #[path = "factory-scarlett-api-scores-save.rs"]
 mod score_save;
+#[path = "factory-scarlett-api-scores-registry.rs"]
+mod scores_registry;
 const SCORERS: &str = include_str!(concat!(
     env!("OUT_DIR"),
     "/factory-scarlett-api-scores-registry.json"
@@ -87,16 +89,35 @@ pub(super) async fn handle(
     let method = request.method().clone();
     let headers = request.headers().clone();
     let scope = StoredScope::of(request.extensions()).cloned();
-    if path == "/api/scores/scorers" {
-        return registry(&headers, None);
-    }
-    if let Some(id) = path.strip_prefix("/api/scores/scorers/") {
-        return registry(&headers, Some(&hono_decode_component(id)));
-    }
     let auth = match resolve_request_auth(&request) {
         Ok(auth) => auth,
         Err(error) => return auth_failure(&headers, error),
     };
+    if path == "/api/scores/scorers" && method == Method::GET {
+        return scores_registry::registry(
+            &storage.pool,
+            &request,
+            &headers,
+            scope.as_ref(),
+            &auth,
+            None,
+        )
+        .await;
+    }
+    if let Some(id) = path
+        .strip_prefix("/api/scores/scorers/")
+        .filter(|_| method == Method::GET)
+    {
+        return scores_registry::registry(
+            &storage.pool,
+            &request,
+            &headers,
+            scope.as_ref(),
+            &auth,
+            Some(&hono_decode_component(id)),
+        )
+        .await;
+    }
     if path == "/api/scores" {
         if method == Method::POST {
             return score_save::save(&storage.pool, &auth, request).await;
@@ -173,25 +194,6 @@ fn not_found() -> Response {
         axum::http::HeaderValue::from_static("text/plain; charset=UTF-8"),
     );
     response
-}
-
-fn registry(headers: &HeaderMap, scorer_id: Option<&str>) -> Response {
-    let registry: Value = match serde_json::from_str(SCORERS) {
-        Ok(value) => value,
-        Err(error) => {
-            tracing::error!("Invalid embedded scorer registry: {error}");
-            return native_json(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                json!({"error":"Internal server error"}),
-                headers,
-            );
-        }
-    };
-    let body = match scorer_id {
-        Some(id) => registry.get(id).cloned().unwrap_or(Value::Null),
-        None => registry,
-    };
-    native_json(StatusCode::OK, body, headers)
 }
 
 struct ScoreRow {

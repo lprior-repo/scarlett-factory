@@ -26,87 +26,111 @@ pub fn validate_workflow_structure(workflow_id: &str, graph: &[Value]) -> Vec<Va
     });
 
     for (index, entry) in graph.iter().enumerate() {
-        let is_parallel = entry["type"] == "parallel";
-        let is_conditional = entry["type"] == "conditional";
-        let is_loop = entry["type"] == "loop";
-        let is_foreach = entry["type"] == "foreach";
-        if is_parallel || is_conditional || is_loop || is_foreach {
-            let id = entry["id"].as_str();
-            if id.is_some_and(str::is_empty) {
-                issues.push(issue(
-                    "missing-step-id",
-                    &format!("graph.{index}.id"),
-                    "Entry id must not be empty when supplied.",
-                ));
-            } else if let Some(id) = id
-                && !seen_ids.insert(id)
-            {
-                issues.push(issue(
-                    "duplicate-step-id",
-                    &format!("graph.{index}.id"),
-                    &format!("Entry id \"{id}\" is duplicated."),
-                ));
-            }
-        }
-        if is_parallel || is_conditional {
-            let steps = entry["steps"].as_array();
-            if !matches!(entry.get("steps"), Some(Value::Array(steps)) if !steps.is_empty()) {
-                let (code, message) = if is_parallel {
-                    ("invalid-parallel", "parallel steps cannot be empty.")
-                } else {
-                    ("invalid-conditional", "conditional steps cannot be empty.")
-                };
-                issues.push(issue(code, &format!("graph.{index}.steps"), message));
-            }
-            if is_conditional {
-                let predicates = entry.get("predicates");
-                if predicates.is_none_or(is_js_falsy) {
-                    issues.push(issue(
-                        "invalid-conditional",
-                        &format!("graph.{index}"),
-                        "Conditional entries must use declarative predicates.",
-                    ));
-                } else if let Some(predicates) = predicates.and_then(Value::as_array) {
-                    let step_count = steps.map_or(0, Vec::len);
-                    if step_count != predicates.len() {
-                        issues.push(issue(
-                            "invalid-conditional",
-                            &format!("graph.{index}"),
-                            "Conditional steps and predicates must be aligned.",
-                        ));
-                    }
-                    for (predicate_index, predicate) in predicates.iter().enumerate() {
-                        if predicate.is_null() {
-                            issues.push(issue(
-                                "invalid-conditional",
-                                &format!("graph.{index}.predicates.{predicate_index}"),
-                                "Conditional entries must use declarative predicates.",
-                            ));
-                        }
-                    }
-                }
-            }
-        }
-        if is_loop && entry.get("predicate").is_none_or(is_js_falsy) {
+        check_top_level_entry(index, entry, &mut seen_ids, &mut issues);
+    }
+    issues
+}
+
+fn check_top_level_entry<'a>(
+    index: usize,
+    entry: &'a Value,
+    seen_ids: &mut HashSet<&'a str>,
+    issues: &mut Vec<Value>,
+) {
+    let entry_type = entry.get("type").and_then(Value::as_str);
+    let is_parallel = entry_type == Some("parallel");
+    let is_conditional = entry_type == Some("conditional");
+    let is_loop = entry_type == Some("loop");
+    let is_foreach = entry_type == Some("foreach");
+    if is_parallel || is_conditional || is_loop || is_foreach {
+        let id = entry.get("id").and_then(Value::as_str);
+        if id.is_some_and(str::is_empty) {
             issues.push(issue(
-                "invalid-loop",
-                &format!("graph.{index}"),
-                "Loop entries must use a declarative predicate.",
+                "missing-step-id",
+                &format!("graph.{index}.id"),
+                "Entry id must not be empty when supplied.",
             ));
-        }
-        if is_foreach
-            && entry["opts"]["concurrency"]
-                .as_f64()
-                .is_some_and(|n| n < 1.0)
+        } else if let Some(id) = id
+            && !seen_ids.insert(id)
         {
             issues.push(issue(
-                "invalid-foreach",
-                &format!("graph.{index}.opts.concurrency"),
-                "Concurrency must be positive.",
+                "duplicate-step-id",
+                &format!("graph.{index}.id"),
+                &format!("Entry id \"{id}\" is duplicated."),
             ));
         }
     }
-    issues
+    if is_parallel || is_conditional {
+        let steps = entry.get("steps").and_then(Value::as_array);
+        if !matches!(entry.get("steps"), Some(Value::Array(steps)) if !steps.is_empty()) {
+            let (code, message) = if is_parallel {
+                ("invalid-parallel", "parallel steps cannot be empty.")
+            } else {
+                ("invalid-conditional", "conditional steps cannot be empty.")
+            };
+            issues.push(issue(code, &format!("graph.{index}.steps"), message));
+        }
+        if is_conditional {
+            check_conditional(index, entry, steps, issues);
+        }
+    }
+    if is_loop && entry.get("predicate").is_none_or(is_js_falsy) {
+        issues.push(issue(
+            "invalid-loop",
+            &format!("graph.{index}"),
+            "Loop entries must use a declarative predicate.",
+        ));
+    }
+    if is_foreach
+        && entry
+            .get("opts")
+            .and_then(|opts| opts.get("concurrency"))
+            .and_then(Value::as_f64)
+            .is_some_and(|n| n < 1.0)
+    {
+        issues.push(issue(
+            "invalid-foreach",
+            &format!("graph.{index}.opts.concurrency"),
+            "Concurrency must be positive.",
+        ));
+    }
+}
+
+fn check_conditional(
+    index: usize,
+    entry: &Value,
+    steps: Option<&Vec<Value>>,
+    issues: &mut Vec<Value>,
+) {
+    let predicates = entry.get("predicates");
+    if predicates.is_none_or(is_js_falsy) {
+        issues.push(issue(
+            "invalid-conditional",
+            &format!("graph.{index}"),
+            "Conditional entries must use declarative predicates.",
+        ));
+        return;
+    }
+    let Some(predicates) = predicates.and_then(Value::as_array) else {
+        return;
+    };
+    let step_count = steps.map_or(0, Vec::len);
+    if step_count != predicates.len() {
+        issues.push(issue(
+            "invalid-conditional",
+            &format!("graph.{index}"),
+            "Conditional steps and predicates must be aligned.",
+        ));
+    }
+    for (predicate_index, predicate) in predicates.iter().enumerate() {
+        if predicate.is_null() {
+            issues.push(issue(
+                "invalid-conditional",
+                &format!("graph.{index}.predicates.{predicate_index}"),
+                "Conditional entries must use declarative predicates.",
+            ));
+        }
+    }
 }
 
 fn visit_leaf<'a>(
@@ -117,58 +141,81 @@ fn visit_leaf<'a>(
     seen: &mut HashSet<&'a str>,
     issues: &mut Vec<Value>,
 ) {
-    let is_step = entry["type"] == "step";
-    let is_timer = matches!(entry["type"].as_str(), Some("sleep" | "sleepUntil"));
+    let entry_type = entry.get("type").and_then(Value::as_str);
+    let is_step = entry_type == Some("step");
+    let is_timer = matches!(entry_type, Some("sleep" | "sleepUntil"));
     let id = if is_step {
-        entry["step"]["id"].as_str()
+        entry
+            .get("step")
+            .and_then(|step| step.get("id"))
+            .and_then(Value::as_str)
     } else {
-        entry["id"].as_str()
+        entry.get("id").and_then(Value::as_str)
+    };
+    check_leaf_id(path, is_step, is_timer, id, seen, issues);
+    check_leaf_type(entry, entry_type, path, is_top_level, workflow_id, issues);
+}
+
+fn check_leaf_id<'a>(
+    path: &str,
+    is_step: bool,
+    is_timer: bool,
+    id: Option<&'a str>,
+    seen: &mut HashSet<&'a str>,
+    issues: &mut Vec<Value>,
+) {
+    let id_path = || {
+        if is_step {
+            format!("{path}.step.id")
+        } else {
+            format!("{path}.id")
+        }
     };
     match id {
         None if !is_timer => {
-            let id_path = if is_step {
-                format!("{path}.step.id")
-            } else {
-                format!("{path}.id")
-            };
-            issues.push(issue("missing-step-id", &id_path, "Step id is required."));
+            issues.push(issue("missing-step-id", &id_path(), "Step id is required."));
         }
         Some("") => {
-            let id_path = if is_step {
-                format!("{path}.step.id")
-            } else {
-                format!("{path}.id")
-            };
             let message = if is_step {
                 "Step id is required."
             } else {
                 "Entry id must not be empty when supplied."
             };
-            issues.push(issue("missing-step-id", &id_path, message));
+            issues.push(issue("missing-step-id", &id_path(), message));
         }
         Some(id) if !seen.insert(id) => {
-            let id_path = if is_step {
-                format!("{path}.step.id")
-            } else {
-                format!("{path}.id")
-            };
             issues.push(issue(
                 "duplicate-step-id",
-                &id_path,
+                &id_path(),
                 &format!("Step id \"{id}\" is duplicated."),
             ));
         }
         _ => {}
     }
-    if entry["type"] == "mapping" && !is_top_level {
+}
+
+fn check_leaf_type(
+    entry: &Value,
+    entry_type: Option<&str>,
+    path: &str,
+    is_top_level: bool,
+    workflow_id: &str,
+    issues: &mut Vec<Value>,
+) {
+    if entry_type == Some("mapping") && !is_top_level {
         issues.push(issue(
             "invalid-map-placement",
             path,
             "Persisted mapping steps must be top-level workflow entries.",
         ));
     }
-    if entry["type"] == "workflow" && entry["workflowId"].as_str() == Some(workflow_id) {
-        let id = entry["id"].as_str().unwrap_or("");
+    if entry_type == Some("workflow")
+        && entry.get("workflowId").and_then(Value::as_str) == Some(workflow_id)
+    {
+        let id = match entry.get("id").and_then(Value::as_str) {
+            Some(id) => id,
+            None => "",
+        };
         issues.push(issue("self-reference", &format!("{path}.workflowId"), &format!("Step \"{id}\" declares {{ type: \"workflow\", workflowId: \"{workflow_id}\" }} which refers to itself. Nested workflow cycles are not allowed.")));
     }
 }

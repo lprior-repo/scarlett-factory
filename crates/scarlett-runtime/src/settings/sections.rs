@@ -24,17 +24,20 @@ pub fn parse_stored_viewport(raw: Option<&Value>) -> Value {
         {
             json!({ "width": field(Some(v), "width"), "height": field(Some(v), "height") })
         }
-        _ => {
-            let (_, width, height) = VIEWPORT_PRESETS[0];
-            json!({ "width": width, "height": height })
-        }
+        _ => match VIEWPORT_PRESETS.first() {
+            Some((_, width, height)) => json!({ "width": width, "height": height }),
+            None => json!({ "width": 1280, "height": 720 }),
+        },
     }
 }
 
 fn parse_stagehand_model(value: Option<&Value>) -> Option<String> {
     let model = js_trim(string_value(value)?);
     let separator = model.find('/')?;
-    if separator == 0 || js_trim(&model[separator + 1..]).is_empty() {
+    let suffix = separator
+        .checked_add(1)
+        .and_then(|start| model.get(start..));
+    if separator == 0 || suffix.is_none_or(|suffix| js_trim(suffix).is_empty()) {
         return None;
     }
     Some(model.to_string())
@@ -74,13 +77,15 @@ pub fn parse_browser_settings(raw: Option<&Value>) -> Obj {
 
     let mut stagehand = Obj::new();
     let env = string_value(field(raw_stagehand, "env")).filter(|e| STAGEHAND_ENVS.contains(e));
-    let stagehand_default_env = field(out.get("stagehand"), "env")
-        .cloned()
-        .unwrap_or(Value::Null);
-    stagehand.insert(
-        "env".into(),
-        env.map_or(stagehand_default_env, |e| json!(e)),
-    );
+    let stagehand_default_env = match field(out.get("stagehand"), "env") {
+        Some(env) => env.clone(),
+        None => Value::Null,
+    };
+    let env = match env {
+        Some(env) => json!(env),
+        None => stagehand_default_env,
+    };
+    stagehand.insert("env".into(), env);
     for key in ["apiKey", "projectId"] {
         if let Some(value) = trimmed_nonempty(field(raw_stagehand, key)) {
             stagehand.insert(key.into(), json!(value));
@@ -108,12 +113,12 @@ pub fn parse_shell_passthrough_settings(raw: Option<&Value>) -> Obj {
     let executable = trimmed_nonempty(field(raw, "executable"));
     let family = trimmed_nonempty(field(raw, "family"));
     let mode = trimmed_nonempty(field(raw, "mode")).or_else(|| {
-        executable.is_none().then(|| {
-            default_value("shellPassthrough", "mode")
-                .as_str()
-                .unwrap_or_default()
-                .to_string()
-        })
+        executable.is_none().then(
+            || match default_value("shellPassthrough", "mode").as_str() {
+                Some(mode) => mode.to_string(),
+                None => String::new(),
+            },
+        )
     });
 
     let mut out = Obj::new();
@@ -133,13 +138,19 @@ pub fn parse_voice_settings(raw: Option<&Value>) -> Obj {
     let raw = raw.filter(|v| is_object_like(Some(v)));
     let enabled = match field(raw, "enabled") {
         Some(Value::Bool(b)) => *b,
-        _ => default_value("voice", "enabled").as_bool().unwrap_or(false),
+        _ => match default_value("voice", "enabled").as_bool() {
+            Some(enabled) => enabled,
+            None => false,
+        },
     };
     let engine = match string_value(field(raw, "engine")) {
         Some(e @ ("macos-native" | "cloud")) => e,
         _ => default_voice_engine(),
     };
-    let provider = string_value(field(raw, "provider")).unwrap_or(DEFAULT_STT_PROVIDER);
+    let provider = match string_value(field(raw, "provider")) {
+        Some(provider) => provider,
+        None => DEFAULT_STT_PROVIDER,
+    };
     let resolved = resolve_stt_model(provider, string_value(field(raw, "model")));
 
     let mut out = Obj::new();
@@ -158,10 +169,11 @@ pub fn parse_lsp_setting(raw: Option<&Value>) -> Option<Value> {
 }
 
 pub(crate) fn now_iso8601() -> String {
-    let millis = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis() as i64;
+    let duration = match SystemTime::now().duration_since(UNIX_EPOCH) {
+        Ok(duration) => duration,
+        Err(_) => std::time::Duration::ZERO,
+    };
+    let millis = duration.as_millis() as i64;
     let days = millis.div_euclid(86_400_000);
     let ms_of_day = millis.rem_euclid(86_400_000);
     let z = days + 719_468;

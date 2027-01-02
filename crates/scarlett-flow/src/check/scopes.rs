@@ -6,11 +6,17 @@ use crate::ids::{NodeId, ScopeId};
 use super::Issue;
 
 fn checked_usize_from_u32(value: u32) -> usize {
-    usize::try_from(value).unwrap_or(0)
+    match usize::try_from(value) {
+        Ok(value) => value,
+        Err(_) => 0,
+    }
 }
 
 fn checked_u32_from_usize(value: usize) -> Option<u32> {
-    u32::try_from(value).ok()
+    match u32::try_from(value) {
+        Ok(value) => Some(value),
+        Err(_) => None,
+    }
 }
 
 fn node_id_from_index(index: usize) -> Option<NodeId> {

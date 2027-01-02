@@ -10,6 +10,7 @@ use uuid::Uuid;
 
 use super::workspace_fs::publishing::SessionGit;
 use super::workspace_fs::{Checkout, FsError, WorkspaceWriter};
+use super::workspace_scope::WorkspaceScope;
 use super::workspace_snapshot_disk::OwnedSnapshot;
 use super::{LiveSession, SessionRegistry};
 
@@ -138,15 +139,13 @@ impl WorkspaceRegistration {
         self: Arc<Self>,
         pool: &PgPool,
         integrations: &'static [&'static str],
-        org_id: &str,
-        user_id: &str,
+        scope: &WorkspaceScope,
         operation: impl FnOnce(WorkspaceWriter<'_>) -> T + Send + 'static,
     ) -> Result<Option<T>, ReadError> {
-        if !self.can_write(user_id) {
+        if !self.can_write(scope.user_id()) {
             return Ok(None);
         }
-        let Some(escrow) = self.acquire(pool, integrations, org_id, user_id, READS_PER_CHECKOUT)?
-        else {
+        let Some(escrow) = self.acquire(pool, integrations, scope, READS_PER_CHECKOUT)? else {
             return Ok(None);
         };
         escrow
@@ -158,20 +157,18 @@ impl WorkspaceRegistration {
         self: Arc<Self>,
         pool: &PgPool,
         integrations: &'static [&'static str],
-        org_id: &str,
-        user_id: &str,
+        scope: &WorkspaceScope,
     ) -> Result<Option<ReadEscrow>, ReadError> {
-        self.acquire(pool, integrations, org_id, user_id, 1)
+        self.acquire(pool, integrations, scope, 1)
     }
 
     pub async fn run_git<T: Send + 'static>(
         self: Arc<Self>,
         pool: &PgPool,
-        org_id: &str,
-        user_id: &str,
+        scope: &WorkspaceScope,
         operation: impl FnOnce(SessionGit<'_>, &str, &str, &str) -> T + Send + 'static,
     ) -> Result<Option<T>, ReadError> {
-        if self.binding.owner_id != user_id
+        if self.binding.owner_id != scope.user_id()
             || self
                 .snapshot
                 .lock()
@@ -181,8 +178,7 @@ impl WorkspaceRegistration {
             return Ok(None);
         }
         let row = self.binding.row_id;
-        let Some(escrow) = self.acquire(pool, &["github"], org_id, user_id, READS_PER_CHECKOUT)?
-        else {
+        let Some(escrow) = self.acquire(pool, &["github"], scope, READS_PER_CHECKOUT)? else {
             return Ok(None);
         };
         let runtime = tokio::runtime::Handle::current();
@@ -204,11 +200,10 @@ impl WorkspaceRegistration {
         self: Arc<Self>,
         pool: &PgPool,
         integrations: &'static [&'static str],
-        org_id: &str,
-        user_id: &str,
+        scope: &WorkspaceScope,
         permits: u32,
     ) -> Result<Option<ReadEscrow>, ReadError> {
-        if org_id != self.binding.org_id || integrations.is_empty() || !self.is_live() {
+        if !scope.permits(&self.binding) || integrations.is_empty() || !self.is_live() {
             return Ok(None);
         }
         let checkout = self.checkout.lock().unwrap_or_else(PoisonError::into_inner);
@@ -219,7 +214,7 @@ impl WorkspaceRegistration {
             return Ok(None);
         };
         let denied = || {
-            if user_id == self.binding.owner_id {
+            if scope.user_id() == self.binding.owner_id {
                 Err(ReadError::Busy)
             } else {
                 Ok(None)
@@ -236,7 +231,9 @@ impl WorkspaceRegistration {
             registration: self.clone(),
             pool: pool.clone(),
             integrations,
-            user_id: user_id.to_owned(),
+            user_id: scope.user_id().to_owned(),
+            project_id: scope.project_id(),
+            org_id: scope.org_id().to_owned(),
             _slot: slot,
             _reader: reader,
         }))
@@ -265,6 +262,8 @@ pub struct ReadEscrow {
     pool: PgPool,
     integrations: &'static [&'static str],
     user_id: String,
+    project_id: Uuid,
+    org_id: String,
     _slot: PoolSlot,
     _reader: OwnedSemaphorePermit,
 }
@@ -301,6 +300,10 @@ impl WorkspaceReadLease {
 }
 
 impl ReadEscrow {
+    fn scope(&self) -> WorkspaceScope {
+        WorkspaceScope::new(self.org_id.clone(), self.project_id, self.user_id.clone())
+    }
+
     pub async fn run<T: Send + 'static>(
         self,
         read: impl FnOnce(&Checkout) -> T + Send + 'static,
@@ -321,11 +324,11 @@ impl ReadEscrow {
         if !entry.is_live() {
             return Ok(None);
         }
+        let scope = self.scope();
         let Some(lease) = runtime.block_on(authorize(
             &self.pool,
             self.integrations,
-            &entry.binding.org_id,
-            &self.user_id,
+            &scope,
             entry.session.id(),
             &entry.binding,
         ))?
@@ -370,11 +373,11 @@ impl ReadEscrow {
         if !entry.is_live() {
             return Ok(None);
         }
+        let request = self.scope();
         let mut scope = match runtime.block_on(authorize(
             &self.pool,
             self.integrations,
-            &entry.binding.org_id,
-            &self.user_id,
+            &request,
             entry.session.id(),
             &entry.binding,
         ))? {
@@ -435,11 +438,11 @@ impl ReadEscrow {
         if !entry.is_live() {
             return Ok(None);
         }
+        let scope = self.scope();
         let Some(lease) = runtime.block_on(authorize(
             &self.pool,
             self.integrations,
-            &entry.binding.org_id,
-            &self.user_id,
+            &scope,
             entry.session.id(),
             &entry.binding,
         ))?
@@ -584,15 +587,8 @@ impl SessionRegistry {
             .pool_slots
             .try_acquire(pool)
             .ok_or(PublishError::Busy)?;
-        let Some(lease) = authorize(
-            pool,
-            integrations,
-            &binding.org_id,
-            &binding.owner_id,
-            session.id(),
-            &binding,
-        )
-        .await?
+        let scope = WorkspaceScope::of(&binding);
+        let Some(lease) = authorize(pool, integrations, &scope, session.id(), &binding).await?
         else {
             return Err(PublishError::WrongScope);
         };
@@ -806,12 +802,17 @@ impl SessionRegistry {
         cleanup
     }
 
-    pub fn registered_workspace(&self, key: &str) -> Option<Arc<WorkspaceRegistration>> {
+    pub fn registered_workspace(
+        &self,
+        key: &str,
+        scope: &WorkspaceScope,
+    ) -> Option<Arc<WorkspaceRegistration>> {
         self.workspace_registrations
             .entries
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .get(key)
+            .filter(|entry| scope.permits(&entry.binding))
             .cloned()
     }
 
@@ -825,12 +826,22 @@ impl SessionRegistry {
             .cloned()
     }
 
-    pub fn registered_workspaces(&self) -> Vec<Arc<WorkspaceRegistration>> {
+    pub fn session_workspace_scoped(
+        &self,
+        id: &str,
+        scope: &WorkspaceScope,
+    ) -> Option<Arc<WorkspaceRegistration>> {
+        self.session_workspace(id)
+            .filter(|entry| scope.permits(&entry.binding))
+    }
+
+    pub fn registered_workspaces(&self, scope: &WorkspaceScope) -> Vec<Arc<WorkspaceRegistration>> {
         self.workspace_registrations
             .entries
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .values()
+            .filter(|entry| scope.permits(&entry.binding))
             .cloned()
             .collect()
     }
@@ -839,18 +850,17 @@ impl SessionRegistry {
 pub(super) async fn authorize(
     pool: &PgPool,
     integrations: &[&str],
-    org_id: &str,
-    user_id: &str,
+    scope: &WorkspaceScope,
     session_id: &str,
     bound: &WorkspaceBinding,
 ) -> Result<Option<Transaction<'static, Postgres>>, sqlx::Error> {
-    if org_id != bound.org_id || integrations.is_empty() {
+    if !scope.permits(bound) || integrations.is_empty() {
         return Ok(None);
     }
     let mut lease = pool
         .begin_with("BEGIN ISOLATION LEVEL READ COMMITTED")
         .await?;
-    let result = check_scope(&mut lease, integrations, org_id, user_id, session_id, bound).await;
+    let result = check_scope(&mut lease, integrations, scope, session_id, bound).await;
     if matches!(result, Ok(true)) {
         return Ok(Some(lease));
     }
@@ -863,8 +873,7 @@ pub(super) async fn authorize(
 async fn check_scope(
     lease: &mut Transaction<'static, Postgres>,
     integrations: &[&str],
-    org_id: &str,
-    user_id: &str,
+    scope: &WorkspaceScope,
     session_id: &str,
     bound: &WorkspaceBinding,
 ) -> Result<bool, sqlx::Error> {
@@ -874,8 +883,8 @@ async fn check_scope(
     if sqlx::query_scalar::<_, bool>(
         "SELECT true FROM factory_projects WHERE id = $1::uuid AND org_id = $2 FOR SHARE",
     )
-    .bind(bound.project_id.to_string())
-    .bind(org_id)
+    .bind(scope.project_id().to_string())
+    .bind(scope.org_id())
     .fetch_optional(&mut **lease)
     .await?
     .is_none()
@@ -885,13 +894,13 @@ async fn check_scope(
     let found = sqlx::query_scalar::<_, bool>(SCOPED)
         .bind(bound.row_id.to_string())
         .bind(bound.link_id.to_string())
-        .bind(bound.project_id.to_string())
+        .bind(scope.project_id().to_string())
         .bind(bound.repository_id.to_string())
         .bind(&bound.repository_slug)
         .bind(session_id)
-        .bind(org_id)
+        .bind(scope.org_id())
         .bind(&bound.owner_id)
-        .bind(user_id)
+        .bind(scope.user_id())
         .bind(integrations)
         .fetch_optional(&mut **lease)
         .await?;

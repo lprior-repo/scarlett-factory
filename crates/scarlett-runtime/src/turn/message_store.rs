@@ -28,10 +28,11 @@ fn owner_change_message(
     id: &str,
     created_at: &str,
 ) -> Value {
-    let text = format!(
-        "{} took ownership",
-        author.name.as_deref().unwrap_or("A teammate")
-    );
+    let author_name = match &author.name {
+        Some(name) => name.as_str(),
+        None => "A teammate",
+    };
+    let text = format!("{author_name} took ownership");
     let mut author_json = json!({ "id": author.id });
     if let (Some(name), Some(object)) = (&author.name, author_json.as_object_mut()) {
         object.insert("name".to_owned(), json!(name));
@@ -75,12 +76,14 @@ pub fn mark_owner_change(
         let id = next_id();
         let message = owner_change_message(thread, author, &id, created_at);
         if let Some(previous) = message_ids.get(&id) {
-            if messages[*previous] == message {
-                continue;
+            match messages.get(*previous) {
+                Some(previous_message) if previous_message == &message => continue,
+                Some(_) | None => {
+                    return Err(FactoryError::new(format!(
+                        "duplicate durable owner message id {id} has conflicting content"
+                    )));
+                }
             }
-            return Err(FactoryError::new(format!(
-                "duplicate durable owner message id {id} has conflicting content"
-            )));
         }
         message_ids.insert(id, messages.len());
         messages.push(message);

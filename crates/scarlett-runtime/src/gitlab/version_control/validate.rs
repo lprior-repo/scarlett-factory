@@ -16,7 +16,10 @@ pub fn positive_integer(value: &Value) -> Option<u64> {
             if text.is_empty() || !text.bytes().all(|byte| byte.is_ascii_digit()) {
                 return None;
             }
-            text.parse::<u64>().ok()?
+            match text.parse::<u64>() {
+                Ok(parsed) => parsed,
+                Err(_) => return None,
+            }
         }
         Value::Number(number) => {
             let float = number.as_f64()?;
@@ -34,9 +37,12 @@ pub fn page_cursor(cursor: Option<&Value>) -> Result<i64, VcError> {
     let Some(cursor) = cursor else {
         return Ok(1);
     };
-    positive_integer(cursor)
-        .and_then(|page| i64::try_from(page).ok())
-        .ok_or_else(|| bad_request("GitLab cursor must be a positive page number."))
+    let page = positive_integer(cursor)
+        .ok_or_else(|| bad_request("GitLab cursor must be a positive page number."))?;
+    match i64::try_from(page) {
+        Ok(page) => Ok(page),
+        Err(_) => Err(bad_request("GitLab cursor must be a positive page number.")),
+    }
 }
 
 pub fn parse_connection(value: Option<&Value>) -> Option<Value> {
@@ -98,9 +104,11 @@ pub fn normalize_slug(value: &str) -> Result<String, VcError> {
 fn is_loopback_v4(host: &str) -> bool {
     let octets: Vec<&str> = host.split('.').collect();
     octets.len() == 4
-        && octets[0] == "127"
-        && octets[1..].iter().all(|octet| {
-            (1..=3).contains(&octet.len()) && octet.bytes().all(|byte| byte.is_ascii_digit())
+        && octets.first() == Some(&"127")
+        && octets.get(1..).is_some_and(|octets| {
+            octets.iter().all(|octet| {
+                (1..=3).contains(&octet.len()) && octet.bytes().all(|byte| byte.is_ascii_digit())
+            })
         })
 }
 
@@ -128,7 +136,10 @@ pub fn web_base_url(host: &str, web_base_url: Option<&str>) -> Result<String, Vc
     {
         return Err(invalid());
     }
-    let authority = host_and_port(&url).unwrap_or_default();
+    let authority = match host_and_port(&url) {
+        Some(authority) => authority,
+        None => String::new(),
+    };
     Ok(format!(
         "{}://{authority}{}",
         url.scheme(),

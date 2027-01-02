@@ -86,7 +86,10 @@ impl<P: Policy> Owner<P> {
     }
 
     async fn serve(&mut self, shutdown: CancellationToken) -> Result<(), sqlx::Error> {
-        let batch_limit = i64::try_from(BATCH).unwrap_or(i64::MAX);
+        let batch_limit = match i64::try_from(BATCH) {
+            Ok(limit) => limit,
+            Err(_) => i64::MAX,
+        };
         assert!(batch_limit > 0);
         if shutdown.is_cancelled() {
             return Ok(());
@@ -124,9 +127,10 @@ impl<P: Policy> Owner<P> {
                 .values()
                 .fold(discover.min(sweep), |deadline, part| {
                     let deadline = deadline.min(part.renewed + RENEW).min(part.timer_poll);
-                    part.timers
-                        .next_payload()
-                        .map_or(deadline, |timer| deadline.min(*timer))
+                    match part.timers.next_payload() {
+                        Some(timer) => deadline.min(*timer),
+                        None => deadline,
+                    }
                 });
             tokio::select! {
                 _ = shutdown.cancelled() => break,
