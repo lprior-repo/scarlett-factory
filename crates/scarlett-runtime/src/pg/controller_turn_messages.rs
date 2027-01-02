@@ -136,7 +136,10 @@ pub async fn load_recent_turn_messages(
         .bind(scope.thread_id)
         .bind(scope.resource_id)
         .bind(limit)
-        .bind(limit.map_or(1, |limit| (limit / 8).max(1)))
+        .bind(match limit {
+            Some(limit) => (limit / 8).max(1),
+            None => 1,
+        })
         .fetch_all(pool)
         .await?;
     rows.iter().rev().map(message_from_row).collect()
@@ -162,12 +165,19 @@ fn unique_messages<'batch, 'data>(
     Ok(unique)
 }
 
+fn message_type(message: &NewMessage<'_>) -> &str {
+    match message.msg_type {
+        Some(msg_type) => msg_type,
+        None => "v2",
+    }
+}
+
 fn same_durable_message(left: &NewMessage<'_>, right: &NewMessage<'_>) -> bool {
     left.id == right.id
         && left.thread_id == right.thread_id
         && left.resource_id == right.resource_id
         && left.role == right.role
-        && left.msg_type.unwrap_or("v2") == right.msg_type.unwrap_or("v2")
+        && message_type(left) == message_type(right)
         && left.content == right.content
         && same_created_at(left.created_at, right.created_at)
 }
@@ -187,10 +197,18 @@ fn check_scopes(scope: TurnScope<'_>, messages: &[NewMessage<'_>]) -> Result<(),
         if message.thread_id != Some(scope.thread_id)
             || message.resource_id != Some(scope.resource_id)
         {
+            let thread_id = match message.thread_id {
+                Some(thread_id) => thread_id,
+                None => "",
+            };
+            let resource_id = match message.resource_id {
+                Some(resource_id) => resource_id,
+                None => "",
+            };
             return Err(TurnStoreError::InputScopeMismatch {
                 message_id: message.id.to_owned(),
-                thread_id: message.thread_id.unwrap_or_default().to_owned(),
-                resource_id: message.resource_id.unwrap_or_default().to_owned(),
+                thread_id: thread_id.to_owned(),
+                resource_id: resource_id.to_owned(),
             });
         }
     }
@@ -217,11 +235,13 @@ async fn lock_scope_thread(
     }
 }
 
-async fn upsert_scoped_message(
+type ExistingMessage = (String, Option<String>, String, String, bool, String);
+
+async fn insert_scoped_message(
     tx: &mut Transaction<'_, Postgres>,
     scope: TurnScope<'_>,
     message: &NewMessage<'_>,
-    allow_content_update: bool,
+    content: &str,
 ) -> Result<bool, TurnStoreError> {
     let sql = format!(
         r#"INSERT INTO {MESSAGES}
@@ -230,49 +250,86 @@ async fn upsert_scoped_message(
            ON CONFLICT (id) DO NOTHING
            RETURNING id"#
     );
-    let content_value = JsValue::from(message.content);
-    let content = content_text(&content_value);
     let inserted = sqlx::query(&sql)
         .bind(message.id)
         .bind(scope.thread_id)
-        .bind(&content)
+        .bind(content)
         .bind(message.role)
-        .bind(message.msg_type.unwrap_or("v2"))
+        .bind(message_type(message))
         .bind(scope.resource_id)
         .bind(message.created_at)
         .fetch_optional(&mut **tx)
         .await?;
-    if inserted.is_some() {
-        return Ok(true);
-    }
-    let existing =
-        sqlx::query_as::<_, (String, Option<String>, String, String, bool, String)>(&format!(
-            r#"SELECT thread_id, "resourceId", role, type,
-                      "createdAt" = ($2::timestamptz AT TIME ZONE 'UTC'), content
-               FROM {MESSAGES} WHERE id = $1 FOR UPDATE"#
-        ))
-        .bind(message.id)
-        .bind(message.created_at)
-        .fetch_optional(&mut **tx)
-        .await?;
-    let Some((thread_id, resource_id, role, msg_type, same_created_at, existing_content)) =
-        existing
-    else {
-        return Err(TurnStoreError::IdConflict {
-            message_id: message.id.to_owned(),
-        });
-    };
-    if thread_id != scope.thread_id || resource_id.as_deref() != Some(scope.resource_id) {
+    Ok(inserted.is_some())
+}
+
+async fn lock_existing_message(
+    tx: &mut Transaction<'_, Postgres>,
+    message: &NewMessage<'_>,
+) -> Result<Option<ExistingMessage>, TurnStoreError> {
+    let existing = sqlx::query_as::<_, ExistingMessage>(&format!(
+        r#"SELECT thread_id, "resourceId", role, type,
+                  "createdAt" = ($2::timestamptz AT TIME ZONE 'UTC'), content
+           FROM {MESSAGES} WHERE id = $1 FOR UPDATE"#
+    ))
+    .bind(message.id)
+    .bind(message.created_at)
+    .fetch_optional(&mut **tx)
+    .await?;
+    Ok(existing)
+}
+
+fn check_existing_message(
+    scope: TurnScope<'_>,
+    message: &NewMessage<'_>,
+    existing: &ExistingMessage,
+) -> Result<(), TurnStoreError> {
+    let (thread_id, resource_id, role, msg_type, same_created_at, _) = existing;
+    if *thread_id != scope.thread_id || resource_id.as_deref() != Some(scope.resource_id) {
         return Err(TurnStoreError::IdOwnedElsewhere {
             message_id: message.id.to_owned(),
         });
     }
-    if role != message.role || msg_type != message.msg_type.unwrap_or("v2") || !same_created_at {
+    if *role != message.role || *msg_type != message_type(message) || !same_created_at {
         return Err(TurnStoreError::IdConflict {
             message_id: message.id.to_owned(),
         });
     }
-    let content_matches = serde_json::from_str::<serde_json::Value>(&existing_content)
+    Ok(())
+}
+
+async fn replace_message_content(
+    tx: &mut Transaction<'_, Postgres>,
+    message: &NewMessage<'_>,
+    content: &str,
+) -> Result<(), TurnStoreError> {
+    sqlx::query(&format!("UPDATE {MESSAGES} SET content = $2 WHERE id = $1"))
+        .bind(message.id)
+        .bind(content)
+        .execute(&mut **tx)
+        .await?;
+    Ok(())
+}
+
+async fn upsert_scoped_message(
+    tx: &mut Transaction<'_, Postgres>,
+    scope: TurnScope<'_>,
+    message: &NewMessage<'_>,
+    allow_content_update: bool,
+) -> Result<bool, TurnStoreError> {
+    let content_value = JsValue::from(message.content);
+    let content = content_text(&content_value);
+    if insert_scoped_message(tx, scope, message, &content).await? {
+        return Ok(true);
+    }
+    let Some(existing) = lock_existing_message(tx, message).await? else {
+        return Err(TurnStoreError::IdConflict {
+            message_id: message.id.to_owned(),
+        });
+    };
+    check_existing_message(scope, message, &existing)?;
+    let existing_content = &existing.5;
+    let content_matches = serde_json::from_str::<serde_json::Value>(existing_content)
         .is_ok_and(|existing| existing == *message.content);
     if !content_matches {
         if !allow_content_update || message.role != "assistant" {
@@ -280,11 +337,7 @@ async fn upsert_scoped_message(
                 message_id: message.id.to_owned(),
             });
         }
-        sqlx::query(&format!("UPDATE {MESSAGES} SET content = $2 WHERE id = $1"))
-            .bind(message.id)
-            .bind(&content)
-            .execute(&mut **tx)
-            .await?;
+        replace_message_content(tx, message, &content).await?;
     }
     Ok(false)
 }
