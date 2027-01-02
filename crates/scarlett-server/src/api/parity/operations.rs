@@ -1167,7 +1167,7 @@ pub(crate) const OPERATIONS: &[Operation] = &[
         method: "POST",
         path: "/api/v1/automations/{id}/runs",
         slice: "FB11",
-        state: State::Typed501,
+        state: State::ExistingSurface,
         public: false,
         body_limit: 4718592,
     },

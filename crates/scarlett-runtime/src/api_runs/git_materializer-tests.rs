@@ -1,6 +1,9 @@
 use uuid::Uuid;
 
-use super::{PinnedProvenance, WorkflowSourcePin, get_provenance, record_provenance_in};
+use super::revision::{GitSource, RevisionRequest};
+use super::{
+    PinnedProvenance, TrustedMirror, WorkflowSourcePin, get_provenance, record_provenance_in,
+};
 use crate::api_runs::{Identity, Scope, Start};
 
 fn sample(run_id: Uuid) -> PinnedProvenance {
@@ -55,6 +58,69 @@ fn provenance_rejects_credentials_and_unsafe_refs() {
         )
         .is_err()
     );
+}
+
+#[test]
+fn local_mirror_resolves_branch_tag_and_packages_workflow() -> Result<(), Box<dyn std::error::Error>>
+{
+    let directory = tempfile::tempdir()?;
+    let seed = directory.path().join("seed");
+    let mirror = directory.path().join("mirror.git");
+    std::fs::create_dir(&seed)?;
+    let run = |args: &[&str]| {
+        let output = std::process::Command::new("git")
+            .args(args)
+            .current_dir(&seed)
+            .output()?;
+        assert!(
+            output.status.success(),
+            "git {args:?} failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        Ok::<_, std::io::Error>(output)
+    };
+    run(&["init", "-q", "-b", "main"])?;
+    run(&["config", "user.email", "test@example.invalid"])?;
+    run(&["config", "user.name", "Test"])?;
+    std::fs::create_dir_all(seed.join(".fabro/workflows/release"))?;
+    std::fs::write(
+        seed.join(".fabro/workflows/release/workflow.yaml"),
+        "finish: done\nnodes:\n  done:\n    step: noop\n    config: {}\n",
+    )?;
+    run(&["add", "-A"])?;
+    run(&["commit", "-q", "-m", "workflow"])?;
+    run(&["tag", "v1"])?;
+    let output = std::process::Command::new("git")
+        .args(["clone", "-q", "--bare"])
+        .arg(&seed)
+        .arg(&mirror)
+        .output()?;
+    assert!(output.status.success());
+    let trusted = TrustedMirror {
+        repository: "https://example.invalid/acme/project.git".to_owned(),
+        mirror_path: Some(mirror.clone()),
+        remote_url: None,
+        token_env: None,
+    };
+    let source = GitSource::open(trusted)?;
+    let branch = source.resolve_revision("main")?;
+    let tag = source.resolve_revision("v1")?;
+    assert_eq!(branch, tag);
+    assert_eq!(branch.len(), 40);
+    assert!(source.resolve_revision("missing").is_err());
+    let version = source.package(&branch, "release")?;
+    assert_eq!(version.entrypoint, ".fabro/workflows/release/workflow.yaml");
+    assert_eq!(version.workflow_dependencies.len(), 0);
+    let missing = source.package(&branch, "unknown");
+    assert!(missing.is_err());
+    let request = RevisionRequest {
+        repository: "https://example.invalid/acme/project.git".to_owned(),
+        branch: "main".to_owned(),
+        tag: None,
+        sha: None,
+    };
+    assert_eq!(request.coordinate(), "main");
+    Ok(())
 }
 
 #[tokio::test]

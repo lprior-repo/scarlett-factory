@@ -1,10 +1,16 @@
+mod admission;
 mod provenance;
 mod resolve;
+mod revision;
 
+pub use admission::{AdmissionError, admit_prepared_in};
 pub use provenance::{PinnedProvenance, WorkflowSourcePin, get_provenance, record_provenance_in};
 pub use resolve::{
     AuthorizedRepository, MirrorSource, TrustedMirror, authorize_repository, trusted_mirror,
     trusted_mirror_for_pin,
+};
+pub use revision::{
+    GitSource, ResolvedRevision, RevisionRequest, pinned_provenance, resolve_revision_at,
 };
 
 use thiserror::Error;
@@ -44,6 +50,10 @@ pub enum MaterializeError {
     Worker,
     #[error("repository credentials are unavailable")]
     CredentialsUnavailable,
+    #[error(transparent)]
+    Version(#[from] crate::api_runs::versions::VersionError),
+    #[error(transparent)]
+    Definition(#[from] crate::api_runs::definitions::DefinitionError),
 }
 
 #[must_use]
