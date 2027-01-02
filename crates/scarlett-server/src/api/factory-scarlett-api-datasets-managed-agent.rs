@@ -104,6 +104,7 @@ impl AgentRun {
         &self,
         project: &ProjectReads,
         input: &Value,
+        request_context: Option<&Value>,
         scope: Option<&super::parity::ProjectScope>,
     ) -> (Result<Value, ProcessorError>, i32) {
         let Some(messages) = messages(input) else {
@@ -111,7 +112,7 @@ impl AgentRun {
         };
         let mut retries = 0_i32;
         loop {
-            let outcome = self.attempt(project, &messages, scope).await;
+            let outcome = self.attempt(project, &messages, request_context, scope).await;
             if outcome.is_ok() || u64::from(retries.unsigned_abs()) >= self.max_retries {
                 return (outcome, retries);
             }
@@ -124,10 +125,18 @@ impl AgentRun {
         &self,
         project: &ProjectReads,
         messages: &[Value],
+        request_context: Option<&Value>,
         scope: Option<&super::parity::ProjectScope>,
     ) -> Result<Value, ProcessorError> {
         let headers = HeaderMap::new();
-        let turn = text_turn(project, &self.id, &self.model, messages, &headers, scope);
+        let turn = text_turn(
+            project,
+            &self.id,
+            &self.model,
+            text_turn_body(messages, request_context),
+            &headers,
+            scope,
+        );
         match timeout(Duration::from_millis(self.item_timeout_ms), turn).await {
             Ok(Ok(output)) => Ok(output),
             Ok(Err(response)) => Err(ProcessorError::Agent(error_message(response).await)),
@@ -146,6 +155,14 @@ pub(super) fn validate(input: &Value) -> Result<(), ProcessorError> {
     messages(input)
         .map(|_| ())
         .ok_or(ProcessorError::Input(INPUT_HELP))
+}
+
+fn text_turn_body(messages: &[Value], request_context: Option<&Value>) -> Value {
+    let mut body = json!({"messages": messages});
+    if let Some(context) = request_context.filter(|context| context.is_object()) {
+        body["requestContext"] = context.clone();
+    }
+    body
 }
 
 fn messages(input: &Value) -> Option<Vec<Value>> {
@@ -195,4 +212,25 @@ async fn error_message(response: Response) -> String {
         .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
         .and_then(|body| body["error"].as_str().map(str::to_owned))
         .unwrap_or_else(|| format!("The agent run failed with status {status}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn agent_turn_body_carries_only_object_context() {
+        let messages = [json!({"role":"user","content":"hi"})];
+        let context = json!({"region":"eu"});
+        assert_eq!(
+            text_turn_body(&messages, Some(&context)),
+            json!({"messages":messages,"requestContext":{"region":"eu"}})
+        );
+        for context in [None, Some(&json!(null)), Some(&json!("eu"))] {
+            assert_eq!(
+                text_turn_body(&messages, context),
+                json!({"messages":messages})
+            );
+        }
+    }
 }

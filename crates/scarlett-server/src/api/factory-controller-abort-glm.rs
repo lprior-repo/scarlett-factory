@@ -61,15 +61,32 @@ pub(super) async fn interrupt_current_in(
                     super::stream::clear_wait(&events, &thread_id);
                 }
                 use crate::units::factory_scarlett_api_agent_subscribe as runs;
-                if let Err(error) = runs::abort_thread(
-                    runs::storage_instance_id(storage),
-                    "code",
-                    Some(&resource),
-                    &thread_id,
-                    None,
-                    false,
-                )
-                .await
+                let abort = match scope {
+                    Some(scope) => {
+                        runs::abort_thread_scoped(
+                            runs::storage_instance_id(storage),
+                            (scope.org_id(), scope.project_id()),
+                            "code",
+                            Some(&resource),
+                            &thread_id,
+                            None,
+                            false,
+                        )
+                        .await
+                    }
+                    None => {
+                        runs::abort_thread(
+                            runs::storage_instance_id(storage),
+                            "code",
+                            Some(&resource),
+                            &thread_id,
+                            None,
+                            false,
+                        )
+                        .await
+                    }
+                };
+                if let Err(error) = abort
                 {
                     tracing::error!(?error, "controller inbox abort failed");
                     return Err(native_json(
@@ -161,15 +178,32 @@ pub(super) async fn handle(
                     super::stream::clear_wait(&events, &thread_id);
                 }
                 use crate::units::factory_scarlett_api_agent_subscribe as runs;
-                if let Err(error) = runs::abort_thread(
-                    runs::storage_instance_id(storage),
-                    "code",
-                    Some(&resource),
-                    &thread_id,
-                    None,
-                    true,
-                )
-                .await
+                let abort = match scope {
+                    Some(scope) => {
+                        runs::abort_thread_scoped(
+                            runs::storage_instance_id(storage),
+                            (scope.org_id(), scope.project_id()),
+                            "code",
+                            Some(&resource),
+                            &thread_id,
+                            None,
+                            true,
+                        )
+                        .await
+                    }
+                    None => {
+                        runs::abort_thread(
+                            runs::storage_instance_id(storage),
+                            "code",
+                            Some(&resource),
+                            &thread_id,
+                            None,
+                            true,
+                        )
+                        .await
+                    }
+                };
+                if let Err(error) = abort
                 {
                     tracing::error!(?error, "controller inbox abort failed");
                     return native_json(

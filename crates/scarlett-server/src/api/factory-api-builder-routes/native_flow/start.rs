@@ -83,6 +83,9 @@ async fn authorized_start(
             ),
         };
     }
+    if let Some(reason) = crate::run_engine::refusal() {
+        return failure(StatusCode::SERVICE_UNAVAILABLE, reason, headers);
+    }
     let (start, _permit) = match validated(body).await {
         Ok(Ok(start)) => start,
         Ok(Err(error)) => {

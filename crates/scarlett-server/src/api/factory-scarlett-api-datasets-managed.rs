@@ -45,7 +45,7 @@ SET status='running', attempt=job.attempt+1, "claimToken"=gen_random_uuid()::tex
     "updatedAt"=statement_timestamp()
 FROM candidate WHERE job.id=candidate.id
 RETURNING job.id,job."experimentId",job."datasetId",job."itemId",
-          job."itemDatasetVersion",job.input,job.attempt,job."claimToken",job."agentRun""#;
+          job."itemDatasetVersion",job.input,job.attempt,job."claimToken",job."agentRun",job."requestContext""#;
 
 pub(crate) struct ManagedDatasetRuntime {
     project: ProjectReads,
@@ -154,9 +154,14 @@ async fn settle_job(
         .and_then(|agent| agent.scope.as_ref())
         .map(agent::PersistedScope::to_scope);
     let (outcome, retries) = match &job.agent {
-        None => (output_processor::execute(&job.input, &Map::new()), 0),
+        None => (output_processor::execute(&job.input, &job.request_context_map()), 0),
         Some(agent) => tokio::select! {
-            run = agent.execute(project, &job.input, scope.as_ref()) => run,
+            run = agent.execute(
+                project,
+                &job.input,
+                job.request_context.as_ref().map(|context| &context.0),
+                scope.as_ref(),
+            ) => run,
             () = hold_lease(pool, job) => return Ok(false),
             () = async { while !stopping(shutdown) { let _ = shutdown.changed().await; } } => {
                 release(pool, &job.id, &job.claim_token).await?;
@@ -228,6 +233,16 @@ struct ClaimedJob {
     attempt: i32,
     claim_token: String,
     agent: Option<AgentRun>,
+    request_context: Option<Json<Value>>,
+}
+
+impl ClaimedJob {
+    fn request_context_map(&self) -> Map<String, Value> {
+        self.request_context
+            .as_ref()
+            .and_then(|Json(value)| value.as_object().cloned())
+            .unwrap_or_default()
+    }
 }
 
 async fn claim(pool: &PgPool) -> sqlx::Result<Option<ClaimedJob>> {
@@ -251,6 +266,7 @@ async fn claim(pool: &PgPool) -> sqlx::Result<Option<ClaimedJob>> {
                 agent: row
                     .try_get::<Option<Json<AgentRun>>, _>("agentRun")?
                     .map(|Json(agent)| agent),
+                request_context: row.try_get::<Option<Json<Value>>, _>("requestContext")?,
             })
         })
         .transpose()
@@ -597,4 +613,45 @@ fn merged_request_context(
 fn has_scorers(value: Option<&Value>) -> bool {
     value
         .is_some_and(|scorers| !scorers.is_null() && !scorers.as_array().is_some_and(Vec::is_empty))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn claimed_job_request_context_map_returns_object_context() {
+        let job = ClaimedJob {
+            id: "job-1".to_owned(),
+            experiment_id: "exp-1".to_owned(),
+            dataset_id: "ds-1".to_owned(),
+            item_id: "item-1".to_owned(),
+            item_dataset_version: 1,
+            input: json!({"phase":"outputStep"}),
+            attempt: 1,
+            claim_token: "token".to_owned(),
+            agent: None,
+            request_context: Some(Json(json!({"region":"eu","flag":true}))),
+        };
+        let context = job.request_context_map();
+        assert_eq!(context.get("region").and_then(Value::as_str), Some("eu"));
+        assert_eq!(context.get("flag").and_then(Value::as_bool), Some(true));
+    }
+
+    #[test]
+    fn claimed_job_request_context_map_defaults_empty_without_context() {
+        let job = ClaimedJob {
+            id: "job-1".to_owned(),
+            experiment_id: "exp-1".to_owned(),
+            dataset_id: "ds-1".to_owned(),
+            item_id: "item-1".to_owned(),
+            item_dataset_version: 1,
+            input: json!({"phase":"outputStep"}),
+            attempt: 1,
+            claim_token: "token".to_owned(),
+            agent: None,
+            request_context: None,
+        };
+        assert!(job.request_context_map().is_empty());
+    }
 }

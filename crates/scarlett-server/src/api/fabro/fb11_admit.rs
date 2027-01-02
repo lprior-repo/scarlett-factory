@@ -37,6 +37,13 @@ pub async fn create_run(
     automation_id: &str,
     body: &[u8],
 ) -> Result<Value, ApiError> {
+    if let Some(reason) = crate::run_engine::refusal() {
+        return Err(ApiError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "run_engine_unavailable",
+            reason,
+        ));
+    }
     let id = parse_id(automation_id)?;
     let request = parse_request(body)?;
     let automation = state

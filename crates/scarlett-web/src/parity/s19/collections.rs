@@ -323,12 +323,14 @@ fn collection_filters(kind: CollectionKind, tab: CollectionTab) -> CollectionFil
         }
         (CollectionKind::Favorites, CollectionTab::Skills) => {
             CollectionFilters::Skills(SkillFilters {
+                status: Some("published".into()),
                 favorited_only: true,
                 ..Default::default()
             })
         }
         (CollectionKind::Library, CollectionTab::Skills) => {
             CollectionFilters::Skills(SkillFilters {
+                status: Some("published".into()),
                 visibility: Some("public".into()),
                 ..Default::default()
             })
@@ -546,7 +548,36 @@ fn update_favorite(
 
 #[cfg(test)]
 mod tests {
+    use super::super::api::skills_url;
     use super::*;
+
+    fn skills_request(kind: CollectionKind) -> String {
+        let CollectionFilters::Skills(filters) = collection_filters(kind, CollectionTab::Skills)
+        else {
+            panic!("expected skills")
+        };
+        skills_url(filters)
+    }
+
+    #[test]
+    fn favorite_skills_request_only_starred_published_skills() {
+        let url = skills_request(CollectionKind::Favorites);
+        assert!(url.starts_with("/api/stored/skills?"));
+        assert!(url.contains("favoritedOnly=true"));
+        assert!(url.contains("status=published"));
+        assert!(!url.contains("visibility="));
+        assert!(!url.contains("authorId="));
+    }
+
+    #[test]
+    fn library_skills_request_only_public_published_skills() {
+        let url = skills_request(CollectionKind::Library);
+        assert!(url.starts_with("/api/stored/skills?"));
+        assert!(url.contains("visibility=public"));
+        assert!(url.contains("status=published"));
+        assert!(!url.contains("favoritedOnly="));
+        assert!(!url.contains("authorId="));
+    }
 
     #[test]
     fn favorite_agent_filters_request_server_favorites_and_updated_order() {
@@ -574,12 +605,15 @@ mod tests {
             panic!("expected skills")
         };
         assert!(favorites.favorited_only);
+        assert_eq!(favorites.status.as_deref(), Some("published"));
+        assert_eq!(favorites.visibility, None);
         let CollectionFilters::Skills(library) =
             collection_filters(CollectionKind::Library, CollectionTab::Skills)
         else {
             panic!("expected skills")
         };
         assert_eq!(library.visibility.as_deref(), Some("public"));
+        assert_eq!(library.status.as_deref(), Some("published"));
         assert!(!library.favorited_only);
     }
 

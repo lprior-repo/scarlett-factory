@@ -407,4 +407,31 @@ mod tests {
         assert!(stream_allowed(&runtime, &shared_key, Some(ticket)).await);
         Ok(())
     }
+
+    #[tokio::test]
+    async fn shared_mode_ticket_without_thread_redeems_for_any_thread_and_only_once() -> TestResult {
+        let runtime = Runtime::configured(&json!({"enabled":true,"headless":true,"scope":"shared"}))
+            .ok_or("enabled browser runtime was not configured")?;
+        let owner = auth("org-a", Uuid::new_v4(), "user-a");
+        runtime.insert_test_session(&owner, Some(THREAD)).await?;
+        let response = ticket(
+            Path(AGENT.into()),
+            request(
+                &runtime,
+                &owner,
+                Method::POST,
+                "/api/agents/code-agent/browser/stream-ticket",
+                None,
+            )?,
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let issued = body(response).await?;
+        let ticket = issued["ticket"].as_str().ok_or("missing stream ticket")?;
+        let threaded_key = key(&runtime, &owner);
+        assert!(threaded_key.thread_id.is_none());
+        assert!(stream_allowed(&runtime, &threaded_key, Some(ticket)).await);
+        assert!(!stream_allowed(&runtime, &threaded_key, Some(ticket)).await);
+        Ok(())
+    }
 }

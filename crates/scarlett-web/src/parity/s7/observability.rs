@@ -305,7 +305,7 @@ fn TraceRow(trace: Trace, filters: ObservabilityFilters) -> Element {
             td { Link { to: href, "{trace.trace_id}" } }
             td {
                 if !entity_id.is_empty() {
-                    a { href: entity_href, "{entity_id}" }
+                    Link { to: entity_href, "{entity_id}" }
                 }
             }
             td { "{trace.started_at.clone().unwrap_or_default()}" }
@@ -314,29 +314,28 @@ fn TraceRow(trace: Trace, filters: ObservabilityFilters) -> Element {
     }
 }
 
-fn entity_route(project: &str, entity_type: &str, entity_id: &str) -> String {
+fn entity_route(project: &str, entity_type: &str, entity_id: &str) -> Route {
     match entity_type {
         "workflow_run" => Route::MastraWorkflowDefinition {
             id: WorkflowSegment(entity_id.to_owned()),
             tab: Some("graph".into()),
             run_id: Some(WorkflowSegment(entity_id.to_owned())),
         }
-        .in_project(project)
-        .to_string(),
-        "agent" => format!("/dioxus/agents/{}", encode(entity_id)),
+        .in_project(project),
+        "agent" => Route::S19ViewAgent {
+            id: entity_id.to_owned(),
+        },
         "tool" => Route::Tools {
             project_id: project.to_owned(),
             tool: Some(entity_id.to_owned()),
-        }
-        .to_string(),
+        },
         _ => traces_route(
             project,
             ObservabilityFilters {
                 entity_id: Some(entity_id.to_owned()),
                 ..Default::default()
             },
-        )
-        .to_string(),
+        ),
     }
 }
 

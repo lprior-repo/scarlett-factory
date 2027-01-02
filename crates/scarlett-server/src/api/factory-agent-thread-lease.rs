@@ -150,7 +150,49 @@ async fn thread_scope(pool: &PgPool, thread_id: &str) -> Result<OwnedScope, sqlx
     )
 }
 
-async fn run_scope(pool: &PgPool, run_id: &str) -> Result<OwnedScope, sqlx::Error> {
+async fn abort_thread_scope(
+    pool: &PgPool,
+    agent_id: &str,
+    resource_id: Option<&str>,
+    thread_id: &str,
+) -> Result<OwnedScope, sqlx::Error> {
+    let row = sqlx::query_as::<_, (Option<String>, Option<Uuid>)>(
+        "SELECT org_id, project_id FROM public.scarlett_threads WHERE id=$1",
+    )
+    .bind(thread_id)
+    .fetch_optional(pool)
+    .await?;
+    if let Some((org_id, project_id)) = row {
+        return Ok(OwnedScope { org_id, project_id });
+    }
+    let scopes = sqlx::query_as::<_, (Option<String>, Option<Uuid>)>(
+        "SELECT DISTINCT org_id, project_id FROM public.scarlett_agent_thread_leases \
+         WHERE agent_id=$1 AND resource_id=$2 AND thread_id=$3",
+    )
+    .bind(agent_id)
+    .bind(resource_id.unwrap_or_default())
+    .bind(thread_id)
+    .fetch_all(pool)
+    .await?;
+    exactly_one_scope(scopes)
+}
+
+fn exactly_one_scope(
+    scopes: Vec<(Option<String>, Option<Uuid>)>,
+) -> Result<OwnedScope, sqlx::Error> {
+    let mut scopes = scopes.into_iter();
+    let Some((org_id, project_id)) = scopes.next() else {
+        return Ok(OwnedScope::default());
+    };
+    if scopes.next().is_some() {
+        return Err(sqlx::Error::Protocol(
+            "ambiguous agent lease scope for unscoped abort".to_owned(),
+        ));
+    }
+    Ok(OwnedScope { org_id, project_id })
+}
+
+async fn run_scope(pool: &PgPool, agent_id: &str, run_id: &str) -> Result<OwnedScope, sqlx::Error> {
     let row = sqlx::query_as::<_, (Option<String>, Option<Uuid>)>(
         r#"SELECT thread.org_id, thread.project_id
            FROM public.scarlett_workflow_snapshot snapshot
@@ -162,12 +204,20 @@ async fn run_scope(pool: &PgPool, run_id: &str) -> Result<OwnedScope, sqlx::Erro
     .bind(run_id)
     .fetch_optional(pool)
     .await?;
-    Ok(
-        row.map_or_else(OwnedScope::default, |(org_id, project_id)| OwnedScope {
-            org_id,
-            project_id,
-        }),
-    )
+    match row {
+        Some((org_id, project_id)) => Ok(OwnedScope { org_id, project_id }),
+        None => {
+            let scopes = sqlx::query_as::<_, (Option<String>, Option<Uuid>)>(
+                "SELECT DISTINCT org_id, project_id FROM public.scarlett_agent_thread_leases \
+                 WHERE agent_id=$1 AND run_id=$2",
+            )
+            .bind(agent_id)
+            .bind(run_id)
+            .fetch_all(pool)
+            .await?;
+            exactly_one_scope(scopes)
+        }
+    }
 }
 
 #[cfg(test)]
@@ -373,7 +423,7 @@ pub(crate) async fn request_abort(
     thread_id: &str,
     expected_run_id: Option<&str>,
 ) -> Result<bool, sqlx::Error> {
-    let scope = thread_scope(pool, thread_id).await?;
+    let scope = abort_thread_scope(pool, agent_id, resource_id, thread_id).await?;
     request_abort_in_scope(
         pool,
         scope,
@@ -434,7 +484,7 @@ pub(crate) async fn request_abort_run(
     agent_id: &str,
     run_id: &str,
 ) -> Result<bool, sqlx::Error> {
-    let scope = run_scope(pool, run_id).await?;
+    let scope = run_scope(pool, agent_id, run_id).await?;
     let changed = sqlx::query(
         r#"UPDATE public.scarlett_agent_thread_leases SET abort_requested=true
            WHERE agent_id=$1 AND run_id=$2 AND expires_at>now()

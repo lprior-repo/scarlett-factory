@@ -275,18 +275,12 @@ pub(super) async fn abort_thread(
         clear_pending,
     )
     .await;
-    if let Some(pool) = lease::pool_for(storage_instance)
-        && let Err(error) = lease::request_abort(
-            &pool,
-            agent_id,
-            resource_id,
-            thread_id,
-            expected_run_id,
-        )
+    let Some(pool) = lease::pool_for(storage_instance) else {
+        return local;
+    };
+    lease::request_abort(&pool, agent_id, resource_id, thread_id, expected_run_id)
         .await
-    {
-        tracing::warn!(%error, "Could not flag remote thread lease for abort");
-    }
+        .map_err(|_| ThreadRunError::ReservationCanceled)?;
     local
 }
 pub(super) async fn abort_thread_scoped(
@@ -308,19 +302,19 @@ pub(super) async fn abort_thread_scoped(
         clear_pending,
     )
     .await;
-    if let Some(pool) = lease::pool_for(storage_instance)
-        && let Err(error) = lease::request_abort_scoped(
-            &pool,
-            scope,
-            agent_id,
-            resource_id,
-            thread_id,
-            expected_run_id,
-        )
-        .await
-    {
-        tracing::warn!(%error, "Could not flag remote thread lease for abort");
-    }
+    let Some(pool) = lease::pool_for(storage_instance) else {
+        return local;
+    };
+    lease::request_abort_scoped(
+        &pool,
+        scope,
+        agent_id,
+        resource_id,
+        thread_id,
+        expected_run_id,
+    )
+    .await
+    .map_err(|_| ThreadRunError::ReservationCanceled)?;
     local
 }
 
@@ -482,11 +476,12 @@ pub(super) async fn abort_run(
     run_id: &str,
 ) -> Result<Option<bool>, ThreadRunError> {
     let local = handoff::abort_run(storage_instance, None, agent_id, run_id).await;
-    if let Some(pool) = lease::pool_for(storage_instance)
-        && let Err(error) = lease::request_abort_run(&pool, agent_id, run_id).await
-    {
-        tracing::warn!(%error, "Could not flag remote run lease for abort");
-    }
+    let Some(pool) = lease::pool_for(storage_instance) else {
+        return local;
+    };
+    lease::request_abort_run(&pool, agent_id, run_id)
+        .await
+        .map_err(|_| ThreadRunError::ReservationCanceled)?;
     local
 }
 
@@ -497,11 +492,12 @@ pub(super) async fn abort_run_scoped(
     run_id: &str,
 ) -> Result<Option<bool>, ThreadRunError> {
     let local = handoff::abort_run(storage_instance, Some(scope), agent_id, run_id).await;
-    if let Some(pool) = lease::pool_for(storage_instance)
-        && let Err(error) = lease::request_abort_run_scoped(&pool, scope, agent_id, run_id).await
-    {
-        tracing::warn!(%error, "Could not flag remote run lease for abort");
-    }
+    let Some(pool) = lease::pool_for(storage_instance) else {
+        return local;
+    };
+    lease::request_abort_run_scoped(&pool, scope, agent_id, run_id)
+        .await
+        .map_err(|_| ThreadRunError::ReservationCanceled)?;
     local
 }
 

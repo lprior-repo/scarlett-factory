@@ -1027,11 +1027,7 @@ pub(super) fn router_with_provider_registry(
         .merge(api_background_task_routes::stream_router())
         .merge(api_auth_routes::fallback_routes())
         .merge(api_mcp_routes::router())
-        .merge(
-            factory_scarlett_api_auth::ma19_system::router().layer(Extension(
-                factory_scarlett_api_auth::ma19_system::CmsEnabled(api_stored_routes::CMS_ENABLED),
-            )),
-        )
+        .merge(factory_scarlett_api_auth::ma19_system::router())
         .merge(api_builder_routes::router())
         .merge(api_schedule_routes::router())
         .merge(factory_web_health_routes::router())

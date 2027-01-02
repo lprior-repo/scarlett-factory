@@ -68,8 +68,10 @@ pub struct Model {
 }
 
 fn endpoint(base_url: &str) -> Result<String, Error> {
-    assert!(!base_url.is_empty(), "endpoint base url required");
     let invalid = || Error::Protocol("invalid embedded model endpoint".into());
+    if base_url.is_empty() {
+        return Err(invalid());
+    }
     let mut url = Url::parse(base_url).map_err(|_| invalid())?;
     let loopback = match url.host() {
         Some(Host::Ipv4(ip)) => ip.is_loopback(),
@@ -88,14 +90,6 @@ fn endpoint(base_url: &str) -> Result<String, Error> {
         return Err(invalid());
     }
     url.set_path("/v1");
-    assert!(
-        url.as_str().ends_with("/v1"),
-        "normalized endpoint must end in /v1"
-    );
-    assert!(
-        url.host_str().is_some(),
-        "normalized endpoint must keep its host"
-    );
     Ok(url.into())
 }
 
@@ -122,7 +116,9 @@ struct Prepared<'a> {
 }
 
 fn prepare(config: &Value) -> Result<Prepared<'_>, &'static str> {
-    assert!(config.is_object(), "model config must be a JSON object");
+    if !config.is_object() {
+        return Err("model_config");
+    }
     let config = Config::deserialize(config).map_err(|_| "model_config")?;
     let model = config.model.unwrap_or("auto");
     if model.trim().is_empty() {
@@ -199,7 +195,9 @@ fn body_for(model: &str, messages: Vec<Message<'_>>) -> Result<Vec<u8>, &'static
         stream: false,
     })
     .map_err(|_| "model_config")?;
-    assert!(!body.is_empty());
+    if body.is_empty() {
+        return Err("model_config");
+    }
     Ok(body)
 }
 
@@ -285,10 +283,9 @@ async fn read_body(mut response: Response) -> Result<Value, &'static str> {
         }
         body.extend_from_slice(&chunk);
     }
-    assert!(
-        body.len() <= MAX_PAYLOAD_BYTES,
-        "accumulated body must respect the payload limit"
-    );
+    if body.len() > MAX_PAYLOAD_BYTES {
+        return Err("output_limit");
+    }
     serde_json::from_slice(&body).map_err(|_| "model_response")
 }
 
@@ -302,12 +299,14 @@ fn detail_charge(detail: &Value) -> Option<i64> {
 }
 
 fn completion(mut body: Value, request_id: Option<&str>) -> Result<(String, Usage), &'static str> {
-    assert!(body.is_object(), "completion payload must be a JSON object");
     let invalid = if request_id.is_some() {
         UNCERTAIN
     } else {
         "model_response"
     };
+    if !body.is_object() {
+        return Err(invalid);
+    }
     if body.get("error").is_some_and(|e| !e.is_null()) {
         return Err(invalid);
     }
@@ -335,13 +334,7 @@ fn completion(mut body: Value, request_id: Option<&str>) -> Result<(String, Usag
         .pointer_mut("/choices/0/message/content")
         .map(Value::take)
     {
-        Some(Value::String(text)) => {
-            assert!(
-                !text.is_empty(),
-                "assistant content must not be an empty string"
-            );
-            Ok((text, usage))
-        }
+        Some(Value::String(text)) if !text.is_empty() => Ok((text, usage)),
         _ => Err(invalid),
     }
 }
@@ -350,10 +343,9 @@ fn encode(
     result: Result<String, &'static str>,
     credential: Option<&str>,
 ) -> Result<Vec<u8>, &'static str> {
-    assert!(
-        credential.is_none_or(|key| !key.is_empty()),
-        "credential for secret screening must not be empty when present"
-    );
+    if credential.is_some_and(str::is_empty) {
+        return Err("model_config");
+    }
     let outcome = match result {
         Ok(text) if credential.is_some_and(|key| text.contains(key)) => failure("secret_result"),
         Ok(text) => Outcome::new(Status::Success, Value::String(text)),
@@ -361,14 +353,15 @@ fn encode(
         Err(class) => failure(class),
     };
     let serialized = serde_json::to_vec(&results::accept(outcome)).map_err(|_| UNCERTAIN)?;
-    assert!(!serialized.is_empty(), "encoded outcome must not be empty");
+    if serialized.is_empty() {
+        return Err(UNCERTAIN);
+    }
     Ok(serialized)
 }
 
 impl Model {
     pub fn new(base_url: &str, bearer: String, pool: PgPool) -> Result<Self, Error> {
         let base = endpoint(base_url)?;
-        assert!(base.ends_with("/v1"), "model base must point at /v1");
         if bearer.is_empty() || !bearer.bytes().all(|b| b.is_ascii_graphic()) {
             return Err(Error::Protocol("invalid model credentials".into()));
         }
@@ -385,10 +378,6 @@ impl Model {
             client,
             pool,
         };
-        assert!(
-            model.bearer == "local" || model.loopback_credential().is_some(),
-            "non-local bearers must be exposed for secret screening"
-        );
         Ok(model)
     }
 
@@ -397,7 +386,6 @@ impl Model {
     }
 
     fn valid_id(&self, id: &str) -> bool {
-        assert!(!id.is_empty(), "request id length is checked below");
         let ok = (1..=128).contains(&id.len())
             && id
                 .bytes()
@@ -406,16 +394,13 @@ impl Model {
                 .loopback_credential()
                 .is_none_or(|key| !id.contains(key))
             && results::safe(&Value::String(id.to_owned()));
-        assert!(
-            !ok || id.len() <= 128,
-            "accepted request ids must respect the length bound"
-        );
         ok
     }
 
     async fn receipt(&self, key: StepKey) -> Result<Option<Receipt>, &'static str> {
-        assert!(key.attempt >= 0, "attempt counters are non-negative");
-        assert!(key.execution >= 0, "execution counters are non-negative");
+        if key.attempt < 0 || key.execution < 0 {
+            return Err("model_step");
+        }
         sqlx::query_as(
             "SELECT request_id,outcome FROM flow.model_receipt
              WHERE run_id=$1 AND execution=$2 AND firing=$3 AND attempt=$4",
@@ -496,12 +481,7 @@ impl Model {
         .execute(&self.pool)
         .await
         .map_err(|_| UNCERTAIN)?;
-        let updated = result.rows_affected() == 1;
-        assert!(
-            result.rows_affected() <= 1,
-            "idempotent receipt upsert must affect at most one row"
-        );
-        Ok(updated)
+        Ok(result.rows_affected() == 1)
     }
 
     async fn cancel(&self, key: StepKey, claim_no: i64) -> Result<(), &'static str> {
@@ -540,7 +520,9 @@ impl Model {
         started_at: Option<chrono::DateTime<chrono::Utc>>,
         finished_at: Option<chrono::DateTime<chrono::Utc>>,
     ) -> Result<Vec<u8>, &'static str> {
-        assert!(!bytes.is_empty(), "saved outcomes must not be empty");
+        if bytes.is_empty() {
+            return Err(UNCERTAIN);
+        }
         if self
             .update(
                 input,
@@ -559,7 +541,6 @@ impl Model {
     }
 
     async fn lookup(&self, id: &str) -> Result<(String, Usage), &'static str> {
-        assert!(!id.is_empty(), "lookup requires a request id");
         if !self.valid_id(id) {
             return Err(UNCERTAIN);
         }
@@ -773,7 +754,9 @@ impl Model {
     }
 
     async fn execute(&self, input: StepInput) -> Result<Vec<u8>, &'static str> {
-        assert!(input.claim_no >= 0, "claim counters are non-negative");
+        if input.claim_no < 0 {
+            return Err("model_step");
+        }
         let key = input.key;
         if input.claim_no > 1
             && let Some(receipt) = self.receipt(key).await?
@@ -818,7 +801,9 @@ impl Model {
             ..usage
         };
         let encoded = encode(result, self.loopback_credential())?;
-        assert!(!encoded.is_empty(), "recovered outcome must not be empty");
+        if encoded.is_empty() {
+            return Err(UNCERTAIN);
+        }
         self.save(
             &input,
             encoded,
@@ -952,6 +937,23 @@ mod tests {
         let settled =
             json!({"request_id":"req-1","settlement_group":"settled","buyer_cost_micro":7});
         assert_eq!(completion(settled, Some("req-1")), Err(UNCERTAIN));
+    }
+
+    #[test]
+    fn invalid_provider_replies_return_errors_instead_of_panicking() {
+        for body in [Value::Null, json!([]), json!("bad"), json!(42)] {
+            assert_eq!(completion(body.clone(), None), Err("model_response"));
+            assert_eq!(completion(body, Some("req-1")), Err(UNCERTAIN));
+        }
+        for body in [
+            json!({"choices": []}),
+            json!({"choices": [{"message": {"content": ""}}]}),
+            json!({"choices": [{"message": {"content": null}}]}),
+        ] {
+            assert_eq!(completion(body.clone(), None), Err("model_response"));
+            assert_eq!(completion(body, Some("req-1")), Err(UNCERTAIN));
+        }
+        assert!(prepare(&json!([])).is_err());
     }
 
     #[test]

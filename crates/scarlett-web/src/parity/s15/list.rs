@@ -275,7 +275,7 @@ fn ScorerTable(
                         id: "s15-scorer-row-{index}",
                         class: "s15-table-row",
                         role: "row",
-                        href: routes.detail(&id),
+                        href: format!("/dioxus{}", routes.detail(&id)),
                            tabindex: if active_row() == index { 0 } else { -1 },
                         onclick: {
                             let routes = routes.clone();

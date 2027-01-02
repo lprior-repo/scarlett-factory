@@ -1,6 +1,6 @@
 use super::{
-    LeaseError, acquire, acquire_scoped, request_abort, request_abort_run_scoped,
-    request_abort_scoped,
+    LeaseError, acquire, acquire_scoped, request_abort, request_abort_run,
+    request_abort_run_scoped, request_abort_scoped,
 };
 use replay_db_rs::{ReplayDb, ToolPaths};
 use sqlx::PgPool;
@@ -167,6 +167,55 @@ async fn scoped_abort_does_not_need_or_fall_back_to_a_thread_row() -> TestResult
     )
     .await?;
     assert!(!foreign);
+    Ok(())
+}
+
+#[tokio::test]
+async fn legacy_abort_resolves_unique_scoped_lease_without_thread_or_snapshot() -> TestResult {
+    let (_db, pool) = fixture().await?;
+    let project_id = Uuid::new_v4();
+    acquire_scoped(
+        &pool,
+        Some((ORG, project_id)),
+        AGENT,
+        Some("local"),
+        "legacy-scoped-thread",
+        "legacy-scoped-run",
+    )
+    .await
+    .map_err(|_| "scoped lease acquisition failed")?;
+    assert!(request_abort(
+        &pool,
+        AGENT,
+        Some("local"),
+        "legacy-scoped-thread",
+        Some("legacy-scoped-run"),
+    )
+    .await?);
+    assert!(request_abort_run(&pool, AGENT, "legacy-scoped-run").await?);
+    Ok(())
+}
+
+#[tokio::test]
+async fn legacy_abort_rejects_ambiguous_scoped_leases() -> TestResult {
+    let (_db, pool) = fixture().await?;
+    for run_id in ["legacy-ambiguous-first", "legacy-ambiguous-second"] {
+        acquire_scoped(
+            &pool,
+            Some((ORG, Uuid::new_v4())),
+            AGENT,
+            Some("local"),
+            "legacy-ambiguous-thread",
+            run_id,
+        )
+        .await
+        .map_err(|_| "scoped lease acquisition failed")?;
+    }
+    assert!(
+        request_abort(&pool, AGENT, Some("local"), "legacy-ambiguous-thread", None)
+            .await
+            .is_err()
+    );
     Ok(())
 }
 

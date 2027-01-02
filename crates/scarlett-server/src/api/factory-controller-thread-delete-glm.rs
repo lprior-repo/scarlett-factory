@@ -144,15 +144,31 @@ pub(super) async fn handle(
         (deletion, live_thread.map(str::to_owned))
     };
     let stop = async {
-        runs::abort_thread(
-            runs::storage_instance_id(storage),
-            "code",
-            Some(&resource),
-            &thread_id,
-            None,
-            true,
-        )
-        .await?;
+        match scope {
+            Some(scope) => {
+                runs::abort_thread_scoped(
+                    runs::storage_instance_id(storage),
+                    (scope.org_id(), scope.project_id()),
+                    "code",
+                    Some(&resource),
+                    &thread_id,
+                    None,
+                    true,
+                )
+                .await?
+            }
+            None => {
+                runs::abort_thread(
+                    runs::storage_instance_id(storage),
+                    "code",
+                    Some(&resource),
+                    &thread_id,
+                    None,
+                    true,
+                )
+                .await?
+            }
+        };
         deletion.wait_for_release().await;
         live_runs.wait_for_quiescent(&thread_id).await;
         Ok::<_, runs::ThreadRunError>(())

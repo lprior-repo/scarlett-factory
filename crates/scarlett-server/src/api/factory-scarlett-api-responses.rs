@@ -275,7 +275,7 @@ pub(super) async fn text_turn(
     project: &ProjectReads,
     agent_id: &str,
     model: &str,
-    messages: &[Value],
+    body: Value,
     headers: &HeaderMap,
     scope: Option<&super::parity::ProjectScope>,
 ) -> Result<Value, Response> {
@@ -295,7 +295,7 @@ pub(super) async fn text_turn(
         project,
         compose::LOCAL_SCOPE,
         &agent.model,
-        &json!({"messages":messages}),
+        &body,
         &agent.config,
         agent.tool_policy,
         None,
