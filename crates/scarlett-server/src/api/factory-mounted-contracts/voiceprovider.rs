@@ -1,3 +1,4 @@
+use super::agentvoiceparity::{PROJECT, voice, voice_raw};
 use super::*;
 use axum::{
     extract::State,
@@ -142,8 +143,9 @@ async fn configured_agent_and_web_audio_use_scoped_credentials_and_the_selected_
     )
     .await?;
     assert_eq!(status, StatusCode::OK, "{settings}");
-    let (status, listener) = send(
+    let (status, listener) = voice(
         &router,
+        Some(PROJECT),
         Method::GET,
         "/api/agents/code-agent/voice/listener",
         None,
@@ -154,8 +156,9 @@ async fn configured_agent_and_web_audio_use_scoped_credentials_and_the_selected_
         (StatusCode::OK, json!({"enabled":true}))
     );
     use base64::Engine as _;
-    let (status, voices) = send(
+    let (status, voices) = voice(
         &router,
+        Some(PROJECT),
         Method::GET,
         "/api/agents/code-agent/voice/speakers",
         None,
@@ -174,8 +177,9 @@ async fn configured_agent_and_web_audio_use_scoped_credentials_and_the_selected_
         ),
         (json!({"speed":1.2}), json!({"type":"Buffer","data":AUDIO})),
     ] {
-        let (status, h, bytes) = raw(
+        let (status, h, bytes) = voice_raw(
             &router,
+            Some(PROJECT),
             Method::POST,
             "/api/agents/code-agent/voice/speak",
             Some(json!({"text":"Hello sound","speakerId":"onyx","options":options})),
@@ -184,8 +188,9 @@ async fn configured_agent_and_web_audio_use_scoped_credentials_and_the_selected_
         assert_eq!(status, StatusCode::OK, "{bytes:?}");
         assert_eq!(h[header::CONTENT_TYPE], "audio/mpeg");
         assert_eq!(bytes.as_ref(), SPEECH);
-        let (status, result) = send(
+        let (status, result) = voice(
             &router,
+            Some(PROJECT),
             Method::POST,
             "/api/agents/code-agent/voice/listen",
             Some(json!({"audio":audio,"options":{"filetype":"wav","language":"en"}})),
@@ -201,8 +206,9 @@ async fn configured_agent_and_web_audio_use_scoped_credentials_and_the_selected_
         json!({"audio":[1,2,3],"options":{"filetype":"../evil"}}),
     ] {
         assert_eq!(
-            send(
+            voice(
                 &router,
+                Some(PROJECT),
                 Method::POST,
                 "/api/agents/code-agent/voice/listen",
                 Some(bad)

@@ -3,6 +3,8 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use std::collections::{HashMap, HashSet};
 
+#[path = "factory-observability-branch-delta.rs"]
+pub(super) mod branch_delta;
 #[path = "factory-observability-trace-delta.rs"]
 pub(super) mod delta;
 
@@ -59,6 +61,11 @@ pub(super) async fn read(
         .into_owned()
         .collect();
     let parts: Vec<_> = path.trim_matches('/').split('/').collect();
+    if parts.as_slice() == ["api", "observability", "branches"]
+        && q.get("mode").is_some_and(|m| m == "delta")
+    {
+        return branch_delta::read(client, query).await;
+    }
     match parts.as_slice() {
         ["api", "observability", "traces", "light"] => list_traces(client, &q, true).await,
         ["api", "observability", "traces", trace_id] => get_trace(client, trace_id, false).await,
@@ -270,6 +277,32 @@ async fn list(
             json!({"error":"Invalid pagination"}),
         ));
     };
+    let order_field = q.get("field").map(String::as_str).unwrap_or("startedAt");
+    let order_direction = q.get("direction").map(String::as_str).unwrap_or("DESC");
+    if !matches!(order_field, "startedAt" | "endedAt") {
+        return Ok((
+            StatusCode::BAD_REQUEST,
+            json!({"error":"Invalid query parameters","issues":[{"field":"field","message":format!("Invalid option: expected one of \"startedAt\" | \"endedAt\"")}] }),
+        ));
+    }
+    if !matches!(order_direction, "ASC" | "DESC") {
+        return Ok((
+            StatusCode::BAD_REQUEST,
+            json!({"error":"Invalid query parameters","issues":[{"field":"direction","message":format!("Invalid option: expected one of \"ASC\" | \"DESC\"")}] }),
+        ));
+    }
+    let nulls = if order_field == "endedAt" {
+        if order_direction == "ASC" {
+            " NULLS LAST"
+        } else {
+            " NULLS FIRST"
+        }
+    } else {
+        ""
+    };
+    let order_by = format!(
+        r#"ORDER BY "{order_field}" {order_direction}{nulls}, "traceId", "spanId""#
+    );
     let predicate = if branches {
         r#""spanType" IN ('agent_run','workflow_run','processor_run','scorer_run','rag_ingestion','tool_call','mcp_tool_call','mcp_server_request','provider_tool_call')"#
     } else {
@@ -305,7 +338,7 @@ async fn list(
         AND ($6::tstzrange IS NULL OR $6 @> ("endedAt" AT TIME ZONE 'UTC'))
     ), page AS (
         SELECT {FIELDS} AS item FROM filtered s
-        ORDER BY "startedAt" DESC, "traceId", "spanId" LIMIT $3 OFFSET $4
+        {order_by} LIMIT $3 OFFSET $4
     )
     SELECT (SELECT COUNT(*) FROM filtered), COALESCE(jsonb_agg(item),'[]'::jsonb) FROM page"#
         )
@@ -334,7 +367,7 @@ async fn list(
         AND ($6::tstzrange IS NULL OR $6 @> ("endedAt" AT TIME ZONE 'UTC'))
     ), page AS (
         SELECT {FIELDS} AS item FROM filtered s
-        ORDER BY "startedAt" DESC, "traceId", "spanId" LIMIT $3 OFFSET $4
+        {order_by} LIMIT $3 OFFSET $4
     )
     SELECT (SELECT COUNT(*) FROM filtered), COALESCE(jsonb_agg(item),'[]'::jsonb), pg_snapshot_xmin(pg_current_snapshot())::text FROM page"#
         )

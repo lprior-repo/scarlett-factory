@@ -898,35 +898,93 @@ async fn delta_hides_deleted_root() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+async fn get_branches_delta(router: &Router, query: &str) -> Result<Value, Box<dyn Error>> {
+    let response = request(
+        router,
+        Method::GET,
+        &format!("/api/observability/branches?{query}"),
+    )
+    .await?;
+    response_json(response, StatusCode::OK).await
+}
+
+async fn insert_span_of_type(
+    pool: &PgPool,
+    trace_id: &str,
+    span_id: &str,
+    span_type: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        r#"INSERT INTO scarlett_ai_spans
+             ("traceId","spanId",name,"spanType","isEvent","startedAt","endedAt","createdAt","parentSpanId")
+           VALUES ($1,$2,'Branch fixture',$3,false,
+              '2026-01-01 10:00:00'::timestamp,'2026-01-01 10:00:05'::timestamp,
+              '2026-01-01 10:00:00'::timestamp,NULL)"#,
+    )
+    .bind(trace_id)
+    .bind(span_id)
+    .bind(span_type)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
 #[tokio::test]
-async fn branches_delta_stays_501_while_pg_delta_polling_is_advertised()
--> Result<(), Box<dyn Error>> {
+async fn branches_delta_bootstraps_then_polls_branch_changes() -> Result<(), Box<dyn Error>> {
     let fx = fixture().await?;
     let router = router_for(&fx).await?;
 
-    // The branches list route has no delta implementation: the dispatcher
-    // answers mode=delta there with the pinned 501, unlike the live signal
-    // routes that serve delta from scarlett_signal_changes.
-    let response = request(
+    let bootstrap = get_branches_delta(&router, "mode=delta").await?;
+    assert_eq!(bootstrap["branches"], json!([]));
+    assert_eq!(bootstrap["delta"]["hasMore"], json!(false));
+    let baseline = bootstrap["deltaCursor"]
+        .as_str()
+        .ok_or("baseline missing")?
+        .to_owned();
+
+    insert_span_of_type(&fx.pool, "BRt-branch", "BRs-branch", "tool_call").await?;
+    insert_span_of_type(&fx.pool, "BRt-event", "BRs-event", "llm_generation").await?;
+
+    let polled = get_branches_delta(&router, &format!("mode=delta&after={baseline}")).await?;
+    let branches = polled["branches"].as_array().ok_or("branches missing")?;
+    assert_eq!(branches.len(), 1, "only branch span types are delivered");
+    assert_eq!(branches[0]["traceId"], json!("BRt-branch"));
+    assert_eq!(branches[0]["spanId"], json!("BRs-branch"));
+    assert_eq!(branches[0]["spanType"], json!("tool_call"));
+    assert_eq!(polled["delta"]["hasMore"], json!(false));
+    let cursor = polled["deltaCursor"].as_str().ok_or("cursor missing")?;
+    assert_ne!(
+        cursor, baseline,
+        "cursor advances past the delivered marker"
+    );
+
+    let drained = get_branches_delta(&router, &format!("mode=delta&after={cursor}")).await?;
+    assert_eq!(drained["branches"], json!([]));
+
+    let filtered = get_branches_delta(
         &router,
-        Method::GET,
-        "/api/observability/branches?mode=delta",
+        &format!("mode=delta&after={baseline}&traceId=BRt-event"),
     )
     .await?;
-    let body = response_json(response, StatusCode::NOT_IMPLEMENTED).await?;
     assert_eq!(
-        body["error"],
-        json!(DELTA_UNSUPPORTED),
-        "branches delta must be 501"
+        filtered["branches"],
+        json!([]),
+        "non-branch span stays excluded even when the filter matches it"
+    );
+
+    sqlx::query(r#"DELETE FROM scarlett_ai_spans WHERE "traceId"='BRt-branch'"#)
+        .execute(&fx.pool)
+        .await?;
+    let after_delete = get_branches_delta(&router, &format!("mode=delta&after={baseline}")).await?;
+    assert_eq!(
+        after_delete["branches"],
+        json!([]),
+        "a deleted branch span has no live row to deliver"
     );
 
     let (status, caps) = get_json(&router, "/api/observability/capabilities").await?;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(
-        caps["capabilities"]["deltaPolling"],
-        json!(true),
-        "the local PostgreSQL store supports trace query delta"
-    );
+    assert_eq!(caps["capabilities"]["deltaPolling"], json!(true));
     assert_eq!(caps["capabilities"]["traceAggregate"], json!(true));
     assert_eq!(
         caps["capabilities"]["aggregateTimeToFirstMeasures"],
@@ -937,6 +995,39 @@ async fn branches_delta_stays_501_while_pg_delta_polling_is_advertised()
         json!("pg"),
         "marker forces local pg store"
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn branches_delta_rejects_invalid_cursor_and_pagination() -> Result<(), Box<dyn Error>> {
+    let fx = fixture().await?;
+    let router = router_for(&fx).await?;
+
+    let response = request(
+        &router,
+        Method::GET,
+        "/api/observability/branches?mode=delta&after=not-a-cursor",
+    )
+    .await?;
+    let body = response_json(response, StatusCode::BAD_REQUEST).await?;
+    assert_eq!(body["error"], json!(INVALID_CURSOR));
+
+    let response = request(
+        &router,
+        Method::GET,
+        "/api/observability/branches?mode=delta&page=1",
+    )
+    .await?;
+    let body = response_json(response, StatusCode::BAD_REQUEST).await?;
+    assert_eq!(body["issues"][0]["field"], json!("page"));
+
+    let response = request(
+        &router,
+        Method::GET,
+        "/api/observability/branches?mode=delta&limit=0",
+    )
+    .await?;
+    response_json(response, StatusCode::BAD_REQUEST).await?;
     Ok(())
 }
 

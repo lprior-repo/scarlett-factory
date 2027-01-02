@@ -55,9 +55,10 @@ use super::observability_numeric_aggregate::{
     AggregateError, DOMAIN_UNAVAILABLE, QUERY_DEADLINE, STATEMENT_TIMEOUT_SQL, TABLE,
     percentile_interval,
 };
+use super::observability_scope::ObservabilityScope;
 use super::observability_score_filters::{
-    BASELINE_CONDITION, Bind, Filters, MEASURE_GATE, SCORE_SOURCE_PROJECTION, apply_filters,
-    time_bound, validate_filters,
+    Bind, Filters, MEASURE_GATE, SCORE_SOURCE_PROJECTION, apply_filters, time_bound,
+    validate_filters,
 };
 use axum::http::StatusCode;
 use serde_json::{Value, json};
@@ -72,7 +73,7 @@ pub(super) async fn handle(
     pool: &PgPool,
     query: Option<&str>,
     body: Option<Value>,
-    local: bool,
+    scope: Option<&ObservabilityScope>,
 ) -> Result<super::observability_analytics::AdmissionReply<(StatusCode, String)>, AggregateError> {
     let Some(Value::Object(root)) = body else {
         let (status, payload) = root_issue(super::factory_js_text::json_type(body.as_ref()));
@@ -91,12 +92,12 @@ pub(super) async fn handle(
         }
     };
     apply_query_fallbacks(&mut request, query);
-    if !local {
+    let Some(scope) = scope else {
         return Ok(super::observability_analytics::AdmissionReply::Complete((
             StatusCode::NOT_IMPLEMENTED,
             encode(&json!({"error": DOMAIN_UNAVAILABLE})),
         )));
-    }
+    };
     // Resource guard after valid schema: pinned zod imposes no percentile-count
     // cap, so the native bound is an explicit 503 resource failure rather than a
     // fabricated 400 input issue.
@@ -119,7 +120,7 @@ pub(super) async fn handle(
     // Encode after the transaction closes and before the admission permit is
     // released: the point cap bounds the raw body, and js_json applies the same
     // JavaScript number semantics as the landed scalar route.
-    let (status, payload) = tokio::time::timeout_at(deadline, percentiles(pool, &request))
+    let (status, payload) = tokio::time::timeout_at(deadline, percentiles(pool, scope, &request))
         .await
         .map_err(|_| AggregateError::Deadline("percentiles"))??;
     Ok(super::observability_analytics::AdmissionReply::Complete((
@@ -213,6 +214,7 @@ fn validate_body(root: &serde_json::Map<String, Value>) -> Result<Validated, (St
 /// Pinned bucketSql (pg index.js:19956): UTC floor to the interval boundary.
 async fn percentiles(
     pool: &PgPool,
+    scope: &ObservabilityScope,
     request: &Validated,
 ) -> Result<(StatusCode, Value), AggregateError> {
     let mut connection = pool.acquire().await.map_err(db_error)?;
@@ -231,7 +233,7 @@ async fn percentiles(
             .execute(&mut *transaction)
             .await
             .map_err(db_error)?;
-        fetch(&mut transaction, request).await
+        fetch(&mut transaction, scope, request).await
     }
     .await;
     let finalized = transaction.rollback().await.map_err(db_error);
@@ -256,10 +258,11 @@ async fn percentiles(
 
 async fn fetch(
     transaction: &mut sqlx::PgConnection,
+    scope: &ObservabilityScope,
     request: &Validated,
 ) -> Result<(StatusCode, Value), AggregateError> {
     let mut binds = Vec::new();
-    let sql = percentile_select(request, &mut binds)?;
+    let sql = percentile_select(scope, request, &mut binds)?;
     let mut query = sqlx::query(&sql);
     for bind in binds {
         query = match bind {
@@ -289,11 +292,15 @@ async fn fetch(
 /// one percentile_cont ordered by the score measure per requested percentile,
 /// grouped and ordered by bucket. The pinned latest-version predicate is omitted
 /// because native writers store only the current row per score id.
-fn percentile_select(request: &Validated, binds: &mut Vec<Bind>) -> Result<String, AggregateError> {
+fn percentile_select(
+    scope: &ObservabilityScope,
+    request: &Validated,
+    binds: &mut Vec<Bind>,
+) -> Result<String, AggregateError> {
     let filters = request.filters.as_ref();
     let mut conditions: Vec<String> = vec![
         "kind='score'".to_owned(),
-        BASELINE_CONDITION.to_owned(),
+        scope.event_predicate(""),
         MEASURE_GATE.to_owned(),
     ];
     binds.push(Bind::Text(request.scorer_id.clone()));
