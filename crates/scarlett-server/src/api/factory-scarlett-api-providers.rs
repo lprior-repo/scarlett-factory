@@ -880,7 +880,12 @@ async fn provider_read(
                 ),
             }
         }
-        Ok(None) => missing_editor(key, headers),
+        Ok(None) => {
+            if request.method() == Method::GET && path == "/api/tool-providers" {
+                return native_json(StatusCode::OK, json!({"providers": []}), headers);
+            }
+            missing_editor(key, headers)
+        }
         Err(_) => error(
             StatusCode::INTERNAL_SERVER_ERROR,
             "Invalid provider registry",

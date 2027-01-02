@@ -55,12 +55,15 @@ async fn board_query_requires_same_origin_and_never_dispatches_writes() -> TestR
 }
 
 async fn callback_location(router: &Router, host: &str, state: &str) -> TestResult<String> {
-    let request = Request::builder()
+    let mut request = Request::builder()
         .uri(format!("/api/auth/sso/callback?code=c&state={state}"))
-        .header(header::HOST, host)
-        .header("x-forwarded-host", "forwarded.example")
-        .header("x-forwarded-proto", "https")
-        .body(Body::empty())?;
+        .header(header::HOST, host);
+    if !host.starts_with("localhost") {
+        request = request
+            .header("x-forwarded-host", "forwarded.example")
+            .header("x-forwarded-proto", "https");
+    }
+    let request = request.body(Body::empty())?;
     let response = router.clone().oneshot(request).await?;
     assert_eq!(response.status(), StatusCode::FOUND);
     Ok(response.headers()[header::LOCATION].to_str()?.to_owned())

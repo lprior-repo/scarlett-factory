@@ -24,8 +24,8 @@ struct ActiveRun {
     thread_id: String,
 }
 
-async fn load_runs() -> Result<ActiveRuns, ApiError> {
-    api::get(&format!("/api/agent-controller/{CONTROLLER}/active-runs")).await
+async fn load_runs(project: &str) -> Result<ActiveRuns, ApiError> {
+    api::get_project(&format!("/api/agent-controller/{CONTROLLER}/active-runs"), project).await
 }
 
 #[derive(Deserialize)]
@@ -279,10 +279,14 @@ pub(super) fn OperationsPanel(project_id: String, range: super::overview::Range)
             async move { load_queue_snapshot(&project_id).await }
         }
     });
-    let runs = use_resource(move || {
-        let _refresh = refresh();
-        let _revision = revision();
-        async move { load_runs().await }
+    let runs = use_resource({
+        let project_id = project_id.clone();
+        move || {
+            let _refresh = refresh();
+            let _revision = revision();
+            let project_id = project_id.clone();
+            async move { load_runs(&project_id).await }
+        }
     });
     let verification = use_resource({
         let project_id = project_id.clone();

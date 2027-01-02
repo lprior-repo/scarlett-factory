@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use super::transport::{ApiError, encode, get, post, post_bare, project_path};
+use super::transport::{ApiError, encode, get_project, post, post_bare, project_path};
 
 #[derive(Deserialize)]
 pub(crate) struct ActiveThreads {
@@ -21,8 +21,8 @@ impl ActiveThreads {
     }
 }
 
-pub(crate) async fn active_threads() -> Result<ActiveThreads, ApiError> {
-    get("/api/agent-controller/code/active-runs").await
+pub(crate) async fn active_threads(project: &str) -> Result<ActiveThreads, ApiError> {
+    get_project("/api/agent-controller/code/active-runs", project).await
 }
 
 pub(crate) async fn stop_session(session_id: &str) -> Result<(), ApiError> {

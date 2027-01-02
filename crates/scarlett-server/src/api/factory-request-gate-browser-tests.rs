@@ -16,7 +16,17 @@ fn browser_request(method: &str, path: &str, host: &str) -> Request {
 
 #[test]
 fn browser_read_accepts_only_the_allowlisted_project_read_paths() {
-    for tail in ["run-queue", "session-rows", "work-items", "audit"] {
+    for tail in [
+        "run-queue",
+        "session-rows",
+        "work-items",
+        "audit",
+        "attention",
+        "health/thresholds",
+        "metrics",
+        "daily",
+        "goals",
+    ] {
         let path = format!("{PROJECT}/{tail}");
         assert!(
             browser_read(&browser_request("GET", &path, "127.0.0.1:4111")),

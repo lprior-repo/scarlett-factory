@@ -113,8 +113,8 @@ struct FleetIntake {
     updated_at_ms: i64,
 }
 
-async fn load_status() -> Result<FleetResponse, api::ApiError> {
-    api::get("/api/factory/fleet/status").await
+async fn load_status(project: &str) -> Result<FleetResponse, api::ApiError> {
+    api::get_project("/api/factory/fleet/status", project).await
 }
 
 fn require_true<'de, D>(deserializer: D) -> Result<bool, D::Error>
@@ -183,11 +183,15 @@ fn metric_ms(value: Option<f64>) -> String {
 }
 
 #[component]
-pub(crate) fn FleetPage() -> Element {
+pub(crate) fn FleetPage(project_id: String) -> Element {
     let mut refresh = use_signal(|| 0_u64);
-    let status = use_resource(move || {
-        let _refresh = refresh();
-        load_status()
+    let status = use_resource({
+        let project_id = project_id.clone();
+        move || {
+            let _refresh = refresh();
+            let project_id = project_id.clone();
+            async move { load_status(&project_id).await }
+        }
     });
     rsx! {
         main { class: "fleet-page", "data-testid": "fleet-page",

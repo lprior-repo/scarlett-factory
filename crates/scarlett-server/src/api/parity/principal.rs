@@ -27,7 +27,8 @@ impl ResolveInput {
         let view = crate::request_view::RequestView::from(request);
         let local_operator = crate::connection_metadata::local_operator(view);
         let local_flow = super::super::factory_request_gate::local_request(view)
-            || super::super::factory_request_gate::browser_api_read(request);
+            || super::super::factory_request_gate::browser_api_read(request)
+            || super::super::factory_request_gate::browser_read(request);
         let bearer = bearer_token(request).map(str::to_owned);
         let session = session_token(request).map(str::to_owned);
         let malformed_credential = (request.headers().contains_key(AUTHORIZATION)
@@ -557,7 +558,6 @@ fn run_management_path(method: &Method, path: &str) -> bool {
     match rest {
         "" => method == Method::GET,
         "/resolve" => method == Method::GET,
-        "/archive" | "/unarchive" | "/delete" => method == Method::POST,
         _ => {
             let mut segments = rest.split('/');
             if segments.next() != Some("") {

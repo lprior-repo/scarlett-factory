@@ -703,6 +703,19 @@ pub(crate) fn test_app(storage: ProjectReads) -> axum::Router {
     .layer(axum::Extension(
         parity::mastra::stored_scope::test_support::scope(),
     ))
+    .layer(axum::middleware::map_request(loopback_peer))
+}
+
+#[cfg(test)]
+pub(crate) async fn loopback_peer(mut request: Request) -> Request {
+    use crate::connection_metadata::ConnectionMetadata;
+    if request.extensions().get::<ConnectionMetadata>().is_none() {
+        request.extensions_mut().insert(ConnectionMetadata::new(
+            ([127, 0, 0, 1], 12345).into(),
+            ([127, 0, 0, 1], 4111).into(),
+        ));
+    }
+    request
 }
 pub(crate) fn native_request_gate(request: &Request) -> Option<Response> {
     factory_request_gate::response(request)
@@ -836,6 +849,7 @@ fn plain_loopback_request(request: &Request) -> bool {
     matches!(path, "/web/config/features" | "/web/linear/status")
         || crate::connection_metadata::local_operator(request)
             && factory_request_gate::local_request(request)
+        || factory_request_gate::local_browser_read(request)
 }
 
 fn local_mutation_request(request: &Request) -> bool {

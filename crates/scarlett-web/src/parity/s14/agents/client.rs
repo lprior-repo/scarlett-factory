@@ -110,6 +110,15 @@ pub(crate) struct Http {
 
 impl Transport for Http {
     async fn send(&self, call: Call) -> Result<Value, Failure> {
+        let (header_name, header_value) = crate::api::project_header(&self.project).map_err(|error| {
+            Failure {
+                status: Some(match error {
+                    crate::api::ApiError::Http { status, .. } => status,
+                    _ => 400,
+                }),
+                message: error.to_string(),
+            }
+        })?;
         let request = RequestBuilder::new(&call.url)
             .method(match call.verb {
                 Verb::Get => Method::GET,
@@ -118,7 +127,7 @@ impl Transport for Http {
                 Verb::Delete => Method::DELETE,
             })
             .header("accept", "application/json")
-            .header("X-Scarlett-Project", &self.project);
+            .header(header_name, header_value);
         let response = match &call.body {
             Some(body) => {
                 request

@@ -128,7 +128,7 @@ async fn raw_project(
         builder = builder.header(super::observability_scope::PROJECT_HEADER, project);
     } else if path.starts_with("/api/vector/") {
         builder = builder.header("x-scarlett-project", "a1000000-0000-4000-8000-000000000001");
-    } else if path.starts_with("/api/v1/") {
+    } else if path.starts_with("/api/") {
         builder = builder.header("x-scarlett-project", V1_PROJECT);
     }
     let body = match body {

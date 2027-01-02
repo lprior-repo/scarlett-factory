@@ -6,7 +6,8 @@ use std::sync::Arc;
 
 use axum::body::{Body, Bytes};
 use axum::extract::{Path, Query, State};
-use axum::http::{HeaderMap, HeaderValue, Request, StatusCode, header};
+use axum::http::request::Parts;
+use axum::http::{HeaderValue, Request, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -54,7 +55,7 @@ impl RequestAuthority {
 pub trait Authority: Send + Sync + 'static {
     fn authorize<'a>(
         &'a self,
-        headers: &'a HeaderMap,
+        parts: &'a Parts,
     ) -> Pin<Box<dyn Future<Output = Result<RequestAuthority, ApiError>> + Send + 'a>>;
 }
 
@@ -103,16 +104,10 @@ fn parity_error(error: super::parity::ApiError) -> ApiError {
 impl Authority for LocalAuthority {
     fn authorize<'a>(
         &'a self,
-        headers: &'a HeaderMap,
+        parts: &'a Parts,
     ) -> Pin<Box<dyn Future<Output = Result<RequestAuthority, ApiError>> + Send + 'a>> {
         Box::pin(async move {
-            let mut request = Request::builder()
-                .uri("/")
-                .body(Body::empty())
-                .map_err(|error| {
-                    ApiError::without_code(StatusCode::INTERNAL_SERVER_ERROR, error.to_string())
-                })?;
-            *request.headers_mut() = headers.clone();
+            let request = Request::from_parts(parts.clone(), Body::empty());
             let (principal, scope) = super::parity::authorize_request(&self.pool, &request)
                 .await
                 .map_err(parity_error)?;
@@ -495,10 +490,10 @@ fn definition_error(error: DefinitionError) -> ApiError {
 
 async fn create_workflow_version(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    parts: Parts,
     body: Bytes,
 ) -> Result<Response, ApiError> {
-    let actor = state.authority.authorize(&headers).await?;
+    let actor = state.authority.authorize(&parts).await?;
     if !actor.can_register_versions {
         return Err(ApiError::without_code(
             StatusCode::FORBIDDEN,
@@ -541,10 +536,10 @@ async fn create_workflow_version(
 
 async fn create_run(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    parts: Parts,
     body: Bytes,
 ) -> Result<Response, ApiError> {
-    let actor = state.authority.authorize(&headers).await?;
+    let actor = state.authority.authorize(&parts).await?;
     if !actor.can_manage_runs {
         return Err(ApiError::without_code(
             StatusCode::FORBIDDEN,
@@ -595,10 +590,10 @@ pub struct WorkflowListItem {
 
 async fn list_workflows(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    parts: Parts,
     Query(page): Query<PageParams>,
 ) -> Result<Response, ApiError> {
-    let actor = state.authority.authorize(&headers).await?;
+    let actor = state.authority.authorize(&parts).await?;
     let (items, has_more) =
         definitions::workflows(&state.pool, &actor.scope(), page.limit(), page.offset())
             .await
@@ -659,10 +654,10 @@ fn workflow_detail(summary: &WorkflowSummary) -> WorkflowDetail {
 
 async fn retrieve_workflow(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    parts: Parts,
     Path(name): Path<String>,
 ) -> Result<Response, ApiError> {
-    let actor = state.authority.authorize(&headers).await?;
+    let actor = state.authority.authorize(&parts).await?;
     let summary = definitions::workflow(&state.pool, &actor.scope(), &name)
         .await
         .map_err(|error| match error {
@@ -676,11 +671,11 @@ async fn retrieve_workflow(
 
 async fn list_workflow_runs(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    parts: Parts,
     Path(name): Path<String>,
     Query(page): Query<PageParams>,
 ) -> Result<Response, ApiError> {
-    let actor = state.authority.authorize(&headers).await?;
+    let actor = state.authority.authorize(&parts).await?;
     let summary = definitions::workflow(&state.pool, &actor.scope(), &name)
         .await
         .map_err(|error| match error {
@@ -709,10 +704,10 @@ async fn list_workflow_runs(
 
 async fn validate_run_manifest(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    parts: Parts,
     body: Bytes,
 ) -> Result<Response, ApiError> {
-    state.authority.authorize(&headers).await?;
+    state.authority.authorize(&parts).await?;
     let manifest = parse_manifest(&body)?;
     let (summary, _) = manifest_summary(&manifest)?;
     let ok = !summary
@@ -728,10 +723,10 @@ async fn validate_run_manifest(
 
 async fn run_preflight(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    parts: Parts,
     body: Bytes,
 ) -> Result<Response, ApiError> {
-    state.authority.authorize(&headers).await?;
+    state.authority.authorize(&parts).await?;
     let manifest = parse_manifest(&body)?;
     let (summary, graph) = manifest_summary(&manifest)?;
     let ok = !summary
@@ -802,10 +797,10 @@ pub enum RenderDirection {
 
 async fn render_workflow_graph(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    parts: Parts,
     body: Bytes,
 ) -> Result<Response, ApiError> {
-    state.authority.authorize(&headers).await?;
+    state.authority.authorize(&parts).await?;
     let request: RenderRequest = match serde_json::from_slice(&body) {
         Ok(request) => request,
         Err(error) => {
@@ -856,10 +851,10 @@ pub struct GraphParams {
 
 async fn run_graph_source(
     state: &AppState,
-    headers: &HeaderMap,
+    parts: &Parts,
     id: &str,
 ) -> Result<String, ApiError> {
-    let actor = state.authority.authorize(headers).await?;
+    let actor = state.authority.authorize(parts).await?;
     let run_id = parse_run_id(id)?;
     let definition = definitions::get(&state.pool, &actor.scope(), run_id)
         .await
@@ -874,11 +869,11 @@ async fn run_graph_source(
 
 async fn retrieve_run_graph(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    parts: Parts,
     Path(id): Path<String>,
     Query(params): Query<GraphParams>,
 ) -> Result<Response, ApiError> {
-    let source = run_graph_source(&state, &headers, &id).await?;
+    let source = run_graph_source(&state, &parts, &id).await?;
     let graph = scarlett_flow::yaml::load(&source)
         .map_err(|_| ApiError::without_code(StatusCode::NOT_FOUND, "Graph not found."))?;
     let name = versions::workflow_name("workflow.yaml", &source);
@@ -888,10 +883,10 @@ async fn retrieve_run_graph(
 
 async fn retrieve_run_graph_source(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    parts: Parts,
     Path(id): Path<String>,
 ) -> Result<Response, ApiError> {
-    let source = run_graph_source(&state, &headers, &id).await?;
+    let source = run_graph_source(&state, &parts, &id).await?;
     Ok((
         StatusCode::OK,
         [(header::CONTENT_TYPE, "text/yaml; charset=utf-8")],

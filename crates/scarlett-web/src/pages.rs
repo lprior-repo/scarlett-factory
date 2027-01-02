@@ -933,7 +933,7 @@ pub(crate) fn Activity(project_id: String) -> Element {
 
 #[component]
 pub(crate) fn Fleet(project_id: String) -> Element {
-    let child = rsx! { fleet::FleetPage {} };
+    let child = rsx! { fleet::FleetPage { project_id: project_id.clone() } };
     rsx! { FactoryShell { project_id, active: "fleet".to_string(), child } }
 }
 

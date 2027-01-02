@@ -150,6 +150,67 @@ async fn browser_fetch_proof_reads_the_project_snapshots_and_audit() -> TestResu
 }
 
 #[tokio::test]
+async fn browser_fetch_proof_lists_the_projects_workflows() -> TestResult {
+    let fx = fixture().await?;
+    let router = browser_router(&fx);
+    seed_project(&fx).await?;
+
+    let path = "/api/v1/workflows?page[limit]=10&page[offset]=0";
+    let (status, body) = BrowserRequest::get(path)
+        .header("x-scarlett-project", PROJECT)
+        .send(&router)
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let (status, _) = BrowserRequest::get(path)
+        .header("x-scarlett-project", PROJECT)
+        .fetch_site(Some("cross-site"))
+        .send(&router)
+        .await?;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    Ok(())
+}
+
+#[tokio::test]
+async fn browser_fetch_proof_reaches_every_dashboard_read_and_nothing_cross_site() -> TestResult {
+    let fx = fixture().await?;
+    let router = browser_router(&fx);
+    seed_project(&fx).await?;
+
+    let mut paths: Vec<String> = [
+        "attention",
+        "health/thresholds",
+        "metrics",
+        "daily",
+        "goals",
+    ]
+    .iter()
+    .map(|tail| format!("/web/factory/projects/{PROJECT}/{tail}"))
+    .collect();
+    paths.push("/web/verification".to_owned());
+    for path in &paths {
+        let (status, body) = BrowserRequest::get(path).send(&router).await?;
+        assert_ne!(
+            status,
+            StatusCode::UNAUTHORIZED,
+            "GET {path} without Origin: {}",
+            String::from_utf8_lossy(&body)
+        );
+        for site in [None, Some("cross-site"), Some("same-site")] {
+            let (status, _) = BrowserRequest::get(path)
+                .fetch_site(site)
+                .send(&router)
+                .await?;
+            assert_eq!(
+                status,
+                StatusCode::UNAUTHORIZED,
+                "GET {path} with Sec-Fetch-Site {site:?} must be refused"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn browser_fetch_proof_reads_only_the_native_audit_get_route() -> TestResult {
     let fx = fixture().await?;
     let router = browser_router(&fx);

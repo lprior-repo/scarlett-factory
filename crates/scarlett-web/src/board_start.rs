@@ -141,6 +141,7 @@ pub(crate) fn StartWork(
                     thread_id: session.thread_id.to_owned(),
                 }
                 StopRun {
+                    project_id: project_id.clone(),
                     session_id: session.session_id.to_owned(),
                     thread_id: session.thread_id.to_owned(),
                     refresh,
@@ -269,11 +270,11 @@ pub(crate) fn StartWork(
 
 /// Shown only while the session has a live run; uses the session's own abort route.
 #[component]
-fn StopRun(session_id: String, thread_id: String, refresh: u64) -> Element {
+fn StopRun(project_id: String, session_id: String, thread_id: String, refresh: u64) -> Element {
     let mut state = use_signal(|| StopState::Ready);
     let mut running = use_resource(use_reactive!(|(thread_id, refresh)| async move {
         let _ = refresh;
-        api::active_threads()
+        api::active_threads(&project_id)
             .await
             .map(|active| active.may_run(&thread_id))
     }));

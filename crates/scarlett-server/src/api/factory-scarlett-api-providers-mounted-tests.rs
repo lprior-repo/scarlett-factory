@@ -168,8 +168,8 @@ async fn mounted_provider_registry_lists_only_enabled_providers() {
     let url = db.url();
     let unconfigured = mounted(&url, ProviderRegistryConfig::default());
     let (status, body) = get(&unconfigured, "/api/tool-providers").await;
-    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
-    assert_eq!(body, json!({"error":"Editor is not configured"}));
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, json!({"providers":[]}));
 
     let router = mounted(&url, ProviderRegistryConfig::new(Some(registry_path)));
     let (status, body) = get(&router, "/api/tool-providers").await;
@@ -201,6 +201,26 @@ async fn mounted_provider_registry_lists_only_enabled_providers() {
     let (status, body) = get(&router, "/api/processor-providers/disabled-processor").await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert_eq!(body, json!({"error":"Provider not found"}));
+}
+
+#[tokio::test]
+async fn mounted_tool_provider_list_unconfigured_is_empty_but_configured_but_failing_errors() {
+    let db = ReplayDb::start(ToolPaths::from_path().expect("find PostgreSQL tooling"))
+        .await
+        .expect("start isolated PostgreSQL");
+    let url = db.url();
+    let unconfigured = mounted(&url, ProviderRegistryConfig::default());
+    let (status, body) = get(&unconfigured, "/api/tool-providers").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, json!({"providers":[]}));
+
+    let directory = tempfile::tempdir().expect("create broken provider fixture directory");
+    let registry_path = directory.path().join("provider-registry.json");
+    tokio::fs::write(&registry_path, "{not json").await.expect("write broken provider fixture");
+    let broken = mounted(&url, ProviderRegistryConfig::new(Some(registry_path)));
+    let (status, body) = get(&broken, "/api/tool-providers").await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(body, json!({"error":"Invalid provider registry"}));
 }
 
 #[tokio::test]

@@ -217,7 +217,12 @@ mod tests {
         if let Some(origin) = origin {
             request = request.header("origin", origin);
         }
-        request.body(Body::empty())
+        request
+            .extension(crate::connection_metadata::ConnectionMetadata::new(
+                ([127, 0, 0, 1], 12345).into(),
+                ([127, 0, 0, 1], 4111).into(),
+            ))
+            .body(Body::empty())
     }
 
     #[test]
@@ -332,9 +337,23 @@ mod tests {
         Ok(())
     }
 
-    async fn api_gated(request: Request) -> Result<Response, std::convert::Infallible> {
+    async fn api_gated(mut request: Request) -> Result<Response, std::convert::Infallible> {
         use axum::{Router, middleware, routing::any};
         use tower::ServiceExt;
+        if factory_request_auth::resolve_native_flow_read_auth(&request).is_ok() {
+            request
+                .extensions_mut()
+                .insert(crate::units::parity::principal::ApiPrincipal::local(
+                    Vec::new(),
+                    None,
+                ));
+            request
+                .extensions_mut()
+                .insert(crate::units::parity::project::ProjectScope::new(
+                    "local",
+                    uuid::Uuid::nil(),
+                ));
+        }
         Router::new()
             .route(
                 "/api/flow/{project}/runs/{run}",
@@ -344,10 +363,13 @@ mod tests {
                 "/api/flow/{project}/runs/{run}/diagram",
                 any(|| async { StatusCode::NO_CONTENT }),
             )
-            .route("/api/workflows", any(|| async { StatusCode::NO_CONTENT }))
             .layer(middleware::from_fn(
                 super::super::super::factory_scarlett_api_gate::handle,
             ))
+            .layer(axum::Extension(
+                sqlx::PgPool::connect_lazy("postgres://unused").expect("lazy pool"),
+            ))
+            .layer(middleware::map_request(crate::units::loopback_peer))
             .oneshot(request)
             .await
     }
@@ -373,13 +395,6 @@ mod tests {
             (
                 "POST",
                 "/api/flow/project/runs/run",
-                None,
-                "same-origin",
-                StatusCode::UNAUTHORIZED,
-            ),
-            (
-                "GET",
-                "/api/workflows",
                 None,
                 "same-origin",
                 StatusCode::UNAUTHORIZED,

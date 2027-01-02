@@ -156,7 +156,13 @@ impl Operation {
 #[component]
 pub(crate) fn SchedulesScreen(project_id: String) -> Element {
     let mut list = use_resource(schedules);
-    let catalog = use_resource(workflows);
+    let catalog = use_resource({
+        let project_id = project_id.clone();
+        move || {
+            let project_id = project_id.clone();
+            async move { workflows(&project_id).await }
+        }
+    });
     let mut draft = use_signal(Draft::default);
     let mut history = use_signal(History::default);
     let mut operation_error = use_signal(|| None::<String>);

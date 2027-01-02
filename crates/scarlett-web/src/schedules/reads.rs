@@ -159,9 +159,9 @@ pub(super) async fn schedules() -> Result<Vec<Schedule>, ScheduleError> {
         .schedules)
 }
 
-pub(super) async fn workflows()
+pub(super) async fn workflows(project: &str)
 -> Result<std::collections::BTreeMap<String, Workflow>, ScheduleError> {
-    api::get("/api/workflows?partial=true")
+    api::get_project("/api/workflows?partial=true", project)
         .await
         .map_err(ScheduleError::from)
 }

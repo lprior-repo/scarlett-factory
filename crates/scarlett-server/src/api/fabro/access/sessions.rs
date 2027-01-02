@@ -26,7 +26,7 @@ pub struct SessionCookie {
 
 impl SessionCookie {
     pub fn dev(now: Timestamp) -> Result<Self, jiff::Error> {
-        let expires_at = now.checked_add(jiff::Span::new().days(30))?;
+        let expires_at = now.checked_add(jiff::SignedDuration::from_hours(30 * 24))?;
         Ok(Self {
             v: 2,
             login: "dev".to_owned(),

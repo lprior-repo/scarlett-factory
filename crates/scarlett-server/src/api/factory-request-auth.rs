@@ -28,7 +28,8 @@ pub(crate) fn resolve_request_auth(request: &Request) -> Result<RequestAuth, Req
         });
     }
     if !crate::connection_metadata::local_operator(request)
-        || !factory_request_gate::local_request(request)
+        || !(factory_request_gate::local_request(request)
+            || factory_request_gate::browser_read(request))
     {
         return Err(RequestAuthError::AuthRequired);
     }

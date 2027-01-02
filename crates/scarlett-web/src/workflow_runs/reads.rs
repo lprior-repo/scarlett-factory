@@ -4,7 +4,7 @@ use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 
 use crate::{
-    api::{ApiError, encode, get},
+    api::{ApiError, encode, get, get_project},
     ui::{Failure, Problem},
 };
 
@@ -51,8 +51,8 @@ pub(super) struct Workflow {
     pub(super) name: String,
 }
 
-pub(super) async fn workflows() -> Result<BTreeMap<WorkflowSegment, Workflow>, ApiError> {
-    get("/api/workflows?partial=true").await
+pub(super) async fn workflows(project: &str) -> Result<BTreeMap<WorkflowSegment, Workflow>, ApiError> {
+    get_project("/api/workflows?partial=true", project).await
 }
 
 #[derive(Debug)]

@@ -107,11 +107,7 @@ pub(super) fn response(request: &Request) -> Option<Response> {
     let mode = auth_mode(allowed.unwrap_or(first).path, method);
     if !matches!(mode, RouteAuth::PublicReadOnly)
         && !production_local_request(request)
-        && !(matches!(allowed, Some(route) if std::ptr::eq(route, first))
-            && first.path == "/web/factory/projects/{id}/audit"
-            && method == "GET"
-            && local_read(request)
-            && browser_read(request))
+        && !(allowed.is_some() && local_browser_read(request))
     {
         return Some(unauthorized(mode, request.headers()));
     }
@@ -287,6 +283,12 @@ const BROWSER_READ_PATHS: &[&str] = &[
     "/web/factory/projects/{id}/session-rows",
     "/web/factory/projects/{id}/work-items",
     "/web/factory/projects/{id}/audit",
+    "/web/factory/projects/{id}/attention",
+    "/web/factory/projects/{id}/health/thresholds",
+    "/web/factory/projects/{id}/metrics",
+    "/web/factory/projects/{id}/daily",
+    "/web/factory/projects/{id}/goals",
+    "/web/verification",
 ];
 const FORWARDED_HEADERS: &[&str] = &[
     "forwarded",
@@ -307,6 +309,10 @@ pub(super) fn local_read(request: &Request) -> bool {
     } else {
         local_request(request)
     }
+}
+
+pub(super) fn local_browser_read(request: &Request) -> bool {
+    crate::connection_metadata::local_operator(request) && browser_read(request)
 }
 
 pub(super) fn browser_read(request: &Request) -> bool {

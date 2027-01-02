@@ -81,7 +81,13 @@ pub(crate) fn FactoryWorkflows(project_id: String) -> Element {
 
 #[component]
 fn WorkflowsScreen(project: Option<String>) -> Element {
-    let catalog = use_resource(workflows);
+    let catalog = use_resource({
+        let project = project.clone();
+        move || {
+            let project = project.clone();
+            async move { workflows(&project.unwrap_or_default()).await }
+        }
+    });
     rsx! {
         main { class: "workflow-history",
             match &project {

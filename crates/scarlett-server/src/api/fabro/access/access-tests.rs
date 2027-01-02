@@ -66,7 +66,7 @@ impl FakeCliSessions {
                     created_at: now(),
                     last_seen_at,
                     expires_at: now()
-                        .checked_add(jiff::Span::new().days(1))
+                        .checked_add(jiff::SignedDuration::from_hours(24))
                         .unwrap_or_else(|error| panic!("{error}")),
                 },
             ));
@@ -284,7 +284,7 @@ fn github_session() -> sessions::SessionCookie {
         user_url: user.user_url,
         iat: now().as_second(),
         exp: now()
-            .checked_add(jiff::Span::new().days(1))
+            .checked_add(jiff::SignedDuration::from_hours(24))
             .unwrap_or_else(|error| panic!("{error}"))
             .as_second(),
     }

@@ -77,7 +77,7 @@ pub(crate) async fn get<T: DeserializeOwned>(url: &str) -> Result<T, ApiError> {
     .await
 }
 
-fn project_header(project_id: &str) -> Result<(&'static str, &str), ApiError> {
+pub(crate) fn project_header(project_id: &str) -> Result<(&'static str, &str), ApiError> {
     if project_id.trim().is_empty() {
         return Err(ApiError::Http {
             status: 400,

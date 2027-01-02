@@ -436,6 +436,9 @@ mod tests {
                 any(|| async { (StatusCode::OK, "native flow reached") }),
             )
             .layer(middleware::from_fn(super::handle))
+            .layer(axum::Extension(sqlx::PgPool::connect_lazy(
+                "postgres://unused",
+            )?))
             .oneshot(with_legacy_principal(request.body(Body::empty())?))
             .await?;
         Ok(response)

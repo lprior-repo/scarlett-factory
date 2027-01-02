@@ -2,7 +2,7 @@ use std::future::Future;
 use std::pin::Pin;
 
 use axum::body::to_bytes;
-use axum::http::Request;
+use axum::http::{HeaderMap, Request};
 use scarlett_runtime::api_runs::definitions::{AuthMethod, CreatedRun, PreparedDefinition};
 use scarlett_runtime::api_runs::versions::WorkflowVersionId;
 use tower::ServiceExt;
@@ -33,7 +33,7 @@ struct FakeAuthority;
 impl Authority for FakeAuthority {
     fn authorize<'a>(
         &'a self,
-        _headers: &'a HeaderMap,
+        _parts: &'a Parts,
     ) -> Pin<Box<dyn Future<Output = Result<RequestAuthority, ApiError>> + Send + 'a>> {
         Box::pin(async { Ok(test_authority()) })
     }
