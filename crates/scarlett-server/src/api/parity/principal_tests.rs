@@ -209,7 +209,7 @@ fn worker_is_confined_to_its_own_run() {
     );
     assert_eq!(
         confine_worker(&worker, template, "/api/v1/runs/RUNB/events"),
-        Err(ApiError::not_found("Run not found"))
+        Err(ApiError::Forbidden(super::super::error::Denial::Forbidden))
     );
     assert_eq!(
         confine_worker(&worker, Some("/api/v1/secrets"), "/api/v1/secrets"),

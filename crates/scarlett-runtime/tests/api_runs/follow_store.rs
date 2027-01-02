@@ -195,13 +195,62 @@ async fn deleting_a_run_removes_its_stream() -> TestResult {
 }
 
 #[tokio::test]
-async fn page_limits_are_checked() -> TestResult {
+async fn page_limits_are_clamped() -> TestResult {
     let pool = pool().await?;
     let scope = scope("demo")?;
     let run = start(&pool, &scope, request("a", "A")).await?;
-    assert!(read_page(&pool, &scope, run.id, 0, 0).await.is_err());
-    assert!(read_page(&pool, &scope, run.id, 0, 1001).await.is_err());
-    assert!(read_page(&pool, &scope, run.id, 0, 1000).await.is_ok());
+    append(&pool, run.id, 0, "c", 0, 3).await?;
+    let zero = read_page(&pool, &scope, run.id, 0, 0).await?;
+    assert_eq!(zero.items.len(), 1, "limit 0 clamps to 1");
+    assert!(zero.has_more);
+    let huge = read_page(&pool, &scope, run.id, 0, 5000).await?;
+    assert!(huge.items.len() <= 1000, "limit 5000 clamps to 1000");
+    assert_eq!(read_page(&pool, &scope, run.id, 0, 1000).await?.items.len(), 4);
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_empty_run_has_head_zero_and_nothing_to_replay() -> TestResult {
+    let pool = pool().await?;
+    let scope = scope("demo")?;
+    let run = start(&pool, &scope, request("a", "A")).await?;
+    sqlx::query("DELETE FROM public.scarlett_api_run_stream WHERE run_id = $1")
+        .bind(run.id)
+        .execute(&pool)
+        .await?;
+    sqlx::query("DELETE FROM public.scarlett_api_run_stream_head WHERE run_id = $1")
+        .bind(run.id)
+        .execute(&pool)
+        .await?;
+    assert_eq!(stream_head(&pool, &scope, run.id).await?, 0);
+    let page = read_page(&pool, &scope, run.id, 0, 10).await?;
+    assert_eq!(page.head, 0);
+    assert!(page.items.is_empty() && !page.has_more);
+    let mut following = follow(
+        &pool,
+        &Signals::silent(),
+        &scope,
+        run.id,
+        FollowFrom::Head,
+        scarlett_runtime::api_runs::FollowConfig::default(),
+    )
+    .await?;
+    append(&pool, run.id, 0, "e", 0, 1).await?;
+    let first = tokio::time::timeout(Duration::from_secs(20), following.next()).await??;
+    assert_eq!(first.map(|item| item.seq), Some(1));
+    Ok(())
+}
+
+#[tokio::test]
+async fn stream_items_are_scoped_to_the_callers_project() -> TestResult {
+    let pool = pool().await?;
+    let mine = scope("demo")?;
+    let theirs = scope("other")?;
+    let run = start(&pool, &mine, request("a", "A")).await?;
+    append(&pool, run.id, 0, "s", 0, 2).await?;
+    assert!(not_found(read_page(&pool, &theirs, run.id, 0, 10).await));
+    assert!(not_found(read_page(&pool, &theirs, run.id, 1, 10).await));
+    assert_eq!(read_page(&pool, &mine, run.id, 0, 10).await?.items.len(), 3);
     Ok(())
 }
 

@@ -9,21 +9,26 @@ use crate::flow::store::codec;
 
 pub const PAGE_BYTES: i64 = 4 * 1024 * 1024;
 
-const HEAD_SQL: &str = "SELECT COALESCE(max(next_seq), 1) - 1 FROM public.scarlett_api_run_stream_head WHERE run_id = $1";
+// A run with no stream rows yet has no head row; its head is 0, never 1.
+const HEAD_SQL: &str = "SELECT COALESCE(max(next_seq) - 1, 0) FROM public.scarlett_api_run_stream_head WHERE run_id = $1";
 
+// Every stream read is scoped: the run must belong to the caller's org and
+// project, so a cursor from another project can never read these rows.
 const ITEMS_SQL: &str = "WITH anchor AS (
     SELECT COALESCE((SELECT max(s.first_seq) FROM public.scarlett_api_run_stream s
-                     WHERE s.run_id = $1 AND s.first_seq <= $2), 1) AS first
+                     WHERE s.run_id = $1 AND s.first_seq <= $4), 1) AS first
   ), page AS (
     SELECT s.first_seq, s.count, s.kind, s.execution, s.record_first, s.status, s.recorded_at,
            COALESCE(octet_length(r.body), 0) AS size
     FROM public.scarlett_api_run_stream s
+    JOIN public.scarlett_api_runs own ON own.run_id = s.run_id
+                                     AND own.org = $2 AND own.project_id = $3
     CROSS JOIN anchor a
     LEFT JOIN flow.record r ON r.run_id = s.run_id AND r.execution = s.execution
                            AND r.first_seq = s.record_first
     WHERE s.run_id = $1 AND s.first_seq >= a.first
     ORDER BY s.first_seq
-    LIMIT $3
+    LIMIT $5
   ), sized AS (
     SELECT page.*,
            sum(size) OVER (ORDER BY first_seq) AS running,
@@ -35,7 +40,7 @@ const ITEMS_SQL: &str = "WITH anchor AS (
   FROM sized z
   LEFT JOIN flow.record r ON r.run_id = $1 AND r.execution = z.execution
                          AND r.first_seq = z.record_first
-  WHERE z.n = 1 OR z.running <= $4
+  WHERE z.n = 1 OR z.running <= $6
   ORDER BY z.first_seq";
 
 pub struct Head {
@@ -119,6 +124,7 @@ fn records(
 
 pub async fn items(
     pool: &PgPool,
+    scope: &Scope,
     run: Uuid,
     after: u64,
     limit: usize,
@@ -128,6 +134,8 @@ pub async fn items(
     let batches = i64::try_from(wanted).map_err(|_| corrupt("limit"))?;
     let rows = sqlx::query(ITEMS_SQL)
         .bind(run)
+        .bind(scope.org())
+        .bind(scope.project())
         .bind(wanted_seq)
         .bind(batches)
         .bind(PAGE_BYTES)

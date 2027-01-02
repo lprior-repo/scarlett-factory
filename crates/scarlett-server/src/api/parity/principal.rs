@@ -196,11 +196,11 @@ fn pattern_grants(pattern: &str, required: &str) -> bool {
     }
 }
 
-pub(super) struct Inputs<'a> {
-    pub(super) headers: &'a HeaderMap,
-    pub(super) method: &'a Method,
-    pub(super) loopback: bool,
-    pub(super) pool: Option<&'a PgPool>,
+pub(crate) struct Inputs<'a> {
+    pub(crate) headers: &'a HeaderMap,
+    pub(crate) method: &'a Method,
+    pub(crate) loopback: bool,
+    pub(crate) pool: Option<&'a PgPool>,
 }
 
 enum Supplied {
@@ -244,7 +244,7 @@ fn default_project_from_environment() -> Option<String> {
     crate::launch_environment::var(DEFAULT_PROJECT_ENV).filter(|value| !value.is_empty())
 }
 
-pub(super) async fn resolve(inputs: Inputs<'_>) -> Result<ApiPrincipal, ApiError> {
+pub(crate) async fn resolve(inputs: Inputs<'_>) -> Result<ApiPrincipal, ApiError> {
     match supplied(inputs.headers)? {
         Supplied::Nothing if inputs.loopback => {
             Ok(ApiPrincipal::local(default_project_from_environment()))
@@ -327,7 +327,7 @@ pub(super) fn run_segment<'a>(template: &str, path: &'a str) -> Option<&'a str> 
         .and_then(|index| path_segments.get(index + 1).copied())
 }
 
-pub(super) fn confine_worker(
+pub(crate) fn confine_worker(
     principal: &ApiPrincipal,
     template: Option<&str>,
     path: &str,
@@ -337,7 +337,7 @@ pub(super) fn confine_worker(
     };
     match template.and_then(|template| run_segment(template, path)) {
         Some(segment) if segment == run => Ok(()),
-        Some(_) => Err(ApiError::not_found("Run not found")),
+        Some(_) => Err(ApiError::Forbidden(Denial::Forbidden)),
         None => Err(ApiError::Forbidden(Denial::Forbidden)),
     }
 }

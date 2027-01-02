@@ -121,14 +121,9 @@ pub async fn read_page(
     after: u64,
     limit: usize,
 ) -> Result<Page, ApiRunError> {
-    if limit == 0 {
-        return Err(ApiRunError::Invalid("limit"));
-    }
-    if limit > STREAM_PAGE_MAX {
-        return Err(ApiRunError::TooLarge("limit"));
-    }
+    let limit = limit.clamp(1, STREAM_PAGE_MAX);
     let head = page::head(pool, scope, run).await?;
-    let (items, has_more) = page::items(pool, run, after, limit).await?;
+    let (items, has_more) = page::items(pool, scope, run, after, limit).await?;
     Ok(page::page_of(head, items, has_more))
 }
 
@@ -139,6 +134,7 @@ pub async fn head(pool: &PgPool, scope: &Scope, run: Uuid) -> Result<u64, ApiRun
 pub struct Following {
     receiver: mpsc::Receiver<StreamItem>,
     end: Option<oneshot::Receiver<FollowEnd>>,
+    _signals: Signals,
 }
 
 impl Following {
@@ -186,6 +182,7 @@ pub async fn follow(
     Ok(Following {
         receiver,
         end: Some(end),
+        _signals: signals.clone(),
     })
 }
 
