@@ -63,6 +63,7 @@ unicode-normalization-alignments = "=0.1.12"
 unicode_categories = "=0.1.1"
 url = "2.5.9"
 uuid = { version = "1", features = ["v4"] }
+ulid = "1"
 xxhash-rust = { version = "0.8.21", features = ["xxh32", "xxh64"] }
 
 [dev-dependencies]

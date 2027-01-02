@@ -989,7 +989,11 @@ pub(super) fn router_with_provider_registry(
     let github_raw = configured_loopback_upstream("SCARLETT_SKILLS_SH_GITHUB_RAW_BASE");
     let boards = factory_board_routes::router(original.clone());
     let integration_readiness = Arc::clone(&projects.integrations_readiness);
+    let fabro_pool = projects.pool.clone();
     let routes = Router::new()
+        .merge(super::fabro_definitions::router(
+            super::fabro_definitions::production_state(fabro_pool),
+        ))
         .merge(verification::routes())
         .merge(super::fabro::terminal::router())
         .merge(api_root_routes::router())

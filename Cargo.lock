@@ -5037,6 +5037,7 @@ dependencies = [
  "saphyr-parser",
  "scarlett-build-assets",
  "scarlett-core",
+ "scarlett-flow",
  "scarlett-router",
  "scarlett-runtime",
  "serde",

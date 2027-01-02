@@ -200,6 +200,11 @@ async fn initialize(
     ))
     .execute(&mut *transaction)
     .await?;
+    sqlx::raw_sql(include_str!(
+        "../../../../migrations/0120-api-workflow-versions.sql"
+    ))
+    .execute(&mut *transaction)
+    .await?;
     for migration in api_additive::ADDITIVE_MIGRATIONS {
         sqlx::raw_sql(migration).execute(&mut *transaction).await?;
     }
