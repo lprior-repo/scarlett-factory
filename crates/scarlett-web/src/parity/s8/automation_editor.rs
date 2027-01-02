@@ -2,7 +2,9 @@ use dioxus::prelude::*;
 
 use super::api::{self, Automation};
 use super::automation_form::{AutomationForm, AutomationFormValues, values_from_run};
-use super::common_ui::{ErrorState, Loading, access_error, automations_path, navigate, request_error};
+use super::common_ui::{
+    ErrorState, Loading, access_error, automations_path, navigate, request_error,
+};
 
 #[component]
 pub fn AutomationNewScreen(project_id: String) -> Element {
@@ -10,7 +12,10 @@ pub fn AutomationNewScreen(project_id: String) -> Element {
     let source_id = params.get("from_run").map(str::to_owned);
     let mut busy = use_signal(|| false);
     let mut error = use_signal(|| None::<String>);
-    let environments = use_resource(move || async move { api::environments().await });
+    let environment_project_id = project_id.clone();
+    let source_project_id = project_id.clone();
+    let environments =
+        use_resource(move || async move { api::environments(&environment_project_id).await });
     let requested_source_id = source_id.clone();
     let source = use_resource(move || {
         let source_id = requested_source_id.clone();
@@ -18,21 +23,40 @@ pub fn AutomationNewScreen(project_id: String) -> Element {
             let Some(id) = source_id else {
                 return Ok(None);
             };
-            let run = api::run(&id).await?;
-            let state = api::run_state(&id).await.ok();
-            let settings = api::run_settings(&id).await.ok();
+            let run = api::run(&source_project_id, &id).await?;
+            let state = api::run_state(&source_project_id, &id).await.ok();
+            let settings = api::run_settings(&source_project_id, &id).await.ok();
             Ok::<_, api::RequestError>(Some((run, state, settings)))
         }
     });
     let envs = environments.read();
     let source_data = source.read();
-    let source_error = source_data.as_ref().and_then(|result| result.as_ref().err());
-    let loaded_source = source_data.as_ref().and_then(|result| result.as_ref().ok()).and_then(Option::as_ref);
-    let env_values = envs.as_ref().and_then(|result| result.as_ref().ok()).cloned().unwrap_or_default();
-    let values = loaded_source.map(|(run, state, settings)| {
-        values_from_run(run, state.as_ref(), settings.as_ref(), &env_values)
-    }).unwrap_or_default();
-    let env_error = envs.as_ref().and_then(|result| result.as_ref().err()).map(|error| request_error(error, "Couldn't load environments. Refresh the page and try again."));
+    let source_error = source_data
+        .as_ref()
+        .and_then(|result| result.as_ref().err());
+    let loaded_source = source_data
+        .as_ref()
+        .and_then(|result| result.as_ref().ok())
+        .and_then(Option::as_ref);
+    let env_values = envs
+        .as_ref()
+        .and_then(|result| result.as_ref().ok())
+        .cloned()
+        .unwrap_or_default();
+    let values = loaded_source
+        .map(|(run, state, settings)| {
+            values_from_run(run, state.as_ref(), settings.as_ref(), &env_values)
+        })
+        .unwrap_or_default();
+    let env_error = envs
+        .as_ref()
+        .and_then(|result| result.as_ref().err())
+        .map(|error| {
+            request_error(
+                error,
+                "Couldn't load environments. Refresh the page and try again.",
+            )
+        });
     let path = automations_path(&project_id);
     let cancel_path = path.clone();
 
@@ -68,8 +92,9 @@ pub fn AutomationNewScreen(project_id: String) -> Element {
                     busy.set(true);
                     error.set(None);
                     let destination = automations_path(&project_id);
+                    let request_project_id = project_id.clone();
                     spawn(async move {
-                        match api::create_automation(&values.input()).await {
+                        match api::create_automation(&request_project_id, &values.input()).await {
                             Ok(_) => navigate(destination),
                             Err(cause) => {
                                 error.set(Some(request_error(&cause, "Couldn't create the automation. Please try again.")));
@@ -88,14 +113,17 @@ pub fn AutomationEditScreen(project_id: String, id: String) -> Element {
     let mut refresh = use_signal(|| 0_u32);
     let mut busy = use_signal(|| false);
     let mut error = use_signal(|| None::<String>);
+    let automation_project_id = project_id.clone();
+    let environment_project_id = project_id.clone();
     let automation_resource = use_resource(move || {
         let id = id.clone();
         async move {
             refresh();
-            api::automation(&id).await
+            api::automation(&automation_project_id, &id).await
         }
     });
-    let mut environments = use_resource(move || async move { api::environments().await });
+    let mut environments =
+        use_resource(move || async move { api::environments(&environment_project_id).await });
     let current = automation_resource.read();
     let envs = environments.read();
 
@@ -169,8 +197,9 @@ fn EditForm(
                 let destination = automations_path(&project_id);
                 let id = id.clone();
                 let revision = revision.clone();
+                let request_project_id = project_id.clone();
                 spawn(async move {
-                    match api::replace_automation(&id, &revision, &values.input()).await {
+                    match api::replace_automation(&request_project_id, &id, &revision, &values.input()).await {
                         Ok(_) => {
                             on_busy.call(false);
                             navigate(destination);

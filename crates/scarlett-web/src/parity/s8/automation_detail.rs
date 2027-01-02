@@ -1,20 +1,25 @@
-use std::cmp::Ordering;
-use std::future::Future;
-use std::pin::Pin;
-use std::rc::Rc;
-
 use dioxus::prelude::*;
+use std::cmp::Ordering;
 
 use super::api::{self, Automation, AutomationRun, AutomationRuns, RequestError};
 use super::common::QueryParams;
-use super::common_ui::{ErrorState, Loading, Toast, access_error, automations_path, navigate, replace_query, request_error};
+use super::common_ui::{
+    ErrorState, Loading, Toast, access_error, automations_path, navigate, replace_query,
+    request_error,
+};
 
 pub fn parse_page(raw: &str) -> u32 {
-    raw.parse::<u32>().ok().filter(|page| *page > 0).unwrap_or(1)
+    raw.parse::<u32>()
+        .ok()
+        .filter(|page| *page > 0)
+        .unwrap_or(1)
 }
 
 pub fn parse_page_size(raw: &str) -> u32 {
-    raw.parse::<u32>().ok().filter(|size| [10, 25, 50, 100].contains(size)).unwrap_or(25)
+    raw.parse::<u32>()
+        .ok()
+        .filter(|size| [10, 25, 50, 100].contains(size))
+        .unwrap_or(25)
 }
 
 pub fn created_cutoff_ms(filter: &str, now_ms: f64) -> Option<i64> {
@@ -22,7 +27,10 @@ pub fn created_cutoff_ms(filter: &str, now_ms: f64) -> Option<i64> {
         "today" => {
             let date = js_sys::Date::new(&wasm_bindgen::JsValue::from_f64(now_ms));
             date.set_hours(0);
-            return date.get_time().is_finite().then_some(date.get_time() as i64);
+            return date
+                .get_time()
+                .is_finite()
+                .then_some(date.get_time() as i64);
         }
         "1h" => 1.0 / 24.0,
         "1d" => 1.0,
@@ -34,7 +42,10 @@ pub fn created_cutoff_ms(filter: &str, now_ms: f64) -> Option<i64> {
 }
 
 pub fn run_elapsed(run: &AutomationRun) -> String {
-    run.timing.as_ref().map(|timing| format_duration(timing.wall_time_ms)).unwrap_or_else(|| "—".to_owned())
+    run.timing
+        .as_ref()
+        .map(|timing| format_duration(timing.wall_time_ms))
+        .unwrap_or_else(|| "—".to_owned())
 }
 
 pub fn run_size(run: &AutomationRun) -> &str {
@@ -42,17 +53,25 @@ pub fn run_size(run: &AutomationRun) -> &str {
 }
 
 pub fn pull_request_label(run: &AutomationRun) -> String {
-    run.pull_request.as_ref().map(|pr| format!("#{}", pr.number)).unwrap_or_default()
+    run.pull_request
+        .as_ref()
+        .map(|pr| format!("#{}", pr.number))
+        .unwrap_or_default()
 }
 
 pub fn run_changes(run: &AutomationRun) -> String {
-    run.diff.as_ref().map(|diff| diff.summary()).unwrap_or_else(|| "—".to_owned())
+    run.diff
+        .as_ref()
+        .map(|diff| diff.summary())
+        .unwrap_or_else(|| "—".to_owned())
 }
 
 pub fn visible_optional_columns(query: &QueryParams) -> Vec<&'static str> {
     let hidden = query.get("hide").unwrap_or("updated,elapsed,changes");
     ["created_by", "updated", "elapsed", "size", "changes", "pr"]
-        .into_iter().filter(|column| !hidden.split(',').any(|value| value.trim() == *column)).collect()
+        .into_iter()
+        .filter(|column| !hidden.split(',').any(|value| value.trim() == *column))
+        .collect()
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -105,11 +124,27 @@ impl RunSort {
             Self::Repo => left.repository().cmp(&right.repository()),
             Self::Title => left.title().cmp(right.title()),
             Self::Workflow => left.workflow().cmp(right.workflow()),
-            Self::Created => left.timestamps.created_at_ms().cmp(&right.timestamps.created_at_ms()),
-            Self::Updated => left.timestamps.last_event_at_ms().cmp(&right.timestamps.last_event_at_ms()),
-            Self::Elapsed => left.timing.as_ref().map(|timing| timing.wall_time_ms).cmp(&right.timing.as_ref().map(|timing| timing.wall_time_ms)),
-            Self::Size => run_size_rank(left.size.as_deref()).cmp(&run_size_rank(right.size.as_deref())),
-            Self::Changes => left.diff.as_ref().map(|diff| diff.files_changed).cmp(&right.diff.as_ref().map(|diff| diff.files_changed)),
+            Self::Created => left
+                .timestamps
+                .created_at_ms()
+                .cmp(&right.timestamps.created_at_ms()),
+            Self::Updated => left
+                .timestamps
+                .last_event_at_ms()
+                .cmp(&right.timestamps.last_event_at_ms()),
+            Self::Elapsed => left
+                .timing
+                .as_ref()
+                .map(|timing| timing.wall_time_ms)
+                .cmp(&right.timing.as_ref().map(|timing| timing.wall_time_ms)),
+            Self::Size => {
+                run_size_rank(left.size.as_deref()).cmp(&run_size_rank(right.size.as_deref()))
+            }
+            Self::Changes => left
+                .diff
+                .as_ref()
+                .map(|diff| diff.files_changed)
+                .cmp(&right.diff.as_ref().map(|diff| diff.files_changed)),
         }
     }
 }
@@ -125,19 +160,43 @@ fn run_size_rank(size: Option<&str>) -> u8 {
     }
 }
 
-pub fn sorted_runs<'a>(mut runs: Vec<&'a AutomationRun>, sort: RunSort, ascending: bool) -> Vec<&'a AutomationRun> {
+pub fn sorted_runs<'a>(
+    mut runs: Vec<&'a AutomationRun>,
+    sort: RunSort,
+    ascending: bool,
+) -> Vec<&'a AutomationRun> {
     runs.sort_by(|left, right| {
-        let ordering = sort.compare(left, right).then_with(|| left.id.cmp(&right.id));
-        if ascending { ordering } else { ordering.reverse() }
+        let ordering = sort
+            .compare(left, right)
+            .then_with(|| left.id.cmp(&right.id));
+        if ascending {
+            ordering
+        } else {
+            ordering.reverse()
+        }
     });
     runs
 }
 
-pub fn filtered_runs<'a>(runs: &'a [AutomationRun], query: &str, status: &str, repo: &str, created: &str, now_ms: f64) -> Vec<&'a AutomationRun> {
+pub fn filtered_runs<'a>(
+    runs: &'a [AutomationRun],
+    query: &str,
+    status: &str,
+    repo: &str,
+    created: &str,
+    now_ms: f64,
+) -> Vec<&'a AutomationRun> {
     let cutoff = created_cutoff_ms(created, now_ms);
-    runs.iter().filter(|run| {
-        run.matches(query, status, repo) && cutoff.is_none_or(|cutoff| run.timestamps.created_at_ms().is_some_and(|created| created >= cutoff))
-    }).collect()
+    runs.iter()
+        .filter(|run| {
+            run.matches(query, status, repo)
+                && cutoff.is_none_or(|cutoff| {
+                    run.timestamps
+                        .created_at_ms()
+                        .is_some_and(|created| created >= cutoff)
+                })
+        })
+        .collect()
 }
 
 #[derive(Clone, Debug)]
@@ -175,7 +234,11 @@ struct RunRequestKey {
 
 impl RunRequestKey {
     fn new(automation_id: &str, snapshot: &RunRouteSnapshot) -> Self {
-        Self { automation_id: automation_id.to_owned(), page: snapshot.page, page_size: snapshot.page_size }
+        Self {
+            automation_id: automation_id.to_owned(),
+            page: snapshot.page,
+            page_size: snapshot.page_size,
+        }
     }
 }
 
@@ -226,36 +289,50 @@ impl RunResultsState {
         (self.generation, self.request)
     }
 
-    fn finish_request(&mut self, key: RunRequestKey, generation: u64, request: u64, result: Result<AutomationRuns, RequestError>) {
-        if self.active_key.as_ref() != Some(&key) || self.generation != generation || self.request != request {
+    fn finish_request(
+        &mut self,
+        key: RunRequestKey,
+        generation: u64,
+        request: u64,
+        result: Result<AutomationRuns, RequestError>,
+    ) {
+        if self.active_key.as_ref() != Some(&key)
+            || self.generation != generation
+            || self.request != request
+        {
             return;
         }
         match result {
             Ok(page) => {
-                self.data = Some(RunData { key, generation, page });
+                self.data = Some(RunData {
+                    key,
+                    generation,
+                    page,
+                });
                 self.error = None;
             }
-            Err(error) => self.error = Some(RunError { key, generation, error }),
+            Err(error) => {
+                self.error = Some(RunError {
+                    key,
+                    generation,
+                    error,
+                })
+            }
         }
     }
 
     fn data(&self, key: &RunRequestKey) -> Option<&AutomationRuns> {
-        self.data.as_ref().filter(|data| &data.key == key && data.generation == self.generation).map(|data| &data.page)
+        self.data
+            .as_ref()
+            .filter(|data| &data.key == key && data.generation == self.generation)
+            .map(|data| &data.page)
     }
 
     fn error(&self, key: &RunRequestKey) -> Option<&RequestError> {
-        self.error.as_ref().filter(|error| &error.key == key && error.generation == self.generation).map(|error| &error.error)
-    }
-}
-
-type RunFetchFuture = Pin<Box<dyn Future<Output = Result<AutomationRuns, RequestError>>>>;
-
-#[derive(Clone)]
-struct RunFetcher(Rc<dyn Fn(String, u32, u32) -> RunFetchFuture>);
-
-impl Default for RunFetcher {
-    fn default() -> Self {
-        Self(Rc::new(|id, limit, offset| Box::pin(api::automation_runs(&id, limit, offset))))
+        self.error
+            .as_ref()
+            .filter(|error| &error.key == key && error.generation == self.generation)
+            .map(|error| &error.error)
     }
 }
 
@@ -266,7 +343,11 @@ struct RunResults {
     request: Memo<RunRequest>,
 }
 
-fn use_run_results(automation_id: String, router: dioxus::router::RouterContext) -> RunResults {
+fn use_run_results(
+    project_id: String,
+    automation_id: String,
+    router: dioxus::router::RouterContext,
+) -> RunResults {
     let mut refresh = use_signal(|| 0_u32);
     let request = use_memo(move || {
         let snapshot = RunRouteSnapshot::from_location(&router.full_route_string());
@@ -276,18 +357,27 @@ fn use_run_results(automation_id: String, router: dioxus::router::RouterContext)
         }
     });
     let mut state = use_signal(RunResultsState::default);
-    let fetcher = try_consume_context::<RunFetcher>().unwrap_or_default();
     let _resource = use_resource(move || async move {
         refresh();
         let request = request();
         let key = request.key.clone();
         let snapshot = request.snapshot;
         let (generation, sequence) = state.write().begin_request(key.clone());
-        let offset = snapshot.page.saturating_sub(1).saturating_mul(snapshot.page_size);
-        let result = fetcher.0(key.automation_id.clone(), snapshot.page_size, offset).await;
-        state.write().finish_request(key, generation, sequence, result);
+        let offset = snapshot
+            .page
+            .saturating_sub(1)
+            .saturating_mul(snapshot.page_size);
+        let result =
+            api::automation_runs(&project_id, &key.automation_id, snapshot.page_size, offset).await;
+        state
+            .write()
+            .finish_request(key, generation, sequence, result);
     });
-    RunResults { refresh, state, request }
+    RunResults {
+        refresh,
+        state,
+        request,
+    }
 }
 
 #[component]
@@ -303,14 +393,16 @@ pub fn AutomationDetailScreen(project_id: String, id: String) -> Element {
     let mut running = use_signal(|| false);
     let mut toast = use_signal(|| None::<(String, bool)>);
     let automation_id = id.clone();
+    let automation_project_id = project_id.clone();
+    let run_project_id = project_id.clone();
     let automation = use_resource(move || {
         let id = automation_id.clone();
         async move {
             refresh();
-            api::automation(&id).await
+            api::automation(&automation_project_id, &id).await
         }
     });
-    let run_results = use_run_results(id.clone(), router);
+    let run_results = use_run_results(project_id.clone(), id.clone(), router);
     let mut run_refresh = run_results.refresh;
     let current = automation.read().as_ref().cloned();
     let run_key = RunRequestKey::new(&id, &snapshot);
@@ -318,7 +410,11 @@ pub fn AutomationDetailScreen(project_id: String, id: String) -> Element {
     let run_page = run_state.data(&run_key).cloned();
     let run_error = run_state.error(&run_key).cloned();
     let path = automations_path(&project_id);
-    let detail_path = current.as_ref().and_then(|result| result.as_ref().ok()).map(|record| format!("{path}/{}", api::encode(&record.id))).unwrap_or_else(|| path.clone());
+    let detail_path = current
+        .as_ref()
+        .and_then(|result| result.as_ref().ok())
+        .map(|record| format!("{path}/{}", api::encode(&record.id)))
+        .unwrap_or_else(|| path.clone());
     let search_path = detail_path.clone();
     let status_path = detail_path.clone();
     let repo_path = detail_path.clone();
@@ -347,10 +443,10 @@ pub fn AutomationDetailScreen(project_id: String, id: String) -> Element {
                         running.set(true);
                         let name = automation.name.clone();
                         spawn(async move {
-                            match api::create_automation_run(&automation.id).await {
+                            match api::create_automation_run(&run_project_id, &automation.id).await {
                                 Ok(run_id) => {
                                     toast.set(Some((format!("Started run for “{name}”."), false)));
-                                    navigate(super::common_ui::run_path(&run_id));
+                                    navigate(super::common_ui::run_path(&run_project_id, &run_id));
                                 }
                                 Err(cause) => toast.set(Some((request_error(&cause, "Couldn't start a run. Please try again."), true))),
                             }
@@ -414,7 +510,12 @@ pub fn AutomationDetailScreen(project_id: String, id: String) -> Element {
 }
 
 #[component]
-fn AutomationHeader(project_id: String, automation: Automation, running: bool, on_run: EventHandler<Automation>) -> Element {
+fn AutomationHeader(
+    project_id: String,
+    automation: Automation,
+    running: bool,
+    on_run: EventHandler<Automation>,
+) -> Element {
     let path = automations_path(&project_id);
     let detail = format!("{path}/{}", api::encode(&automation.id));
     let target = automation.target.git();
@@ -426,8 +527,10 @@ fn AutomationHeader(project_id: String, automation: Automation, running: bool, o
                 h1 { "{automation.name}" }
                 code { "{automation.id}" }
                 a { href: "{detail}/edit", "Edit" }
-                button { r#type: "button", disabled: running || disabled.is_some(), title: disabled.unwrap_or("Run automation"), onclick: move |_| on_run.call(automation.clone()),
-                    if running { "Starting…" } else { "Run" } }
+                if automation.schedules().next().is_none() {
+                    button { r#type: "button", disabled: running || disabled.is_some(), title: disabled.unwrap_or("Run automation"), onclick: move |_| on_run.call(automation.clone()),
+                        if running { "Starting…" } else { "Run" } }
+                }
             }
             div { class: "s8-chips",
                 span {
@@ -464,7 +567,11 @@ fn RunsTable(
     snapshot: RunRouteSnapshot,
     has_more: bool,
 ) -> Element {
-    let detail = format!("{}/{}", automations_path(&project_id), api::encode(&automation_id));
+    let detail = format!(
+        "{}/{}",
+        automations_path(&project_id),
+        api::encode(&automation_id)
+    );
     let filtered = filtered_runs(
         &runs,
         &snapshot.params.value("search"),
@@ -503,15 +610,15 @@ fn RunsTable(
                             td { "{run.status()}" }
                             if columns.contains(&"created_by") { td { "—" } }
                             td { "{run.repository_label()}" }
-                            td { a { href: super::common_ui::run_path(&run.id), "{run.title()}" } }
+                            td { a { href: super::common_ui::run_path(&project_id, &run.id), "{run.title()}" } }
                             if columns.contains(&"workflow") { td { "{run.workflow()}" } }
-                            td { "{super::common::format_timestamp(run.timestamps.created_at_ms().unwrap_or_default())}" }
-                            if columns.contains(&"updated") { td { "{super::common::format_timestamp(run.timestamps.last_event_at_ms().unwrap_or_default())}" } }
+                            td { "{super::schedules::optional_timestamp(run.timestamps.created_at_ms())}" }
+                            if columns.contains(&"updated") { td { "{super::schedules::optional_timestamp(run.timestamps.last_event_at_ms())}" } }
                             if columns.contains(&"elapsed") { td { "{run_elapsed(run)}" } }
                             if columns.contains(&"size") { td { "{run_size(run)}" } }
                             if columns.contains(&"changes") { td { "{run_changes(run)}" } }
                             if columns.contains(&"pr") { td { if let Some(pr) = &run.pull_request { a { href: "{pr.html_url}", "{pull_request_label(run)}" } } else { "—" } } }
-                            td { a { href: super::common_ui::run_path(&run.id), "Open" } }
+                            td { a { href: super::common_ui::run_path(&project_id, &run.id), "Open" } }
                         }
                     }
                 }
@@ -534,16 +641,37 @@ fn RunsTable(
 }
 
 #[component]
-fn RunSortHeader(label: String, sort_key: RunSort, snapshot: RunRouteSnapshot, path: String) -> Element {
+fn RunSortHeader(
+    label: String,
+    sort_key: RunSort,
+    snapshot: RunRouteSnapshot,
+    path: String,
+) -> Element {
     let selected = snapshot.sort == sort_key;
     let next_ascending = if selected { !snapshot.ascending } else { false };
-    let destination = super::common::with_query(&path, &snapshot.params.update(&[
-        ("sort", Some(sort_key.key().to_owned())),
-        ("direction", Some(if next_ascending { "asc" } else { "desc" }.to_owned())),
-        ("page", None),
-    ]));
-    let state = if selected && snapshot.ascending { "ascending" } else if selected { "descending" } else { "none" };
-    let next_direction = if next_ascending { "ascending" } else { "descending" };
+    let destination = super::common::with_query(
+        &path,
+        &snapshot.params.update(&[
+            ("sort", Some(sort_key.key().to_owned())),
+            (
+                "direction",
+                Some(if next_ascending { "asc" } else { "desc" }.to_owned()),
+            ),
+            ("page", None),
+        ]),
+    );
+    let state = if selected && snapshot.ascending {
+        "ascending"
+    } else if selected {
+        "descending"
+    } else {
+        "none"
+    };
+    let next_direction = if next_ascending {
+        "ascending"
+    } else {
+        "descending"
+    };
     let aria_label = format!("{label}, {state}, sort {next_direction}");
     rsx! {
         th { scope: "col", aria_sort: state,
@@ -587,18 +715,25 @@ mod tests {
 
     #[test]
     fn url_sort_direction_and_page_control_rendered_rows() {
-        let runs: Vec<AutomationRun> = ["c", "a", "b"].into_iter().map(|id| {
-            serde_json::from_value(serde_json::json!({
-                "id": id,
-                "title": id,
-                "lifecycle": {"status": {"kind": id}, "archived": false},
-                "timestamps": {"created_at": "2027-01-01T00:00:00Z"},
-                "workflow": {"name": "Patch"}
-            })).unwrap()
-        }).collect();
+        let runs: Vec<AutomationRun> = ["c", "a", "b"]
+            .into_iter()
+            .map(|id| {
+                serde_json::from_value(serde_json::json!({
+                    "id": id,
+                    "title": id,
+                    "lifecycle": {"status": {"kind": id}, "archived": false},
+                    "timestamps": {"created_at": "2027-01-01T00:00:00Z"},
+                    "workflow": {"name": "Patch"}
+                }))
+                .unwrap()
+            })
+            .collect();
         let filtered = filtered_runs(&runs, "", "", "", "", 0.0);
         let sorted = sorted_runs(filtered, RunSort::Status, true);
-        assert_eq!(sorted.iter().map(|run| run.id.as_str()).collect::<Vec<_>>(), ["a", "b", "c"]);
+        assert_eq!(
+            sorted.iter().map(|run| run.id.as_str()).collect::<Vec<_>>(),
+            ["a", "b", "c"]
+        );
         assert_eq!(RunSort::from_query("status").key(), "status");
         assert_eq!(RunSort::from_query("created_at").key(), "created_at");
         assert_eq!(RunSort::from_query("unknown"), RunSort::Created);
@@ -606,17 +741,24 @@ mod tests {
 
     #[test]
     fn size_sort_uses_run_size_rank() {
-        let runs: Vec<AutomationRun> = ["XL", "M", "XS"].into_iter().map(|size| {
-            serde_json::from_value(serde_json::json!({
-                "id": size,
-                "size": size,
-                "lifecycle": {"status": {"kind": "succeeded"}, "archived": false},
-                "timestamps": {"created_at": "2027-01-01T00:00:00Z"},
-                "workflow": {"name": "Patch"}
-            })).unwrap()
-        }).collect();
+        let runs: Vec<AutomationRun> = ["XL", "M", "XS"]
+            .into_iter()
+            .map(|size| {
+                serde_json::from_value(serde_json::json!({
+                    "id": size,
+                    "size": size,
+                    "lifecycle": {"status": {"kind": "succeeded"}, "archived": false},
+                    "timestamps": {"created_at": "2027-01-01T00:00:00Z"},
+                    "workflow": {"name": "Patch"}
+                }))
+                .unwrap()
+            })
+            .collect();
         let sorted = sorted_runs(runs.iter().collect(), RunSort::Size, true);
-        assert_eq!(sorted.iter().map(|run| run.id.as_str()).collect::<Vec<_>>(), ["XS", "M", "XL"]);
+        assert_eq!(
+            sorted.iter().map(|run| run.id.as_str()).collect::<Vec<_>>(),
+            ["XS", "M", "XL"]
+        );
     }
 
     #[test]

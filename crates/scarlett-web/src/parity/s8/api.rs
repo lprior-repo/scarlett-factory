@@ -65,10 +65,7 @@ pub struct WorkflowSource {
 #[serde(tag = "type")]
 pub enum AutomationTrigger {
     #[serde(rename = "api")]
-    Api {
-        id: String,
-        enabled: bool,
-    },
+    Api { id: String, enabled: bool },
     #[serde(rename = "schedule")]
     Schedule {
         id: String,
@@ -92,7 +89,12 @@ impl AutomationTrigger {
 
     pub fn set_enabled(&mut self, enabled: bool) {
         match self {
-            Self::Api { enabled: current, .. } | Self::Schedule { enabled: current, .. } => {
+            Self::Api {
+                enabled: current, ..
+            }
+            | Self::Schedule {
+                enabled: current, ..
+            } => {
                 *current = enabled;
             }
         }
@@ -100,7 +102,11 @@ impl AutomationTrigger {
 
     pub fn schedule(&self) -> Option<(&str, bool, &str)> {
         match self {
-            Self::Schedule { id, enabled, expression } => Some((id, *enabled, expression)),
+            Self::Schedule {
+                id,
+                enabled,
+                expression,
+            } => Some((id, *enabled, expression)),
             Self::Api { .. } => None,
         }
     }
@@ -127,15 +133,22 @@ pub struct Automation {
 
 impl Automation {
     pub fn schedules(&self) -> impl Iterator<Item = &AutomationTrigger> {
-        self.triggers.iter().filter(|trigger| matches!(trigger, AutomationTrigger::Schedule { .. }))
+        self.triggers
+            .iter()
+            .filter(|trigger| matches!(trigger, AutomationTrigger::Schedule { .. }))
     }
 
     pub fn api_enabled(&self) -> bool {
-        self.triggers.iter().any(|trigger| matches!(trigger, AutomationTrigger::Api { enabled: true, .. }))
+        self.triggers
+            .iter()
+            .any(|trigger| matches!(trigger, AutomationTrigger::Api { enabled: true, .. }))
     }
 
     pub fn repository(&self) -> String {
-        self.target.git().map(|target| target.repo).unwrap_or_else(|| "Unsupported target".to_owned())
+        self.target
+            .git()
+            .map(|target| target.repo)
+            .unwrap_or_else(|| "Unsupported target".to_owned())
     }
 
     pub fn source_summary(&self) -> String {
@@ -217,14 +230,16 @@ impl From<&AutomationTrigger> for TriggerInput {
                 kind: "api",
                 enabled: *enabled,
             }),
-            AutomationTrigger::Schedule { id, enabled, expression } => {
-                Self::Schedule(ScheduleTriggerInput {
-                    id: id.clone(),
-                    kind: "schedule",
-                    enabled: *enabled,
-                    expression: expression.clone(),
-                })
-            }
+            AutomationTrigger::Schedule {
+                id,
+                enabled,
+                expression,
+            } => Self::Schedule(ScheduleTriggerInput {
+                id: id.clone(),
+                kind: "schedule",
+                enabled: *enabled,
+                expression: expression.clone(),
+            }),
         }
     }
 }
@@ -265,11 +280,13 @@ impl AutomationInput {
                 sha: target.sha.map(|sha| sha.to_lowercase()),
             },
             workflow: automation.workflow.clone(),
-            workflow_source: automation.workflow_source.as_ref().map(|source| WorkflowSourceInput {
-                repo: source.repo.clone(),
-                branch: source.branch.clone(),
-                tag: source.tag.clone(),
-                sha: source.sha.as_ref().map(|sha| sha.to_lowercase()),
+            workflow_source: automation.workflow_source.as_ref().map(|source| {
+                WorkflowSourceInput {
+                    repo: source.repo.clone(),
+                    branch: source.branch.clone(),
+                    tag: source.tag.clone(),
+                    sha: source.sha.as_ref().map(|sha| sha.to_lowercase()),
+                }
             }),
             triggers: automation.triggers.iter().map(TriggerInput::from).collect(),
         }
@@ -302,7 +319,10 @@ impl fmt::Display for RequestError {
 
 impl From<gloo_net::Error> for RequestError {
     fn from(error: gloo_net::Error) -> Self {
-        Self { status: None, message: error.to_string() }
+        Self {
+            status: None,
+            message: error.to_string(),
+        }
     }
 }
 
@@ -322,7 +342,11 @@ async fn decode<T: DeserializeOwned>(response: Response) -> Result<T, RequestErr
             .and_then(|error| error.get("detail"))
             .and_then(Value::as_str)
             .map(str::to_owned)
-            .or_else(|| body.get("message").and_then(Value::as_str).map(str::to_owned))
+            .or_else(|| {
+                body.get("message")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+            })
             .or_else(|| body.get("error").and_then(Value::as_str).map(str::to_owned))
     });
     Err(RequestError {
@@ -331,7 +355,7 @@ async fn decode<T: DeserializeOwned>(response: Response) -> Result<T, RequestErr
     })
 }
 
-fn request(url: &str, method: Method) -> RequestBuilder {
+fn request(project_id: &str, url: &str, method: Method) -> RequestBuilder {
     let request = match method {
         Method::GET => Request::get(url),
         Method::POST => Request::post(url),
@@ -339,76 +363,131 @@ fn request(url: &str, method: Method) -> RequestBuilder {
         Method::DELETE => Request::delete(url),
         _ => Request::get(url),
     };
-    let request = request.header("accept", "application/json");
-    match dioxus::prelude::use_route::<crate::routes::Route>() {
-        crate::routes::Route::Automations { project_id }
-        | crate::routes::Route::AutomationNew { project_id }
-        | crate::routes::Route::AutomationEdit { project_id, .. }
-        | crate::routes::Route::AutomationDetail { project_id, .. }
-        | crate::routes::Route::ScheduleDetail { project_id, .. }
-        | crate::routes::Route::WorkflowSchedules { project_id, .. } => {
-            request.header("x-project-id", project_id)
-        }
-        _ => request,
-    }
+    request
+        .header("accept", "application/json")
+        .header("x-scarlett-project", project_id)
 }
 
 async fn send<T: DeserializeOwned>(builder: RequestBuilder) -> Result<T, RequestError> {
     decode(builder.send().await.map_err(|error| RequestError {
         status: None,
         message: error.to_string(),
-    })?).await
+    })?)
+    .await
 }
 
-pub async fn automations() -> Result<Vec<Automation>, RequestError> {
+pub async fn automations(project_id: &str) -> Result<Vec<Automation>, RequestError> {
     #[derive(Deserialize)]
     struct Envelope {
         data: Vec<Automation>,
     }
-    Ok(send::<Envelope>(request(AUTOMATIONS, Method::GET)).await?.data)
+    Ok(
+        send::<Envelope>(request(project_id, AUTOMATIONS, Method::GET))
+            .await?
+            .data,
+    )
 }
 
-pub async fn automation(id: &str) -> Result<Automation, RequestError> {
-    send(request(&format!("{AUTOMATIONS}/{}", encode(id)), Method::GET)).await
+pub async fn automation(project_id: &str, id: &str) -> Result<Automation, RequestError> {
+    send(request(
+        project_id,
+        &format!("{AUTOMATIONS}/{}", encode(id)),
+        Method::GET,
+    ))
+    .await
 }
 
-pub async fn run(id: &str) -> Result<AutomationRun, RequestError> {
-    send(request(&format!("/api/v1/runs/{}", encode(id)), Method::GET)).await
+pub async fn run(project_id: &str, id: &str) -> Result<AutomationRun, RequestError> {
+    send(request(
+        project_id,
+        &format!("/api/v1/runs/{}", encode(id)),
+        Method::GET,
+    ))
+    .await
 }
 
-pub async fn run_state(id: &str) -> Result<Value, RequestError> {
-    send(request(&format!("/api/v1/runs/{}/state", encode(id)), Method::GET)).await
+pub async fn run_state(project_id: &str, id: &str) -> Result<Value, RequestError> {
+    send(request(
+        project_id,
+        &format!("/api/v1/runs/{}/state", encode(id)),
+        Method::GET,
+    ))
+    .await
 }
 
-pub async fn run_settings(id: &str) -> Result<Value, RequestError> {
-    send(request(&format!("/api/v1/runs/{}/settings", encode(id)), Method::GET)).await
+pub async fn run_settings(project_id: &str, id: &str) -> Result<Value, RequestError> {
+    send(request(
+        project_id,
+        &format!("/api/v1/runs/{}/settings", encode(id)),
+        Method::GET,
+    ))
+    .await
 }
 
-pub async fn create_automation(input: &AutomationInput) -> Result<Automation, RequestError> {
-    let response = request(AUTOMATIONS, Method::POST).json(input).map_err(|error| RequestError {
-        status: None,
-        message: error.to_string(),
-    })?.send().await.map_err(|error| RequestError { status: None, message: error.to_string() })?;
-    decode(response).await
-}
-
-pub async fn replace_automation(id: &str, revision: &str, input: &AutomationInput) -> Result<Automation, RequestError> {
-    let mut input = input.clone();
-    input.id = None;
-    let response = request(&format!("{AUTOMATIONS}/{}", encode(id)), Method::PUT)
-        .header("if-match", revision)
-        .json(&input)
-        .map_err(|error| RequestError { status: None, message: error.to_string() })?
-        .send().await.map_err(|error| RequestError { status: None, message: error.to_string() })?;
-    decode(response).await
-}
-
-pub async fn delete_automation(id: &str, revision: &str) -> Result<(), RequestError> {
-    let response = request(&format!("{AUTOMATIONS}/{}", encode(id)), Method::DELETE)
-        .header("if-match", revision)
+pub async fn create_automation(
+    project_id: &str,
+    input: &AutomationInput,
+) -> Result<Automation, RequestError> {
+    let response = request(project_id, AUTOMATIONS, Method::POST)
+        .json(input)
+        .map_err(|error| RequestError {
+            status: None,
+            message: error.to_string(),
+        })?
         .send()
         .await
-        .map_err(|error| RequestError { status: None, message: error.to_string() })?;
+        .map_err(|error| RequestError {
+            status: None,
+            message: error.to_string(),
+        })?;
+    decode(response).await
+}
+
+pub async fn replace_automation(
+    project_id: &str,
+    id: &str,
+    revision: &str,
+    input: &AutomationInput,
+) -> Result<Automation, RequestError> {
+    let mut input = input.clone();
+    input.id = None;
+    let response = request(
+        project_id,
+        &format!("{AUTOMATIONS}/{}", encode(id)),
+        Method::PUT,
+    )
+    .header("if-match", revision)
+    .json(&input)
+    .map_err(|error| RequestError {
+        status: None,
+        message: error.to_string(),
+    })?
+    .send()
+    .await
+    .map_err(|error| RequestError {
+        status: None,
+        message: error.to_string(),
+    })?;
+    decode(response).await
+}
+
+pub async fn delete_automation(
+    project_id: &str,
+    id: &str,
+    revision: &str,
+) -> Result<(), RequestError> {
+    let response = request(
+        project_id,
+        &format!("{AUTOMATIONS}/{}", encode(id)),
+        Method::DELETE,
+    )
+    .header("if-match", revision)
+    .send()
+    .await
+    .map_err(|error| RequestError {
+        status: None,
+        message: error.to_string(),
+    })?;
     if response.ok() {
         Ok(())
     } else {
@@ -421,8 +500,14 @@ struct RunId {
     id: String,
 }
 
-pub async fn create_automation_run(id: &str) -> Result<String, RequestError> {
-    Ok(send::<RunId>(request(&format!("{AUTOMATIONS}/{}/runs", encode(id)), Method::POST)).await?.id)
+pub async fn create_automation_run(project_id: &str, id: &str) -> Result<String, RequestError> {
+    Ok(send::<RunId>(request(
+        project_id,
+        &format!("{AUTOMATIONS}/{}/runs", encode(id)),
+        Method::POST,
+    ))
+    .await?
+    .id)
 }
 
 #[derive(Deserialize)]
@@ -430,8 +515,12 @@ struct Environments {
     data: Vec<Environment>,
 }
 
-pub async fn environments() -> Result<Vec<Environment>, RequestError> {
-    Ok(send::<Environments>(request(ENVIRONMENTS, Method::GET)).await?.data)
+pub async fn environments(project_id: &str) -> Result<Vec<Environment>, RequestError> {
+    Ok(
+        send::<Environments>(request(project_id, ENVIRONMENTS, Method::GET))
+            .await?
+            .data,
+    )
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -473,7 +562,10 @@ pub struct Schedule {
 
 impl Schedule {
     pub fn target(&self) -> &str {
-        self.workflow_id.as_deref().or(self.agent_id.as_deref()).unwrap_or("")
+        self.workflow_id
+            .as_deref()
+            .or(self.agent_id.as_deref())
+            .unwrap_or("")
     }
 
     pub fn matches(&self, query: &str) -> bool {
@@ -487,20 +579,41 @@ struct ScheduleList {
     schedules: Vec<Schedule>,
 }
 
-pub async fn schedules(workflow_id: Option<&str>) -> Result<Vec<Schedule>, RequestError> {
+pub async fn schedules(
+    project_id: &str,
+    workflow_id: Option<&str>,
+) -> Result<Vec<Schedule>, RequestError> {
     let path = match workflow_id {
         Some(id) => format!("{SCHEDULES}?workflowId={}", encode(id)),
         None => SCHEDULES.to_owned(),
     };
-    Ok(send::<ScheduleList>(request(&path, Method::GET)).await?.schedules)
+    Ok(
+        send::<ScheduleList>(request(project_id, &path, Method::GET))
+            .await?
+            .schedules,
+    )
 }
 
-pub async fn schedule(id: &str) -> Result<Schedule, RequestError> {
-    send(request(&format!("{SCHEDULES}/{}", encode(id)), Method::GET)).await
+pub async fn schedule(project_id: &str, id: &str) -> Result<Schedule, RequestError> {
+    send(request(
+        project_id,
+        &format!("{SCHEDULES}/{}", encode(id)),
+        Method::GET,
+    ))
+    .await
 }
 
-pub async fn schedule_action(id: &str, action: &str) -> Result<Schedule, RequestError> {
-    send(request(&format!("{SCHEDULES}/{}/{action}", encode(id)), Method::POST)).await
+pub async fn schedule_action(
+    project_id: &str,
+    id: &str,
+    action: &str,
+) -> Result<Schedule, RequestError> {
+    send(request(
+        project_id,
+        &format!("{SCHEDULES}/{}/{action}", encode(id)),
+        Method::POST,
+    ))
+    .await
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -540,8 +653,15 @@ struct TriggerList {
     triggers: Vec<ScheduleTrigger>,
 }
 
-pub async fn schedule_triggers(id: &str) -> Result<Vec<ScheduleTrigger>, RequestError> {
-    Ok(send::<TriggerList>(request(&format!("{SCHEDULES}/{}/triggers", encode(id)), Method::GET)).await?.triggers)
+pub async fn schedule_triggers(
+    project_id: &str,
+    id: &str,
+    limit: u32,
+) -> Result<Vec<ScheduleTrigger>, RequestError> {
+    let path = format!("{SCHEDULES}/{}/triggers?limit={limit}", encode(id));
+    Ok(send::<TriggerList>(request(project_id, &path, Method::GET))
+        .await?
+        .triggers)
 }
 
 fn timestamp<'de, D>(deserializer: D) -> Result<i64, D::Error>
@@ -560,14 +680,21 @@ where
     if value.is_null() {
         return Ok(None);
     }
-    parse_timestamp(&value).map(Some).ok_or_else(|| serde::de::Error::custom("expected a millisecond timestamp or RFC3339 timestamp"))
+    parse_timestamp(&value).map(Some).ok_or_else(|| {
+        serde::de::Error::custom("expected a millisecond timestamp or RFC3339 timestamp")
+    })
 }
 
 fn parse_timestamp(value: &Value) -> Option<i64> {
     match value {
-        Value::Number(number) => number.as_i64().or_else(|| number.as_f64().map(|value| value as i64)),
+        Value::Number(number) => number
+            .as_i64()
+            .or_else(|| number.as_f64().map(|value| value as i64)),
         Value::String(value) => value.parse().ok().or_else(|| {
-            chrono::DateTime::parse_from_rfc3339(value).ok().map(|date| date.timestamp_millis())
+            value
+                .parse::<jiff::Timestamp>()
+                .ok()
+                .map(|date| date.as_millisecond())
         }),
         _ => None,
     }
@@ -601,35 +728,57 @@ impl RunTimestamps {
     }
 
     pub fn last_event_at_ms(&self) -> Option<i64> {
-        self.last_event_at.as_ref().and_then(|value| parse_timestamp(&Value::String(value.clone())))
+        self.last_event_at
+            .as_ref()
+            .and_then(|value| parse_timestamp(&Value::String(value.clone())))
     }
 }
 
 impl RunDiff {
     pub fn summary(&self) -> String {
-        format!("{} files · +{} −{}", self.files_changed, self.additions, self.deletions)
+        format!(
+            "{} files · +{} −{}",
+            self.files_changed, self.additions, self.deletions
+        )
     }
 }
 
 impl AutomationRun {
     pub fn title(&self) -> &str {
-        self.title.as_deref().filter(|title| !title.trim().is_empty()).unwrap_or("Untitled run")
+        self.title
+            .as_deref()
+            .filter(|title| !title.trim().is_empty())
+            .unwrap_or("Untitled run")
     }
 
     pub fn repository(&self) -> String {
-        self.repository.as_ref().and_then(|repository| repository.name.as_deref()).unwrap_or("unknown").to_owned()
+        self.repository
+            .as_ref()
+            .and_then(|repository| repository.name.as_deref())
+            .unwrap_or("unknown")
+            .to_owned()
     }
 
     pub fn repository_label(&self) -> String {
-        self.repository().rsplit('/').next().unwrap_or("unknown").to_owned()
+        self.repository()
+            .rsplit('/')
+            .next()
+            .unwrap_or("unknown")
+            .to_owned()
     }
 
     pub fn status(&self) -> &str {
-        if self.lifecycle.archived { "archived" } else { &self.lifecycle.status.kind }
+        if self.lifecycle.archived {
+            "archived"
+        } else {
+            &self.lifecycle.status.kind
+        }
     }
 
     pub fn workflow(&self) -> &str {
-        self.workflow.name.as_deref()
+        self.workflow
+            .name
+            .as_deref()
             .or(self.workflow.graph_name.as_deref())
             .or(self.workflow.slug.as_deref())
             .unwrap_or("unknown")
@@ -637,12 +786,19 @@ impl AutomationRun {
 
     pub fn matches(&self, query: &str, status: &str, repo: &str) -> bool {
         let query = query.to_lowercase();
-        (query.is_empty() || self.title().to_lowercase().contains(&query)
+        (query.is_empty()
+            || self.title().to_lowercase().contains(&query)
             || self.repository().to_lowercase().contains(&query)
             || self.status().to_lowercase().contains(&query)
-            || self.pull_request.as_ref().is_some_and(|pr| format!("#{}", pr.number).contains(&query)))
+            || self
+                .pull_request
+                .as_ref()
+                .is_some_and(|pr| format!("#{}", pr.number).contains(&query)))
             && (status.is_empty() || status == "all" || self.status() == status)
-            && (repo.is_empty() || repo == "all" || self.repository() == repo || self.repository_label() == repo)
+            && (repo.is_empty()
+                || repo == "all"
+                || self.repository() == repo
+                || self.repository_label() == repo)
     }
 }
 
@@ -723,9 +879,17 @@ pub struct AutomationRuns {
     pub total: Option<u64>,
 }
 
-pub async fn automation_runs(id: &str, limit: u32, offset: u32) -> Result<AutomationRuns, RequestError> {
-    let path = format!("{AUTOMATIONS}/{}/runs?limit={limit}&offset={offset}", encode(id));
-    let envelope: AutomationRunsEnvelope = send(request(&path, Method::GET)).await?;
+pub async fn automation_runs(
+    project_id: &str,
+    id: &str,
+    limit: u32,
+    offset: u32,
+) -> Result<AutomationRuns, RequestError> {
+    let path = format!(
+        "{AUTOMATIONS}/{}/runs?limit={limit}&offset={offset}",
+        encode(id)
+    );
+    let envelope: AutomationRunsEnvelope = send(request(project_id, &path, Method::GET)).await?;
     Ok(AutomationRuns {
         data: envelope.data,
         has_more: envelope.meta.has_more,
@@ -753,13 +917,19 @@ mod tests {
                 {"id": "manual", "type": "api", "enabled": true},
                 {"id": "nightly", "type": "schedule", "enabled": true, "expression": "0 9 * * *"}
             ]
-        })).unwrap()
+        }))
+        .unwrap()
     }
 
     #[test]
     fn automation_decodes_upstream_shapes_and_builds_if_match_replacement() {
         let replacement = automation().replacement();
-        assert!(serde_json::to_value(replacement).unwrap().get("id").is_some());
+        assert!(
+            serde_json::to_value(replacement)
+                .unwrap()
+                .get("id")
+                .is_some()
+        );
         let record = automation();
         assert!(record.api_enabled());
         assert_eq!(record.schedules().count(), 1);
@@ -784,7 +954,8 @@ mod tests {
             "nextFireAt": 1000,
             "lastFireAt": 900,
             "lastRun": {"id": "run-1", "status": "succeeded", "durationMs": 1200}
-        })).unwrap();
+        }))
+        .unwrap();
         assert_eq!(schedule.target(), "deploy");
         assert_eq!(schedule.last_run.as_ref().unwrap().duration_ms, Some(1200));
         assert!(schedule.matches("DEPLOY"));
@@ -798,7 +969,10 @@ mod tests {
             "run": {"status": "running", "durationMs": 1200}
         }]}))
         .unwrap();
-        assert_eq!(triggers.triggers[0].run.as_ref().unwrap().duration_ms, Some(1200));
+        assert_eq!(
+            triggers.triggers[0].run.as_ref().unwrap().duration_ms,
+            Some(1200)
+        );
         let runs: AutomationRunsEnvelope = serde_json::from_value(json!({
             "data": [{"id": "run-1", "title": "Fix build", "lifecycle": {"status": {"kind": "succeeded"}, "archived": false},
                 "timestamps": {"created_at": "2027-01-01T00:00:00Z"}, "workflow": {"name": "Patch"}}],
@@ -813,13 +987,15 @@ mod tests {
         let schedule: Schedule = serde_json::from_value(json!({
             "id": "once", "status": "active", "nextFireAt": "2027-01-01T00:00:00.000Z",
             "runAt": "2027-01-01T00:00:00Z", "endAt": "2027-01-02T00:00:00Z"
-        })).unwrap();
+        }))
+        .unwrap();
         assert!(schedule.next_fire_at.is_some());
         assert_eq!(schedule.run_at, Some(1_798_761_600_000));
         assert_eq!(schedule.end_at, Some(1_798_848_000_000));
         let null_timestamp: Schedule = serde_json::from_value(json!({
             "id": "once", "status": "active", "runAt": null, "endAt": null
-        })).unwrap();
+        }))
+        .unwrap();
         assert_eq!(null_timestamp.run_at, None);
         assert_eq!(null_timestamp.end_at, None);
         let trigger: ScheduleTrigger = serde_json::from_value(json!({
@@ -836,7 +1012,8 @@ mod tests {
             "timezone": "UTC", "status": "active", "nextFireAt": 1_798_761_600_000_i64,
             "lastFireAt": 1_798_758_000_000_i64,
             "lastRun": {"id": "run-1", "runId": "run-1", "status": "succeeded", "durationMs": 1200}
-        }]})).unwrap();
+        }]}))
+        .unwrap();
         let schedule = &list.schedules[0];
         assert_eq!(schedule.run_at, Some(1_798_761_600_000));
         assert_eq!(schedule.end_at, Some(1_798_848_000_000));
@@ -847,22 +1024,33 @@ mod tests {
             {"id": "valid", "status": "active", "nextFireAt": 1000},
             {"id": "broken", "status": "active", "runAt": "not-a-timestamp"}
         ]}));
-        assert!(malformed.is_err(), "a malformed real schedule field must reject the DTO");
+        assert!(
+            malformed.is_err(),
+            "a malformed real schedule field must reject the DTO"
+        );
     }
 
     #[test]
-    fn chrono_optional_fraction_parsing_is_pinned() {
-        let parsed = chrono::NaiveDateTime::parse_from_str("2027-01-02T00:00:00", "%Y-%m-%dT%H:%M:%S%.f");
-        assert!(parsed.is_ok(), "chrono %.f should accept a bare seconds field: {parsed:?}");
+    fn rfc3339_requires_an_offset() {
+        assert!("2027-01-02T00:00:00Z".parse::<jiff::Timestamp>().is_ok());
         let naive: Result<Schedule, _> = serde_json::from_value(json!({
             "id": "once", "status": "active", "endAt": "2027-01-02T00:00:00"
         }));
-        assert!(naive.is_err(), "naive ISO is not a contracted schedule timestamp");
+        assert!(
+            naive.is_err(),
+            "naive ISO is not a contracted schedule timestamp"
+        );
     }
 
     #[test]
     fn optional_timestamps_reject_malformed_values() {
-        for malformed in [json!("not-a-timestamp"), json!("2027-99-01T00:00:00Z"), json!({}), json!([]), json!(true)] {
+        for malformed in [
+            json!("not-a-timestamp"),
+            json!("2027-99-01T00:00:00Z"),
+            json!({}),
+            json!([]),
+            json!(true),
+        ] {
             let result = serde_json::from_value::<Schedule>(json!({
                 "id": "once", "status": "active", "runAt": malformed
             }));

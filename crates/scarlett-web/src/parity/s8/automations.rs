@@ -1,7 +1,10 @@
 use dioxus::prelude::*;
 
 use super::api::{self, Automation, RequestError};
-use super::common_ui::{self, ConfirmDialog, ErrorState, Loading, Toast, access_error, automations_path, automation_path, navigate, replace_query, request_error};
+use super::common_ui::{
+    self, ConfirmDialog, ErrorState, Loading, Toast, access_error, automation_path,
+    automations_path, navigate, replace_query, request_error,
+};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum TriggerFilter {
@@ -82,7 +85,10 @@ impl AutomationListState {
 
     fn mutation_failed(&mut self, generation: u64, id: &str) {
         if self.generation == generation
-            && self.override_record.as_ref().is_some_and(|record| record.generation == generation && record.record.id == id)
+            && self
+                .override_record
+                .as_ref()
+                .is_some_and(|record| record.generation == generation && record.record.id == id)
         {
             self.override_record = None;
             self.generation = self.generation.wrapping_add(1);
@@ -95,7 +101,12 @@ impl AutomationListState {
         (self.generation, self.request)
     }
 
-    fn finish_fetch(&mut self, generation: u64, request: u64, result: Result<Vec<Automation>, RequestError>) {
+    fn finish_fetch(
+        &mut self,
+        generation: u64,
+        request: u64,
+        result: Result<Vec<Automation>, RequestError>,
+    ) {
         if self.generation != generation || self.request != request {
             return;
         }
@@ -104,7 +115,11 @@ impl AutomationListState {
                 self.loaded = true;
                 self.error = None;
                 self.records = records;
-                if self.override_record.as_ref().is_some_and(|record| record.generation == generation) {
+                if self
+                    .override_record
+                    .as_ref()
+                    .is_some_and(|record| record.generation == generation)
+                {
                     self.override_record = None;
                 }
             }
@@ -113,18 +128,31 @@ impl AutomationListState {
     }
 
     fn visible_records(&self) -> Vec<Automation> {
-        self.records.iter().map(|record| {
-            match &self.override_record {
-                Some(override_record) if override_record.generation == self.generation && override_record.record.id == record.id => override_record.record.clone(),
+        self.records
+            .iter()
+            .map(|record| match &self.override_record {
+                Some(override_record)
+                    if override_record.generation == self.generation
+                        && override_record.record.id == record.id =>
+                {
+                    override_record.record.clone()
+                }
                 _ => record.clone(),
-            }
-        }).collect()
+            })
+            .collect()
     }
 }
 
-pub fn filtered_automations<'a>(automations: &'a [Automation], query: &str, trigger: &str) -> Vec<&'a Automation> {
+pub fn filtered_automations<'a>(
+    automations: &'a [Automation],
+    query: &str,
+    trigger: &str,
+) -> Vec<&'a Automation> {
     let filter = TriggerFilter::from_query(trigger);
-    automations.iter().filter(|automation| automation.matches(query) && filter.matches(automation)).collect()
+    automations
+        .iter()
+        .filter(|automation| automation.matches(query) && filter.matches(automation))
+        .collect()
 }
 
 #[component]
@@ -139,10 +167,14 @@ pub fn AutomationsScreen(project_id: String) -> Element {
     let mut running = use_signal(|| None::<String>);
     let mut toggling = use_signal(|| None::<(String, String)>);
     let mut list_state = use_signal(AutomationListState::default);
+    let request_project_id = project_id.clone();
+    let toggle_project_id = project_id.clone();
+    let run_project_id = project_id.clone();
+    let delete_project_id = project_id.clone();
     let mut automations = use_resource(move || async move {
         refresh();
         let (generation, request) = list_state.write().begin_fetch();
-        let result = api::automations().await;
+        let result = api::automations(&request_project_id).await;
         list_state.write().finish_fetch(generation, request, result);
     });
     let current_path = automations_path(&project_id);
@@ -195,7 +227,7 @@ pub fn AutomationsScreen(project_id: String) -> Element {
                         toggling.set(Some((id.clone(), schedule_id.clone())));
                         action_error.set(None);
                         spawn(async move {
-                            let result = api::replace_automation(&id, &revision, &replacement.replacement()).await;
+                            let result = api::replace_automation(&toggle_project_id, &id, &revision, &replacement.replacement()).await;
                             match result {
                                 Ok(updated) => {
                                     list_state.write().mutation_succeeded(generation, &id, updated);
@@ -221,8 +253,8 @@ pub fn AutomationsScreen(project_id: String) -> Element {
                         running.set(Some(id.clone()));
                         action_error.set(None);
                         spawn(async move {
-                            match api::create_automation_run(&id).await {
-                                Ok(run_id) => navigate(common_ui::run_path(&run_id)),
+                            match api::create_automation_run(&run_project_id, &id).await {
+                                Ok(run_id) => navigate(common_ui::run_path(&run_project_id, &run_id)),
                                 Err(error) => action_error.set(Some(request_error(&error, "Could not start the run."))),
                             }
                             running.set(None);
@@ -233,7 +265,7 @@ pub fn AutomationsScreen(project_id: String) -> Element {
                         let id = automation.id.clone();
                         let revision = automation.revision.clone();
                         spawn(async move {
-                            match api::delete_automation(&id, &revision).await {
+                            match api::delete_automation(&delete_project_id, &id, &revision).await {
                                 Ok(()) => { toast.set(Some(("Automation deleted.".to_owned(), false))); *refresh.write() = refresh().wrapping_add(1); }
                                 Err(error) => action_error.set(Some(request_error(&error, "Could not delete the automation."))),
                             }
@@ -331,14 +363,25 @@ fn AutomationList(
 }
 
 #[component]
-fn AutomationRow(project_id: String, automation: Automation, busy: bool, schedule_pending: Option<String>, on_action: EventHandler<PendingAction>, on_toggle: EventHandler<(Automation, String)>) -> Element {
+fn AutomationRow(
+    project_id: String,
+    automation: Automation,
+    busy: bool,
+    schedule_pending: Option<String>,
+    on_action: EventHandler<PendingAction>,
+    on_toggle: EventHandler<(Automation, String)>,
+) -> Element {
     let id = automation.id.clone();
     let run_automation = automation.clone();
     let delete_automation = automation.clone();
     let has_schedules = automation.schedules().next().is_some();
     let run_disabled = if automation.environment_id.is_none() {
         Some("Select an environment before running this automation")
-    } else if !automation.api_enabled() { Some("Enable the API trigger to run it") } else { None };
+    } else if !automation.api_enabled() {
+        Some("Enable the API trigger to run it")
+    } else {
+        None
+    };
     rsx! {
         tr {
             td { a { href: "{automation_path(&project_id, &id)}", "{automation.name}" } }
@@ -401,7 +444,8 @@ mod tests {
             "id": "one", "revision": revision, "name": name,
             "target": {"kind": "git", "repo": "acme/one", "branch": "main"},
             "workflow": "patch", "triggers": []
-        })).unwrap()
+        }))
+        .unwrap()
     }
 
     #[test]
@@ -411,7 +455,11 @@ mod tests {
         let updated = automation("2", "PUT response");
         let mut state = AutomationListState::default();
         let (initial_generation, initial_request) = state.begin_fetch();
-        state.finish_fetch(initial_generation, initial_request, Ok(vec![original.clone()]));
+        state.finish_fetch(
+            initial_generation,
+            initial_request,
+            Ok(vec![original.clone()]),
+        );
 
         let generation = state.begin_mutation(optimistic);
         state.mutation_succeeded(generation, "one", updated.clone());
@@ -419,21 +467,33 @@ mod tests {
         assert_eq!(refetch_generation, generation);
         assert_eq!(state.visible_records()[0].name, "PUT response");
 
-        state.finish_fetch(refetch_generation, refetch_request, Err(RequestError {
-            status: Some(500),
-            message: "refetch failed".to_owned(),
-        }));
+        state.finish_fetch(
+            refetch_generation,
+            refetch_request,
+            Err(RequestError {
+                status: Some(500),
+                message: "refetch failed".to_owned(),
+            }),
+        );
         assert_eq!(state.visible_records()[0].name, "PUT response");
         assert_eq!(state.error.as_ref().unwrap().status, Some(500));
 
         state.begin_mutation(automation("2", "Other mutation"));
-        state.finish_fetch(generation, refetch_request.wrapping_add(1), Ok(vec![original.clone()]));
+        state.finish_fetch(
+            generation,
+            refetch_request.wrapping_add(1),
+            Ok(vec![original.clone()]),
+        );
         assert_eq!(state.visible_records()[0].name, "Other mutation");
 
         let other_generation = state.generation;
         let (current_generation, current_request) = state.begin_fetch();
         assert_eq!(current_generation, other_generation);
-        state.finish_fetch(current_generation, current_request, Ok(vec![updated.clone()]));
+        state.finish_fetch(
+            current_generation,
+            current_request,
+            Ok(vec![updated.clone()]),
+        );
         assert_eq!(state.visible_records()[0].name, "PUT response");
         assert!(state.override_record.is_none());
         assert!(state.error.is_none());
@@ -449,7 +509,11 @@ mod tests {
         let (_, pending_request) = state.begin_fetch();
         state.mutation_failed(generation, "one");
         assert_eq!(state.visible_records()[0].name, "Before");
-        state.finish_fetch(generation, pending_request, Ok(vec![automation("2", "Stale")]));
+        state.finish_fetch(
+            generation,
+            pending_request,
+            Ok(vec![automation("2", "Stale")]),
+        );
         assert_eq!(state.visible_records()[0].name, "Before");
     }
 
@@ -460,8 +524,14 @@ mod tests {
             serde_json::from_value(json!({"id":"two","revision":"1","name":"Audit","target":{"kind":"git","repo":"acme/two","branch":"main"},"workflow":"audit","triggers":[{"id":"cron","type":"schedule","enabled":true,"expression":"0 9 * * *"}]})).unwrap(),
         ];
         assert_eq!(filtered_automations(&automations, "fix", "").len(), 1);
-        assert_eq!(filtered_automations(&automations, "", "manual")[0].id, "one");
-        assert_eq!(filtered_automations(&automations, "", "scheduled")[0].id, "two");
+        assert_eq!(
+            filtered_automations(&automations, "", "manual")[0].id,
+            "one"
+        );
+        assert_eq!(
+            filtered_automations(&automations, "", "scheduled")[0].id,
+            "two"
+        );
         assert_eq!(TriggerFilter::from_query("unknown"), TriggerFilter::All);
     }
 }

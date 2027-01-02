@@ -12,13 +12,41 @@ pub struct RouteMetadata {
 }
 
 pub const ROUTES: [RouteMetadata; 7] = [
-    RouteMetadata { path: "/factories/:project_id/automations", title: "Automations", navigation_group: Some("Run") },
-    RouteMetadata { path: "/factories/:project_id/automations/new", title: "New automation", navigation_group: None },
-    RouteMetadata { path: "/factories/:project_id/automations/:id/edit", title: "Edit automation", navigation_group: None },
-    RouteMetadata { path: "/factories/:project_id/automations/:id", title: "Automation detail", navigation_group: None },
-    RouteMetadata { path: "/factories/:project_id/schedules", title: "Schedules", navigation_group: Some("Run") },
-    RouteMetadata { path: "/factories/:project_id/schedules/:schedule_id", title: "Schedule detail", navigation_group: None },
-    RouteMetadata { path: "/factories/:project_id/workflows/:workflow_id/schedules", title: "Workflow schedules", navigation_group: None },
+    RouteMetadata {
+        path: "/factories/:project_id/automations",
+        title: "Automations",
+        navigation_group: Some("Run"),
+    },
+    RouteMetadata {
+        path: "/factories/:project_id/automations/new",
+        title: "New automation",
+        navigation_group: None,
+    },
+    RouteMetadata {
+        path: "/factories/:project_id/automations/:id/edit",
+        title: "Edit automation",
+        navigation_group: None,
+    },
+    RouteMetadata {
+        path: "/factories/:project_id/automations/:id",
+        title: "Automation detail",
+        navigation_group: None,
+    },
+    RouteMetadata {
+        path: "/factories/:project_id/schedules",
+        title: "Schedules",
+        navigation_group: Some("Run"),
+    },
+    RouteMetadata {
+        path: "/factories/:project_id/schedules/:schedule_id",
+        title: "Schedule detail",
+        navigation_group: None,
+    },
+    RouteMetadata {
+        path: "/factories/:project_id/workflows/:workflow_id/schedules",
+        title: "Workflow schedules",
+        navigation_group: None,
+    },
 ];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -35,7 +63,11 @@ pub fn automations_path(project_id: &str) -> String {
 }
 
 pub fn automation_path(project_id: &str, id: &str) -> String {
-    format!("{}/{}", automations_path(project_id), super::api::encode(id))
+    format!(
+        "{}/{}",
+        automations_path(project_id),
+        super::api::encode(id)
+    )
 }
 
 pub fn schedules_path(project_id: &str) -> String {
@@ -47,15 +79,23 @@ pub fn schedule_path(project_id: &str, id: &str) -> String {
 }
 
 pub fn workflow_run_path(workflow_id: &str, run_id: &str) -> String {
-    format!("/workflows/{}/runs/{}", super::api::encode(workflow_id), super::api::encode(run_id))
+    format!(
+        "/workflows/{}/runs/{}",
+        super::api::encode(workflow_id),
+        super::api::encode(run_id)
+    )
 }
 
 pub fn workflow_path(workflow_id: &str) -> String {
     format!("/workflows/{}", super::api::encode(workflow_id))
 }
 
-pub fn run_path(run_id: &str) -> String {
-    format!("/runs/{}", super::api::encode(run_id))
+pub fn run_path(project_id: &str, run_id: &str) -> String {
+    crate::routes::Route::RunDetail {
+        project_id: project_id.to_owned(),
+        run_id: run_id.to_owned(),
+    }
+    .to_string()
 }
 
 pub fn navigate(path: String) {
@@ -68,13 +108,22 @@ pub fn current_query() -> super::common::QueryParams {
         .unwrap_or_default()
 }
 
-pub fn replace_query(path: String, query: &super::common::QueryParams, changes: &[(&str, Option<String>)]) {
+pub fn replace_query(
+    path: String,
+    query: &super::common::QueryParams,
+    changes: &[(&str, Option<String>)],
+) {
     let query = query.update(changes);
     use_navigator().replace(super::common::with_query(&path, &query));
 }
 
 #[component]
-pub fn Breadcrumbs(project_id: String, section: String, section_path: String, current: String) -> Element {
+pub fn Breadcrumbs(
+    project_id: String,
+    section: String,
+    section_path: String,
+    current: String,
+) -> Element {
     rsx! {
         nav { class: "s8-breadcrumbs", aria_label: "Breadcrumb",
             a { href: "{section_path}", "{section}" }
@@ -101,13 +150,21 @@ pub fn ErrorState(title: String, message: String, on_retry: EventHandler<()>) ->
 }
 
 pub fn request_error(error: &RequestError, fallback: &str) -> String {
-    if error.message.trim().is_empty() { fallback.to_owned() } else { error.message.clone() }
+    if error.message.trim().is_empty() {
+        fallback.to_owned()
+    } else {
+        error.message.clone()
+    }
 }
 
 pub fn access_error(error: &RequestError) -> Option<Element> {
     match error.status {
-        Some(401) => Some(rsx! { section { role: "alert", h1 { "Not signed in" } p { "Sign in to continue." } a { href: "/signin", "Sign in" } } }),
-        Some(403) => Some(rsx! { section { role: "alert", h1 { "Forbidden" } p { "You do not have permission to access schedules." } } }),
+        Some(401) => Some(
+            rsx! { section { role: "alert", h1 { "Not signed in" } p { "Sign in to continue." } a { href: "/signin", "Sign in" } } },
+        ),
+        Some(403) => Some(
+            rsx! { section { role: "alert", h1 { "Forbidden" } p { "You do not have permission to access schedules." } } },
+        ),
         _ => None,
     }
 }
@@ -173,7 +230,10 @@ pub fn ScheduleStatus(status: String) -> Element {
 
 pub fn schedule_cron(schedule: &Schedule) -> String {
     schedule.cron.clone().unwrap_or_else(|| {
-        schedule.run_at.map(|run_at| format!("once @ {}", format_timestamp(run_at))).unwrap_or_else(|| "—".to_owned())
+        schedule
+            .run_at
+            .map(|run_at| format!("once @ {}", format_timestamp(run_at)))
+            .unwrap_or_else(|| "—".to_owned())
     })
 }
 
@@ -195,9 +255,25 @@ mod tests {
     fn registration_exposes_all_seven_plain_routes() {
         let registration = registration();
         assert_eq!(registration.routes.len(), 7);
-        assert_eq!(registration.routes[0].path, "/factories/:project_id/automations");
-        assert_eq!(registration.routes[6].path, "/factories/:project_id/workflows/:workflow_id/schedules");
-        assert_eq!(automations_path("factory one"), "/factories/factory%20one/automations");
-        assert_eq!(workflow_run_path("work flow", "run/1"), "/workflows/work%20flow/runs/run%2F1");
+        assert_eq!(
+            registration.routes[0].path,
+            "/factories/:project_id/automations"
+        );
+        assert_eq!(
+            registration.routes[6].path,
+            "/factories/:project_id/workflows/:workflow_id/schedules"
+        );
+        assert_eq!(
+            automations_path("factory one"),
+            "/factories/factory%20one/automations"
+        );
+        assert_eq!(
+            workflow_run_path("work flow", "run/1"),
+            "/workflows/work%20flow/runs/run%2F1"
+        );
+        assert_eq!(
+            run_path("factory one", "run/1"),
+            "/factories/factory%20one/runs/run%2F1"
+        );
     }
 }

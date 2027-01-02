@@ -5,9 +5,9 @@ use crate::{
     board::BoardScreen,
     board_settings, card_page, create_board, datasets,
     features::{self, Availability, Feature},
-    fleet, intake, knowledge, overview,
+    fleet, intake, knowledge, overview, parity,
     routes::{Route, config_route, return_to_route, skills_route},
-    parity, rule_decisions, s3, schedules, sessions, settings,
+    rule_decisions, s3, schedules, sessions, settings,
     shell::{ErrorNotice, FactoryShell, Redirect},
     stored_agents, ui,
 };
@@ -328,8 +328,7 @@ pub(crate) fn Datasets(project_id: String, dataset_id: Option<String>) -> Elemen
 
 #[component]
 pub(crate) fn Schedules(project_id: String) -> Element {
-    let child =
-        rsx! { schedules::SchedulesScreen { key: "{project_id}", project_id: project_id.clone() } };
+    let child = rsx! { parity::s8::SchedulesListScreen { key: "{project_id}", project_id: project_id.clone(), workflow_id: None } };
     rsx! { FactoryShell { project_id, active: "schedules".to_string(), child } }
 }
 
