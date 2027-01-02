@@ -111,6 +111,67 @@ fn unchanged_rule_save_ignores_dom_target_select_values() {
 }
 
 #[test]
+fn submitted_rule_keeps_the_selected_target_and_saves_edits() {
+    let target: Target = serde_json::from_value(serde_json::json!({
+        "boardKey": "work", "phaseKey": "planning", "moveToBoardKey": "archive",
+        "joinClosedIssue": true
+    }))
+    .unwrap();
+    let event = Event::new(
+        std::rc::Rc::new(FormData::new(Submitted(&[
+            ("name", "original"),
+            ("enabled", "on"),
+            ("work_item.opened", "on"),
+            ("target-board", "spoofed"),
+            ("target-phase", "spoofed::phase"),
+            ("target-move-board", "spoofed"),
+        ]))),
+        false,
+    );
+    let fields = RuleFields::read(&event, &STATUS_EVENTS, &target).unwrap();
+    assert!(!fields.target_changed(&target));
+    let patch = route_patch(
+        &fields,
+        "original",
+        true,
+        &target,
+        &["work_item.opened"],
+        false,
+        12,
+    );
+    assert_eq!(
+        serde_json::to_value(patch).unwrap(),
+        serde_json::json!({"expectedRevision": 12})
+    );
+
+    let changed = RuleFields {
+        name: "original".to_owned(),
+        enabled: true,
+        on: vec!["work_item.opened"],
+        target_board: "other".to_owned(),
+        phase: Some("other-phase".to_owned()),
+        move_to_board: None,
+        join_closed_issue: false,
+        when: None,
+        replace_when: false,
+        clear_when: false,
+    };
+    let patch = route_patch(
+        &changed,
+        "original",
+        true,
+        &target,
+        &["work_item.opened"],
+        false,
+        12,
+    );
+    let body = serde_json::to_value(patch).unwrap();
+    assert_eq!(body["target"]["boardKey"], "other");
+    assert_eq!(body["target"]["phaseKey"], "other-phase");
+    assert_eq!(body["target"]["joinClosedIssue"], false);
+}
+
+#[test]
 fn edited_target_preserves_selected_phase_and_move() {
     let extra = serde_json::Map::new();
     let target = edited_target("work", "work::planning", "archive", true, &extra).unwrap();

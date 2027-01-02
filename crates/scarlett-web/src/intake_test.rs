@@ -45,7 +45,7 @@ pub(super) struct DraftRule<'a> {
 #[serde(untagged)]
 pub(super) enum DraftEvents<'a> {
     Saved(&'a [String]),
-    Edited(&'a [&'a str]),
+    Edited(&'a [String]),
 }
 
 #[derive(Serialize)]

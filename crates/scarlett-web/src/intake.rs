@@ -403,7 +403,7 @@ fn IntakeRules(
         }
     });
     use_effect(move || {
-        if routes.read().is_some() {
+        if matches!(*routes.state().read(), UseResourceState::Ready) {
             reordering.set(false);
         }
     });
@@ -439,13 +439,15 @@ fn IntakeRules(
             let (project, board) = (project.clone(), board.clone());
             spawn(async move {
                 let outcome = reorder_routes(&project, &board, &ids).await;
-                reordering.set(false);
                 match outcome {
                     Ok(()) => {
                         notice.set(None);
                         refresh.call(());
                     }
-                    Err(error) => notice.set(Some(error.to_string())),
+                    Err(error) => {
+                        reordering.set(false);
+                        notice.set(Some(error.to_string()));
+                    }
                 }
             });
         })
@@ -469,6 +471,10 @@ fn IntakeRules(
             on_back: navigate,
         })
     });
+    let close_focus = {
+        let test = test.clone();
+        EventHandler::new(move |()| navigate.call(test.clone()))
+    };
     rsx! {
         section { aria_label: "Intake rules",
             header { class: "intake-header",
@@ -526,6 +532,7 @@ fn IntakeRules(
                         on_move,
                         notice,
                         on_deleted: move |name| deleted.set(Some(name)),
+                        on_focus_closed: close_focus,
                         routes,
                     }
                 }
@@ -685,13 +692,14 @@ fn RouteRow(
     on_move: EventHandler<(&'static str, usize, usize)>,
     notice: Signal<Option<String>>,
     on_deleted: EventHandler<String>,
+    on_focus_closed: EventHandler<()>,
     mut routes: Routes,
 ) -> Element {
     let mut busy = use_signal(|| false);
     let mut editing = use_signal(|| focused);
     use_effect(use_reactive!(|focused| editing.set(focused)));
     use_effect(move || {
-        if routes.read().is_some() {
+        if matches!(*routes.state().read(), UseResourceState::Ready) {
             busy.set(false);
         }
     });
@@ -762,7 +770,12 @@ fn RouteRow(
             }
             if editing() {
                 RouteEditor { project_id: project_id.clone(), route: route.clone(), routes, busy,
-                    notice, on_deleted, retest, on_done: move |()| editing.set(false) }
+                    notice, on_deleted, retest, on_done: move |()| {
+                        editing.set(false);
+                        if focused {
+                            on_focus_closed.call(());
+                        }
+                    } }
             }
         }
     }
