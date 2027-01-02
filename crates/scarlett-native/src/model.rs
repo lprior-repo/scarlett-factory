@@ -233,17 +233,10 @@ impl ApiError {
             .unwrap_or("Request failed")
             .to_owned();
         let code = error
-            .and_then(|error| error.as_str())
-            .filter(|_| error.is_some_and(|error| error.is_object()))
+            .and_then(Value::as_str)
             .or_else(|| {
                 error
                     .and_then(|error| error.get("code"))
-                    .and_then(Value::as_str)
-            })
-            .or_else(|| {
-                value
-                    .as_ref()
-                    .and_then(|value| value.get("error"))
                     .and_then(Value::as_str)
             })
             .map(str::to_owned)

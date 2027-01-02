@@ -1,6 +1,6 @@
 use std::fmt::Write as _;
 use std::io::{Read, Write};
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream, ToSocketAddrs};
+use std::net::{IpAddr, SocketAddr, TcpStream, ToSocketAddrs};
 use std::time::Duration;
 
 const MAX_HEADER_BYTES: usize = 16 * 1024;
@@ -252,11 +252,5 @@ mod tests {
     fn accepts_ipv4_and_ipv6_loopback() {
         assert!(LoopbackUrl::parse("http://127.0.0.1:4111").is_ok());
         assert!(LoopbackUrl::parse("http://[::1]:4111").is_ok());
-    }
-
-    #[test]
-    fn unused_loopback_constants_remain_explicit() {
-        assert!(IpAddr::V4(Ipv4Addr::LOCALHOST).is_loopback());
-        assert!(IpAddr::V6(Ipv6Addr::LOCALHOST).is_loopback());
     }
 }

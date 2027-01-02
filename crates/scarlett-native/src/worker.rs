@@ -10,7 +10,7 @@ use std::thread;
 
 #[derive(Clone, Debug)]
 pub enum Command {
-    Projects,
+    Projects { request: u64 },
     Project {
         selection: Selection,
         request: u64,
@@ -27,11 +27,14 @@ pub enum Command {
 
 #[derive(Clone, Debug)]
 pub enum Message {
-    Projects(Result<Vec<Project>, ApiError>),
+    Projects {
+        request: u64,
+        result: Result<Vec<Project>, ApiError>,
+    },
     Project {
         selection: Selection,
         request: u64,
-        result: Result<ProjectData, ApiError>,
+        result: ProjectData,
     },
     RunDetail {
         selection: Selection,
@@ -42,10 +45,9 @@ pub enum Message {
 
 #[derive(Clone, Debug)]
 pub struct ProjectData {
-    pub goals: Vec<Goal>,
-    pub daily: DailyCost,
-    pub runs: Vec<FlowRun>,
-    pub next_cursor: Option<String>,
+    pub goals: Result<Vec<Goal>, ApiError>,
+    pub daily: Result<DailyCost, ApiError>,
+    pub runs: Result<(Vec<FlowRun>, Option<String>), ApiError>,
 }
 
 pub struct Worker {
@@ -90,10 +92,10 @@ fn run(
 ) {
     while let Ok(command) = commands.recv() {
         let message = match command {
-            Command::Projects => Message::Projects(
-                url.get("/web/factory/projects", false)
-                    .and_then(|response| decode_response(response, decode_project_list)),
-            ),
+            Command::Projects { request } => Message::Projects {
+                request,
+                result: get(&url, "/web/factory/projects", false, decode_project_list),
+            },
             Command::Project {
                 selection,
                 request,
@@ -113,11 +115,12 @@ fn run(
                 project,
                 run,
             } => {
-                let path = format!("/api/flow/{project}/runs/{run}");
-                let result = url
-                    .get(&path, true)
-                    .and_then(|response| decode_response(response, decode_run_detail))
-                    .map(|detail| detail.report);
+                let result = encode_segment(&project)
+                    .and_then(|project| encode_segment(&run).map(|run| (project, run)))
+                    .and_then(|(project, run)| {
+                        let path = format!("/api/flow/{project}/runs/{run}");
+                        get(&url, &path, true, decode_run_detail).map(|detail| detail.report)
+                    });
                 Message::RunDetail {
                     selection,
                     request,
@@ -132,27 +135,44 @@ fn run(
     }
 }
 
-fn read_project(url: &LoopbackUrl, project: &str, date: &str) -> Result<ProjectData, ApiError> {
-    let encoded_project = encode_segment(project)?;
-    encode_date(date)?;
-    let goals_path = format!("/web/factory/projects/{encoded_project}/goals");
-    let daily_path = format!("/web/factory/projects/{encoded_project}/daily?date={date}");
-    let runs_path = format!("/api/flow/{encoded_project}/runs");
-    let goals = url
-        .get(&goals_path, false)
-        .and_then(|response| decode_response(response, decode_goals))?;
-    let daily = url
-        .get(&daily_path, false)
-        .and_then(|response| decode_response(response, decode_daily))?;
-    let (runs, next_cursor) = url
-        .get(&runs_path, true)
-        .and_then(|response| decode_response(response, decode_runs))?;
-    Ok(ProjectData {
-        goals,
-        daily,
-        runs,
-        next_cursor,
-    })
+fn read_project(url: &LoopbackUrl, project: &str, date: &str) -> ProjectData {
+    let valid = encode_segment(project).and_then(|project| {
+        if date.is_empty() { Ok(()) } else { encode_date(date) }.map(|_| project)
+    });
+    match valid {
+        Ok(project) => {
+            let goals_path = format!("/web/factory/projects/{project}/goals");
+            let daily_path = if date.is_empty() {
+                format!("/web/factory/projects/{project}/daily")
+            } else {
+                format!("/web/factory/projects/{project}/daily?date={date}")
+            };
+            let runs_path = format!("/api/flow/{project}/runs");
+            ProjectData {
+                goals: get(url, &goals_path, false, decode_goals),
+                daily: get(url, &daily_path, false, decode_daily),
+                runs: get(url, &runs_path, true, decode_runs),
+            }
+        }
+        Err(error) => ProjectData {
+            goals: Err(error.clone()),
+            daily: Err(error.clone()),
+            runs: Err(error),
+        },
+    }
+}
+
+fn get<T>(
+    url: &LoopbackUrl,
+    path: &str,
+    native_flow: bool,
+    decode: impl FnOnce(&[u8]) -> Result<T, String>,
+) -> Result<T, ApiError> {
+    let response = url.get(path, native_flow).map_err(|message| ApiError {
+        code: "transport".into(),
+        message,
+    })?;
+    decode_response(response, decode)
 }
 
 fn decode_response<T>(
