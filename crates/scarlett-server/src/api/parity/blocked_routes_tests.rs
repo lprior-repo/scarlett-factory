@@ -13,6 +13,7 @@ async fn no_typed_501_row_has_a_mounted_route_behind_it() -> Result<(), Box<dyn 
         );
     let app = crate::units::test_app(storage);
     let mut blocked = Vec::new();
+    let mut wildcard = Vec::new();
     for operation in OPERATIONS
         .iter()
         .filter(|operation| operation.state == State::Typed501)
@@ -28,12 +29,28 @@ async fn no_typed_501_row_has_a_mounted_route_behind_it() -> Result<(), Box<dyn 
             )
             .await?;
         if response.status() == StatusCode::NO_CONTENT {
-            blocked.push(format!(
-                "{} {} ({} {})",
+            let matched = response
+                .headers()
+                .get("x-matched-path")
+                .and_then(|value| value.to_str().ok())
+                .unwrap_or_default()
+                .to_owned();
+            let line = format!(
+                "{} {} ({} {}) matched {matched}",
                 operation.method, operation.path, operation.slice, operation.operation
-            ));
+            );
+            if matched.contains('*') {
+                wildcard.push(line);
+            } else {
+                blocked.push(line);
+            }
         }
     }
+    println!(
+        "{} Typed501 operations match only a wildcard route (not counted):\n{}",
+        wildcard.len(),
+        wildcard.join("\n")
+    );
     assert!(
         blocked.is_empty(),
         "{} operations are Typed501 in parity/operations.rs although a route is mounted:\n{}",

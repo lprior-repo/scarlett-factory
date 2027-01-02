@@ -296,14 +296,15 @@ fn next_not_found(headers: &HeaderMap) -> Response {
 pub(crate) async fn outside_api_dispatch(request: Request, next: Next) -> Response {
     #[cfg(test)]
     if request.headers().contains_key(ROUTE_PROBE) {
-        return if request
-            .extensions()
-            .get::<axum::extract::MatchedPath>()
-            .is_some()
-        {
-            StatusCode::NO_CONTENT.into_response()
-        } else {
-            StatusCode::NOT_FOUND.into_response()
+        return match request.extensions().get::<axum::extract::MatchedPath>() {
+            Some(matched) => {
+                let mut response = StatusCode::NO_CONTENT.into_response();
+                if let Ok(value) = matched.as_str().parse() {
+                    response.headers_mut().insert("x-matched-path", value);
+                }
+                response
+            }
+            None => StatusCode::NOT_FOUND.into_response(),
         };
     }
     let path = request.uri().path();
