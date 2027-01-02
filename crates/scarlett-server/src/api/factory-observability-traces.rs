@@ -1,8 +1,8 @@
+use super::observability_scope::ObservabilityScope;
 use axum::http::StatusCode;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use std::collections::{HashMap, HashSet};
-use super::observability_scope::ObservabilityScope;
 
 #[path = "factory-observability-branch-delta.rs"]
 pub(super) mod branch_delta;
@@ -25,7 +25,8 @@ pub(super) async fn read_delta(
 pub(super) fn completed_roots(scope: &ObservabilityScope) -> String {
     let project = scope.span_predicate("c.");
     let root_project = scope.span_predicate("root.");
-    format!(r#"c."parentSpanId" IS NULL
+    format!(
+        r#"c."parentSpanId" IS NULL
       AND {project}
       AND c."endedAt" IS NOT NULL
       AND c."spanId" = (
@@ -41,11 +42,15 @@ pub(super) fn completed_roots(scope: &ObservabilityScope) -> String {
             AND COALESCE(root."organizationId",'local') = COALESCE(c."organizationId",'local')
             AND root.project_id = c.project_id
           ORDER BY marker.cursor_id DESC NULLS LAST, root."spanId" LIMIT 1
-      )"#)
+      )"#
+    )
 }
 
 pub(super) fn completed_current_roots_where(scope: &ObservabilityScope) -> String {
-    format!("{}\n      AND c.\"startedAt\" >= ($1::timestamptz AT TIME ZONE 'UTC')\n      AND c.\"startedAt\" < ($2::timestamptz AT TIME ZONE 'UTC')", completed_roots(scope))
+    format!(
+        "{}\n      AND c.\"startedAt\" >= ($1::timestamptz AT TIME ZONE 'UTC')\n      AND c.\"startedAt\" < ($2::timestamptz AT TIME ZONE 'UTC')",
+        completed_roots(scope)
+    )
 }
 const FIELDS: &str = r#"to_jsonb(s) - 'createdAtZ' - 'updatedAtZ' - 'startedAtZ' - 'endedAtZ' || jsonb_build_object('createdAt',(s."createdAt" AT TIME ZONE 'UTC'),'updatedAt',(s."updatedAt" AT TIME ZONE 'UTC'),'startedAt',(s."startedAt" AT TIME ZONE 'UTC'),'endedAt',(s."endedAt" AT TIME ZONE 'UTC'))"#;
 
@@ -68,7 +73,9 @@ pub(super) async fn read(
     }
     match parts.as_slice() {
         ["api", "observability", "traces", "light"] => list_traces(client, scope, &q, true).await,
-        ["api", "observability", "traces", trace_id] => get_trace(client, scope, trace_id, false).await,
+        ["api", "observability", "traces", trace_id] => {
+            get_trace(client, scope, trace_id, false).await
+        }
         ["api", "observability", "traces", trace_id, "light"] => {
             get_trace(client, scope, trace_id, true).await
         }
@@ -92,7 +99,12 @@ pub(super) async fn read(
     }
 }
 
-async fn get_trace(c: &PgPool, scope: &ObservabilityScope, id: &str, light: bool) -> Result<(StatusCode, Value), String> {
+async fn get_trace(
+    c: &PgPool,
+    scope: &ObservabilityScope,
+    id: &str,
+    light: bool,
+) -> Result<(StatusCode, Value), String> {
     let owner = scope.span_predicate("s.");
     let rows = sqlx::query_scalar::<_, Value>(&format!("SELECT {FIELDS} AS span FROM scarlett_ai_spans s WHERE \"traceId\"=$1 AND {owner} ORDER BY \"startedAt\",\"spanId\""))
         .bind(id).fetch_all(c).await.map_err(db)?;
@@ -110,7 +122,12 @@ async fn get_trace(c: &PgPool, scope: &ObservabilityScope, id: &str, light: bool
     let spans: Vec<Value> = rows.into_iter().map(|r| span(r, projection)).collect();
     Ok((StatusCode::OK, json!({"traceId":id,"spans":spans})))
 }
-async fn get_span(c: &PgPool, scope: &ObservabilityScope, t: &str, s: &str) -> Result<(StatusCode, Value), String> {
+async fn get_span(
+    c: &PgPool,
+    scope: &ObservabilityScope,
+    t: &str,
+    s: &str,
+) -> Result<(StatusCode, Value), String> {
     let owner = scope.span_predicate("s.");
     let row = sqlx::query_scalar::<_, Value>(&format!("SELECT {FIELDS} AS span FROM scarlett_ai_spans s WHERE \"traceId\"=$1 AND \"spanId\"=$2 AND {owner}"))
         .bind(t).bind(s).fetch_optional(c).await.map_err(db)?;
@@ -226,7 +243,11 @@ async fn get_branch(
 #[path = "factory-observability-trajectory.rs"]
 mod trajectory;
 
-async fn trajectory(c: &PgPool, scope: &ObservabilityScope, t: &str) -> Result<(StatusCode, Value), String> {
+async fn trajectory(
+    c: &PgPool,
+    scope: &ObservabilityScope,
+    t: &str,
+) -> Result<(StatusCode, Value), String> {
     let (status, trace) = get_trace(c, scope, t, false).await?;
     if status != StatusCode::OK {
         return Ok((status, trace));
@@ -307,9 +328,8 @@ async fn list(
     } else {
         ""
     };
-    let order_by = format!(
-        r#"ORDER BY "{order_field}" {order_direction}{nulls}, "traceId", "spanId""#
-    );
+    let order_by =
+        format!(r#"ORDER BY "{order_field}" {order_direction}{nulls}, "traceId", "spanId""#);
     let predicate = if branches {
         r#""spanType" IN ('agent_run','workflow_run','processor_run','scorer_run','rag_ingestion','tool_call','mcp_tool_call','mcp_server_request','provider_tool_call')"#
     } else {
@@ -339,7 +359,7 @@ async fn list(
         format!(
             r#"WITH filtered AS (
         SELECT s.* FROM scarlett_ai_spans s
-        WHERE {predicate} AND {SCOPE} AND to_jsonb(s) @> $1
+        WHERE {predicate} AND {{SCOPE}} AND to_jsonb(s) @> $1
         AND ($2::text IS NULL OR CASE WHEN error IS NOT NULL AND error <> 'null'::jsonb THEN 'error' WHEN "endedAt" IS NULL THEN 'running' ELSE 'success' END = $2)
         AND ($5::tstzrange IS NULL OR $5 @> ("startedAt" AT TIME ZONE 'UTC'))
         AND ($6::tstzrange IS NULL OR $6 @> ("endedAt" AT TIME ZONE 'UTC'))
@@ -371,7 +391,7 @@ async fn list(
         ORDER BY s."traceId", marker.cursor_id DESC NULLS LAST, s."spanId"
     ), filtered AS (
         SELECT s.* FROM canon s
-        WHERE {SCOPE} AND to_jsonb(s) @> $1
+        WHERE {{SCOPE}} AND to_jsonb(s) @> $1
         AND ($2::text IS NULL OR CASE WHEN error IS NOT NULL AND error <> 'null'::jsonb THEN 'error' WHEN "endedAt" IS NULL THEN 'running' ELSE 'success' END = $2)
         AND ($5::tstzrange IS NULL OR $5 @> ("startedAt" AT TIME ZONE 'UTC'))
         AND ($6::tstzrange IS NULL OR $6 @> ("endedAt" AT TIME ZONE 'UTC'))
@@ -580,12 +600,18 @@ mod tests {
     #[test]
     fn local_scope_is_explicit_and_fixed() {
         let scope = ObservabilityScope::new(
-            &super::super::parity::ProjectScope::new("local", uuid::Uuid::from_u128(1)),
+            &super::super::parity::ProjectScope::new(
+                "local",
+                crate::units::observability_store::FIXTURE_PROJECT,
+            ),
             "local",
         );
         let predicate = scope.span_predicate("s.");
         assert!(predicate.contains("COALESCE(s.\"organizationId\",'local')='local'"));
-        assert!(predicate.contains("s.project_id='00000000-0000-0000-0000-000000000001'::uuid"));
+        assert!(predicate.contains(&format!(
+            "s.project_id='{}'::uuid",
+            crate::units::observability_store::FIXTURE_PROJECT
+        )));
     }
     #[test]
     fn url_values_are_decoded() {

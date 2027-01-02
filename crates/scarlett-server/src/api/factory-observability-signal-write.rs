@@ -478,6 +478,12 @@ async fn persist(
             Kind::Feedback => "Feedback",
         }));
     }
+    if identity_is_foreign(&mut tx, scope, signal.kind, &signal.id).await? {
+        return Ok(not_found(match signal.kind {
+            Kind::Score => "Score",
+            Kind::Feedback => "Feedback",
+        }));
+    }
     lock_identity(&mut tx, scope, signal.kind, &signal.id).await?;
     let mut existing = load_existing(&mut tx, scope, signal.kind, &signal.id).await?;
     if existing.is_none() && !write_payload(&mut tx, scope, &signal).await? {
@@ -541,8 +547,15 @@ async fn lock_trace(
     scope: &ObservabilityScope,
     trace_id: &str,
 ) -> Result<bool, String> {
+    let key = serde_json::to_string(&(
+        scope.organization_id(),
+        scope.project_id(),
+        "trace",
+        trace_id,
+    ))
+    .map_err(|error| error.to_string())?;
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
-        .bind(format!("observability-trace:{trace_id}"))
+        .bind(key)
         .execute(&mut **tx)
         .await
         .map_err(db_error)?;
@@ -559,19 +572,33 @@ async fn lock_trace(
     Ok(!foreign)
 }
 
+async fn identity_is_foreign(
+    tx: &mut Transaction<'_, Postgres>,
+    scope: &ObservabilityScope,
+    kind: Kind,
+    id: &str,
+) -> Result<bool, String> {
+    sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS (SELECT 1 FROM scarlett_observability_events WHERE kind=$1 AND id=$2 AND (COALESCE(payload->>'organizationId','local') <> $3 OR (project_id IS NOT NULL AND project_id <> $4)))",
+    )
+    .bind(kind.name())
+    .bind(id)
+    .bind(scope.organization_id())
+    .bind(scope.project_id())
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(db_error)
+}
+
 async fn lock_identity(
     tx: &mut Transaction<'_, Postgres>,
     scope: &ObservabilityScope,
     kind: Kind,
     id: &str,
 ) -> Result<(), String> {
-    let key = serde_json::to_string(&(
-        scope.organization_id(),
-        scope.project_id(),
-        kind.name(),
-        id,
-    ))
-    .map_err(|error| error.to_string())?;
+    let key =
+        serde_json::to_string(&(scope.organization_id(), scope.project_id(), kind.name(), id))
+            .map_err(|error| error.to_string())?;
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
         .bind(key)
         .execute(&mut **tx)

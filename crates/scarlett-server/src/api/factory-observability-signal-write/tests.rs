@@ -102,6 +102,40 @@ async fn score_create_is_atomic_scoped_and_timestamp_idempotent() -> Result<(), 
 }
 
 #[tokio::test]
+async fn foreign_trace_is_rejected_without_writing_a_signal() -> Result<(), Box<dyn Error>> {
+    let fx = fixture().await?;
+    seed_signal(&fx.pool, "score", "score-owned-foreign-trace", json!({"scoreId":"score-owned-foreign-trace","traceId":"owned-foreign-trace","timestamp":"2026-01-01T00:00:00Z","scorerId":"quality","score":1,"organizationId":"local"}), "2026-01-01T00:00:00Z", Some(crate::units::observability_store::FIXTURE_PROJECT)).await?;
+    sqlx::query("UPDATE scarlett_observability_events SET project_id=$1 WHERE kind='score' AND id='score-owned-foreign-trace'")
+        .bind(uuid::Uuid::from_u128(2))
+        .execute(&fx.pool)
+        .await?;
+    let unknown = post(&fx.router, "/api/observability/scores", json!({"score":{"scoreId":"score-unknown-trace","traceId":"unknown-trace","timestamp":"2026-01-01T00:00:00.000Z","scorerId":"quality","score":1}})).await?;
+    let foreign = post(&fx.router, "/api/observability/feedback", json!({"feedback":{"feedbackId":"feedback-foreign-trace","traceId":"owned-foreign-trace","timestamp":"2026-01-01T00:00:00.000Z","feedbackType":"rating","value":3}})).await?;
+    assert_eq!(unknown.0, StatusCode::OK, "{:?}", unknown.1);
+    assert_eq!(foreign.0, StatusCode::NOT_FOUND);
+    assert_eq!(foreign.1, json!({"error":"Feedback not found"}));
+    let rows: Vec<(String, Option<uuid::Uuid>)> = sqlx::query_as(
+        "SELECT id, project_id FROM scarlett_observability_events WHERE id = ANY($1) ORDER BY id",
+    )
+    .bind(vec![
+        "feedback-foreign-trace",
+        "score-owned-foreign-trace",
+        "score-unknown-trace",
+    ])
+    .fetch_all(&fx.pool)
+    .await?;
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].0, "score-owned-foreign-trace");
+    assert_eq!(rows[0].1, Some(uuid::Uuid::from_u128(2)));
+    assert_eq!(rows[1].0, "score-unknown-trace");
+    assert_eq!(
+        rows[1].1,
+        Some(crate::units::observability_store::FIXTURE_PROJECT)
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn feedback_retry_uses_accepted_identity_and_replacement_preserves_it()
 -> Result<(), Box<dyn Error>> {
     let fx = fixture().await?;

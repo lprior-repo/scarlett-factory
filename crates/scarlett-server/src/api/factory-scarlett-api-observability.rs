@@ -531,7 +531,7 @@ async fn update_feedback_review(
     use super::observability_feedback_review as feedback;
 
     let scope_lookup = if local {
-        Some(observability_scope::resolve(&storage.pool, &request).await)
+        Some(observability_scope::resolve(pool, &request).await)
     } else {
         None
     };

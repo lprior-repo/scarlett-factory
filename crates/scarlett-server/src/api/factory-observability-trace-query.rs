@@ -120,7 +120,6 @@ pub(super) fn plan_aggregate_where(predicate: &Value) -> Result<AggregateWhere, 
 
 pub(super) use predicate::normalize_path;
 pub(super) use predicate::valid_leaf as valid_predicate_leaf;
-pub(crate) use sql::RELATED_SCOPE;
 pub(crate) use sql::compile_root;
 
 #[derive(Debug)]

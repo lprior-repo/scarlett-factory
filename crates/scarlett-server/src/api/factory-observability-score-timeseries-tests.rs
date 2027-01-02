@@ -642,7 +642,7 @@ async fn mounted_writer_scores_are_readable_through_http_route() -> TestResult<(
     let f = Fixture::start().await?;
     crate::units::observability_store::record_review_for(
         &f.pool,
-        uuid::Uuid::from_u128(1),
+        crate::units::observability_store::FIXTURE_PROJECT,
         "local",
         "local",
         chrono::Utc::now(),

@@ -638,6 +638,16 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let mcp_configuration = units::mcp_metadata::discover();
     let fleet_config = scarlett_runtime::fleet_config::FleetConfig::load_from_env()?.map(Arc::new);
     units::observability_store::ensure_schema(&ddl).await?;
+    let observability_indexes =
+        match units::observability_scope::performance_index_pool(&pool).await {
+            Ok(indexes) => Some(tokio::spawn(
+                units::observability_scope::ensure_performance_indexes(indexes),
+            )),
+            Err(error) => {
+                eprintln!("could not open a connection for observability indexes: {error}");
+                None
+            }
+        };
     match scarlett_runtime::events::ensure_schema(&ddl).await {
         Ok(installed) => eprintln!("scarlett outcome events: {installed:?}"),
         Err(error) => {
@@ -1051,6 +1061,15 @@ async fn main() -> Result<(), Box<dyn Error>> {
         drain_dispatch_worker("dispatch", Some(dispatcher), Duration::from_secs(5)),
         terminals.drain(),
     );
+    if let Some(mut indexes) = observability_indexes
+        && tokio::time::timeout(Duration::from_secs(5), &mut indexes)
+            .await
+            .is_err()
+    {
+        indexes.abort();
+        let _ = indexes.await;
+        eprintln!("observability index builds stopped at shutdown; the next start resumes them");
+    }
     // Turns call the router, so it stops after the workers.
     let router_result = match model_router {
         Some(router) => router.shutdown().await,

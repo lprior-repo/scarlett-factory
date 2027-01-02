@@ -20,6 +20,7 @@ use tokio::{
 };
 use uuid::{Builder, Uuid};
 
+use super::factory_request_auth::RequestAuth;
 use super::factory_scarlett_api_agent_generate::{scoring::ScoringInput, valid_model_id};
 use super::observability_scope::ObservabilityScope;
 
@@ -331,7 +332,7 @@ pub(super) async fn resolve_trace_scorer(
             )
             .bind(scope.organization_id())
             .bind(reference)
-            .bind(scope.project_id())
+            .bind(scope.project_id().to_string())
             .fetch_optional(connection)
             .await
         }),
@@ -512,9 +513,9 @@ async fn persist_trace_score(
     sqlx::query(
         r#"INSERT INTO public.scarlett_scorers
            (id,"userId","organizationId","scorerId","entityId","entityType","runId","traceId","spanId",
-            scorer,score,reason,input,output,entity,source,"projectId", "analyzeStepResult",metadata,
+            scorer,score,reason,input,output,entity,source,"resourceId","projectId", "analyzeStepResult",metadata,
             "createdAt","updatedAt","createdAtZ","updatedAtZ")
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,'TEST',$16,$17,$18,$19,$19,$20,$20,$21)"#,
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,'TEST',$16,$17,$18,$19,$20,$20,$21,$21)"#,
     )
     .bind(id)
     .bind(write.scope.user_id())
@@ -532,11 +533,11 @@ async fn persist_trace_score(
     .bind(Json(&write.span.output))
     .bind(json!({"traceId":write.span.trace_id,"spanId":write.span.span_id}))
     .bind(write.span.resource_id.as_deref())
+    .bind(write.scope.project_id().to_string())
     .bind(evidence)
     .bind((!metadata.is_empty()).then_some(Value::Object(metadata)))
     .bind(now.naive_utc())
     .bind(now)
-    .bind(write.scope.project_id())
     .execute(&mut *connection)
     .await?;
     let attached = sqlx::query(
@@ -907,11 +908,12 @@ async fn score_one(
     let exists = database
         .run(async |connection| {
             sqlx::query_scalar::<_, bool>(
-                r#"SELECT EXISTS(SELECT 1 FROM public.scarlett_scorers WHERE id = $1 AND "userId" = $2 AND "organizationId" = $3)"#,
+                r#"SELECT EXISTS(SELECT 1 FROM public.scarlett_scorers WHERE id = $1 AND "userId" = $2 AND "organizationId" = $3 AND "projectId" IS NOT DISTINCT FROM $4)"#,
             )
             .bind(&id)
             .bind(&run.auth.user_id)
             .bind(&run.auth.org_id)
+            .bind(run.project)
             .fetch_one(connection)
             .await
         })
@@ -965,6 +967,7 @@ fn score_id(run: &CompletedRun<'_>, scorer_id: &str) -> String {
         "stored-agent-judge-v1",
         &run.auth.org_id,
         &run.auth.user_id,
+        run.project.unwrap_or(""),
         run.agent_id,
         run.run_id,
         scorer_id,
@@ -1004,8 +1007,8 @@ async fn persist(
     }
     let metadata = (!metadata.is_empty()).then_some(Value::Object(metadata));
     sqlx::query(
-        r#"INSERT INTO public.scarlett_scorers (id, "userId", "organizationId", "scorerId", "entityId", "entityType", "runId", scorer, score, reason, input, output, entity, source, "traceId", "resourceId", "threadId", "analyzeStepResult", metadata, "createdAt", "updatedAt", "createdAtZ", "updatedAtZ")
-           VALUES ($1,$2,$3,$4,$5,'AGENT',$6,$7,$8,$9,$10,$11,$12,'LIVE',$13,$14,$15,$16,$17,$18,$18,$19,$19)
+        r#"INSERT INTO public.scarlett_scorers (id, "userId", "organizationId", "scorerId", "entityId", "entityType", "runId", scorer, score, reason, input, output, entity, source, "traceId", "resourceId", "threadId", "projectId", "analyzeStepResult", metadata, "createdAt", "updatedAt", "createdAtZ", "updatedAtZ")
+           VALUES ($1,$2,$3,$4,$5,'AGENT',$6,$7,$8,$9,$10,$11,$12,'LIVE',$13,$14,$15,$16,$17,$18,$19,$19,$20,$20)
            ON CONFLICT (id) DO NOTHING"#,
     )
     .bind(id)
@@ -1023,6 +1026,7 @@ async fn persist(
     .bind(run.trace_id)
     .bind(resource)
     .bind(thread)
+    .bind(run.project)
     .bind(evidence)
     .bind(metadata)
     .bind(now.naive_utc())

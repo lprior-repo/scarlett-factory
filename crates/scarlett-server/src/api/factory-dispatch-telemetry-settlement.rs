@@ -737,6 +737,7 @@ impl Call {
     async fn emit_metrics(
         &self,
         tx: &mut Tx<'_>,
+        org: &str,
         trace: &str,
         project: uuid::Uuid,
         span: &str,

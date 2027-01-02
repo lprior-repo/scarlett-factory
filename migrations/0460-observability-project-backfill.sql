@@ -1,6 +1,7 @@
 DO $scope$
 BEGIN
     IF to_regclass('public.scarlett_ai_spans') IS NOT NULL THEN
+        ALTER TABLE public.scarlett_ai_spans DISABLE TRIGGER USER;
         DROP TABLE IF EXISTS pg_temp.scarlett_observability_project_links;
         CREATE TEMP TABLE scarlett_observability_project_links (
             trace_id text NOT NULL,
@@ -85,8 +86,10 @@ BEGIN
               AND (SELECT COUNT(*) FROM public.factory_projects p
                    WHERE p.org_id = COALESCE(s."organizationId", 'local')) = 1;
         END IF;
+        ALTER TABLE public.scarlett_ai_spans ENABLE TRIGGER USER;
     END IF;
     IF to_regclass('public.scarlett_observability_events') IS NOT NULL THEN
+        ALTER TABLE public.scarlett_observability_events DISABLE TRIGGER USER;
         DROP TABLE IF EXISTS pg_temp.scarlett_observability_event_links;
         CREATE TEMP TABLE scarlett_observability_event_links (
             kind text NOT NULL,
@@ -136,19 +139,7 @@ BEGIN
               AND (SELECT COUNT(*) FROM public.factory_projects p
                    WHERE p.org_id = COALESCE(e.payload->>'organizationId', 'local')) = 1;
         END IF;
-        CREATE INDEX IF NOT EXISTS scarlett_observability_events_by_org_project
-            ON public.scarlett_observability_events (
-                (COALESCE(payload->>'organizationId', 'local')),
-                project_id, kind, timestamp DESC, id DESC
-            );
-    END IF;
-    IF to_regclass('public.scarlett_ai_spans') IS NOT NULL THEN
-        CREATE INDEX IF NOT EXISTS scarlett_ai_spans_by_org_project_trace
-            ON public.scarlett_ai_spans (
-                (COALESCE("organizationId", 'local')),
-                project_id, "traceId",
-                (COALESCE("endedAt", "startedAt")) DESC, "spanId"
-            );
+        ALTER TABLE public.scarlett_observability_events ENABLE TRIGGER USER;
     END IF;
 END
 $scope$;
@@ -160,6 +151,7 @@ BEGIN
     IF to_regclass('public.scarlett_span_changes') IS NOT NULL THEN
         ALTER TABLE public.scarlett_span_changes ADD COLUMN IF NOT EXISTS organization_id text;
         ALTER TABLE public.scarlett_span_changes ADD COLUMN IF NOT EXISTS project_id uuid;
+        ALTER TABLE public.scarlett_span_changes DISABLE TRIGGER USER;
         UPDATE public.scarlett_span_changes c
         SET organization_id = b.organization_id, project_id = b.project_id
         FROM (
@@ -172,13 +164,12 @@ BEGIN
         ) b
         WHERE b.trace_id = c.trace_id AND b.span_id = c.span_id
           AND c.organization_id IS NULL AND c.project_id IS NULL;
-        CREATE INDEX IF NOT EXISTS scarlett_span_changes_tenant_cursor_idx
-            ON public.scarlett_span_changes
-               (organization_id, project_id, trace_id, span_id, cursor_id DESC);
+        ALTER TABLE public.scarlett_span_changes ENABLE TRIGGER USER;
     END IF;
     IF to_regclass('public.scarlett_branch_changes') IS NOT NULL THEN
         ALTER TABLE public.scarlett_branch_changes ADD COLUMN IF NOT EXISTS organization_id text;
         ALTER TABLE public.scarlett_branch_changes ADD COLUMN IF NOT EXISTS project_id uuid;
+        ALTER TABLE public.scarlett_branch_changes DISABLE TRIGGER USER;
         UPDATE public.scarlett_branch_changes c
         SET organization_id = b.organization_id, project_id = b.project_id
         FROM (
@@ -191,13 +182,12 @@ BEGIN
         ) b
         WHERE b.trace_id = c.trace_id AND b.span_id = c.span_id
           AND c.organization_id IS NULL AND c.project_id IS NULL;
-        CREATE INDEX IF NOT EXISTS scarlett_branch_changes_tenant_cursor_idx
-            ON public.scarlett_branch_changes
-               (organization_id, project_id, trace_id, span_id, cursor_id DESC);
+        ALTER TABLE public.scarlett_branch_changes ENABLE TRIGGER USER;
     END IF;
     IF to_regclass('public.scarlett_signal_changes') IS NOT NULL THEN
         ALTER TABLE public.scarlett_signal_changes ADD COLUMN IF NOT EXISTS organization_id text;
         ALTER TABLE public.scarlett_signal_changes ADD COLUMN IF NOT EXISTS project_id uuid;
+        ALTER TABLE public.scarlett_signal_changes DISABLE TRIGGER USER;
         UPDATE public.scarlett_signal_changes c
         SET organization_id = b.organization_id, project_id = b.project_id
         FROM (
@@ -210,9 +200,7 @@ BEGIN
         ) b
         WHERE b.kind = c.kind AND b.id = c.id
           AND c.organization_id IS NULL AND c.project_id IS NULL;
-        CREATE INDEX IF NOT EXISTS scarlett_signal_changes_tenant_cursor_idx
-            ON public.scarlett_signal_changes
-               (organization_id, project_id, kind, id, cursor_id DESC);
+        ALTER TABLE public.scarlett_signal_changes ENABLE TRIGGER USER;
     END IF;
 
     IF to_regclass('public.scarlett_observability_events') IS NOT NULL THEN

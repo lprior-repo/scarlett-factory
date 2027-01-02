@@ -32,7 +32,8 @@ const DELETE_SQL: &str = "DELETE FROM public.scarlett_observability_events
      WHERE kind = $2
        AND id = ANY($1::text[])
        AND ($3::text IS NULL OR payload->>'organizationId' = $3)
-       AND ($4::text IS NULL OR payload->>'resourceId' = $4)";
+       AND ($4::text IS NULL OR payload->>'resourceId' = $4)
+       AND COALESCE(payload->>'userId', 'local') = $5";
 const SET_DEADLINE: &str = "SET LOCAL statement_timeout = '4s'";
 const QUERY_DEADLINE: std::time::Duration = std::time::Duration::from_secs(5);
 
@@ -151,6 +152,7 @@ async fn delete(
         .bind(kind.name())
         .bind(args.organization_id.as_deref())
         .bind(args.resource_id.as_deref())
+        .bind(scope.user_id())
         .execute(&mut *transaction)
         .await
         .map_err(|error| error.to_string())?;

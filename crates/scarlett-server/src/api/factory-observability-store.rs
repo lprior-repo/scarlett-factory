@@ -1,7 +1,7 @@
 //! Opt-in storage for a dedicated, single-user native installation.
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
-use sqlx::PgPool;
+use sqlx::{Connection as _, PgPool};
 use uuid::Uuid;
 
 #[path = "factory-observability-changes-status.rs"]
@@ -30,6 +30,9 @@ mod changes_readiness_tests;
 #[derive(Clone)]
 pub(crate) struct LocalObservabilityForTest;
 
+#[cfg(test)]
+pub(crate) const FIXTURE_PROJECT: Uuid = Uuid::from_u128(0x0000_0000_0000_4000_8000_0000_0000_0001);
+
 pub(super) fn enabled() -> bool {
     matches!(
         crate::launch_environment::var("SCARLETT_LOCAL_OBSERVABILITY").as_deref(),
@@ -53,16 +56,7 @@ pub(crate) async fn install_for_test(pool: &PgPool) -> Result<(), sqlx::Error> {
     )
     .execute(pool)
     .await?;
-    install(pool).await?;
-    sqlx::raw_sql(
-        "ALTER TABLE scarlett_ai_spans ALTER COLUMN project_id
-           SET DEFAULT '00000000-0000-4000-8000-000000000001';
-         ALTER TABLE scarlett_observability_events ALTER COLUMN project_id
-           SET DEFAULT '00000000-0000-4000-8000-000000000001';",
-    )
-    .execute(pool)
-    .await?;
-    Ok(())
+    install(pool).await
 }
 
 pub(super) async fn install(pool: &PgPool) -> Result<(), sqlx::Error> {
@@ -84,7 +78,10 @@ pub(super) async fn install(pool: &PgPool) -> Result<(), sqlx::Error> {
     trace_changes::install(pool).await?;
     signal_changes::install(pool).await?;
     branch_changes::install(pool).await?;
-    super::observability_scope::migrate(pool).await
+    let mut connection = pool.acquire().await?;
+    let mut transaction = connection.begin().await?;
+    super::observability_scope::migrate(&mut transaction).await?;
+    transaction.commit().await
 }
 
 // Only persist timing and aggregate verdicts. Never copy source, findings,
@@ -111,8 +108,8 @@ pub(super) async fn record_review_for(
         VALUES ($1,$2,'Verification review','workflow_run',false,$3,$4,$4,
                 'workflow_run','verified-factory','Verified Factory','scarlett','local','["verification"]'::jsonb,$5,$6,$7,$7,$8,$9,$10)"#)
         .bind(&trace).bind(&span).bind(started.naive_utc()).bind(ended.naive_utc())
-        .bind(json!({"approved":approved})).bind(started).bind(ended).bind(project)
-        .bind(organization_id).bind(user_id).execute(&mut *tx).await?;
+        .bind(json!({"approved":approved})).bind(started).bind(ended)
+        .bind(organization_id).bind(user_id).bind(project).execute(&mut *tx).await?;
     for (kind, mut event) in [
         (
             "metric",
@@ -165,7 +162,7 @@ pub(super) async fn record_review_for(
             .bind(ended)
             .bind(user_id)
             .bind(organization_id)
-            .bind(project)
+            .bind(project.to_string())
             .execute(&mut *tx)
             .await?;
         }
