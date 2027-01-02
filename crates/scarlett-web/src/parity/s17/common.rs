@@ -89,6 +89,27 @@ impl ScreenContext {
     }
 }
 
+#[component]
+pub fn ConfirmAction(
+    title: String,
+    description: String,
+    confirm_label: &'static str,
+    pending: bool,
+    onconfirm: EventHandler<()>,
+    oncancel: EventHandler<()>,
+) -> Element {
+    rsx! {
+        section { class: "confirmation", role: "alertdialog", aria_label: "{title}",
+            h3 { "{title}" }
+            p { "{description}" }
+            div { class: "parity-actions",
+                button { r#type: "button", disabled: pending, onclick: move |_| oncancel.call(()), "Cancel" }
+                button { class: "danger", r#type: "button", disabled: pending, onclick: move |_| onconfirm.call(()), "{confirm_label}" }
+            }
+        }
+    }
+}
+
 impl PartialEq for ScreenContext {
     fn eq(&self, other: &Self) -> bool {
         self.origin == other.origin
