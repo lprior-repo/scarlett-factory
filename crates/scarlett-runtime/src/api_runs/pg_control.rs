@@ -188,7 +188,7 @@ fn project(
         parent_id: metadata.run.parent.map(encode_id).transpose()?,
         status,
         archived: metadata.run.archived_at.is_some(),
-        pending_control: None,
+        pending_control: pending_control(&snapshot),
         revision: u64::try_from(snapshot.next_seq.max(0)).unwrap_or(u64::MAX),
         channel: ControlChannel::None,
         checkpoint_push: false,
@@ -198,6 +198,14 @@ fn project(
         superseded_by: metadata.superseded_by.map(encode_id).transpose()?,
         failure_reason,
     })
+}
+
+fn pending_control(snapshot: &owner::ControlSnapshot) -> Option<ControlKind> {
+    if snapshot.cancel_pending && snapshot.status == "running" {
+        Some(ControlKind::Cancel)
+    } else {
+        None
+    }
 }
 
 async fn get_in(
@@ -273,12 +281,19 @@ async fn cancel(
     if run.status.is_terminal() {
         return Err(conflict("Run is already terminal and cannot be cancelled."));
     }
+    if run.pending_control == Some(ControlKind::Cancel) {
+        return Ok(Applied {
+            run,
+            inserted: None,
+            result: ResultKind::Accepted,
+        });
+    }
     let run_id = decode_id(id)?;
-    if matches!(
-        run.status,
-        Status::Submitted | Status::PendingApproval | Status::Runnable
-    ) && run.revision == 0
-    {
+    let snapshot = owner::control_snapshot_in(tx, scope.project(), run_id)
+        .await
+        .map_err(store_error)?
+        .ok_or(ControlError::NotFound)?;
+    if snapshot.execution == 0 && snapshot.next_seq == 0 {
         match owner::discard_api(tx, scope.project(), run_id)
             .await
             .map_err(store_error)?
@@ -294,12 +309,7 @@ async fn cancel(
         }
         return Ok(completed(get_in(tx, scope, id).await?));
     }
-    let execution = owner::control_snapshot_in(tx, scope.project(), run_id)
-        .await
-        .map_err(store_error)?
-        .ok_or(ControlError::NotFound)?
-        .execution;
-    let execution = i32::try_from(execution)
+    let execution = i32::try_from(snapshot.execution)
         .map_err(|_| conflict("run execution cannot be represented by the control fence"))?;
     let accepted = owner::cancel_execution_in(tx, scope.project(), run_id, execution)
         .await
@@ -460,6 +470,9 @@ impl ControlStore for PgControlStore {
                     Command::Start { resume } => start(&mut tx, scope, id, actor, resume).await,
                     Command::Approve => {
                         let run = get_in(&mut tx, scope, id).await?;
+                        if run.pending_control.is_some() {
+                            return Err(conflict("Run control request is already pending."));
+                        }
                         if run.status != Status::PendingApproval {
                             return Err(conflict("Run is not pending approval."));
                         }
@@ -507,6 +520,9 @@ impl ControlStore for PgControlStore {
                     }
                     Command::Pause => {
                         let run = get_in(&mut tx, scope, id).await?;
+                        if run.pending_control.is_some() {
+                            return Err(conflict("Run control request is already pending."));
+                        }
                         if !matches!(run.status, Status::Running | Status::Blocked) {
                             return Err(conflict("Run is not pausable."));
                         }
@@ -524,6 +540,9 @@ impl ControlStore for PgControlStore {
                     }
                     Command::Unpause => {
                         let run = get_in(&mut tx, scope, id).await?;
+                        if run.pending_control.is_some() {
+                            return Err(conflict("Run control request is already pending."));
+                        }
                         if !matches!(run.status, Status::Paused { .. }) {
                             return Err(conflict("Run is not paused."));
                         }

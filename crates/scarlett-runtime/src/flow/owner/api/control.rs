@@ -1,8 +1,8 @@
 use super::{ENGINE_VERSION, PgPool, Postgres, Transaction, Uuid};
-use sqlx::Row;
 use crate::flow::steps::Job;
 use crate::flow::store::codec;
 use crate::flow::store::types::StepKey;
+use sqlx::Row;
 
 use super::hold::HoldReason;
 
@@ -21,6 +21,7 @@ pub struct ControlSnapshot {
     pub result: Option<Vec<u8>>,
     pub holds: Vec<HoldReason>,
     pub questions: Vec<ControlQuestion>,
+    pub cancel_pending: bool,
 }
 
 pub async fn control_snapshot(
@@ -63,6 +64,15 @@ pub async fn control_snapshot_in(
     .filter_map(|reason| HoldReason::parse(&reason))
     .collect::<Vec<_>>();
     let questions = pending_questions(tx, project, run, execution).await?;
+    let cancel_pending = sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS (SELECT 1 FROM flow.inbox
+         WHERE run_id = $1 AND applied_at IS NULL
+           AND dedupe_key = concat('external:cancel:', $2))",
+    )
+    .bind(run)
+    .bind(execution)
+    .fetch_one(&mut **tx)
+    .await?;
     Ok(Some(ControlSnapshot {
         status,
         execution,
@@ -70,6 +80,7 @@ pub async fn control_snapshot_in(
         result,
         holds,
         questions,
+        cancel_pending,
     }))
 }
 
