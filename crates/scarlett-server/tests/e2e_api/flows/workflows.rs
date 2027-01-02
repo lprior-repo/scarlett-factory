@@ -12,9 +12,10 @@ fn workflow() -> Value {
 }
 
 pub fn steps() -> Vec<Step> {
+    let missing_run = "00000000-0000-4000-8000-000000000001";
     vec![
         post("POST /api/stored/workflows", "/api/stored/workflows", workflow())
-            .status(&[200, 201])
+            .status(&[200])
             .has("/id", json!("flow-greeting")),
         post(
             "POST /api/workflows/:workflowId/create-run",
@@ -22,38 +23,77 @@ pub fn steps() -> Vec<Step> {
             json!({}),
         )
         .status(&[200])
-        .save("run", "/runId"),
+        .has("/runId", json!("flow-run-1"))
+        .read("/api/workflows/flow-greeting/runs/flow-run-1", "/status", json!("pending")),
+        post(
+            "POST /api/workflows/:workflowId/create-run",
+            "/api/workflows/flow-greeting/create-run?runId=flow-run-bad",
+            json!({"inputData":{}}),
+        )
+        .status(&[400])
+        .has("/error", json!("Invalid body")),
         post(
             "POST /api/workflows/:workflowId/start",
             "/api/workflows/flow-greeting/start?runId=flow-run-1",
             json!({"inputData":{"name":"Ada"}}),
         )
         .status(&[200])
-        .read("/api/workflows/flow-greeting/runs/flow-run-1", "/status", json!("success")),
+        .has("/message", json!("Workflow run started"))
+        .read("/api/workflows/flow-greeting/runs/flow-run-1", "/status", json!("success"))
+        .read("/api/workflows/flow-greeting/runs/flow-run-1", "/result/greeting", json!("Hello, Ada!")),
+        post(
+            "POST /api/workflows/:workflowId/start",
+            &format!("/api/workflows/flow-greeting/start?runId={missing_run}"),
+            json!({"inputData":{"name":"Ada"}}),
+        )
+        .status(&[404]),
+        post(
+            "POST /api/workflows/:workflowId/start",
+            "/api/workflows/flow-greeting/start?runId=flow-run-1",
+            json!({"inputData":{"name":"Ada"}}),
+        )
+        .status(&[409]),
         post(
             "POST /api/workflows/:workflowId/start-async",
             "/api/workflows/flow-greeting/start-async?runId=flow-run-2",
             json!({"inputData":{"name":"Grace"}}),
         )
-        .status(&[200, 202]),
+        .status(&[200])
+        .has("/status", json!("success"))
+        .has("/result/greeting", json!("Hello, Grace!"))
+        .read("/api/workflows/flow-greeting/runs/flow-run-2", "/status", json!("success")),
         post(
             "POST /api/workflows/:workflowId/stream",
             "/api/workflows/flow-greeting/stream?runId=flow-run-3",
             json!({"inputData":{"name":"Linus"}}),
         )
-        .status(&[200]),
+        .status(&[200])
+        .read("/api/workflows/flow-greeting/runs/flow-run-3", "/result/greeting", json!("Hello, Linus!")),
+        post(
+            "POST /api/workflows/:workflowId/stream",
+            "/api/workflows/flow-greeting/stream",
+            json!({"inputData":{"name":"Linus"}}),
+        )
+        .status(&[400]),
         post(
             "POST /api/workflows/:workflowId/stream-legacy",
             "/api/workflows/flow-greeting/stream-legacy?runId=flow-run-4",
             json!({"inputData":{"name":"Ken"}}),
         )
-        .status(&[200]),
+        .status(&[200])
+        .read("/api/workflows/flow-greeting/runs/flow-run-4", "/result/greeting", json!("Hello, Ken!")),
         post(
             "POST /api/workflows/:workflowId/observe",
             "/api/workflows/flow-greeting/observe?runId=flow-run-1",
             json!({}),
         )
         .status(&[200]),
+        post(
+            "POST /api/workflows/:workflowId/observe",
+            &format!("/api/workflows/flow-greeting/observe?runId={missing_run}"),
+            json!({}),
+        )
+        .status(&[404]),
         post(
             "POST /api/workflows/:workflowId/observe-stream-legacy",
             "/api/workflows/flow-greeting/observe-stream-legacy?runId=flow-run-1",
@@ -63,87 +103,131 @@ pub fn steps() -> Vec<Step> {
         post(
             "POST /api/workflows/:workflowId/restart",
             "/api/workflows/flow-greeting/restart?runId=flow-run-1",
-            json!({"inputData":{"name":"Ada"}}),
+            json!({}),
         )
-        .status(&[200, 409]),
+        .status(&[200])
+        .has("/message", json!("Workflow run restarted")),
+        post(
+            "POST /api/workflows/:workflowId/restart",
+            &format!("/api/workflows/flow-greeting/restart?runId={missing_run}"),
+            json!({}),
+        )
+        .status(&[404]),
         post(
             "POST /api/workflows/:workflowId/restart-async",
-            "/api/workflows/flow-greeting/restart-async?runId=flow-run-1",
-            json!({"inputData":{"name":"Ada"}}),
+            &format!("/api/workflows/flow-greeting/restart-async?runId={missing_run}"),
+            json!({}),
         )
-        .status(&[200, 202, 409]),
+        .status(&[404]),
         post(
             "POST /api/workflows/:workflowId/restart-all-active-workflow-runs",
             "/api/workflows/flow-greeting/restart-all-active-workflow-runs",
             json!({}),
         )
-        .status(&[200]),
+        .status(&[200])
+        .has("/message", json!("All active workflow runs restarted")),
         post(
             "POST /api/workflows/:workflowId/restart-all-active-workflow-runs-async",
             "/api/workflows/flow-greeting/restart-all-active-workflow-runs-async",
             json!({}),
         )
-        .status(&[200, 202]),
+        .status(&[200])
+        .has("/message", json!("All active workflow runs restarted")),
         post(
             "POST /api/workflows/:workflowId/resume",
             "/api/workflows/flow-greeting/resume?runId=flow-run-1",
             json!({"step":"format","resumeData":{}}),
         )
-        .status(&[200, 400, 409]),
+        .status(&[200])
+        .has("/message", json!("Workflow run resumed")),
+        post(
+            "POST /api/workflows/:workflowId/resume",
+            &format!("/api/workflows/flow-greeting/resume?runId={missing_run}"),
+            json!({"step":"format","resumeData":{}}),
+        )
+        .status(&[404]),
         post(
             "POST /api/workflows/:workflowId/resume-async",
-            "/api/workflows/flow-greeting/resume-async?runId=flow-run-1",
+            &format!("/api/workflows/flow-greeting/resume-async?runId={missing_run}"),
             json!({"step":"format","resumeData":{}}),
         )
-        .status(&[200, 202, 400, 409]),
+        .status(&[404]),
         post(
             "POST /api/workflows/:workflowId/resume-no-wait",
-            "/api/workflows/flow-greeting/resume-no-wait?runId=flow-run-1",
+            &format!("/api/workflows/flow-greeting/resume-no-wait?runId={missing_run}"),
             json!({"step":"format","resumeData":{}}),
         )
-        .status(&[200, 202, 400, 409]),
+        .status(&[404]),
         post(
             "POST /api/workflows/:workflowId/resume-stream",
-            "/api/workflows/flow-greeting/resume-stream?runId=flow-run-1",
+            &format!("/api/workflows/flow-greeting/resume-stream?runId={missing_run}"),
             json!({"step":"format","resumeData":{}}),
         )
-        .status(&[200, 400, 409]),
+        .status(&[404]),
         post(
-            "POST /api/workflows/:workflowId/runs/:runId/cancel",
-            "/api/workflows/flow-greeting/runs/flow-run-3/cancel",
+            "POST /api/workflows/:workflowId/create-run",
+            "/api/workflows/flow-greeting/create-run?runId=flow-run-5",
             json!({}),
         )
-        .status(&[200, 409]),
+        .status(&[200])
+        .has("/runId", json!("flow-run-5")),
+        post(
+            "POST /api/workflows/:workflowId/runs/:runId/cancel",
+            "/api/workflows/flow-greeting/runs/flow-run-5/cancel",
+            json!({}),
+        )
+        .status(&[200])
+        .has("/message", json!("Workflow run cancelled"))
+        .read("/api/workflows/flow-greeting/runs/flow-run-5", "/status", json!("canceled")),
+        post(
+            "POST /api/workflows/:workflowId/runs/:runId/cancel",
+            &format!("/api/workflows/flow-greeting/runs/{missing_run}/cancel"),
+            json!({}),
+        )
+        .status(&[404]),
         post(
             "POST /api/workflows/:workflowId/runs/:runId/steps/execute",
             "/api/workflows/flow-greeting/runs/flow-run-1/steps/execute",
-            json!({"stepId":"format","inputData":{"name":"Ada"}}),
+            json!({"stepId":"format","executionPath":[0],"input":{"name":"Ada"},"stepResults":{},"state":{},"requestContext":{}}),
         )
-        .status(&[200, 400, 404, 409]),
+        .status(&[409]),
+        post(
+            "POST /api/workflows/:workflowId/runs/:runId/steps/execute",
+            &format!("/api/workflows/flow-greeting/runs/{missing_run}/steps/execute"),
+            json!({"stepId":"format","executionPath":[0],"input":{},"stepResults":{},"state":{},"requestContext":{}}),
+        )
+        .status(&[404]),
         post(
             "POST /api/workflows/:workflowId/time-travel",
             "/api/workflows/flow-greeting/time-travel?runId=flow-run-1",
             json!({"step":"format","inputData":{"name":"Ada"}}),
         )
-        .status(&[200, 400, 409]),
+        .status(&[200]),
+        post(
+            "POST /api/workflows/:workflowId/time-travel",
+            &format!("/api/workflows/flow-greeting/time-travel?runId={missing_run}"),
+            json!({"step":"format","inputData":{"name":"Ada"}}),
+        )
+        .status(&[404]),
         post(
             "POST /api/workflows/:workflowId/time-travel-async",
-            "/api/workflows/flow-greeting/time-travel-async?runId=flow-run-1",
+            &format!("/api/workflows/flow-greeting/time-travel-async?runId={missing_run}"),
             json!({"step":"format","inputData":{"name":"Ada"}}),
         )
-        .status(&[200, 202, 400, 409]),
+        .status(&[404]),
         post(
             "POST /api/workflows/:workflowId/time-travel-stream",
-            "/api/workflows/flow-greeting/time-travel-stream?runId=flow-run-1",
+            &format!("/api/workflows/flow-greeting/time-travel-stream?runId={missing_run}"),
             json!({"step":"format","inputData":{"name":"Ada"}}),
         )
-        .status(&[200, 400, 409]),
+        .status(&[404]),
         post(
             "POST /api/workflows/events",
             "/api/workflows/events",
-            json!({"event":{"id":"evt-1","type":"step-finished","runId":"flow-run-1","createdAt":"2027-01-01T00:00:00Z","data":{"workflowId":"flow-greeting","runId":"flow-run-1"}}}),
+            json!({"event":{"id":"evt-1","type":"step-finished","runId":"flow-run-1","createdAt":"2027-01-01T00:00:00Z","data":{"workflowId":"flow-greeting","runId":"flow-run-other"}}}),
         )
-        .status(&[400, 403, 404, 409]),
+        .status(&[400])
+        .has("/error", json!("Workflow event does not match its run")),
         get("/api/workflows/flow-greeting/runs/flow-run-1")
             .has("/status", json!("success")),
         post(
@@ -151,47 +235,93 @@ pub fn steps() -> Vec<Step> {
             "/api/schedules",
             json!({"id":"flow-yearly","agentId":"flow-agent","prompt":"report","cron":"0 0 1 1 *","timezone":"UTC","name":"Yearly report","metadata":{"k":"v"}}),
         )
-        .status(&[200, 400, 404])
-        .save("schedule", "/id"),
+        .status(&[200])
+        .save("schedule", "/id")
+        .has("/status", json!("active"))
+        .read("/api/schedules/{schedule}", "/prompt", json!("report")),
+        post(
+            "POST /api/schedules",
+            "/api/schedules",
+            json!({"agentId":"flow-agent","prompt":"report","cron":"not a cron"}),
+        )
+        .status(&[400]),
         post(
             "POST /api/schedules/:scheduleId/pause",
-            "/api/schedules/flow-yearly/pause",
+            "/api/schedules/{schedule}/pause",
             json!({}),
         )
-        .status(&[200, 404])
-        .read("/api/schedules/flow-yearly", "/status", json!("paused")),
+        .status(&[200])
+        .has("/status", json!("paused"))
+        .read("/api/schedules/{schedule}", "/status", json!("paused")),
+        post(
+            "POST /api/schedules/:scheduleId/pause",
+            &format!("/api/schedules/{missing_run}/pause"),
+            json!({}),
+        )
+        .status(&[404]),
         post(
             "POST /api/schedules/:scheduleId/resume",
-            "/api/schedules/flow-yearly/resume",
+            "/api/schedules/{schedule}/resume",
             json!({}),
         )
-        .status(&[200, 404])
-        .read("/api/schedules/flow-yearly", "/status", json!("active")),
+        .status(&[200])
+        .has("/status", json!("active"))
+        .read("/api/schedules/{schedule}", "/status", json!("active")),
         post(
             "POST /api/schedules/:scheduleId/run",
-            "/api/schedules/flow-yearly/run",
+            "/api/schedules/{schedule}/run",
             json!({}),
         )
-        .status(&[200, 202, 404]),
+        .status(&[200])
+        .has("/scheduleId", json!("flow-yearly")),
+        post(
+            "POST /api/schedules/:scheduleId/run",
+            &format!("/api/schedules/{missing_run}/run"),
+            json!({}),
+        )
+        .status(&[404]),
         post(
             "POST /api/vector/:vectorName/create-index",
             "/api/vector/flow-vectors/create-index",
             json!({"indexName":"flow-index","dimension":3,"metric":"cosine"}),
         )
-        .status(&[200]),
+        .status(&[200])
+        .has("/success", json!(true))
+        .read("/api/vector/flow-vectors/indexes/flow-index", "/dimension", json!(3)),
+        post(
+            "POST /api/vector/:vectorName/create-index",
+            "/api/vector/flow-vectors/create-index",
+            json!({"indexName":"flow-bad","dimension":0}),
+        )
+        .status(&[400]),
         post(
             "POST /api/vector/:vectorName/upsert",
             "/api/vector/flow-vectors/upsert",
             json!({"indexName":"flow-index","ids":["v1","v2"],"vectors":[[1.0,0.0,0.0],[0.0,1.0,0.0]],"metadata":[{"k":"a"},{"k":"b"}]}),
         )
-        .status(&[200]),
+        .status(&[200])
+        .has("/ids/0", json!("v1"))
+        .read("/api/vector/flow-vectors/indexes/flow-index", "/count", json!(2)),
+        post(
+            "POST /api/vector/:vectorName/upsert",
+            "/api/vector/flow-vectors/upsert",
+            json!({"indexName":"flow-index","ids":["v1"]}),
+        )
+        .status(&[400]),
         post(
             "POST /api/vector/:vectorName/query",
             "/api/vector/flow-vectors/query",
             json!({"indexName":"flow-index","queryVector":[1.0,0.0,0.0],"topK":1,"includeVector":false}),
         )
         .status(&[200])
-        .has("/results/0/id", json!("v1")),
+        .has("/0/id", json!("v1"))
+        .has("/0/metadata/k", json!("a")),
+        post(
+            "POST /api/vector/:vectorName/query",
+            "/api/vector/flow-vectors/query",
+            json!({"indexName":"flow-index"}),
+        )
+        .status(&[400]),
         post(
             "POST /api/workspaces/:workspaceId/fs/mkdir",
             "/api/workspaces/flow-workspace/fs/mkdir",
@@ -272,73 +402,145 @@ pub fn steps() -> Vec<Step> {
         )
         .status(&[501]),
         post(
+            "POST /api/memory/threads",
+            "/api/memory/threads?agentId=flow-agent",
+            json!({"threadId":"flow-thread","resourceId":"flow-resource","title":"Flow thread","metadata":{"k":"v"}}),
+        )
+        .status(&[200])
+        .save("flow_thread", "/id")
+        .has("/title", json!("Flow thread"))
+        .read("/api/memory/threads/flow-thread?agentId=flow-agent", "/resourceId", json!("flow-resource")),
+        post(
+            "POST /api/memory/threads",
+            "/api/memory/threads?agentId=flow-agent",
+            json!({"threadId":"flow-thread-2","resourceId":"flow-resource","title":"Flow thread two"}),
+        )
+        .status(&[200])
+        .save("flow_thread_2", "/id"),
+        post(
             "POST /api/memory/save-messages",
             "/api/memory/save-messages?agentId=flow-agent",
-            json!({"messages":[{"id":"m1","role":"user","content":{"format":2,"parts":[{"type":"text","text":"hi"}]},"threadId":"flow-thread","resourceId":"flow-resource","createdAt":"2027-01-01T00:00:00Z"}]}),
+            json!({"messages":[{"id":"flow-m1","role":"user","content":{"format":2,"parts":[{"type":"text","text":"hi"}]},"threadId":"{flow_thread}","resourceId":"flow-resource","createdAt":"2027-01-01T00:00:00Z"}]}),
         )
-        .status(&[200, 404]),
+        .status(&[200])
+        .read("/api/memory/threads/{flow_thread}/messages?agentId=flow-agent", "/messages/0/id", json!("flow-m1")),
+        post(
+            "POST /api/memory/save-messages",
+            "/api/memory/save-messages?agentId=flow-agent",
+            json!({}),
+        )
+        .status(&[400])
+        .has("/error", json!("Messages should be an array")),
+        post(
+            "POST /api/memory/save-messages",
+            "/api/memory/save-messages?agentId=flow-agent",
+            json!({"messages":[{"id":"flow-m9","role":"user","content":{"format":2,"parts":[{"type":"text","text":"hi"}]},"threadId":"00000000-0000-4000-8000-000000000001","resourceId":"flow-resource","createdAt":"2027-01-01T00:00:00Z"}]}),
+        )
+        .status(&[404]),
+        post(
+            "POST /api/memory/threads/:threadId/clone",
+            "/api/memory/threads/{flow_thread}/clone?agentId=flow-agent",
+            json!({"newThreadId":"flow-clone","resourceId":"flow-resource","title":"Flow clone"}),
+        )
+        .status(&[200])
+        .has("/thread/id", json!("flow-clone"))
+        .read("/api/memory/threads/flow-clone?agentId=flow-agent", "/title", json!("Flow clone")),
+        post(
+            "POST /api/memory/threads/:threadId/clone",
+            "/api/memory/threads/00000000-0000-4000-8000-000000000001/clone?agentId=flow-agent",
+            json!({"resourceId":"flow-resource"}),
+        )
+        .status(&[404]),
+        post(
+            "POST /api/memory/threads/:threadId/branch",
+            "/api/memory/threads/{flow_thread}/branch?agentId=flow-agent",
+            json!({"branchPointMessageId":"flow-m1","title":"Flow branch"}),
+        )
+        .status(&[200])
+        .has("/thread/title", json!("Flow branch")),
+        post(
+            "POST /api/memory/threads/:threadId/transfer",
+            "/api/memory/threads/{flow_thread_2}/transfer?agentId=flow-agent",
+            json!({"resourceId":"flow-resource-2"}),
+        )
+        .status(&[200])
+        .read("/api/memory/threads/{flow_thread_2}?agentId=flow-agent", "/resourceId", json!("flow-resource-2")),
+        post(
+            "POST /api/memory/threads/:threadId/transfer",
+            "/api/memory/threads/{flow_thread_2}/transfer?agentId=flow-agent",
+            json!({}),
+        )
+        .status(&[400]),
+        post(
+            "POST /api/memory/threads/:threadId/working-memory",
+            "/api/memory/threads/{flow_thread}/working-memory?agentId=flow-agent",
+            json!({"workingMemory":"# Notes","resourceId":"flow-resource","memoryConfig":{"workingMemory":{"enabled":true,"scope":"resource"}}}),
+        )
+        .status(&[200])
+        .has("/success", json!(true))
+        .read("/api/memory/threads/{flow_thread}/working-memory?agentId=flow-agent&resourceId=flow-resource&memoryConfig=%7B%22workingMemory%22%3A%7B%22enabled%22%3Atrue%2C%22scope%22%3A%22resource%22%7D%7D", "/workingMemory", json!("# Notes")),
+        post(
+            "POST /api/memory/threads/:threadId/working-memory",
+            "/api/memory/threads/{flow_thread}/working-memory?agentId=flow-agent",
+            json!({"resourceId":"flow-resource"}),
+        )
+        .status(&[400]),
+        post(
+            "POST /api/memory/observational-memory/buffer-status",
+            "/api/memory/observational-memory/buffer-status",
+            json!({"agentId":"flow-agent","resourceId":"flow-resource","threadId":"{flow_thread}"}),
+        )
+        .status(&[200])
+        .has("/record", json!(null)),
+        post(
+            "POST /api/memory/observational-memory/buffer-status",
+            "/api/memory/observational-memory/buffer-status",
+            json!({"resourceId":"flow-resource"}),
+        )
+        .status(&[400]),
         post(
             "POST /api/memory/messages/delete",
             "/api/memory/messages/delete?agentId=flow-agent",
-            json!({"messageIds":["m1"]}),
-        )
-        .status(&[200, 404]),
-        post(
-            "POST /api/memory/network/threads",
-            "/api/memory/network/threads",
-            json!({"resourceId":"flow-resource","title":"Flow thread","metadata":{"k":"v"}}),
-        )
-        .status(&[200, 201])
-        .save("network_thread", "/thread/id"),
-        post(
-            "PATCH /api/memory/network/threads/:threadId",
-            "/api/memory/network/threads/{network_thread}",
-            json!({"title":"Renamed thread","resourceId":"flow-resource"}),
+            json!({"messageIds":["flow-m1"]}),
         )
         .status(&[200])
-        .has("/title", json!("Renamed thread")),
+        .has("/success", json!(true))
+        .read("/api/memory/threads/{flow_thread}/messages?agentId=flow-agent", "/total", json!(0)),
+        post(
+            "POST /api/memory/messages/delete",
+            "/api/memory/messages/delete?agentId=flow-agent",
+            json!({}),
+        )
+        .status(&[400]),
+        post(
+            "POST /api/memory/network/threads",
+            "/api/memory/network/threads?agentId=flow-agent",
+            json!({"resourceId":"flow-resource","title":"Flow network thread","metadata":{"k":"v"}}),
+        )
+        .status(&[200])
+        .save("network_thread", "/id")
+        .has("/title", json!("Flow network thread")),
+        post(
+            "PATCH /api/memory/network/threads/:threadId",
+            "/api/memory/network/threads/{network_thread}?agentId=flow-agent",
+            json!({"title":"Renamed network thread","resourceId":"flow-resource"}),
+        )
+        .status(&[200])
+        .has("/title", json!("Renamed network thread")),
         post(
             "POST /api/memory/network/save-messages",
-            "/api/memory/network/save-messages",
+            "/api/memory/network/save-messages?agentId=flow-agent",
             json!({"messages":[{"id":"nm1","role":"user","content":{"format":2,"parts":[{"type":"text","text":"hi"}]},"threadId":"{network_thread}","resourceId":"flow-resource","createdAt":"2027-01-01T00:00:00Z"}]}),
         )
-        .status(&[200]),
+        .status(&[200])
+        .read("/api/memory/threads/{network_thread}/messages?agentId=flow-agent", "/messages/0/id", json!("nm1")),
         post(
             "POST /api/memory/network/messages/delete",
-            "/api/memory/network/messages/delete",
+            "/api/memory/network/messages/delete?agentId=flow-agent",
             json!({"messageIds":["nm1"]}),
         )
-        .status(&[200]),
-        post(
-            "POST /api/memory/observational-memory/buffer-status",
-            "/api/memory/observational-memory/buffer-status?agentId=flow-agent",
-            json!({"threadId":"flow-thread","resourceId":"flow-resource"}),
-        )
-        .status(&[200, 404]),
-        post(
-            "POST /api/memory/threads/:threadId/branch",
-            "/api/memory/threads/flow-thread/branch?agentId=flow-agent",
-            json!({"resourceId":"flow-resource","fromMessageId":"m1"}),
-        )
-        .status(&[200, 201, 404]),
-        post(
-            "POST /api/memory/threads/:threadId/clone",
-            "/api/memory/threads/flow-thread/clone?agentId=flow-agent",
-            json!({"resourceId":"flow-resource"}),
-        )
-        .status(&[200, 201, 404]),
-        post(
-            "POST /api/memory/threads/:threadId/transfer",
-            "/api/memory/threads/flow-thread/transfer?agentId=flow-agent",
-            json!({"resourceId":"flow-resource","toResourceId":"flow-resource-2"}),
-        )
-        .status(&[200, 404]),
-        post(
-            "POST /api/memory/threads/:threadId/working-memory",
-            "/api/memory/threads/flow-thread/working-memory?agentId=flow-agent",
-            json!({"resourceId":"flow-resource","content":"# Notes\n- flow"}),
-        )
-        .status(&[200, 404]),
+        .status(&[200])
+        .read("/api/memory/threads/{network_thread}/messages?agentId=flow-agent", "/total", json!(0)),
         post(
             "POST /api/datasets/:datasetId/compare",
             "/api/datasets/flow-dataset/compare",
