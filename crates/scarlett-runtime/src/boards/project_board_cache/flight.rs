@@ -36,14 +36,10 @@ impl Wake for TaskWake {
         {
             queue.push_back(self.entry);
         }
-        if self.core.busy.load(Ordering::Acquire) == 0 {
-            let callers = self
-                .core
-                .outer
-                .lock()
-                .map(|mut callers| std::mem::take(&mut *callers))
-                .unwrap_or_default();
-            for caller in callers {
+        if self.core.busy.load(Ordering::Acquire) == 0
+            && let Ok(mut callers) = self.core.outer.lock()
+        {
+            for caller in std::mem::take(&mut *callers) {
                 caller.wake();
             }
         }
@@ -143,7 +139,10 @@ impl Sched {
     fn install(&self, future: Fut<()>) -> Entry {
         let mut slots = self.slots.borrow_mut();
         let reused = self.free.borrow_mut().pop();
-        let id = reused.unwrap_or(slots.len());
+        let id = match reused {
+            Some(id) => id,
+            None => slots.len(),
+        };
         let generation = slots.get(id).map_or(0, |slot| slot.generation + 1);
         let waker = Waker::from(Arc::new(TaskWake {
             entry: (id, generation),
@@ -202,17 +201,10 @@ impl Sched {
             callers.push(caller.clone());
         }
         self.core.busy.fetch_add(1, Ordering::AcqRel);
-        loop {
-            let next = self
-                .core
-                .queue
-                .lock()
-                .ok()
-                .and_then(|mut queue| queue.pop_front());
-            match next {
-                Some(entry) => self.poll_entry(entry),
-                None => break,
-            }
+        let mut next = self.core.queue.lock().map(|mut queue| queue.pop_front());
+        while let Ok(Some(entry)) = next {
+            self.poll_entry(entry);
+            next = self.core.queue.lock().map(|mut queue| queue.pop_front());
         }
         self.core.busy.fetch_sub(1, Ordering::AcqRel);
     }

@@ -50,9 +50,12 @@ pub fn occupied_phases_of(
                 occupied.len() - 1
             }
         };
+        let Some((_, stages)) = occupied.get_mut(at) else {
+            continue;
+        };
         for stage in &item.stages {
-            if !occupied[at].1.contains(stage) {
-                occupied[at].1.push(stage.clone());
+            if !stages.contains(stage) {
+                stages.push(stage.clone());
             }
         }
     }
@@ -96,6 +99,9 @@ impl BoardSource {
 
 pub fn to_board_source(boards: Option<Rc<BoardRegistry>>) -> BoardSource {
     BoardSource {
-        code_registry: boards.unwrap_or_default(),
+        code_registry: match boards {
+            Some(boards) => boards,
+            None => Rc::default(),
+        },
     }
 }

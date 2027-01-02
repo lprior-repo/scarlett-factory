@@ -285,7 +285,10 @@ fn resolve_goal(label: &str, goal: &GoalDecl) -> BoardResult<Goal> {
     let max_runs = match goal.max_runs {
         None => None,
         Some(runs) if runs.fract() == 0.0 && (1.0..=f64::from(MAX_GOAL_RUNS)).contains(&runs) => {
-            Some(runs as u32)
+            match runs.to_string().parse::<u32>() {
+                Ok(runs) => Some(runs),
+                Err(_) => None,
+            }
         }
         Some(_) => {
             return refuse(format!(
@@ -515,9 +518,10 @@ fn resolve_context(key: &str, phase: &PhaseDecl) -> BoardResult<String> {
             "{label} sets both role and runner.context; drop the deprecated role."
         ));
     }
-    let context = declared
-        .or(phase.role.as_deref())
-        .unwrap_or(DEFAULT_PHASE_CONTEXT);
+    let context = match declared.or(phase.role.as_deref()) {
+        Some(context) => context,
+        None => DEFAULT_PHASE_CONTEXT,
+    };
     if !is_board_identifier(context) {
         return refuse(format!(
             "Working phase \"{key}\" must declare a valid context."
