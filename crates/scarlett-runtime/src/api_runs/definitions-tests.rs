@@ -144,6 +144,49 @@ async fn freezes_exact_source_and_isolates_projects() {
 }
 
 #[tokio::test]
+async fn prepared_run_admits_with_the_callers_transaction() {
+    let pool = pool().await;
+    let project = scope(Uuid::new_v4());
+    let version = WorkflowVersion {
+        entrypoint: "workflow.yaml".to_owned(),
+        files: BTreeMap::from([("workflow.yaml".to_owned(), YAML.to_owned())]),
+        workflow_dependencies: BTreeMap::new(),
+    };
+    let stored = super::super::versions::create(&pool, &project, &version)
+        .await
+        .unwrap();
+    let prepared = prepare_run(intent(stored.id), &stored).unwrap();
+    let run_id = prepared.run_id();
+    let mut transaction = pool.begin().await.unwrap();
+    let created = create_prepared_run_in(&mut transaction, &project, prepared, principal())
+        .await
+        .unwrap();
+    assert_eq!(created.id, run_id);
+    transaction.rollback().await.unwrap();
+    assert!(matches!(
+        get(&pool, &project, run_id).await,
+        Err(DefinitionError::NotFound(_))
+    ));
+
+    let prepared = prepare_run(intent(stored.id), &stored).unwrap();
+    let committed_id = prepared.run_id();
+    let mut transaction = pool.begin().await.unwrap();
+    create_prepared_run_in(&mut transaction, &project, prepared, principal())
+        .await
+        .unwrap();
+    transaction.commit().await.unwrap();
+    let native_scope = crate::api_runs::Scope::new("org", project.project().to_string()).unwrap();
+    let native = crate::api_runs::get(
+        &pool,
+        &native_scope,
+        crate::api_runs::ulid_to_uuid(committed_id.0),
+    )
+    .await
+    .unwrap();
+    assert_eq!(native.id, crate::api_runs::ulid_to_uuid(committed_id.0));
+}
+
+#[tokio::test]
 async fn duplicate_definition_is_rejected_before_native_replay() {
     let pool = pool().await;
     let project = scope(Uuid::new_v4());

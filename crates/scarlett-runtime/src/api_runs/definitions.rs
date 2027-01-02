@@ -910,6 +910,30 @@ pub async fn workflow(
     })
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct PreparedRun {
+    pub definition: PreparedDefinition,
+    intent: RunIntent,
+}
+
+impl PreparedRun {
+    #[must_use]
+    pub fn run_id(&self) -> Ulid {
+        self.definition.run_id
+    }
+}
+
+pub fn prepare_run(
+    intent: RunIntent,
+    version: &StoredVersion,
+) -> Result<PreparedRun, DefinitionError> {
+    let title = intent.validate()?;
+    let title = title.unwrap_or_else(|| version.name.clone());
+    let run_id = Ulid(ulid::Ulid::new());
+    let definition = prepare(run_id, &intent, version, title)?;
+    Ok(PreparedRun { definition, intent })
+}
+
 pub trait RunDefinitions: Send + Sync + 'static {
     fn create<'a>(
         &'a self,
@@ -947,12 +971,31 @@ pub async fn create_run_with_version<R: RunDefinitions + ?Sized>(
     principal: Principal,
     version: StoredVersion,
 ) -> Result<CreatedRun, DefinitionError> {
-    let title = intent.validate()?;
-    let title = title.unwrap_or_else(|| version.name.clone());
-    let run_id = Ulid(ulid::Ulid::new());
-    let definition = prepare(run_id, &intent, &version, title)?;
-    runs.create(scope.clone(), definition, intent, principal)
-        .await
+    let prepared = prepare_run(intent, &version)?;
+    runs.create(
+        scope.clone(),
+        prepared.definition,
+        prepared.intent,
+        principal,
+    )
+    .await
+}
+
+pub async fn create_prepared_run_in(
+    transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    scope: &ProjectScope,
+    prepared: PreparedRun,
+    principal: Principal,
+) -> Result<CreatedRun, DefinitionError> {
+    let stored = super::definitions_pg::start_native_run_in(
+        transaction,
+        scope,
+        &prepared.definition,
+        &prepared.intent,
+        &principal,
+    )
+    .await?;
+    Ok(stored.created_run())
 }
 
 #[cfg(test)]
