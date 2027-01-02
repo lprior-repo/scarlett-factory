@@ -789,32 +789,15 @@ impl RouteDraft {
             ..
         } = self;
         rsx! {
-            input {
-                r#type: "hidden",
-                name: "target-join-closed-present",
-                value: "true",
-            }
-            if edited_target_join_closed() {
-                label {
-                    input {
-                        r#type: "checkbox",
-                        name: "target-join-closed",
-                        checked: true,
-                        disabled: busy(),
-                        onchange: move |event| edited_target_join_closed.set(event.checked()),
-                    }
-                    "Join pull requests to their closed issue"
+            label {
+                input {
+                    r#type: "checkbox",
+                    name: "target-join-closed",
+                    checked: edited_target_join_closed(),
+                    disabled: busy(),
+                    onchange: move |event| edited_target_join_closed.set(event.checked()),
                 }
-            } else {
-                label {
-                    input {
-                        r#type: "checkbox",
-                        name: "target-join-closed",
-                        disabled: true,
-                        onchange: move |event| edited_target_join_closed.set(event.checked()),
-                    }
-                    "Join pull requests to their closed issue"
-                }
+                "Join pull requests to their closed issue"
             }
         }
     }

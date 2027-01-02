@@ -180,9 +180,9 @@ fn TestRun(
 ) -> Element {
     let mut trial = use_signal(|| None::<Trial>);
     let lookup_project = project_id.clone();
-    let mut result = use_resource(use_reactive!(|(lookup_project, subject)| {
-        let trial = trial();
-        async move { run(&lookup_project, &subject, trial.as_ref(), None).await }
+    let trial_event = trial();
+    let mut result = use_resource(use_reactive!(|(lookup_project, subject, trial_event)| {
+        async move { run(&lookup_project, &subject, trial_event.as_ref(), None).await }
     }));
     let loading = matches!(*result.state().read(), UseResourceState::Pending);
     rsx! {
