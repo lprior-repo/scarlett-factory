@@ -49,9 +49,8 @@ enum SourceRoot {
 }
 
 struct TokenAuth {
-    _directory: tempfile::TempDir,
-    askpass: PathBuf,
-    token_file: PathBuf,
+    config_key: String,
+    config_value: String,
 }
 
 pub struct ResolvedRevision {
@@ -78,7 +77,7 @@ impl GitSource {
                 let auth = mirror
                     .token_env
                     .as_deref()
-                    .map(prepare_token_auth)
+                    .map(|name| prepare_token_auth(name, url))
                     .transpose()?;
                 let destination = path_string(directory.path())?;
                 let output = run_git(
@@ -219,36 +218,38 @@ pub fn pinned_provenance(
     )
 }
 
-fn prepare_token_auth(name: &str) -> Result<TokenAuth, MaterializeError> {
+fn prepare_token_auth(name: &str, url: &str) -> Result<TokenAuth, MaterializeError> {
     let token = std::env::var(name).map_err(|_| MaterializeError::CredentialsUnavailable)?;
-    if token.is_empty() {
+    token_auth(&token, url)
+}
+
+fn token_auth(token: &str, url: &str) -> Result<TokenAuth, MaterializeError> {
+    use base64::Engine;
+    let token = token.trim();
+    if token.is_empty() || token.bytes().any(|byte| byte.is_ascii_control()) {
         return Err(MaterializeError::CredentialsUnavailable);
     }
-    let directory =
-        tempfile::tempdir().map_err(|error| MaterializeError::Mapping(error.to_string()))?;
-    let token_file = directory.path().join("token");
-    let askpass = directory.path().join("askpass.sh");
-    write_private(&token_file, token.as_bytes())?;
-    write_private(
-        &askpass,
-        b"#!/bin/sh\ncase \"$1\" in\n  *sername*) printf '%s\\n' git ;;\n  *) cat \"$SCARLETT_GIT_TOKEN_FILE\" ;;\nesac\n",
-    )?;
+    let credential = base64::engine::general_purpose::STANDARD.encode(format!("git:{token}"));
     Ok(TokenAuth {
-        _directory: directory,
-        askpass,
-        token_file,
+        config_key: format!("http.{url}.extraHeader"),
+        config_value: format!("Authorization: Basic {credential}"),
     })
 }
 
-fn write_private(path: &Path, bytes: &[u8]) -> Result<(), MaterializeError> {
-    use std::os::unix::fs::OpenOptionsExt;
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true).mode(0o600);
-    let mut file = options
-        .open(path)
-        .map_err(|error| MaterializeError::Mapping(error.to_string()))?;
-    std::io::Write::write_all(&mut file, bytes)
-        .map_err(|error| MaterializeError::Mapping(error.to_string()))
+fn redact_secret(output: &mut Vec<u8>, secret: &str) {
+    let needle = secret.as_bytes();
+    if needle.is_empty() || output.len() < needle.len() {
+        return;
+    }
+    let mut index = 0;
+    while index + needle.len() <= output.len() {
+        if output[index..index + needle.len()] == *needle {
+            output.splice(index..index + needle.len(), b"[redacted]".iter().copied());
+            index += b"[redacted]".len();
+        } else {
+            index += 1;
+        }
+    }
 }
 
 struct GitOutput {
@@ -276,13 +277,16 @@ fn run_git(
         .env_remove("GIT_ASKPASS")
         .env_remove("SSH_ASKPASS")
         .env_remove("GIT_CONFIG_GLOBAL")
+        .env_remove("GIT_CONFIG_COUNT")
+        .env_remove("SCARLETT_GIT_TOKEN_FILE")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     if let Some(auth) = auth {
         command
-            .env("GIT_ASKPASS", &auth.askpass)
-            .env("SCARLETT_GIT_TOKEN_FILE", &auth.token_file);
+            .env("GIT_CONFIG_COUNT", "1")
+            .env("GIT_CONFIG_KEY_0", &auth.config_key)
+            .env("GIT_CONFIG_VALUE_0", &auth.config_value);
     }
     let mut child = command
         .spawn()
@@ -316,7 +320,10 @@ fn run_git(
         }
     };
     let stdout = join_reader(out_reader)?;
-    let stderr = join_reader(err_reader)?;
+    let mut stderr = join_reader(err_reader)?;
+    if let Some(auth) = auth {
+        redact_secret(&mut stderr, &auth.config_value);
+    }
     if stdout.len() > limit || stderr.len() > limit {
         return Err(MaterializeError::Git(
             "git output exceeded its limit".to_owned(),
@@ -449,6 +456,8 @@ fn git_failure(operation: &str, stderr: &[u8]) -> MaterializeError {
 
 #[cfg(test)]
 mod tests {
+    use base64::Engine;
+
     use super::*;
 
     fn paths(values: &[&str]) -> Vec<String> {
@@ -479,6 +488,37 @@ mod tests {
         assert!(select_entrypoint(&tree, "../release.yaml").is_err());
         assert!(select_entrypoint(&tree, "/release.yaml").is_err());
         assert!(select_entrypoint(&tree, "release.yml").is_err());
+    }
+
+    #[test]
+    fn token_auth_builds_url_scoped_header_without_script_or_argv() {
+        let auth = token_auth("secret-token", "https://example.invalid/acme/project.git")
+            .unwrap_or_else(|error| panic!("credential: {error}"));
+        assert_eq!(
+            auth.config_key,
+            "http.https://example.invalid/acme/project.git.extraHeader"
+        );
+        assert_eq!(
+            auth.config_value,
+            format!(
+                "Authorization: Basic {}",
+                base64::engine::general_purpose::STANDARD.encode("git:secret-token")
+            )
+        );
+        assert!(!auth.config_value.contains("secret-token"));
+        assert!(token_auth("", "https://example.invalid/acme/project.git").is_err());
+        assert!(token_auth("bad\ntoken", "https://example.invalid/acme/project.git").is_err());
+    }
+
+    #[test]
+    fn redact_secret_replaces_authorization_header() {
+        let auth = token_auth("secret-token", "https://example.invalid/acme/project.git")
+            .unwrap_or_else(|error| panic!("credential: {error}"));
+        let mut stderr = format!("fatal: {}\n", auth.config_value).into_bytes();
+        redact_secret(&mut stderr, &auth.config_value);
+        let text = String::from_utf8(stderr).unwrap_or_else(|error| panic!("stderr: {error}"));
+        assert!(!text.contains("Z2l0OnNlY3JldC10b2tlbg=="));
+        assert!(text.contains("[redacted]"));
     }
 
     #[test]
