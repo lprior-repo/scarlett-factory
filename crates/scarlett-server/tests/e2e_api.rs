@@ -2,6 +2,7 @@ mod agent_streams;
 mod bodies;
 mod cases;
 mod contracts;
+mod coverage;
 mod costs;
 #[allow(dead_code)]
 mod e2e_support;
