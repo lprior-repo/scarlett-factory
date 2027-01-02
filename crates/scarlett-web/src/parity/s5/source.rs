@@ -92,8 +92,12 @@ mod tests {
     fn source_refresh_error_retains_last_success_and_reports_separately() {
         let current = data("workflow: current");
         let error = ApiError::transport("offline");
-        let (next, refresh_error) = shell::apply_generation(2, 2, &current, Err(error.clone())).unwrap();
-        assert_eq!(next.unwrap().unwrap().body.as_deref(), Some("workflow: current"));
+        let (next, refresh_error) =
+            shell::apply_generation(2, 2, &current, Err(error.clone())).unwrap();
+        assert_eq!(
+            next.unwrap().unwrap().body.as_deref(),
+            Some("workflow: current")
+        );
         assert_eq!(refresh_error, Some(error));
     }
 
@@ -101,9 +105,14 @@ mod tests {
     fn source_out_of_order_response_cannot_replace_newer_generation() {
         let current = data("workflow: new");
         assert!(
-            shell::apply_generation(2, 1, &current, Ok(SourceData {
-                body: Some("workflow: old".to_owned()),
-            }))
+            shell::apply_generation(
+                2,
+                1,
+                &current,
+                Ok(SourceData {
+                    body: Some("workflow: old".to_owned()),
+                })
+            )
             .is_none()
         );
     }

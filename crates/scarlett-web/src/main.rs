@@ -33,16 +33,18 @@ mod nav;
 mod new_session;
 mod operations;
 mod overview;
-mod parity;
 mod pages;
+mod parity;
 mod routes;
 mod rule_decisions;
+mod s3;
 mod schedules;
 mod sessions;
 mod settings;
 mod shell;
 mod stored_agents;
 mod ui;
+mod view;
 mod workflow_runs;
 
 fn main() {

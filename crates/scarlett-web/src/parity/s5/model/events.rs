@@ -52,8 +52,7 @@ pub fn filtered(
             let view = view(item);
             category_filter.is_none_or(|categories| {
                 categories.contains(view.category) || categories.contains(view.event_category)
-            })
-                && stage.is_none_or(|stage| view.stage.as_deref() == Some(stage))
+            }) && stage.is_none_or(|stage| view.stage.as_deref() == Some(stage))
                 && (needle.is_empty()
                     || format!("{} {} {}", view.event_name, view.id, view.detail)
                         .to_lowercase()
@@ -227,7 +226,14 @@ mod tests {
             3
         );
         assert_eq!(
-            filtered(&items, "", Some(&HashSet::new()), None, EventOrder::OldestFirst).len(),
+            filtered(
+                &items,
+                "",
+                Some(&HashSet::new()),
+                None,
+                EventOrder::OldestFirst
+            )
+            .len(),
             0
         );
         assert_eq!(view(&items[0]).stage_key.as_deref(), Some("1:2"));

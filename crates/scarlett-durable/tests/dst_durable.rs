@@ -309,7 +309,7 @@ fn timer_queue_randomized_out_of_order_firing_is_monotonic() {
         }
         let mut previous = SystemTime::UNIX_EPOCH;
         for offset in 0..24u64 {
-            let entry = run_ready(queue.await_timer_with_now(|| now));
+            let entry = run_ready(queue.await_timer_with_now(|| now)).expect("timer was inserted");
             let at = entry.sleep_until();
             assert_eq!(at, base + Duration::from_millis(offset));
             assert!(previous <= at);

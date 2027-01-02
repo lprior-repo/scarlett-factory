@@ -236,9 +236,7 @@ pub fn apply_generation<T: Clone>(
     }
     let update = match next {
         Ok(value) => (Some(Ok(value)), None),
-        Err(error) if current.as_ref().is_some_and(Result::is_ok) => {
-            (current.clone(), Some(error))
-        }
+        Err(error) if current.as_ref().is_some_and(Result::is_ok) => (current.clone(), Some(error)),
         Err(error) => (Some(Err(error)), None),
     };
     Some(update)
@@ -471,7 +469,8 @@ mod tests {
         let (data, refresh_error) = apply_generation(2, 2, &current, Err(error.clone())).unwrap();
         assert_eq!(data, current);
         assert_eq!(refresh_error, Some(error));
-        let (data, refresh_error) = apply_generation(3, 3, &current, Ok("latest".to_owned())).unwrap();
+        let (data, refresh_error) =
+            apply_generation(3, 3, &current, Ok("latest".to_owned())).unwrap();
         assert_eq!(data, Some(Ok("latest".to_owned())));
         assert_eq!(refresh_error, None);
     }
@@ -479,7 +478,8 @@ mod tests {
     #[test]
     fn initial_errors_do_not_become_retained_data() {
         let error = ApiError::transport("offline");
-        let (data, refresh_error) = apply_generation::<String>(1, 1, &None, Err(error.clone())).unwrap();
+        let (data, refresh_error) =
+            apply_generation::<String>(1, 1, &None, Err(error.clone())).unwrap();
         assert_eq!(data, Some(Err(error)));
         assert_eq!(refresh_error, None);
     }
