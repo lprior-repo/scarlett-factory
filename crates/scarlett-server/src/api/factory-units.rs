@@ -18,6 +18,8 @@ use scarlett_runtime::adapters::{
     skill_overrides_write as factory_skill_overrides_write,
     source_control_settings_write as factory_source_control_settings_write,
 };
+#[path = "fabro/definitions.rs"]
+pub mod fabro_definitions;
 #[cfg(test)]
 #[path = "factory-mounted-contracts.rs"]
 mod factory_mounted_contracts;
@@ -374,7 +376,7 @@ mod observability_traces;
 #[path = "factory-observability-traces-ma09-tests.rs"]
 mod observability_traces_ma09_tests;
 pub(crate) use factory_scarlett_api_schedules::{
-    SCHEDULE_DRAIN_BUDGET, ScheduleWake, run_schedules,
+    SCHEDULE_DRAIN_BUDGET, ScheduleWake, run_schedules, run_schedules_ma18,
 };
 
 pub(crate) async fn run_workflow_recovery(
@@ -502,7 +504,7 @@ mod factory_provider_listing;
 #[path = "factory-queue-health.rs"]
 mod factory_queue_health;
 #[path = "factory-request-auth.rs"]
-mod factory_request_auth;
+pub(crate) mod factory_request_auth;
 #[path = "factory-request-gate.rs"]
 mod factory_request_gate;
 #[path = "factory-route-dispatch-supervisor.rs"]
@@ -764,6 +766,8 @@ pub(crate) mod builtin_mcp;
 pub(crate) mod mcp_metadata;
 #[path = "fabro/sandboxes.rs"]
 pub(crate) mod fabro_sandboxes;
+#[path = "fabro/sandboxes-production.rs"]
+pub(crate) mod fabro_sandboxes_production;
 #[cfg(test)]
 #[path = "fabro/sandboxes-tests.rs"]
 mod fabro_sandboxes_tests;

@@ -612,6 +612,41 @@ fn selecting_a_saved_query_makes_the_loaded_draft_clean() {
 }
 
 #[test]
+fn selecting_while_delete_is_pending_invalidates_the_original_dialog_target() {
+    let mut model = EditorModel::for_project("project-a", EditorDraft::default());
+    model.select_query(SavedQuery {
+        id: "query-a".to_owned(),
+        name: "Query A".to_owned(),
+        sql: "SELECT 1".to_owned(),
+        created_at: None,
+        updated_at: None,
+    });
+    let stale_target = model.delete_target().unwrap();
+    assert_eq!(model.request_delete(), Ok("query-a".to_owned()));
+    model.select_query(SavedQuery {
+        id: "query-b".to_owned(),
+        name: "Query B".to_owned(),
+        sql: "SELECT 2".to_owned(),
+        created_at: None,
+        updated_at: None,
+    });
+    assert!(!model.owns_delete_target(&stale_target));
+    assert_ne!(model.delete_target(), Some(stale_target));
+    assert!(!model.deleting);
+    assert_eq!(model.failed_delete, None);
+    assert!(model.retry().is_none());
+    assert_eq!(
+        model.finish_delete_for("project-a", &stale_target, Ok(())),
+        None
+    );
+    assert_eq!(model.query_id.as_deref(), Some("query-b"));
+    assert_eq!(model.draft.name, "Query B");
+    let current_target = model.delete_target().unwrap();
+    assert_eq!(current_target.query_id, "query-b");
+    assert_eq!(model.request_delete(), Ok("query-b".to_owned()));
+}
+
+#[test]
 fn a_failed_create_cannot_retry_with_the_edited_draft() {
     let mut model = EditorModel::new(EditorDraft::default());
     let original = model.begin_save().unwrap();

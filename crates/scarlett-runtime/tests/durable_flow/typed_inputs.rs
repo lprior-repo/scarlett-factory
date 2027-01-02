@@ -83,7 +83,7 @@ async fn pinned_inputs_survive_owner_replacement_and_drive_the_steps() -> Test {
     );
     let log = projects::records(pool, PROJECT, run, 0, -1, 100).await?;
     let started = log.iter().find_map(|r| match serde_json::from_str::<Event>(&r.body) {
-        Ok(Event::Started { context, .. }) => Some(context),
+        Ok(Event::Started { context, .. } | Event::StartedUnder { context, .. }) => Some(context),
         _ => None,
     });
     let context = started.ok_or("missing Started record")?;

@@ -80,7 +80,7 @@ pub(in crate::units) async fn get_agent_skill(
             );
         };
         let key = identifier.clone();
-        match registrations::read(&storage, &auth, id, move |checkout| {
+        match registrations::read_scoped(&storage, &auth, &scope, id, move |checkout| {
             workspace_skills::assigned_detail(checkout, &key, assignments.as_ref())
         })
         .await

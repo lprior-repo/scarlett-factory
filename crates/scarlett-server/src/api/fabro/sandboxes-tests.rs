@@ -914,14 +914,10 @@ async fn project_isolation_foreign_run_returns_404() {
         .body(Body::empty())
         .expect("request");
     let (mut parts, body) = request.into_parts();
-    parts.extensions.insert(Principal::User {
-        org: "local".to_string(),
-        project_ids: vec!["default".to_string()],
-    });
-    parts.extensions.insert(ProjectScope {
-        org: "local".to_string(),
-        project: "other-project".to_string(),
-    });
+    parts.extensions.insert(user_principal());
+    parts
+        .extensions
+        .insert(ProjectScope::new("local", uuid::Uuid::from_u128(2)));
     let request = Request::from_parts(parts, body);
     let response = app.oneshot(request).await.expect("response");
     assert_eq!(response.status(), StatusCode::NOT_FOUND);

@@ -7,6 +7,118 @@ const V4_PLAN: &str = ".legacycode/plans/nested/example.md";
 const COMPAT_PLAN: &str = ".scarlettcode/plans/example.md";
 const EARLIER_PLAN: &str = ".mastracode/plans/nested/example.md";
 
+#[tokio::test]
+async fn stored_agent_workspace_reference_is_limited_to_its_project() -> TestResult {
+    let fx = Fixture::new().await?;
+    fs::create_dir_all(fx.checkout.join(".artifacts/plans"))?;
+    fs::write(fx.checkout.join(PLAN), "# Project A plan\n")?;
+    let skill = fx.checkout.join(".agents/skills/demo-skill");
+    fs::create_dir_all(&skill)?;
+    fs::write(
+        skill.join("SKILL.md"),
+        "---\nname: demo-skill\ndescription: Project A skill\n---\n\nProject A instructions.\n",
+    )?;
+    fx.publish().await?;
+    let other = "7b000000-0000-4000-8000-000000000007";
+    sqlx::query(
+        "INSERT INTO factory_projects (id,org_id,created_by,name,created_at,updated_at) \
+         VALUES ($1::uuid,'local','local','Project B',now(),now())",
+    )
+    .bind(other)
+    .execute(&fx.pool)
+    .await?;
+    let (status, created) = fx
+        .request(
+            Method::POST,
+            "/api/stored/agents",
+            Some(json!({
+                "id":"planner",
+                "name":"Planner",
+                "instructions":"Plan",
+                "model":{"provider":"openai","name":"gpt-4o-mini"},
+                "tools":{"plan":{"id":"submit_plan"}},
+                "workspace":{"type":"id","workspaceId":KEY},
+                "autoPublish":true
+            })),
+        )
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    let (status, created) = fx
+        .request_project(
+            Method::POST,
+            "/api/stored/agents",
+            Some(json!({
+                "id":"planner",
+                "name":"Planner",
+                "instructions":"Plan",
+                "model":{"provider":"openai","name":"gpt-4o-mini"},
+                "tools":{"plan":{"id":"submit_plan"}},
+                "autoPublish":true
+            })),
+            other,
+        )
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    sqlx::query(
+        "UPDATE scarlett_agent_versions SET workspace=$1::jsonb \
+         WHERE \"agentId\"='planner' AND org_id='local' AND project_id=$2::uuid",
+    )
+    .bind(json!({"type":"id","workspaceId":KEY}))
+    .bind(other)
+    .execute(&fx.pool)
+    .await?;
+    let plan = format!("{FILE}?path={PLAN}");
+    let (status, own_plan) = fx.request(Method::GET, &plan, None).await?;
+    assert_eq!(status, StatusCode::OK, "{own_plan}");
+    assert_eq!(own_plan["content"], "# Project A plan\n");
+    let (status, own_skill) = fx
+        .request(Method::GET, "/api/agents/planner/skills/demo-skill", None)
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{own_skill}");
+    assert_eq!(own_skill["instructions"], "Project A instructions.");
+    let (status, own_detail) = fx.request(Method::GET, "/api/agents/planner", None).await?;
+    assert_eq!(status, StatusCode::OK, "{own_detail}");
+    assert_eq!(own_detail["workspaceId"], KEY);
+    assert_eq!(
+        own_detail["workspaceTools"],
+        json!(["view", "file_stat", "find_files", "search_content"])
+    );
+    let (status, own_list) = fx.request(Method::GET, "/api/agents", None).await?;
+    assert_eq!(status, StatusCode::OK, "{own_list}");
+    assert_eq!(own_list["planner"]["workspaceId"], KEY);
+
+    let (status, foreign_plan) = fx.request_project(Method::GET, &plan, None, other).await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{foreign_plan}");
+    let (status, foreign_skill) = fx
+        .request_project(
+            Method::GET,
+            "/api/agents/planner/skills/demo-skill",
+            None,
+            other,
+        )
+        .await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{foreign_skill}");
+    let (status, foreign_detail) = fx
+        .request_project(Method::GET, "/api/agents/planner", None, other)
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{foreign_detail}");
+    assert!(
+        foreign_detail.get("workspaceId").is_none(),
+        "{foreign_detail}"
+    );
+    assert_eq!(foreign_detail["workspaceTools"], json!([]));
+    let (status, foreign_list) = fx
+        .request_project(Method::GET, "/api/agents", None, other)
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{foreign_list}");
+    assert!(
+        foreign_list["planner"].get("workspaceId").is_none(),
+        "{foreign_list}"
+    );
+    assert_eq!(foreign_list["planner"]["workspaceTools"], json!([]));
+    Ok(())
+}
+
 async fn create_planner(fx: &Fixture, bound: bool) -> TestResult<Value> {
     let mut body = json!({"id":"planner","name":"Planner","instructions":"Plan",
         "model":{"provider":"openai","name":"gpt-4o-mini"},"tools":{"plan":{"id":"submit_plan"}}});

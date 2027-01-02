@@ -1,8 +1,10 @@
 use rig_reqwest::reqwest;
 mod catalog_environment;
 mod gitlab_group_review;
+mod gitlab_pacing;
 mod connection_metadata;
 mod request_view;
+mod server_process;
 mod health_mode;
 mod launch_environment;
 mod launch_root;
@@ -494,6 +496,7 @@ mod fleet_catalog_startup_tests {
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
     logging::install();
+    server_process::mark_started();
     if let Some(address) = health_mode::address(std::env::args_os().skip(1))? {
         return serve_health_only(address).await;
     }
@@ -737,6 +740,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         "workflow history import complete; confirmed retirement of {retired} legacy snapshot(s)"
     );
     let listener = tokio::net::TcpListener::bind(address).await?;
+    server_process::mark_listening(listener.local_addr()?);
     let custom_providers = Arc::new(units::CustomProviders::new(
         pool.clone(),
         sandbox_env_key.clone(),
@@ -938,6 +942,12 @@ async fn main() -> Result<(), Box<dyn Error>> {
         stop.subscribe(),
         schedule_wake.clone(),
     ));
+    let schedules_ma18_wake = std::sync::Arc::new(tokio::sync::Notify::new());
+    let schedules_ma18 = tokio::spawn(units::run_schedules_ma18(
+        projects.clone(),
+        stop.subscribe(),
+        schedules_ma18_wake,
+    ));
     let workflow_recovery = tokio::spawn(units::run_workflow_recovery(
         projects.clone(),
         stop.subscribe(),
@@ -1006,6 +1016,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         group_review_result,
         review_comments_result,
         schedule_result,
+        schedules_ma18_result,
         workflow_recovery_result,
         experiment_scoring_result,
         managed_dataset_result,
@@ -1019,6 +1030,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
         drain_dispatch_worker("GitLab group review", group_review, Duration::from_secs(5)),
         drain_dispatch_worker("review comments", review_comments, Duration::from_secs(5)),
         drain_dispatch_worker("schedule", Some(schedules), units::SCHEDULE_DRAIN_BUDGET),
+        drain_dispatch_worker(
+            "schedule-ma18",
+            Some(schedules_ma18),
+            units::SCHEDULE_DRAIN_BUDGET,
+        ),
         drain_dispatch_worker(
             "workflow recovery",
             Some(workflow_recovery),
@@ -1050,6 +1066,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     group_review_result?;
     review_comments_result?;
     schedule_result?;
+    schedules_ma18_result?;
     workflow_recovery_result?;
     experiment_scoring_result?;
     managed_dataset_result?;

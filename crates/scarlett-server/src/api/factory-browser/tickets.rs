@@ -16,7 +16,7 @@ const PER_AGENT: u8 = 30;
 #[derive(Default)]
 pub(super) struct Tickets {
     outstanding: HashMap<String, (BrowserScope, Instant)>,
-    issued: HashMap<String, (Instant, u8)>,
+    issued: HashMap<BrowserScope, (Instant, u8)>,
 }
 
 impl Tickets {
@@ -32,20 +32,19 @@ impl Tickets {
                 "Too many outstanding browser stream upgrade tickets",
             ));
         }
+        let mut quota_scope = scope.clone();
+        quota_scope.thread_id = None;
         if self.issued.len() >= CAPACITY
-            && !self.issued.contains_key(&scope.agent_id)
+            && !self.issued.contains_key(&quota_scope)
             && let Some(oldest) = self
                 .issued
                 .iter()
                 .min_by_key(|(_, v)| v.0)
-                .map(|(agent, _)| agent.clone())
+                .map(|(scope, _)| scope.clone())
         {
             self.issued.remove(&oldest);
         }
-        let entry = self
-            .issued
-            .entry(scope.agent_id.clone())
-            .or_insert((now, 0));
+        let entry = self.issued.entry(quota_scope).or_insert((now, 0));
         if now.duration_since(entry.0) >= WINDOW {
             *entry = (now, 0);
         }
@@ -92,12 +91,13 @@ mod tests {
             agent_id: "a".into(),
             user_id: "local".into(),
             org_id: "one".into(),
+            project_id: uuid::Uuid::from_u128(1),
             thread_id: Some("t".into()),
         };
         let issued = tickets.issue(scope.clone(), now).unwrap();
         let key = issued["ticket"].as_str().unwrap();
         let mut foreign = scope.clone();
-        foreign.org_id = "other".into();
+        foreign.project_id = uuid::Uuid::from_u128(2);
         assert!(!tickets.consume(key, &foreign, now));
         assert!(tickets.consume(key, &scope, now + TTL - Duration::from_millis(1)));
         assert!(!tickets.consume(key, &scope, now + TTL - Duration::from_millis(1)));
