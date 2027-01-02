@@ -119,8 +119,8 @@ fn usage_aggregation(stat: UsageStat) -> &'static str {
     }
 }
 
-fn usage_facts(sql: &mut String, reduce_prices: bool) {
-    usage_samples(sql);
+fn usage_facts(sql: &mut String, reduce_prices: bool, scope: &ObservabilityScope) {
+    usage_samples(sql, scope);
     let source = if reduce_prices {
         priced_samples(sql);
         "priced_samples"
@@ -159,7 +159,8 @@ fn usage_facts(sql: &mut String, reduce_prices: bool) {
     sql.push_str(" FROM candidates c LEFT JOIN usage u USING (trace_id)");
 }
 
-fn usage_samples(sql: &mut String) {
+fn usage_samples(sql: &mut String, scope: &ObservabilityScope) {
+    let event_scope = scope.event_predicate("m.");
     let _ = write!(
         sql,
         r#"),
@@ -168,8 +169,7 @@ fn usage_samples(sql: &mut String) {
                 m.payload->>'traceId' AS trace_id, m.payload->>'name' AS name, m.payload
             FROM public.scarlett_observability_events m
             WHERE m.kind = 'metric' AND m.timestamp >= $1::timestamptz
-              AND COALESCE(m.payload->>'organizationId', 'local') = 'local'
-              AND COALESCE(m.payload->>'userId', 'local') = 'local'
+              AND {event_scope}
               AND jsonb_typeof(m.payload->'traceId') = 'string'
               AND jsonb_typeof(m.payload->'metricId') = 'string'
               AND jsonb_typeof(m.payload->'value') = 'number'
@@ -376,7 +376,7 @@ fn build(plan: &Plan, scope: &ObservabilityScope) -> Result<(String, Vec<Value>)
         let _ = write!(sql, " AND ({where_sql})");
     }
     if usage {
-        usage_facts(&mut sql, cost || plan.width_s.is_some());
+        usage_facts(&mut sql, cost || plan.width_s.is_some(), scope);
     }
     let measures: Vec<_> = plan
         .measures

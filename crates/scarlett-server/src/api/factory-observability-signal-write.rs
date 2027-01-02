@@ -547,11 +547,12 @@ async fn lock_trace(
         .await
         .map_err(db_error)?;
     let foreign = sqlx::query_scalar::<_, bool>(
-        "SELECT EXISTS (SELECT 1 FROM scarlett_observability_events WHERE payload->>'traceId'=$1 AND COALESCE(payload->>'organizationId','local') <> $2)
-            OR EXISTS (SELECT 1 FROM scarlett_ai_spans WHERE \"traceId\"=$1 AND COALESCE(\"organizationId\",'local') <> $2)",
+        "SELECT EXISTS (SELECT 1 FROM scarlett_observability_events WHERE payload->>'traceId'=$1 AND (COALESCE(payload->>'organizationId','local') <> $2 OR (project_id IS NOT NULL AND project_id <> $3)))
+            OR EXISTS (SELECT 1 FROM scarlett_ai_spans WHERE \"traceId\"=$1 AND (COALESCE(\"organizationId\",'local') <> $2 OR (project_id IS NOT NULL AND project_id <> $3)))",
     )
     .bind(trace_id)
     .bind(scope.organization_id())
+    .bind(scope.project_id())
     .fetch_one(&mut **tx)
     .await
     .map_err(db_error)?;

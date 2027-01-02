@@ -25,6 +25,8 @@ mod discovery;
 mod scope;
 #[path = "factory-observability-project-tests-signals.rs"]
 mod signals;
+#[path = "factory-observability-project-tests-traces.rs"]
+mod traces;
 
 type TestResult<T = ()> = Result<T, Box<dyn Error>>;
 

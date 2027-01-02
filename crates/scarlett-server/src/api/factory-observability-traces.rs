@@ -579,8 +579,13 @@ mod tests {
     use super::*;
     #[test]
     fn local_scope_is_explicit_and_fixed() {
-        assert!(SCOPE.contains("organizationId\" IS NULL OR \"organizationId\"='local'"));
-        assert!(SCOPE.contains("userId\" IS NULL OR \"userId\"='local'"));
+        let scope = ObservabilityScope::new(
+            &super::super::parity::ProjectScope::new("local", uuid::Uuid::from_u128(1)),
+            "local",
+        );
+        let predicate = scope.span_predicate("s.");
+        assert!(predicate.contains("COALESCE(s.\"organizationId\",'local')='local'"));
+        assert!(predicate.contains("s.project_id='00000000-0000-0000-0000-000000000001'::uuid"));
     }
     #[test]
     fn url_values_are_decoded() {
