@@ -816,10 +816,21 @@ mod tests {
             r#"{"count":-0.0,"tokens.input.sum":-0.0,"tokens.output.sum":0.0,"errorCount":-0.0}"#,
         )
         .unwrap();
+        assert!(row.calls.is_some_and(|v| v == 0.0 && v.is_sign_negative()));
+        assert!(
+            row.input_tokens
+                .is_some_and(|v| v == 0.0 && v.is_sign_negative())
+        );
+        assert!(
+            row.output_tokens
+                .is_some_and(|v| v == 0.0 && v.is_sign_positive())
+        );
+        assert!(row.errors.is_some_and(|v| v == 0.0 && v.is_sign_negative()));
         for value in [row.calls, row.input_tokens, row.output_tokens, row.errors] {
             assert_eq!(whole_number(value), "0");
         }
         assert_eq!(whole_number(Some(-f64::MIN_POSITIVE)), "—");
+        assert_eq!(whole_number(Some(-f64::from_bits(1))), "—");
         assert_eq!(whole_number(Some(f64::NAN)), "—");
         assert_eq!(whole_number(Some(0.5)), "0");
         assert_eq!(whole_number(Some(1.5)), "2");
