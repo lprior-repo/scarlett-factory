@@ -32,7 +32,7 @@ mod graph;
 #[path = "definitions-manifest.rs"]
 mod manifest;
 
-pub use graph::{graph_svg, svg_response};
+pub use graph::{dot_response, graph_dot, graph_svg, svg_response};
 pub use manifest::{
     ManifestGoal, ManifestTarget, ManifestWorkflow, PreflightCheck, PreflightCheckReport,
     PreflightDetail, PreflightResponse, PreflightSection, PreflightWorkflowSummary, RunManifest,
@@ -964,7 +964,7 @@ async fn run_graph_source(
     state: &AppState,
     headers: &HeaderMap,
     id: &str,
-) -> Result<String, ApiError> {
+) -> Result<(String, scarlett_flow::CheckedGraph), ApiError> {
     let actor = state.authority.authorize(headers).await?;
     let run_id = parse_run_id(id)?;
     let definition = definitions::get(&state.pool, &actor.scope(), run_id)
@@ -975,7 +975,10 @@ async fn run_graph_source(
             }
             other => definition_error(other),
         })?;
-    Ok(definition.source)
+    let graph = scarlett_flow::yaml::load(&definition.source)
+        .map_err(|_| ApiError::without_code(StatusCode::NOT_FOUND, "Graph not found."))?;
+    let name = versions::workflow_name("workflow.yaml", &definition.source);
+    Ok((name, graph))
 }
 
 async fn retrieve_run_graph(
@@ -984,10 +987,7 @@ async fn retrieve_run_graph(
     Path(id): Path<String>,
     Query(params): Query<GraphParams>,
 ) -> Result<Response, ApiError> {
-    let source = run_graph_source(&state, &headers, &id).await?;
-    let graph = scarlett_flow::yaml::load(&source)
-        .map_err(|_| ApiError::without_code(StatusCode::NOT_FOUND, "Graph not found."))?;
-    let name = versions::workflow_name("workflow.yaml", &source);
+    let (name, graph) = run_graph_source(&state, &headers, &id).await?;
     let direction = params.direction.as_deref().unwrap_or("LR");
     Ok(svg_response(graph_svg(graph.graph(), &name, direction)))
 }
@@ -997,13 +997,8 @@ async fn retrieve_run_graph_source(
     headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Result<Response, ApiError> {
-    let source = run_graph_source(&state, &headers, &id).await?;
-    Ok((
-        StatusCode::OK,
-        [(header::CONTENT_TYPE, "text/yaml; charset=utf-8")],
-        Body::from(source),
-    )
-        .into_response())
+    let (name, graph) = run_graph_source(&state, &headers, &id).await?;
+    Ok(dot_response(graph_dot(graph.graph(), &name, "LR")))
 }
 
 pub fn router(state: AppState) -> Router {

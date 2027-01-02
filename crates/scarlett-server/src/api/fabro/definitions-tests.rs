@@ -371,6 +371,54 @@ async fn graph_source_rejects_malformed_run_id() {
 }
 
 #[tokio::test]
+async fn db_run_graph_source_returns_compiled_dot() {
+    let pool = db_pool().await;
+    let scope = test_authority().scope();
+    seed_environment(&pool, &scope, "default", "marker").await;
+    let stored = create_version(&pool).await;
+    let state = AppState {
+        configuration: Arc::new(PgConfigurationStore::new(pool.clone(), false)),
+        pool: pool.clone(),
+        runs: Arc::new(PgRunDefinitions::new(pool.clone())),
+        authority: Arc::new(FakeAuthority),
+    };
+    let (status, _, bytes) = send(
+        router(state),
+        "POST",
+        "/api/v1/runs",
+        Some(serde_json::to_value(run_intent(stored.id, None)).unwrap()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let created: Value = serde_json::from_slice(&bytes).unwrap();
+    let (status, headers, bytes) = send(
+        router(AppState {
+            configuration: Arc::new(PgConfigurationStore::new(pool.clone(), false)),
+            pool,
+            runs: Arc::new(FakeRuns::new()),
+            authority: Arc::new(FakeAuthority),
+        }),
+        "GET",
+        &format!(
+            "/api/v1/runs/{}/graph/source",
+            created["id"].as_str().unwrap()
+        ),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        headers.get(header::CONTENT_TYPE).unwrap(),
+        "text/vnd.graphviz; charset=utf-8"
+    );
+    let dot = String::from_utf8(bytes.to_vec()).unwrap();
+    assert!(dot.starts_with("digraph \"example\" {"));
+    assert!(dot.contains("rankdir=LR;"));
+    assert!(dot.contains("\"start\" [label=\"start\"];"));
+    assert!(!dot.contains("version: scarlett/v1"));
+}
+
+#[tokio::test]
 async fn run_response_serializes_fabro_shape() {
     let definition = PreparedDefinition {
         run_id: Ulid(ulid::Ulid::new()),
