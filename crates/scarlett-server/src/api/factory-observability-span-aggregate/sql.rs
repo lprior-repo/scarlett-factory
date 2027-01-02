@@ -265,7 +265,7 @@ fn dimension_expression(name: &str, alias: &str) -> Result<String, Failure> {
     })
 }
 
-pub(super) fn build(plan: &Plan) -> Result<(String, Vec<Param>), Failure> {
+pub(super) fn build(plan: &Plan, scope: &super::super::observability_scope::ObservabilityScope) -> Result<(String, Vec<Param>), Failure> {
     if plan.measures.len() > MAX_MEASURES {
         return Err(Failure::Resource);
     }
@@ -297,6 +297,7 @@ pub(super) fn build(plan: &Plan) -> Result<(String, Vec<Param>), Failure> {
     } else {
         format!(",{}", projected.join(","))
     };
+    let span_scope = scope.span_predicate("s.");
     let mut sql = format!(
         r#"WITH normalized AS MATERIALIZED (
         SELECT s."traceId",s."spanId",s."parentSpanId",s.name,s."spanType",s."entityType",s."entityId",s."entityVersionId",
@@ -308,8 +309,7 @@ pub(super) fn build(plan: &Plan) -> Result<(String, Vec<Param>), Failure> {
             s."timeToFirstTokenMs",s."timeToFirstChunkMs",s.error,s."startedAt" AT TIME ZONE 'UTC' AS "startedAt",
             s."endedAt" AT TIME ZONE 'UTC' AS "endedAt",{derived}
         FROM public.scarlett_ai_spans s
-        WHERE (s."organizationId" IS NULL OR s."organizationId"='local')
-          AND (s."userId" IS NULL OR s."userId"='local')
+        WHERE {span_scope}
           AND s."endedAt" IS NOT NULL AND s."endedAt">=($1::timestamptz AT TIME ZONE 'UTC')
           AND s."startedAt">=($1::timestamptz AT TIME ZONE 'UTC')
           AND s."startedAt"<($2::timestamptz AT TIME ZONE 'UTC')
@@ -318,7 +318,7 @@ pub(super) fn build(plan: &Plan) -> Result<(String, Vec<Param>), Failure> {
     );
     if let Some(tree) = &plan.where_tree {
         let mut next_parameter = params.len();
-        let predicate = compile_predicate(tree, "n", &mut params, &mut next_parameter);
+        let predicate = compile_predicate(tree, "n", &mut params, &mut next_parameter, scope);
         write!(sql, " AND ({predicate})").map_err(|error| Failure::Other(error.to_string()))?;
     }
     if usage_needed(plan) {
@@ -463,8 +463,9 @@ pub(super) fn build(plan: &Plan) -> Result<(String, Vec<Param>), Failure> {
 pub(super) async fn execute(
     connection: &mut sqlx::PgConnection,
     plan: &Plan,
+    scope: &super::super::observability_scope::ObservabilityScope,
 ) -> Result<Value, Failure> {
-    let (sql, params) = build(plan)?;
+    let (sql, params) = build(plan, scope)?;
     let mut query = sqlx::query(&sql);
     for param in params {
         query = match param {

@@ -11,7 +11,9 @@ use tokio::sync::Semaphore;
 
 use super::factory_js_text::is_whitespace;
 use super::observability_numeric_aggregate::{STATEMENT_TIMEOUT_SQL, json_type_name};
+use super::observability_scope::ObservabilityScope;
 use super::observability_trace_query::normalize_path;
+use super::observability_traces::completed_current_roots_where;
 
 const DOMAIN_UNAVAILABLE: &str = "Observability storage domain is not available";
 const QUERY_DEADLINE: std::time::Duration = std::time::Duration::from_secs(5);
@@ -630,8 +632,6 @@ fn aggregate_block() -> Value {
     json!({"dimensions": dimensions, "measures": measures})
 }
 
-const BASELINE_CONDITION: &str = "COALESCE(s.\"payload\" ->> 'organizationId', 'local') = 'local' AND COALESCE(s.\"payload\" ->> 'userId', 'local') = 'local'";
-const RELATED_SCOPE: &str = "(s.\"organizationId\" IS NULL OR s.\"organizationId\" = 'local') AND (s.\"userId\" IS NULL OR s.\"userId\" = 'local')";
 const JS_TRIM_CHARS: &str = r"U&'\0009\000A\000B\000C\000D\0020\00A0\1680\2000\2001\2002\2003\2004\2005\2006\2007\2008\2009\200A\2028\2029\202F\205F\3000\FEFF'";
 
 fn field_expr(scope: Scope, path: &str, alias: &str) -> String {
@@ -658,12 +658,10 @@ fn field_expr(scope: Scope, path: &str, alias: &str) -> String {
     }
 }
 
-fn observed_query(plan: &Plan) -> (String, Vec<Value>) {
+fn observed_query(plan: &Plan, scope: &ObservabilityScope) -> (String, Vec<Value>) {
+    let roots = completed_current_roots_where(scope);
     let mut sql = format!(
-        "WITH root_scope AS (SELECT c.* FROM public.scarlett_ai_spans c WHERE {})\nSELECT 'metadata.' || entry.key AS path, count(*)::bigint AS occurrences\nFROM root_scope r\nCROSS JOIN LATERAL jsonb_each(CASE WHEN jsonb_typeof(r.\"metadata\") = 'object' THEN r.\"metadata\" ELSE '{{}}'::jsonb END) entry\nWHERE jsonb_typeof(entry.value) = 'string'\n  AND btrim(entry.value #>> '{{}}', {JS_TRIM_CHARS}) <> ''\n  AND entry.key <> ''\n  AND strpos(entry.key, '.') = 0\n  AND octet_length('metadata.' || entry.key) <= {}\n  AND octet_length(entry.value #>> '{{}}') <= {}",
-        super::observability_traces::COMPLETED_CURRENT_ROOTS_WHERE,
-        PATH_MAX_BYTES,
-        VALUE_MAX_BYTES
+        "WITH root_scope AS (SELECT c.* FROM public.scarlett_ai_spans c WHERE {roots})\nSELECT 'metadata.' || entry.key AS path, count(*)::bigint AS occurrences\nFROM root_scope r\nCROSS JOIN LATERAL jsonb_each(CASE WHEN jsonb_typeof(r.\"metadata\") = 'object' THEN r.\"metadata\" ELSE '{{}}'::jsonb END) entry\nWHERE jsonb_typeof(entry.value) = 'string'\n  AND btrim(entry.value #>> '{{}}', {JS_TRIM_CHARS}) <> ''\n  AND entry.key <> ''\n  AND strpos(entry.key, '.') = 0\n  AND octet_length('metadata.' || entry.key) <= {PATH_MAX_BYTES}\n  AND octet_length(entry.value #>> '{{}}') <= {VALUE_MAX_BYTES}",
     );
     let mut binds: Vec<Value> = Vec::with_capacity(3);
     if let Some(search) = &plan.search {
@@ -678,11 +676,13 @@ fn observed_query(plan: &Plan) -> (String, Vec<Value>) {
     (sql, binds)
 }
 
-fn values_query(plan: &Plan) -> (String, Vec<Value>) {
+fn values_query(plan: &Plan, scope: &ObservabilityScope) -> (String, Vec<Value>) {
+    let root_predicate = completed_current_roots_where(scope);
     let roots = format!(
-        "root_scope AS (SELECT c.* FROM public.scarlett_ai_spans c WHERE {})",
-        super::observability_traces::COMPLETED_CURRENT_ROOTS_WHERE
+        "root_scope AS (SELECT c.* FROM public.scarlett_ai_spans c WHERE {root_predicate})",
     );
+    let related_scope = scope.span_predicate("s.");
+    let baseline_condition = scope.event_predicate("s.");
     let mut binds: Vec<Value> = Vec::with_capacity(3);
     let path = plan.path.as_deref().unwrap_or("name");
     let extract = match plan.scope {
@@ -701,7 +701,7 @@ fn values_query(plan: &Plan) -> (String, Vec<Value>) {
             field_expr(plan.scope, path, "r")
         ),
         Scope::Spans => format!(
-            "SELECT {}::text AS value FROM public.scarlett_ai_spans s WHERE s.\"traceId\" IN (SELECT \"traceId\" FROM root_scope) AND {RELATED_SCOPE}",
+            "SELECT {}::text AS value FROM public.scarlett_ai_spans s WHERE s.\"traceId\" IN (SELECT \"traceId\" FROM root_scope) AND {related_scope}",
             field_expr(plan.scope, path, "s")
         ),
         Scope::Scores | Scope::Feedback => {
@@ -712,7 +712,7 @@ fn values_query(plan: &Plan) -> (String, Vec<Value>) {
             };
             let expr = field_expr(plan.scope, path, "s");
             format!(
-                "SELECT {expr}::text AS value FROM scarlett_observability_events s WHERE s.\"kind\" = '{kind}' AND {BASELINE_CONDITION} AND s.\"payload\" ->> 'traceId' IN (SELECT \"traceId\" FROM root_scope)"
+                "SELECT {expr}::text AS value FROM scarlett_observability_events s WHERE s.\"kind\" = '{kind}' AND {baseline_condition} AND s.\"payload\" ->> 'traceId' IN (SELECT \"traceId\" FROM root_scope)"
             )
         }
     };
@@ -731,7 +731,7 @@ fn values_query(plan: &Plan) -> (String, Vec<Value>) {
     (sql, binds)
 }
 
-async fn run_fields(pool: &PgPool, plan: &Plan) -> Result<Value, sqlx::Error> {
+async fn run_fields(pool: &PgPool, plan: &Plan, scope: &ObservabilityScope) -> Result<Value, sqlx::Error> {
     let canonical = canonical_fields(plan.scope, plan.search.as_deref());
     if plan.scope != Scope::Trace {
         return Ok(json!({
@@ -740,7 +740,7 @@ async fn run_fields(pool: &PgPool, plan: &Plan) -> Result<Value, sqlx::Error> {
             "observedFieldsTruncated": false,
         }));
     }
-    let (sql, binds) = observed_query(plan);
+    let (sql, binds) = observed_query(plan, scope);
     let rows = fetch(pool, plan, &sql, &binds).await?;
     let observed: Vec<Value> = rows
         .into_iter()
@@ -766,8 +766,8 @@ async fn run_fields(pool: &PgPool, plan: &Plan) -> Result<Value, sqlx::Error> {
     }))
 }
 
-async fn run_values(pool: &PgPool, plan: &Plan) -> Result<Value, sqlx::Error> {
-    let (sql, binds) = values_query(plan);
+async fn run_values(pool: &PgPool, plan: &Plan, scope: &ObservabilityScope) -> Result<Value, sqlx::Error> {
+    let (sql, binds) = values_query(plan, scope);
     let rows = fetch(pool, plan, &sql, &binds).await?;
     let values: Vec<Value> = rows
         .into_iter()
@@ -829,6 +829,7 @@ pub(super) async fn handle(
     parsed: Option<Value>,
     path: &str,
     local: bool,
+    scope: &ObservabilityScope,
 ) -> Result<super::observability_analytics::AdmissionReply<(StatusCode, Value)>, String> {
     let values_route = path.ends_with("/values");
     let plan = match validate_discovery(parsed.as_ref(), values_route) {
@@ -870,9 +871,9 @@ pub(super) async fn handle(
     };
     let outcome = tokio::time::timeout_at(deadline, async {
         if values_route {
-            run_values(pool, &plan).await
+            run_values(pool, &plan, scope).await
         } else {
-            run_fields(pool, &plan).await
+            run_fields(pool, &plan, scope).await
         }
     })
     .await;

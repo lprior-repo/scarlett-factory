@@ -53,18 +53,9 @@ pub(super) async fn handle(
     if request.method() == Method::POST && is_query_only_path(&path) {
         let headers = request.headers().clone();
         let local = local_enabled(&request);
-        let trace_auth = (path == "/api/observability/traces/query")
-            .then(|| super::factory_request_auth::resolve_request_auth(&request));
-        let span_auth = (path == "/api/observability/spans/query")
-            .then(|| super::factory_request_auth::resolve_request_auth(&request).ok())
-            .flatten();
-        let scope = if analytics::is_route(&path) {
-            match observability_scope::resolve(&request) {
-                Ok(scope) => Some(scope),
-                Err((status, error)) => return native_json(status, error, &headers),
-            }
-        } else {
-            None
+        let scope = match observability_scope::resolve(&storage.pool, &request).await {
+            Ok(scope) => scope,
+            Err((status, error)) => return native_json(status, error, &headers),
         };
         let (parts, body) = request.into_parts();
         let body = match to_bytes(body, QUERY_BODY_LIMIT).await {
@@ -85,32 +76,25 @@ pub(super) async fn handle(
             }
         };
         if path == "/api/observability/traces/query" {
-            let Some(Ok(auth)) = trace_auth else {
-                return native_json(
-                    StatusCode::UNAUTHORIZED,
-                    json!({"error":"unauthorized"}),
-                    &headers,
-                );
-            };
-            return completed_trace_query(&storage.pool, &headers, body, local, &auth).await;
+            return completed_trace_query(&storage.pool, &headers, body, local, &scope).await;
         }
         if path == "/api/observability/spans/query" {
             return super::factory_scarlett_api_observability_span_query::spans_query(
                 &storage.pool,
                 &body,
-                span_auth.as_ref(),
+                &scope,
                 local,
                 &headers,
             )
             .await;
         }
         if analytics::is_route(&path) {
-            let scope = scope.map(|scope| local.then_some(scope)).flatten();
+            let scope = local.then_some(&scope);
             let parsed = match media::parse(&headers, body).await {
                 Ok(parsed) => parsed,
                 Err(error) => return media::bad_request(&headers, error),
             };
-            return analytics::dispatch(&storage.pool, &path, &parts, parsed, scope.as_ref()).await;
+            return analytics::dispatch(&storage.pool, &path, &parts, parsed, scope).await;
         }
         if path == "/api/observability/traces/aggregate" {
             let parsed = match media::parse(&headers, body).await {
@@ -122,6 +106,7 @@ pub(super) async fn handle(
                 &storage.pool,
                 parsed,
                 local,
+                &scope,
             )
             .await
             {
@@ -165,6 +150,7 @@ pub(super) async fn handle(
                 parsed_media,
                 &path,
                 local,
+                &scope,
             )
             .await;
             return match outcome {
@@ -199,11 +185,11 @@ pub(super) async fn handle(
         };
         let (outcome, failure) = match path.as_str() {
             "/api/observability/threads/query" => (
-                super::observability_thread_query::handle(&storage.pool, parsed, local).await,
+                super::observability_thread_query::handle(&storage.pool, parsed, local, &scope).await,
                 "Thread query failed",
             ),
             "/api/observability/spans/aggregate" => (
-                super::observability_span_aggregate::handle(&storage.pool, parsed, local).await,
+                super::observability_span_aggregate::handle(&storage.pool, parsed, local, &scope).await,
                 "Span aggregate failed",
             ),
             _ => return not_found(),
@@ -281,7 +267,7 @@ pub(super) async fn handle(
     if matches!(*request.method(), Method::GET | Method::HEAD)
         && super::observability_discovery::is_metric_discovery(&path)
     {
-        let scope = match observability_scope::resolve(&request) {
+        let scope = match observability_scope::resolve(&storage.pool, &request).await {
             Ok(scope) => scope,
             Err((status, error)) => return native_json(status, error, headers),
         };
@@ -327,7 +313,7 @@ pub(super) async fn handle(
             return validation_error;
         }
         let scope = if matches!(*request.method(), Method::GET | Method::HEAD) {
-            match observability_scope::resolve(&request) {
+            match observability_scope::resolve(&storage.pool, &request).await {
                 Ok(scope) => Some(scope),
                 Err((status, error)) => return native_json(status, error, headers),
             }
@@ -488,14 +474,14 @@ async fn completed_trace_query(
     headers: &axum::http::HeaderMap,
     body: axum::body::Bytes,
     local: bool,
-    auth: &super::factory_request_auth::RequestAuth,
+    scope: &ObservabilityScope,
 ) -> Response {
     let parsed = match media::parse_trace_query(headers, body).await {
         Ok(parsed) => parsed,
         Err(error) => return media::bad_request(headers, error),
     };
     use super::observability_trace_query::{Reply, handle};
-    match handle(pool, parsed, local, auth).await {
+    match handle(pool, parsed, local, scope).await {
         Ok(Reply::Json(status, body)) => observability_json(status, body, headers),
         Ok(Reply::AdmissionBusy(status, body)) => {
             let mut response = native_json(status, body, headers);
@@ -544,7 +530,11 @@ async fn update_feedback_review(
 ) -> Response {
     use super::observability_feedback_review as feedback;
 
-    let scope_lookup = local.then(|| observability_scope::resolve(&request));
+    let scope_lookup = if local {
+        Some(observability_scope::resolve(&storage.pool, &request).await)
+    } else {
+        None
+    };
     let (parts, body) = request.into_parts();
     let headers = &parts.headers;
     let Some(scope_lookup) = scope_lookup else {

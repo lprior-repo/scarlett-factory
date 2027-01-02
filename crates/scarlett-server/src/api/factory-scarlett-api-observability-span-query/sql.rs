@@ -1,6 +1,7 @@
 use super::SpanQueryRequest;
 use super::cursor::Cursor;
 use super::planner::{Planned, PlannedValue};
+use super::super::observability_scope::ObservabilityScope;
 use regex::Regex;
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -135,6 +136,7 @@ pub(in crate::units) fn compile_predicate(
     prefix: &str,
     params: &mut Vec<Param>,
     counter: &mut usize,
+    scope: &ObservabilityScope,
 ) -> String {
     let col = |field: &str| format!("{prefix}.\"{field}\"");
     let next_ph = |params: &mut Vec<Param>, counter: &mut usize, param: Param| -> String {
@@ -221,12 +223,12 @@ pub(in crate::units) fn compile_predicate(
         Planned::Boolean { operator, args } => {
             let joiner = if operator == "and" { " AND " } else { " OR " };
             args.iter()
-                .map(|arg| format!("({})", compile_predicate(arg, prefix, params, counter)))
+                .map(|arg| format!("({})", compile_predicate(arg, prefix, params, counter, scope)))
                 .collect::<Vec<_>>()
                 .join(joiner)
         }
         Planned::Not(arg) => {
-            format!("NOT ({})", compile_predicate(arg, prefix, params, counter))
+            format!("NOT ({})", compile_predicate(arg, prefix, params, counter, scope))
         }
         Planned::Relation {
             collection,
@@ -240,9 +242,13 @@ pub(in crate::units) fn compile_predicate(
                 "scores" => SCORE_TABLE.to_owned(),
                 _ => FEEDBACK_TABLE.to_owned(),
             };
-            let nested = compile_predicate(predicate, "rel", params, counter);
+            let nested = compile_predicate(predicate, "rel", params, counter, scope);
+            let related_scope = match collection.as_str() {
+                "spans" => scope.span_predicate("rel."),
+                _ => scope.event_predicate("rel."),
+            };
             let exists = format!(
-                "EXISTS (SELECT 1 FROM {table} rel WHERE rel.\"traceId\" = {prefix}.\"traceId\" AND rel.\"organizationId\" IS NOT DISTINCT FROM {prefix}.\"organizationId\" AND rel.\"userId\" IS NOT DISTINCT FROM {prefix}.\"userId\" AND rel.\"endedAt\" IS NOT NULL AND ({nested}))"
+                "EXISTS (SELECT 1 FROM {table} rel WHERE rel.\"traceId\" = {prefix}.\"traceId\" AND {related_scope} AND rel.\"endedAt\" IS NOT NULL AND ({nested}))"
             );
             if quantifier == "none" {
                 format!("NOT {exists}")
@@ -301,11 +307,12 @@ fn sort_cast(field: &str) -> &'static str {
 
 pub(super) fn build_span_query(
     request: &SpanQueryRequest,
-    org: &str,
-    user_id: &str,
+    scope: &ObservabilityScope,
     cursor: Option<&Cursor>,
     planned: Option<&Planned>,
 ) -> Sql {
+    let org = scope.organization_id();
+    let user_id = scope.user_id();
     let mut sql = Sql::new();
     sql.push_str("WITH candidate_ids AS MATERIALIZED (
     SELECT DISTINCT \"organizationId\", \"resourceId\", \"traceId\", \"spanId\" FROM public.scarlett_ai_spans
@@ -318,7 +325,8 @@ pub(super) fn build_span_query(
     let org_ph = sql.ph(Param::Text(org.to_owned()));
     sql.push_str(&format!("{org_ph} AND \"userId\" = "));
     let user_ph = sql.ph(Param::Text(user_id.to_owned()));
-    sql.push_str(&format!("{user_ph}
+    let span_scope = scope.span_predicate("");
+    sql.push_str(&format!("{user_ph} AND {span_scope}
   ), current_spans AS MATERIALIZED (
     SELECT DISTINCT ON (\"organizationId\", \"resourceId\", \"traceId\", \"spanId\")
       \"organizationId\", \"resourceId\", \"traceId\", \"spanId\", \"parentSpanId\", name, \"spanType\",
@@ -339,14 +347,14 @@ pub(super) fn build_span_query(
            COALESCE(\"resourceId\", ''), \"traceId\", \"spanId\") IN (
          SELECT \"organizationId\" IS NULL, COALESCE(\"organizationId\", ''), \"resourceId\" IS NULL,
                COALESCE(\"resourceId\", ''), \"traceId\", \"spanId\" FROM candidate_ids)
-      AND \"organizationId\" = {org_ph} AND \"userId\" = {user_ph}
+      AND \"organizationId\" = {org_ph} AND \"userId\" = {user_ph} AND {span_scope}
     ORDER BY \"organizationId\", \"resourceId\", \"traceId\", \"spanId\", \"endedAtZ\" DESC, \"spanId\" DESC
   ), selected AS (
     SELECT * FROM current_spans s WHERE s.\"startedAt\" >= {from_ph}::timestamptz AND s.\"startedAt\" < {to_ph}::timestamptz"));
 
     let mut counter = sql.params.len();
     let predicate_sql = match planned {
-        Some(planned) => compile_predicate(planned, "s", &mut sql.params, &mut counter),
+        Some(planned) => compile_predicate(planned, "s", &mut sql.params, &mut counter, scope),
         None => "TRUE".to_owned(),
     };
     sql.push_str(&format!(" AND ({predicate_sql})\n  )"));
@@ -444,6 +452,7 @@ pub(super) enum HydrateError {
 pub(super) async fn hydrate_payloads(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     page_rows: &[PgRow],
+    scope: &ObservabilityScope,
 ) -> Result<Vec<PgRow>, HydrateError> {
     if page_rows.is_empty() {
         return Ok(Vec::new());
@@ -459,6 +468,9 @@ pub(super) async fn hydrate_payloads(
     FROM public.scarlett_ai_spans
     WHERE ",
     );
+    let span_scope = scope.span_predicate("");
+    sql.push_str(&span_scope);
+    sql.push_str(" AND (");
     let mut params: Vec<Param> = Vec::new();
     let mut clauses = Vec::new();
     for row in page_rows {
@@ -496,6 +508,7 @@ pub(super) async fn hydrate_payloads(
         clauses.push(clause);
     }
     sql.push_str(&clauses.join(" OR "));
+    sql.push(')');
 
     let mut query = sqlx::query(&sql);
     for param in params {

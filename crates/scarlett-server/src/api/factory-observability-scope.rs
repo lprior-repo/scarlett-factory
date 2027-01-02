@@ -2,8 +2,7 @@ use axum::{extract::Request, http::StatusCode};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::factory_request_auth::{RequestAuthError, resolve_request_auth};
-use super::parity::project::ProjectScope;
+use super::parity::{ApiError, ProjectScope, authorize_request};
 
 pub(super) const PROJECT_HEADER: &str = "x-scarlett-project";
 const MIGRATION: &str = concat!(
@@ -60,26 +59,34 @@ fn sql_string(value: &str) -> String {
     format!("'{}'", value.replace('\'', "''"))
 }
 
-pub(super) fn resolve(
+pub(super) async fn resolve(
+    pool: &sqlx::PgPool,
     request: &Request,
 ) -> Result<ObservabilityScope, (StatusCode, Value)> {
-    let auth = resolve_request_auth(request).map_err(|error| match error {
-        RequestAuthError::AuthRequired => {
-            (StatusCode::UNAUTHORIZED, json!({"error":"unauthorized"}))
+    let (principal, project) = authorize_request(pool, request)
+        .await
+        .map_err(error_response)?;
+    Ok(ObservabilityScope::new(&project, principal.user_id()))
+}
+
+fn error_response(error: ApiError) -> (StatusCode, Value) {
+    let status = error.status();
+    match error {
+        ApiError::Http(error) => {
+            let mut body = json!({"error": error.detail});
+            if let Some(code) = error.code {
+                body["code"] = json!(code);
+            }
+            if let Some(meta) = error.meta {
+                body["meta"] = Value::Object(meta);
+            }
+            (status, body)
         }
-        RequestAuthError::OrgRequired => (
-            StatusCode::FORBIDDEN,
-            json!({"error":"organization_required"}),
+        ApiError::Validation { context, issues } => (
+            status,
+            json!({"error": format!("{context:?}"), "issues": issues.len()}),
         ),
-    })?;
-    let project = request
-        .extensions()
-        .get::<ProjectScope>()
-        .ok_or_else(project_required)?;
-    if project.org_id() != auth.org_id {
-        return Err(project_not_found());
     }
-    Ok(ObservabilityScope::new(project, auth.user_id))
 }
 
 pub(crate) async fn migrate<'e>(
@@ -88,16 +95,3 @@ pub(crate) async fn migrate<'e>(
     executor.execute(sqlx::raw_sql(MIGRATION)).await.map(drop)
 }
 
-fn project_required() -> (StatusCode, Value) {
-    (
-        StatusCode::BAD_REQUEST,
-        json!({"error":"Select a project with X-Scarlett-Project.","code":"project_required"}),
-    )
-}
-
-fn project_not_found() -> (StatusCode, Value) {
-    (
-        StatusCode::NOT_FOUND,
-        json!({"error":"Project not found.","code":"project_not_found"}),
-    )
-}

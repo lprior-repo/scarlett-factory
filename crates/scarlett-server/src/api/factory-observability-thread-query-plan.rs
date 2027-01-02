@@ -1,7 +1,7 @@
 use super::*;
 use crate::units::observability_trace_query;
 
-pub(super) fn parse_rows(root: &Map<String, Value>) -> Result<RowsPlan, Vec<Value>> {
+pub(super) fn parse_rows(root: &Map<String, Value>, scope: &ObservabilityScope) -> Result<RowsPlan, Vec<Value>> {
     let mut issues = Vec::new();
     strict_keys(
         root,
@@ -37,6 +37,7 @@ pub(super) fn parse_rows(root: &Map<String, Value>) -> Result<RowsPlan, Vec<Valu
         predicate.as_ref(),
         &order_field,
         &order_direction,
+        scope,
     );
     let cursor = parse_cursor(page.after.as_deref(), &binding, decode_rows_cursor)?;
     Ok(RowsPlan {
@@ -53,7 +54,7 @@ pub(super) fn parse_rows(root: &Map<String, Value>) -> Result<RowsPlan, Vec<Valu
     })
 }
 
-pub(super) fn parse_older(root: &Map<String, Value>) -> Result<OlderPlan, Vec<Value>> {
+pub(super) fn parse_older(root: &Map<String, Value>, scope: &ObservabilityScope) -> Result<OlderPlan, Vec<Value>> {
     let mut issues = Vec::new();
     strict_keys(root, &["traces", "where", "page"], &[], &mut issues);
     let mut from = String::new();
@@ -101,6 +102,7 @@ pub(super) fn parse_older(root: &Map<String, Value>) -> Result<OlderPlan, Vec<Va
         &to,
         trace_predicate.as_ref(),
         thread_predicate.as_ref(),
+        scope,
     );
     let cursor = parse_cursor(page.after.as_deref(), &binding, decode_older_cursor)?;
     Ok(OlderPlan {

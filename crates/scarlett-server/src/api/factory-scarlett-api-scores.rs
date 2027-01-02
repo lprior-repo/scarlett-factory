@@ -98,7 +98,7 @@ pub(super) async fn handle(
         Ok(auth) => auth,
         Err(error) => return auth_failure(&headers, error),
     };
-    let project = match observability_scope::resolve(&request) {
+    let project = match observability_scope::resolve(&storage.pool, &request).await {
         Ok(scope) => scope,
         Err((status, error)) => return native_json(status, error, &headers),
     };
@@ -420,7 +420,7 @@ pub(super) async fn list_span(
         Ok(auth) => auth,
         Err(error) => return auth_failure(request.headers(), error),
     };
-    let project = match observability_scope::resolve(&request) {
+    let project = match observability_scope::resolve(pool, &request).await {
         Ok(scope) => scope,
         Err((status, error)) => return native_json(status, error, request.headers()),
     };
@@ -444,7 +444,7 @@ pub(super) async fn list_trace(pool: &PgPool, request: Request, trace: &str) -> 
         Ok(auth) => auth,
         Err(error) => return auth_failure(request.headers(), error),
     };
-    let project = match observability_scope::resolve(&request) {
+    let project = match observability_scope::resolve(pool, &request).await {
         Ok(scope) => scope,
         Err((status, error)) => return native_json(status, error, request.headers()),
     };
@@ -465,7 +465,7 @@ pub(super) async fn get_trace_score(pool: &PgPool, request: Request, trace: &str
         Ok(auth) => auth,
         Err(error) => return auth_failure(request.headers(), error),
     };
-    let project = match observability_scope::resolve(&request) {
+    let project = match observability_scope::resolve(pool, &request).await {
         Ok(scope) => scope,
         Err((status, error)) => return native_json(status, error, request.headers()),
     };

@@ -216,7 +216,7 @@ async fn status(
     axum::Extension(storage): axum::Extension<super::ProjectReads>,
     request: Request,
 ) -> Response {
-    if let Err((status, error)) = super::observability_scope::resolve(&request) {
+    if let Err((status, error)) = super::observability_scope::resolve(&storage.pool, &request).await {
         return native_json(status, error, request.headers());
     }
     native_json(StatusCode::OK, board.snapshot(), request.headers())
@@ -228,7 +228,7 @@ async fn review(
     request: Request,
 ) -> Response {
     let job = board.clone();
-    let project = match super::observability_scope::resolve(&request) {
+    let project = match super::observability_scope::resolve(&storage.pool, &request).await {
         Ok(scope) => scope,
         Err((status, error)) => return native_json(status, error, request.headers()),
     };

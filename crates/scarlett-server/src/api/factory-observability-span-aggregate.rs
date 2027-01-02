@@ -11,6 +11,7 @@ mod validate;
 use axum::http::StatusCode;
 use serde_json::{Value, json};
 use sqlx::{Connection, PgPool};
+use super::observability_scope::ObservabilityScope;
 use std::time::Duration;
 
 const QUERY_DEADLINE: Duration = Duration::from_secs(5);
@@ -22,6 +23,7 @@ pub(super) async fn handle(
     pool: &PgPool,
     parsed: Option<Value>,
     local: bool,
+    scope: &ObservabilityScope,
 ) -> Result<super::observability_analytics::AdmissionReply<(StatusCode, Value)>, String> {
     let plan = match validate::validate(parsed) {
         Ok(plan) => plan,
@@ -46,7 +48,7 @@ pub(super) async fn handle(
             json!({"code":"TRACE_QUERY_RESOURCE_LIMIT","message":"The query exceeded its resource limit"}),
         )));
     };
-    match tokio::time::timeout_at(deadline, run(pool, &plan)).await {
+    match tokio::time::timeout_at(deadline, run(pool, &plan, scope)).await {
         Ok(Ok(value)) => Ok(super::observability_analytics::AdmissionReply::Complete((
             StatusCode::OK,
             value,
@@ -67,7 +69,7 @@ pub(super) async fn handle(
     }
 }
 
-async fn run(pool: &PgPool, plan: &validate::Plan) -> Result<Value, sql::Failure> {
+async fn run(pool: &PgPool, plan: &validate::Plan, scope: &ObservabilityScope) -> Result<Value, sql::Failure> {
     let mut connection = pool.acquire().await.map_err(sql::Failure::from)?;
     connection.close_on_drop();
     let mut transaction = connection
@@ -78,7 +80,7 @@ async fn run(pool: &PgPool, plan: &validate::Plan) -> Result<Value, sql::Failure
         sqlx::query(super::observability_numeric_aggregate::STATEMENT_TIMEOUT_SQL)
             .execute(&mut *transaction)
             .await?;
-        sql::execute(&mut transaction, plan).await
+        sql::execute(&mut transaction, plan, scope).await
     }
     .await;
     match transaction.rollback().await {

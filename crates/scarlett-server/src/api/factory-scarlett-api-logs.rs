@@ -136,7 +136,7 @@ pub(super) async fn handle(
         let transports = if local { &[TRANSPORT][..] } else { &[] };
         return native_json(StatusCode::OK, json!({"transports":transports}), headers);
     }
-    let scope = match super::observability_scope::resolve(&request) {
+    let scope = match super::observability_scope::resolve(&storage.pool, &request).await {
         Ok(scope) => scope,
         Err((status, body)) => return native_json(status, body, headers),
     };

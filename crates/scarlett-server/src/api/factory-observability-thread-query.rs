@@ -43,7 +43,8 @@ const THREAD_FIELDS: [&str; 23] = [
     "timeToFirstChunkMs",
     "timeToFirstTokenMs",
 ];
-use super::observability_traces::{COMPLETED_CURRENT_ROOTS_WHERE, COMPLETED_ROOTS_ALL_TIME};
+use super::observability_scope::ObservabilityScope;
+use super::observability_traces::{completed_current_roots_where, completed_roots};
 
 #[derive(Debug)]
 enum ThreadPredicate {
@@ -96,6 +97,7 @@ pub(super) async fn handle(
     pool: &PgPool,
     body: Option<Value>,
     local: bool,
+    scope: &ObservabilityScope,
 ) -> Result<super::observability_analytics::AdmissionReply<(StatusCode, Value)>, String> {
     if !local {
         return Ok(super::observability_analytics::AdmissionReply::Complete((
@@ -114,17 +116,18 @@ pub(super) async fn handle(
         ));
     };
     if root.contains_key("timeRange") {
-        query_rows(pool, root).await
+        query_rows(pool, root, scope).await
     } else {
-        query_older(pool, root).await
+        query_older(pool, root, scope).await
     }
 }
 
 async fn query_rows(
     pool: &PgPool,
     root: &Map<String, Value>,
+    scope: &ObservabilityScope,
 ) -> Result<super::observability_analytics::AdmissionReply<(StatusCode, Value)>, String> {
-    let plan = match parse_rows(root) {
+    let plan = match parse_rows(root, scope) {
         Ok(plan) => plan,
         Err(issues) => {
             return Ok(super::observability_analytics::AdmissionReply::Complete(
@@ -132,7 +135,7 @@ async fn query_rows(
             ));
         }
     };
-    let (rows, _permit) = match execute_thread_page(pool, || build_rows_sql(&plan)).await? {
+    let (rows, _permit) = match execute_thread_page(pool, || build_rows_sql(&plan, scope)).await? {
         ThreadPage::Rows(rows, permit) => (rows, permit),
         ThreadPage::Rejected(response, busy) => {
             return Ok(if busy {
@@ -182,8 +185,9 @@ async fn query_rows(
 async fn query_older(
     pool: &PgPool,
     root: &Map<String, Value>,
+    scope: &ObservabilityScope,
 ) -> Result<super::observability_analytics::AdmissionReply<(StatusCode, Value)>, String> {
-    let plan = match parse_older(root) {
+    let plan = match parse_older(root, scope) {
         Ok(plan) => plan,
         Err(issues) => {
             return Ok(super::observability_analytics::AdmissionReply::Complete(
@@ -191,7 +195,7 @@ async fn query_older(
             ));
         }
     };
-    let (rows, _permit) = match execute_thread_page(pool, || build_older_sql(&plan)).await? {
+    let (rows, _permit) = match execute_thread_page(pool, || build_older_sql(&plan, scope)).await? {
         ThreadPage::Rows(rows, permit) => (rows, permit),
         ThreadPage::Rejected(response, busy) => {
             return Ok(if busy {
@@ -281,7 +285,7 @@ struct OlderPlan {
 mod plan;
 use plan::{parse_older, parse_rows};
 
-fn build_rows_sql(plan: &RowsPlan) -> (String, Vec<Value>) {
+fn build_rows_sql(plan: &RowsPlan, scope: &ObservabilityScope) -> (String, Vec<Value>) {
     let mut binds = vec![json!(plan.from), json!(plan.to)];
     let mut idx = 3;
     let mut where_clause = if plan.range_mode == "traces" {
@@ -312,9 +316,10 @@ fn build_rows_sql(plan: &RowsPlan) -> (String, Vec<Value>) {
     } else {
         "rowEndedAt"
     };
+    let roots = completed_roots(scope);
     let sql = format!(
         r#"WITH scoped_roots AS (
-        SELECT c.* FROM public.scarlett_ai_spans c WHERE {COMPLETED_ROOTS_ALL_TIME} AND c."threadId" IS NOT NULL
+        SELECT c.* FROM public.scarlett_ai_spans c WHERE {roots} AND c."threadId" IS NOT NULL
     ), ranked AS (
         SELECT r.*,
           min(r."startedAt") OVER population AS "rowStartedAt",
@@ -403,27 +408,28 @@ fn rows_cursor_clause(plan: &RowsPlan, idx: &mut usize) -> (String, Vec<Value>) 
     (clause, binds)
 }
 
-fn build_older_sql(plan: &OlderPlan) -> (String, Vec<Value>) {
+fn build_older_sql(plan: &OlderPlan, scope: &ObservabilityScope) -> (String, Vec<Value>) {
     let mut binds = vec![json!(plan.from), json!(plan.to)];
     let mut idx = 3;
     let trace_filter = plan
         .trace_predicate
         .as_ref()
-        .map(|p| super::observability_trace_query::compile_root(p, "c", &mut idx, &mut binds))
+        .map(|p| super::observability_trace_query::compile_root(p, "c", &mut idx, &mut binds, scope))
         .unwrap_or_else(|| "TRUE".to_owned());
     let thread_filter = plan
         .thread_predicate
         .as_ref()
-        .map(|p| compile_thread_predicate(p, "t", &mut idx, &mut binds))
+        .map(|p| compile_thread_predicate(p, "t", &mut idx, &mut binds, scope))
         .unwrap_or_else(|| "TRUE".to_owned());
     let (cursor_sql, cursor_binds) = older_cursor_clause(plan, &mut idx);
     binds.extend(cursor_binds);
     let limit_index = idx;
     binds.push(json!(plan.page.limit + 1));
+    let roots = completed_current_roots_where(scope);
     let sql = format!(
         r#"WITH eligible_roots AS MATERIALIZED (
       SELECT c.* FROM public.scarlett_ai_spans c
-      WHERE {COMPLETED_CURRENT_ROOTS_WHERE}
+      WHERE {roots}
         AND c."threadId" IS NOT NULL AND ({trace_filter})
     ), thread_ids AS (
       SELECT t."threadId" COLLATE "C" AS "threadId" FROM eligible_roots t GROUP BY t."threadId" COLLATE "C"
@@ -441,24 +447,25 @@ fn compile_thread_predicate(
     alias: &str,
     idx: &mut usize,
     binds: &mut Vec<Value>,
+    scope: &ObservabilityScope,
 ) -> String {
     match predicate {
         ThreadPredicate::Boolean { operator, args } => {
             let joiner = if operator == "and" { " AND " } else { " OR " };
             args.iter()
-                .map(|arg| format!("({})", compile_thread_predicate(arg, alias, idx, binds)))
+                .map(|arg| format!("({})", compile_thread_predicate(arg, alias, idx, binds, scope)))
                 .collect::<Vec<_>>()
                 .join(joiner)
         }
         ThreadPredicate::Not(inner) => format!(
             "NOT ({})",
-            compile_thread_predicate(inner, alias, idx, binds)
+            compile_thread_predicate(inner, alias, idx, binds, scope)
         ),
         ThreadPredicate::Traces {
             quantifier,
             predicate,
         } => {
-            let child = super::observability_trace_query::compile_root(predicate, "s", idx, binds);
+            let child = super::observability_trace_query::compile_root(predicate, "s", idx, binds, scope);
             let exists = format!(
                 "EXISTS (SELECT 1 FROM eligible_roots s WHERE s.\"threadId\" COLLATE \"C\"={alias}.\"threadId\" COLLATE \"C\" AND ({child}))"
             );
@@ -762,9 +769,10 @@ fn rows_binding(
     predicate: Option<&RowPredicate>,
     order_field: &str,
     order_direction: &str,
+    scope: &ObservabilityScope,
 ) -> String {
     let mut material = json!({
-        "version":1,"result":"threadRows",
+        "version":1,"result":"threadRows","projectId":scope.project_id(),
         "timeRange":{"mode":mode,"field":field,"from":from,"to":to},
         "orderBy":{"field":order_field,"direction":order_direction},
     });
@@ -779,9 +787,10 @@ fn older_binding(
     to: &str,
     traces: Option<&super::observability_trace_query::Planned>,
     predicate: Option<&ThreadPredicate>,
+    scope: &ObservabilityScope,
 ) -> String {
     let mut material = json!({
-        "result":"threads",
+        "result":"threads","projectId":scope.project_id(),
         "traces":{"timeRange":{"from":from,"to":to}},
         "orderBy":{"field":"threadId","direction":"asc"},
     });

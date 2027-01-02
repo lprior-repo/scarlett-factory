@@ -11,6 +11,7 @@ use axum::http::HeaderMap;
 use serde_json::{Value, json};
 
 use super::{StatusCode, native_json};
+use super::observability_scope::ObservabilityScope;
 use cursor::{CursorError, build_binding, decode_cursor};
 use planner::{
     COMPLEXITY_MESSAGE, Issue, Planner, plan_predicate, preprocess_complexity, shape_failures,
@@ -200,7 +201,7 @@ fn validate_request(body: &Value) -> Result<SpanQueryRequest, Vec<Issue>> {
 pub(super) async fn spans_query(
     pool: &sqlx::PgPool,
     body: &[u8],
-    auth: Option<&crate::units::factory_request_auth::RequestAuth>,
+    scope: &ObservabilityScope,
     local: bool,
     headers: &HeaderMap,
 ) -> axum::response::Response {
@@ -210,16 +211,6 @@ pub(super) async fn spans_query(
             return native_json(
                 StatusCode::BAD_REQUEST,
                 json!({"error":"Invalid request body","issues":[{"field":"body","message":"Invalid JSON"}]}),
-                headers,
-            );
-        }
-    };
-    let auth = match auth {
-        Some(auth) => auth,
-        None => {
-            return native_json(
-                StatusCode::UNAUTHORIZED,
-                json!({"error":"unauthorized"}),
                 headers,
             );
         }
@@ -255,8 +246,8 @@ pub(super) async fn spans_query(
         return unprocessable(&issues, headers);
     }
 
-    let org = auth.org_id.as_str();
-    let binding = build_binding(&request, planned.as_ref(), org, &auth.user_id);
+    let org = scope.organization_id();
+    let binding = build_binding(&request, planned.as_ref(), scope);
     let cursor = match request.after.as_deref() {
         None => Ok(None),
         Some(after) => decode_cursor(after, &binding, &request.order_field, org),
@@ -297,8 +288,7 @@ pub(super) async fn spans_query(
 
     let sql = build_span_query(
         &request,
-        org,
-        &auth.user_id,
+        scope,
         cursor.as_ref(),
         planned.as_ref(),
     );
@@ -378,7 +368,7 @@ pub(super) async fn spans_query(
     let visible_count = rows.len().min(request.limit as usize);
     let page_rows = &rows[..visible_count];
 
-    let payload_rows = match hydrate_payloads(&mut tx, page_rows).await {
+    let payload_rows = match hydrate_payloads(&mut tx, page_rows, scope).await {
         Ok(rows) => rows,
         Err(sql::HydrateError::Row(error)) => {
             tracing::warn!(kind = ?std::mem::discriminant(&error), "Span payload hydration failed");
