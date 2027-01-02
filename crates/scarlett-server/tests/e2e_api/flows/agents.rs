@@ -175,29 +175,100 @@ pub fn steps() -> Vec<Step> {
 }
 
 fn stored_resources() -> Vec<Step> {
-    let mcp = "/api/stored/mcp-clients/flow-mcp/versions";
-    let prompt = "/api/stored/prompt-blocks/flow-prompt/versions";
-    let scorer = "/api/stored/scorers/flow-scorer/versions";
-    let change = json!({"changeMessage": "Initial"});
-    vec![
-        post("POST /api/stored/mcp-clients/:mcpClientId/versions", mcp, change.clone()).status(&[200, 201, 404]),
-        no_body("POST /api/stored/mcp-clients/:mcpClientId/versions/:versionId/activate", &format!("{mcp}/flow-version/activate")).status(&[200, 404]),
-        no_body("POST /api/stored/mcp-clients/:mcpClientId/versions/:versionId/restore", &format!("{mcp}/flow-version/restore")).status(&[200, 404]),
-        post("POST /api/stored/prompt-blocks/:promptBlockId/versions", prompt, change.clone()).status(&[200, 201, 404]),
-        no_body("POST /api/stored/prompt-blocks/:promptBlockId/versions/:versionId/activate", &format!("{prompt}/flow-version/activate")).status(&[200, 404]),
-        no_body("POST /api/stored/prompt-blocks/:promptBlockId/versions/:versionId/restore", &format!("{prompt}/flow-version/restore")).status(&[200, 404]),
-        post("POST /api/stored/scorers/:scorerId/versions", scorer, change).status(&[200, 201, 404]),
-        no_body("POST /api/stored/scorers/:scorerId/versions/:versionId/activate", &format!("{scorer}/flow-version/activate")).status(&[200, 404]),
-        no_body("POST /api/stored/scorers/:scorerId/versions/:versionId/restore", &format!("{scorer}/flow-version/restore")).status(&[200, 404]),
-        post("PUT /api/stored/skills/:storedSkillId/favorite", "/api/stored/skills/flow-skill/favorite", json!({"favorite": true})).status(&[200, 404]),
-        post("POST /api/stored/skills/:storedSkillId/publish", "/api/stored/skills/flow-skill/publish", json!({})).status(&[200, 404]),
+    let change = json!({"changeMessage": "Second"});
+    let mut steps = Vec::new();
+    steps.push(
+        post("POST /api/stored/mcp-clients", "/api/stored/mcp-clients", json!({
+            "id": "flow-mcp",
+            "name": "Flow MCP",
+            "servers": {"echo": {"type": "stdio", "command": "echo", "args": ["hi"]}}
+        }))
+        .has("/id", json!("flow-mcp"))
+        .read("/api/stored/mcp-clients/flow-mcp?status=draft", "/name", json!("Flow MCP")),
+    );
+    steps.push(
+        post("POST /api/stored/prompt-blocks", "/api/stored/prompt-blocks", json!({
+            "id": "flow-prompt",
+            "name": "Flow prompt",
+            "content": "Be brief."
+        }))
+        .has("/id", json!("flow-prompt"))
+        .read("/api/stored/prompt-blocks/flow-prompt?status=draft", "/content", json!("Be brief.")),
+    );
+    steps.push(
+        post("POST /api/stored/scorers", "/api/stored/scorers", json!({
+            "id": "flow-scorer",
+            "name": "Flow scorer",
+            "type": "llm-judge",
+            "model": {"provider": "scripted", "name": "scripted"},
+            "instructions": "Score 0 or 1."
+        }))
+        .has("/id", json!("flow-scorer"))
+        .read("/api/stored/scorers/flow-scorer?status=draft", "/instructions", json!("Score 0 or 1.")),
+    );
+    steps.push(
+        post("POST /api/stored/skills", "/api/stored/skills", json!({
+            "id": "flow-skill",
+            "name": "flow-skill",
+            "description": "Flow skill",
+            "instructions": "Do the flow."
+        }))
+        .has("/id", json!("flow-skill"))
+        .read("/api/stored/skills/flow-skill?status=draft", "/instructions", json!("Do the flow.")),
+    );
+    for (kind, id, save) in [
+        ("mcp-clients", "flow-mcp", "flow_mcp_version"),
+        ("prompt-blocks", "flow-prompt", "flow_prompt_version"),
+        ("scorers", "flow-scorer", "flow_scorer_version"),
+    ] {
+        let base = format!("/api/stored/{kind}/{id}/versions");
+        let (create, activate, restore) = match kind {
+            "mcp-clients" => (
+                "POST /api/stored/mcp-clients/:mcpClientId/versions",
+                "POST /api/stored/mcp-clients/:mcpClientId/versions/:versionId/activate",
+                "POST /api/stored/mcp-clients/:mcpClientId/versions/:versionId/restore",
+            ),
+            "prompt-blocks" => (
+                "POST /api/stored/prompt-blocks/:promptBlockId/versions",
+                "POST /api/stored/prompt-blocks/:promptBlockId/versions/:versionId/activate",
+                "POST /api/stored/prompt-blocks/:promptBlockId/versions/:versionId/restore",
+            ),
+            _ => (
+                "POST /api/stored/scorers/:scorerId/versions",
+                "POST /api/stored/scorers/:scorerId/versions/:versionId/activate",
+                "POST /api/stored/scorers/:scorerId/versions/:versionId/restore",
+            ),
+        };
+        steps.push(
+            post(create, &base, change.clone())
+                .save(save, "/id")
+                .has("/changeMessage", json!("Second"))
+                .read(&format!("{base}/{{{save}}}"), "/changeMessage", json!("Second")),
+        );
+        steps.push(
+            no_body(activate, &format!("{base}/{{{save}}}/activate"))
+                .has("/success", json!(true))
+                .has("/message", json!("Version 2 is now active")),
+        );
+        steps.push(
+            no_body(restore, &format!("{base}/{{{save}}}/restore"))
+                .has("/changeMessage", json!("Restored from version 2")),
+        );
+    }
+    steps.push(
+        no_body("PUT /api/stored/skills/:storedSkillId/favorite", "/api/stored/skills/flow-skill/favorite")
+            .has("/favorited", json!(true))
+            .has("/favoriteCount", json!(1)),
+    );
+    steps.push(
         post("POST /api/stored/workflows", "/api/stored/workflows", json!({
             "id": "flow-workflow",
             "name": "Flow workflow",
             "steps": []
         }))
         .status(&[200, 201, 400]),
-    ]
+    );
+    steps
 }
 
 fn generation() -> Vec<Step> {
