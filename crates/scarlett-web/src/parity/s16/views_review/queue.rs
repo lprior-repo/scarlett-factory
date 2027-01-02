@@ -1,7 +1,7 @@
 use super::*;
 
 fn review_resource_key(context: &ScreenContext) -> String {
-    format!("{}:{}", context.project_id, build_query(&context.query))
+    context.project_id.clone()
 }
 
 pub fn review_queue(context: ScreenContext) -> Element {
@@ -29,6 +29,7 @@ fn ReviewQueue(context: ScreenContext) -> Element {
     let mut detail_tag = use_signal(String::new);
     let mut close_detail = use_signal(|| false);
     let mut confirm_remove = use_signal(|| false);
+    let mut open_trace = use_signal(|| None::<String>);
     let effect_context = context.clone();
     let effect_navigator = navigator.clone();
     use_effect(move || {
@@ -47,13 +48,16 @@ fn ReviewQueue(context: ScreenContext) -> Element {
     let featured = context.first("review").unwrap_or_default().to_owned();
 
     let resource_context = context.clone();
-    let queue = use_resource(move || {
+    let queue = use_resource(use_reactive!(|resource_context| {
         let _ = refresh();
-        let resource_context = resource_context.clone();
         async move { load_queue(&resource_context.project_id, &resource_context).await }
-    });
+    }));
 
-    let snapshot = queue.read().clone();
+    let snapshot = if queue.state()() == UseResourceState::Pending {
+        None
+    } else {
+        queue.read().clone()
+    };
     let data = snapshot
         .as_ref()
         .and_then(|result| result.as_ref().ok())
@@ -107,7 +111,9 @@ fn ReviewQueue(context: ScreenContext) -> Element {
             class: "review-queue-page",
             onkeydown: move |event| {
                 if event.key() == Key::Escape {
-                    if show_proposals() {
+                    if open_trace().is_some() {
+                        open_trace.set(None);
+                    } else if show_proposals() {
                         if !proposal_pending() {
                             show_proposals.set(false);
                         }
@@ -132,7 +138,6 @@ fn ReviewQueue(context: ScreenContext) -> Element {
                 select {
                     id: "review-experiment",
                     aria_label: "Experiment",
-                    value: "{experiment_id}",
                     onchange: {
                         let context = context.clone();
                         let navigator = navigator.clone();
@@ -142,9 +147,14 @@ fn ReviewQueue(context: ScreenContext) -> Element {
                             navigator.push(review_path(&context, query));
                         }
                     },
-                    option { value: "", "All experiments" }
+                    option { value: "", selected: experiment_id.is_empty(), "All experiments" }
                     for experiment in data.as_ref().map(|data| data.experiments.as_slice()).unwrap_or(&[]) {
-                        option { key: "{experiment.id}", value: "{experiment.id}", "{experiment.display_name()}" }
+                        option {
+                            key: "{experiment.id}",
+                            value: "{experiment.id}",
+                            selected: experiment.id == experiment_id,
+                            "{experiment.display_name()}"
+                        }
                     }
                 }
                 label { r#for: "review-status", "Status" }
@@ -169,7 +179,6 @@ fn ReviewQueue(context: ScreenContext) -> Element {
                 select {
                     id: "review-tag",
                     aria_label: "Tag",
-                    value: "{tag}",
                     onchange: {
                         let context = context.clone();
                         let navigator = navigator.clone();
@@ -179,12 +188,17 @@ fn ReviewQueue(context: ScreenContext) -> Element {
                             navigator.push(review_path(&context, query));
                         }
                     },
-                    option { value: "", "All tags" }
+                    option { value: "", selected: tag.is_empty(), "All tags" }
                     if untagged_count > 0 {
-                        option { value: UNTAGGED, "Untagged" }
+                        option { value: UNTAGGED, selected: tag == UNTAGGED, "Untagged" }
                     }
                     for option in &options {
-                        option { key: "{option}", value: "{option}", "{option}" }
+                        option {
+                            key: "{option}",
+                            value: "{option}",
+                            selected: option == &tag,
+                            "{option}"
+                        }
                     }
                 }
                 label { r#for: "review-target-type", "Target type" }
@@ -680,10 +694,14 @@ fn ReviewQueue(context: ScreenContext) -> Element {
                                 "See experiment"
                             }
                             if let Some(trace_id) = item.result.trace_id.as_deref().filter(|id| !id.is_empty()) {
-                                Link {
-                                    to: trace_href(&context.project_id, trace_id),
+                                button {
+                                    r#type: "button",
                                     aria_label: "See trace",
                                     title: "See trace",
+                                    onclick: {
+                                        let trace_id = trace_id.to_owned();
+                                        move |_| open_trace.set(Some(trace_id.clone()))
+                                    },
                                     "See trace"
                                 }
                             }
@@ -793,6 +811,14 @@ fn ReviewQueue(context: ScreenContext) -> Element {
                                     "Mark as reviewed"
                                 }
                             }
+                        }
+                    }
+                    if let Some(trace_id) = open_trace.read().clone() {
+                        super::trace::TraceDetail {
+                            key: "{trace_id}",
+                            project_id: context.project_id.clone(),
+                            trace_id,
+                            on_close: move |_| open_trace.set(None),
                         }
                     }
                 }

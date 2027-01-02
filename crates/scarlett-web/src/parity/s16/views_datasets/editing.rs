@@ -38,22 +38,26 @@ pub(super) fn CsvImport(
             if let Some(parsed) = parsed {
                 div { class: "csv-column-mapping", role: "group", aria_label: "Map Columns",
                     for (index, header) in parsed.headers.iter().enumerate() {
-                        div { key: "{header}",
+                        div { key: "{index}",
                             label { r#for: "csv-map-{index}", "{header}" }
-                            select { id: "csv-map-{index}", value: fields.read().get(index).copied().unwrap_or(CsvField::Ignore).value(), onchange: move |event| {
+                            select { id: "csv-map-{index}", onchange: move |event| {
                                 fields.write()[index] = CsvField::parse(&event.value());
                                 import.write().error = None;
                             },
-                                option { value: "ignore", "Ignore" }
-                                option { value: "input", "Input" }
-                                option { value: "groundTruth", "Ground Truth" }
-                                option { value: "metadata", "Metadata" }
+                                for field in [CsvField::Ignore, CsvField::Input, CsvField::GroundTruth, CsvField::Metadata] {
+                                    option {
+                                        key: field.value(),
+                                        value: field.value(),
+                                        selected: fields.read().get(index).copied().unwrap_or(CsvField::Ignore) == field,
+                                        "{field.label()}"
+                                    }
+                                }
                             }
                         }
                     }
                 }
-                p { role: "status", "Preview Data: {parsed.rows.len()} rows" }
-                button { r#type: "button", disabled: importing() || import.read().uncertain, onclick: {
+            p { role: "status", "Preview Data: {parsed.rows.len()} rows" }
+            button { r#type: "button", disabled: importing() || import.read().uncertain || import.read().consumed(), onclick: {
                     let parsed = parsed.clone();
                     move |_| {
                         importing.set(true);

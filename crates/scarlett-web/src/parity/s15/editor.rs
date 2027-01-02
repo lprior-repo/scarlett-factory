@@ -229,6 +229,9 @@ fn EditLoaded(
                     section { class: "s15-state", h2 { "{TITLE_NOT_FOUND}" } }
                 },
                 Some(Err(error)) => rsx! { ResourceError { error: error.clone(), resource: "scorer", onretry: move |_| reload += 1 } },
+                Some(Ok(data)) if !snapshot_matches(&scorer_id, version_id.as_deref(), data) => rsx! {
+                    p { role: "status", "Loading scorer…" }
+                },
                 Some(Ok(data)) => {
                     let form_key = edit_form_key(
                         &project_id,
@@ -257,6 +260,15 @@ fn EditLoaded(
                 }
             }
     }
+}
+
+fn snapshot_matches(scorer_id: &str, version_id: Option<&str>, data: &EditData) -> bool {
+    data.scorer.id == scorer_id
+        && match (version_id, data.selected.as_ref()) {
+            (Some(requested), Some(selected)) => selected.id == requested,
+            (None, None) => true,
+            _ => false,
+        }
 }
 
 fn edit_form_key(project_id: &str, scorer_id: &str, version_id: Option<&str>) -> String {
@@ -366,11 +378,12 @@ fn EditForm(
                     };
                     navigator.replace(destination);
                 },
-                option { value: "", "Latest" }
+                option { value: "", selected: selected_version.is_none(), "Latest" }
                 for version in data.versions.clone() {
                     option {
                         key: "{version.id}",
                         value: "{version.id}",
+                        selected: selected_version.as_deref() == Some(version.id.as_str()),
                         "v{version.version_number}"
                         if active_id.as_deref() == Some(version.id.as_str()) { " Published" }
                         else if latest_id.as_deref() == Some(version.id.as_str()) { " Draft" }
@@ -513,9 +526,14 @@ fn ScorerEditorForm(
                         form.provider = event.value();
                         form.model.clear();
                     },
-                    option { value: "", "Select a provider" }
+                    option { value: "", selected: current.provider.is_empty(), "Select a provider" }
                     for provider in providers.providers {
-                        option { key: "{provider.id}", value: "{provider.id}", "{provider.label}" }
+                        option {
+                            key: "{provider.id}",
+                            value: "{provider.id}",
+                            selected: current.provider == provider.id,
+                            "{provider.label}"
+                        }
                     }
                 }
                 FieldError { field: "provider", errors: errors.clone() }
@@ -526,13 +544,18 @@ fn ScorerEditorForm(
                     aria_invalid: invalid("model", &errors),
                       disabled: readonly || !has_provider,
                       onchange: move |event| form.write().model = event.value(),
-                    option { value: "", "Select a model" }
+                    option { value: "", selected: current.model.is_empty(), "Select a model" }
                     if has_provider {
                         for model in selected_models {
-                            option { key: "{model.name()}", value: "{model.name()}", "{model.name()}" }
+                            option {
+                                key: "{model.name()}",
+                                value: "{model.name()}",
+                                selected: current.model == model.name(),
+                                "{model.name()}"
+                            }
                         }
                     } else if !current.model.is_empty() {
-                        option { value: "{current.model}", "{current.model}" }
+                        option { value: "{current.model}", selected: true, "{current.model}" }
                     }
                 }
                 FieldError { field: "model", errors: errors.clone() }
@@ -767,6 +790,32 @@ mod tests {
         let reconciliation = reconcile_edit(&current, &submitted, &submitted);
         assert_eq!(reconciliation.refresh, None);
         assert!(!reconciliation.newer);
+    }
+
+    #[test]
+    fn a_snapshot_for_another_scorer_or_version_is_not_editable() {
+        let data = EditData {
+            scorer: StoredScorer {
+                id: "scorer-a".to_owned(),
+                ..StoredScorer::default()
+            },
+            versions: vec![],
+            selected: Some(ScorerVersion {
+                id: "v1".to_owned(),
+                ..ScorerVersion::default()
+            }),
+            revision: 0,
+        };
+        assert!(snapshot_matches("scorer-a", Some("v1"), &data));
+        assert!(!snapshot_matches("scorer-b", Some("v1"), &data));
+        assert!(!snapshot_matches("scorer-a", Some("v2"), &data));
+        assert!(!snapshot_matches("scorer-a", None, &data));
+        let latest = EditData {
+            selected: None,
+            ..data.clone()
+        };
+        assert!(snapshot_matches("scorer-a", None, &latest));
+        assert!(!snapshot_matches("scorer-a", Some("v1"), &latest));
     }
 
     #[test]

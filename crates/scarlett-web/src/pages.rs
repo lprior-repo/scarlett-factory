@@ -898,13 +898,13 @@ pub(crate) fn ScorersList(
     sort: Option<String>,
     dir: Option<String>,
 ) -> Element {
-    let child = rsx! { parity::s15::list::ScorersListPage { project_id: project_id.clone(), q, source, sort, dir } };
+    let child = rsx! { parity::s15::list::ScorersListPage { key: "{project_id}", project_id: project_id.clone(), q, source, sort, dir } };
     rsx! { FactoryShell { project_id, active: "work".to_string(), child } }
 }
 
 #[component]
 pub(crate) fn ScorerCreate(project_id: String) -> Element {
-    let child = rsx! { parity::s15::editor::ScorerCreatePage { project_id: project_id.clone() } };
+    let child = rsx! { parity::s15::editor::ScorerCreatePage { key: "{project_id}", project_id: project_id.clone() } };
     rsx! { FactoryShell { project_id, active: "work".to_string(), child } }
 }
 
@@ -916,6 +916,7 @@ pub(crate) fn ScorerEdit(
 ) -> Element {
     let child = rsx! {
         parity::s15::editor::ScorerEditPage {
+            key: "{project_id}/{scorer_id}/{versionId:?}",
             project_id: project_id.clone(),
             scorer_id,
             version_id: versionId,
@@ -935,6 +936,7 @@ pub(crate) fn ScorerDetail(
 ) -> Element {
     let child = rsx! {
         parity::s15::detail::ScorerDetailPage {
+            key: "{project_id}/{scorer_id}/{scoreId:?}/{entity:?}",
             project_id: project_id.clone(),
             scorer_id,
             score_id: scoreId,
