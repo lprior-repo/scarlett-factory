@@ -484,11 +484,11 @@ mod factory_project_delete;
 #[path = "factory-project-delete-tests.rs"]
 mod factory_project_delete_tests;
 #[path = "factory-project-patch.rs"]
-mod factory_project_patch;
+pub(crate) mod factory_project_patch;
 #[path = "factory-project-source-control-routes.rs"]
 mod factory_project_source_control_routes;
 #[path = "factory-projects.rs"]
-mod factory_projects;
+pub(crate) mod factory_projects;
 #[path = "factory-provider-config.rs"]
 mod factory_provider_config;
 #[path = "factory-provider-listing.rs"]

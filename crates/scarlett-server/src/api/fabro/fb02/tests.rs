@@ -495,6 +495,180 @@ async fn finish_validates_steps_returns_dev_token_and_closes_every_route() -> Te
     Ok(())
 }
 #[tokio::test]
+async fn finish_creates_first_project_and_preserves_existing_environment_edits() -> TestResult {
+    let fixture = fixture().await?;
+    complete_steps(&fixture.app).await?;
+    let (status, _, _) = request(&fixture.app, Method::POST, "/install/finish", None, true).await?;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    let projects = sqlx::query_as::<_, (String, String)>(
+        "SELECT id::text, name FROM factory_projects WHERE org_id = $1",
+    )
+    .bind(ORG)
+    .fetch_all(&fixture.pool)
+    .await?;
+    assert_eq!(projects.len(), 1);
+    assert_eq!(projects[0].1, "Default");
+    let environment = sqlx::query_as::<_, (String, Option<String>)>(
+        "SELECT provider, image_docker FROM scarlett_api_environments WHERE org_id = $1 AND project_id = $2 AND id = 'default'",
+    )
+    .bind(ORG)
+    .bind(&projects[0].0)
+    .fetch_one(&fixture.pool)
+    .await?;
+    assert_eq!(environment.0, "docker");
+    assert_eq!(environment.1.as_deref(), Some("buildpack-deps:noble"));
+    sqlx::query(
+        "UPDATE scarlett_api_environments SET image_docker = 'edited:latest' WHERE org_id = $1 AND project_id = $2 AND id = 'default'",
+    )
+    .bind(ORG)
+    .bind(&projects[0].0)
+    .execute(&fixture.pool)
+    .await?;
+    let (status, _, _) = request(&fixture.app, Method::POST, "/install/finish", None, true).await?;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let edited: String = sqlx::query_scalar(
+        "SELECT image_docker FROM scarlett_api_environments WHERE org_id = $1 AND project_id = $2 AND id = 'default'",
+    )
+    .bind(ORG)
+    .bind(&projects[0].0)
+    .fetch_one(&fixture.pool)
+    .await?;
+    assert_eq!(edited, "edited:latest");
+    Ok(())
+}
+
+#[tokio::test]
+async fn finish_seeds_existing_projects_without_recreating_deleted_defaults() -> TestResult {
+    let fixture = fixture().await?;
+    for (id, name) in [
+        ("a1000000-0000-4000-8000-000000000001", "Existing one"),
+        ("a1000000-0000-4000-8000-000000000002", "Existing two"),
+    ] {
+        sqlx::query(
+            "INSERT INTO factory_projects (id, org_id, created_by, name, created_at, updated_at) VALUES ($1::uuid, $2, $2, $3, now(), now())",
+        )
+        .bind(id)
+        .bind(ORG)
+        .bind(name)
+        .execute(&fixture.pool)
+        .await?;
+    }
+    sqlx::query(
+        "INSERT INTO scarlett_api_environments (org_id, project_id, id, revision, provider, network_mode, network_allow_json, lifecycle_preserve, lifecycle_stop_on_terminal, labels_json, env_json) VALUES ($1, 'a1000000-0000-4000-8000-000000000001', 'default', 'edited', 'docker', 'allow_all', '[]', false, true, '{}', '{}')",
+    )
+    .bind(ORG)
+    .execute(&fixture.pool)
+    .await?;
+    complete_steps(&fixture.app).await?;
+    let (status, _, _) = request(&fixture.app, Method::POST, "/install/finish", None, true).await?;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM factory_projects WHERE org_id = $1")
+        .bind(ORG)
+        .fetch_one(&fixture.pool)
+        .await?;
+    assert_eq!(count, 2);
+    let environments: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM scarlett_api_environments WHERE org_id = $1 AND id = 'default'",
+    )
+    .bind(ORG)
+    .fetch_one(&fixture.pool)
+    .await?;
+    assert_eq!(environments, 2);
+    let edited: String = sqlx::query_scalar(
+        "SELECT revision FROM scarlett_api_environments WHERE org_id = $1 AND project_id = 'a1000000-0000-4000-8000-000000000001' AND id = 'default'",
+    )
+    .bind(ORG)
+    .fetch_one(&fixture.pool)
+    .await?;
+    assert_eq!(edited, "edited");
+    sqlx::query(
+        "DELETE FROM scarlett_api_environments WHERE org_id = $1 AND project_id = 'a1000000-0000-4000-8000-000000000001' AND id = 'default'",
+    )
+    .bind(ORG)
+    .execute(&fixture.pool)
+    .await?;
+    let (status, _, _) = request(&fixture.app, Method::POST, "/install/finish", None, true).await?;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let remaining: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM scarlett_api_environments WHERE org_id = $1 AND project_id = 'a1000000-0000-4000-8000-000000000001' AND id = 'default'",
+    )
+    .bind(ORG)
+    .fetch_one(&fixture.pool)
+    .await?;
+    assert_eq!(remaining, 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn finish_uses_daytona_default_image_when_that_provider_is_selected() -> TestResult {
+    let fixture = fixture().await?;
+    complete_steps(&fixture.app).await?;
+    let (status, _) = put(
+        &fixture.app,
+        "/install/sandbox",
+        json!({"provider": "daytona", "api_key": DAYTONA_KEY}),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, _, _) = request(&fixture.app, Method::POST, "/install/finish", None, true).await?;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    let environment = sqlx::query_as::<_, (String, Option<String>, Option<String>)>(
+        "SELECT provider, image_docker, image_dockerfile_inline FROM scarlett_api_environments WHERE org_id = $1 AND id = 'default'",
+    )
+    .bind(ORG)
+    .fetch_one(&fixture.pool)
+    .await?;
+    assert_eq!(environment.0, "daytona");
+    assert_eq!(environment.1, None);
+    assert_eq!(
+        environment.2.as_deref(),
+        Some("FROM buildpack-deps:noble\n")
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn failed_environment_seed_rolls_back_project_and_install_completion() -> TestResult {
+    let fixture = fixture().await?;
+    sqlx::query(
+        "CREATE FUNCTION public.reject_fb02_environment_seed() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'forced seed failure'; END; $$",
+    )
+    .execute(&fixture.pool)
+    .await?;
+    sqlx::query(
+        "CREATE TRIGGER reject_fb02_environment_seed BEFORE INSERT ON public.scarlett_api_environments FOR EACH ROW EXECUTE FUNCTION public.reject_fb02_environment_seed()",
+    )
+    .execute(&fixture.pool)
+    .await?;
+    complete_steps(&fixture.app).await?;
+    let (status, _, _) = request(&fixture.app, Method::POST, "/install/finish", None, true).await?;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    let projects: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM factory_projects WHERE org_id = $1")
+            .bind(ORG)
+            .fetch_one(&fixture.pool)
+            .await?;
+    assert_eq!(projects, 0);
+    let finished: bool = sqlx::query_scalar(
+        "SELECT finished_at IS NOT NULL FROM public.scarlett_install_session WHERE org_id = $1 AND project_id = $2 AND id = 'default'",
+    )
+    .bind(ORG)
+    .bind(PROJECT)
+    .fetch_one(&fixture.pool)
+    .await?;
+    assert!(!finished);
+    sqlx::query("DROP TRIGGER reject_fb02_environment_seed ON public.scarlett_api_environments")
+        .execute(&fixture.pool)
+        .await?;
+    sqlx::query("DROP FUNCTION public.reject_fb02_environment_seed()")
+        .execute(&fixture.pool)
+        .await?;
+    let (status, _, _) = request(&fixture.app, Method::POST, "/install/finish", None, true).await?;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    Ok(())
+}
+
+#[tokio::test]
 async fn malformed_json_is_rejected_before_authentication_and_closed_install_wins() -> TestResult {
     let fixture = fixture().await?;
     let malformed = Request::builder()

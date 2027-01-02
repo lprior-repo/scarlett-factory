@@ -8,6 +8,8 @@ use sha2::{Digest, Sha256};
 use sqlx::{PgPool, Postgres, Transaction};
 
 use crate::units::SandboxEnvKey;
+use crate::units::factory_project_patch::NewProject;
+use crate::units::factory_projects;
 
 pub(super) const ORG: &str = "local";
 pub(super) const PROJECT: &str = "local";
@@ -422,8 +424,14 @@ pub(super) async fn finish(
     state_value: Value,
     secrets: &Value,
 ) -> Result<(), StoreError> {
+    let provider = state_value
+        .get("sandbox")
+        .and_then(|sandbox| sandbox.get("provider"))
+        .and_then(Value::as_str)
+        .ok_or_else(|| StoreError::Invalid("sandbox provider is required".to_owned()))?
+        .to_owned();
     let mut transaction = pool.begin().await?;
-    finish_in(&mut transaction, key, state_value, secrets).await?;
+    finish_in(&mut transaction, key, state_value, secrets, &provider).await?;
     transaction.commit().await?;
     Ok(())
 }
@@ -433,8 +441,35 @@ async fn finish_in(
     key: &SandboxEnvKey,
     state_value: Value,
     secrets: &Value,
+    provider: &str,
 ) -> Result<(), StoreError> {
     let encrypted = key.encrypt(secrets).map_err(|_| StoreError::Encryption)?;
+    let projects = sqlx::query_scalar::<_, String>(
+        "SELECT id::text FROM factory_projects WHERE org_id = $1 ORDER BY created_at, id FOR UPDATE",
+    )
+    .bind(ORG)
+    .fetch_all(&mut **transaction)
+    .await?;
+    if projects.is_empty() {
+        factory_projects::create_in(
+            &mut **transaction,
+            ORG,
+            ORG,
+            NewProject {
+                name: "Default",
+                description: None,
+                default_model_id: None,
+                model_scope: "hybrid",
+            },
+            provider,
+        )
+        .await?;
+    } else {
+        for project_id in projects {
+            factory_projects::seed_project_default(&mut **transaction, ORG, &project_id, provider)
+                .await?;
+        }
+    }
     sqlx::query(
         "UPDATE public.scarlett_install_session
          SET state = $4, secrets = $5, pending_github_app = NULL,
