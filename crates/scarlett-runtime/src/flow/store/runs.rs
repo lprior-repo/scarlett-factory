@@ -86,7 +86,11 @@ pub async fn start_compiled(
     input: &str,
     parent: Option<Uuid>,
 ) -> Result<Uuid, sqlx::Error> {
-    match begin_compiled(pool, project, key, source, compiled, version, input, parent, None).await? {
+    match begin_compiled(
+        pool, project, key, source, compiled, version, input, parent, None,
+    )
+    .await?
+    {
         Begun::Replayed(run_id) => Ok(run_id),
         Begun::Fresh(fresh) => {
             let Fresh { tx, run_id, .. } = *fresh;
@@ -132,7 +136,10 @@ pub async fn begin_compiled_with_id(
     parent: Option<Uuid>,
     requested: Option<Requested>,
 ) -> Result<Begun, StartError> {
-    begin_compiled(pool, project, key, source, compiled, version, input, parent, requested).await
+    begin_compiled(
+        pool, project, key, source, compiled, version, input, parent, requested,
+    )
+    .await
 }
 
 pub async fn begin_compiled(

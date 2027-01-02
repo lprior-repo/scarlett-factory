@@ -150,13 +150,13 @@ async fn resolve_inner(
     run: Option<uuid::Uuid>,
 ) -> Result<(u64, bool), sqlx::Error> {
     let rows = sqlx::query(RESOLVE_SQL)
-    .bind(takeover.map(|lease| lease.shard))
-    .bind(takeover.map(|lease| lease.lease_no))
-    .bind(limit)
-    .bind(version)
-    .bind(run)
-    .fetch_all(&mut **tx)
-    .await?;
+        .bind(takeover.map(|lease| lease.shard))
+        .bind(takeover.map(|lease| lease.lease_no))
+        .bind(limit)
+        .bind(version)
+        .bind(run)
+        .fetch_all(&mut **tx)
+        .await?;
 
     let (resolved, row_count) = enqueue_failures(tx, &rows).await?;
     Ok((resolved, row_count == limit))

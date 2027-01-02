@@ -151,7 +151,9 @@ fn lookup_rig_provider_model(
     if stripped.is_empty() {
         return None;
     }
-    catalog.get(provider, stripped).map(|resolved| resolved.spec)
+    catalog
+        .get(provider, stripped)
+        .map(|resolved| resolved.spec)
 }
 
 /// Resolve a Scarlett or rig-core model identifier against `rig_core::catalog::Catalog::builtin()`.
@@ -361,7 +363,11 @@ mod tests {
                 "anthropic",
                 "claude-haiku-4-5",
             ),
-            ("google/gemini:gemini-2.5-flash", "gcp.gemini", "gemini-2.5-flash"),
+            (
+                "google/gemini:gemini-2.5-flash",
+                "gcp.gemini",
+                "gemini-2.5-flash",
+            ),
         ];
         for (model_id, vendor, model) in cases {
             let spec = resolve_rig_model_spec(model_id).expect(model_id);

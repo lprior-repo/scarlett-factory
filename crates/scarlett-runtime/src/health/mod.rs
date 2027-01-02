@@ -23,11 +23,7 @@ pub fn get(request: &HeaderMap) -> Response {
 
 pub fn get_with_mode(request: &HeaderMap, mode: &str) -> Response {
     let body = serde_json::json!({"success":true,"status":"ok","mode":mode}).to_string();
-    let mut response = (
-        [(header::CONTENT_TYPE, "application/json")],
-        body,
-    )
-        .into_response();
+    let mut response = ([(header::CONTENT_TYPE, "application/json")], body).into_response();
     add_cors(request, response.headers_mut());
     response
 }

@@ -292,16 +292,18 @@ async fn failed_creation_retries_with_a_new_id_and_success_conflicts() {
         .unwrap();
     assert_eq!(status, 202);
     let run = enqueued.lock().unwrap().first().unwrap().0.clone();
-    assert!(service
-        .store
-        .complete_creation(
-            &run,
-            &first.id,
-            CreationOutcome::Failed("GitHub unavailable".to_owned()),
-            Timestamp::from_second(1_700_000_001).unwrap(),
-        )
-        .await
-        .unwrap());
+    assert!(
+        service
+            .store
+            .complete_creation(
+                &run,
+                &first.id,
+                CreationOutcome::Failed("GitHub unavailable".to_owned()),
+                Timestamp::from_second(1_700_000_001).unwrap(),
+            )
+            .await
+            .unwrap()
+    );
 
     let (status, retry) = service
         .create(
@@ -319,16 +321,18 @@ async fn failed_creation_retries_with_a_new_id_and_success_conflicts() {
     assert!(retry.force);
     assert_eq!(enqueued.lock().unwrap().len(), 2);
 
-    assert!(service
-        .store
-        .complete_creation(
-            &run,
-            &retry.id,
-            CreationOutcome::Succeeded(link()),
-            Timestamp::from_second(1_700_000_002).unwrap(),
-        )
-        .await
-        .unwrap());
+    assert!(
+        service
+            .store
+            .complete_creation(
+                &run,
+                &retry.id,
+                CreationOutcome::Succeeded(link()),
+                Timestamp::from_second(1_700_000_002).unwrap(),
+            )
+            .await
+            .unwrap()
+    );
     let error = service
         .create(
             &scope().external_id,
@@ -805,7 +809,10 @@ fn creation_origin_accepts_upstream_github_repository_urls() {
             ..clone_valid(&valid)
         };
         let error = validate_creation_inputs(&inputs, false).unwrap_err();
-        assert!(matches!(error, CreateValidationError::InvalidOrigin(_)), "{origin}");
+        assert!(
+            matches!(error, CreateValidationError::InvalidOrigin(_)),
+            "{origin}"
+        );
         assert_eq!(
             validation_error(error).code.as_deref(),
             Some("invalid_repo_origin")

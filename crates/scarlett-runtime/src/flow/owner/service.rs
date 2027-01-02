@@ -20,7 +20,6 @@ fn outcome_held(outcome: shard::RenewOutcome, elapsed: Duration) -> bool {
 }
 
 impl Partition {
-
     pub(super) async fn renew_if_due(&mut self, pool: &PgPool) -> Result<bool, sqlx::Error> {
         assert!(TTL_MS > 0);
         assert!(RENEW > Duration::ZERO);
@@ -197,24 +196,42 @@ mod tests {
     #[test]
     fn busy_is_held_before_ttl() {
         assert!(outcome_held(RenewOutcome::Busy, Duration::from_millis(0)));
-        assert!(outcome_held(RenewOutcome::Busy, Duration::from_millis(29_999)));
+        assert!(outcome_held(
+            RenewOutcome::Busy,
+            Duration::from_millis(29_999)
+        ));
     }
 
     #[test]
     fn busy_is_lost_at_and_after_ttl() {
-        assert!(!outcome_held(RenewOutcome::Busy, Duration::from_millis(30_000)));
-        assert!(!outcome_held(RenewOutcome::Busy, Duration::from_millis(30_001)));
+        assert!(!outcome_held(
+            RenewOutcome::Busy,
+            Duration::from_millis(30_000)
+        ));
+        assert!(!outcome_held(
+            RenewOutcome::Busy,
+            Duration::from_millis(30_001)
+        ));
     }
 
     #[test]
     fn renewed_is_held_at_both_ends() {
-        assert!(outcome_held(RenewOutcome::Renewed, Duration::from_millis(0)));
-        assert!(outcome_held(RenewOutcome::Renewed, Duration::from_millis(30_001)));
+        assert!(outcome_held(
+            RenewOutcome::Renewed,
+            Duration::from_millis(0)
+        ));
+        assert!(outcome_held(
+            RenewOutcome::Renewed,
+            Duration::from_millis(30_001)
+        ));
     }
 
     #[test]
     fn lost_is_lost_at_both_ends() {
         assert!(!outcome_held(RenewOutcome::Lost, Duration::from_millis(0)));
-        assert!(!outcome_held(RenewOutcome::Lost, Duration::from_millis(30_001)));
+        assert!(!outcome_held(
+            RenewOutcome::Lost,
+            Duration::from_millis(30_001)
+        ));
     }
 }

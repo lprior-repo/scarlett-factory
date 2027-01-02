@@ -114,7 +114,11 @@ impl<'a, P: Policy> Drive<'a, P> {
     fn current(active: &Active, event: Event) -> Next {
         let stale = matches!(event, Event::Admitted { .. } | Event::Routed { .. })
             && !active.state.awaits_decision(&event);
-        if stale { Next::Skip } else { Next::Event(event) }
+        if stale {
+            Next::Skip
+        } else {
+            Next::Event(event)
+        }
     }
 
     fn next_event(&mut self, active: &mut Active) -> Result<Next, Error> {
@@ -306,7 +310,9 @@ impl<P: Policy> Turn<'_, P> {
     fn ensure_capacity(&mut self, state: &State) {
         if !self.capacity_known {
             self.capacity_known = true;
-            self.view.capacity = limits::MAX_RUNNING_STEPS.saturating_sub(running_steps(state)).saturating_sub(self.save.timers.len());
+            self.view.capacity = limits::MAX_RUNNING_STEPS
+                .saturating_sub(running_steps(state))
+                .saturating_sub(self.save.timers.len());
         }
     }
 
@@ -332,8 +338,8 @@ impl<P: Policy> Turn<'_, P> {
         }
         let running = started.saturating_add(active.state.pending_starts().len());
         let free = limits::MAX_RUNNING_STEPS.saturating_sub(running);
-        let headroom =
-            MAX_SAVE_TIMERS.saturating_sub(self.save.timers.len().saturating_add(self.pending.len()));
+        let headroom = MAX_SAVE_TIMERS
+            .saturating_sub(self.save.timers.len().saturating_add(self.pending.len()));
         self.view.capacity = free.min(headroom);
         active.readmit |= headroom < free;
         for command in waiting {

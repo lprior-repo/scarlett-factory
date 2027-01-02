@@ -11,7 +11,10 @@ use uuid::Uuid;
 mod questions;
 
 use super::{ENGINE_VERSION, wire};
-use crate::flow::{steps::results, store::{codec, rejections}};
+use crate::flow::{
+    steps::results,
+    store::{codec, rejections},
+};
 
 fn invalid() -> sqlx::Error {
     sqlx::Error::Protocol("invalid workflow history".into())
@@ -74,7 +77,11 @@ pub async fn inspect_execution(
         .into_iter()
         .map(|(key, reason)| {
             let shown = json!(key);
-            let shown = if results::safe(&shown) { shown } else { json!("[redacted]") };
+            let shown = if results::safe(&shown) {
+                shown
+            } else {
+                json!("[redacted]")
+            };
             json!({"key": shown, "reason": reason})
         })
         .collect();
