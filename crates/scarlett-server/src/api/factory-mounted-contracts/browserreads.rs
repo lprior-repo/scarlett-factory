@@ -375,8 +375,8 @@ async fn plain_local_requests_keep_working_without_fetch_proof() -> TestResult {
         .await?;
     assert_eq!(
         status,
-        StatusCode::OK,
-        "matching loopback Origin keeps local_request semantics: {}",
+        StatusCode::UNAUTHORIZED,
+        "forwarded headers are never trusted for login-free local reads: {}",
         String::from_utf8_lossy(&body)
     );
     Ok(())
