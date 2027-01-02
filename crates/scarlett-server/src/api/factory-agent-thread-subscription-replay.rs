@@ -371,6 +371,7 @@ async fn poll_run(
             more: false,
         });
     };
+    let pending = pending_approvals(&value);
     let snapshot = snapshot(&value)?;
     if snapshot.epoch != run.epoch {
         run.epoch = snapshot.epoch;
@@ -397,6 +398,9 @@ async fn poll_run(
         let stamp = take_stamp(&mut event);
         if event.get("runId").and_then(Value::as_str).is_none() {
             event["runId"] = json!(run.run_id);
+        }
+        if skip_approval(&event, &pending) {
+            continue;
         }
         if filter_history {
             run.history.push(
@@ -549,6 +553,55 @@ fn saved_in_history(event: &Value, thread_id: &str, history_ids: &HashSet<String
                     .and_then(Value::as_str)
                     == Some(thread_id)
         })
+}
+
+pub(super) fn pending_approvals(snapshot: &Value) -> HashSet<String> {
+    let mut pending = HashSet::new();
+    if snapshot.get("status").and_then(Value::as_str) == Some("resuming") {
+        if let Some(call) = snapshot.get("rollbackCall") {
+            insert_call_id(&mut pending, call);
+        }
+    }
+    if let Some(calls) = snapshot.get("calls").and_then(Value::as_array) {
+        for call in calls {
+            if call.get("requiresApproval").and_then(Value::as_bool) == Some(true)
+                && call.get("approved").is_none_or(Value::is_null)
+            {
+                insert_call_id(&mut pending, call);
+            }
+        }
+    }
+    pending
+}
+
+fn insert_call_id(pending: &mut HashSet<String>, call: &Value) {
+    if let Some(id) = call.get("toolCallId").and_then(Value::as_str) {
+        pending.insert(id.to_owned());
+    }
+}
+
+pub(super) fn skip_approval(event: &Value, pending: &HashSet<String>) -> bool {
+    approval_event(event) && !approval_pending(event, pending)
+}
+
+fn approval_event(event: &Value) -> bool {
+    match event.get("type").and_then(Value::as_str) {
+        Some("tool-call-approval" | "tool-call-suspended") => true,
+        Some("tool-call") => {
+            event
+                .pointer("/payload/requiresApproval")
+                .and_then(Value::as_bool)
+                == Some(true)
+        }
+        _ => false,
+    }
+}
+
+fn approval_pending(event: &Value, pending: &HashSet<String>) -> bool {
+    event
+        .pointer("/payload/toolCallId")
+        .and_then(Value::as_str)
+        .is_some_and(|id| pending.contains(id))
 }
 
 pub(super) fn take_stamp(event: &mut Value) -> Option<i64> {

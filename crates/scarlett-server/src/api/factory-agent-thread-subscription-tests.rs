@@ -2,7 +2,7 @@ use std::collections::HashSet;
 
 use serde_json::{Value, json};
 
-use super::replay::{HistoryFilter, take_stamp};
+use super::replay::{HistoryFilter, pending_approvals, skip_approval, take_stamp};
 use super::{HistoryPage, Input};
 
 fn push(
@@ -192,6 +192,54 @@ fn replay_strips_the_journal_stamp_from_client_events() {
     assert_eq!(event["payload"]["delta"], "x");
     let mut legacy = json!({"type":"text-delta","payload":{}});
     assert_eq!(take_stamp(&mut legacy), None);
+}
+
+#[test]
+fn pending_approvals_exclude_answered_and_optional_calls() {
+    let snapshot = json!({
+        "status":"suspended",
+        "calls":[
+            {"toolCallId":"c1","requiresApproval":true,"approved":true},
+            {"toolCallId":"c2","requiresApproval":true,"approved":null},
+            {"toolCallId":"c3","requiresApproval":false,"approved":null},
+        ],
+    });
+    assert_eq!(
+        pending_approvals(&snapshot),
+        HashSet::from(["c2".to_owned()])
+    );
+}
+
+#[test]
+fn pending_approvals_include_the_rollback_call_of_a_resuming_run() {
+    let snapshot = json!({
+        "status":"resuming",
+        "rollbackCall":{"toolCallId":"c9","requiresApproval":true,"approved":null},
+        "calls":[{"toolCallId":"c9","requiresApproval":true,"approved":null}],
+    });
+    assert_eq!(
+        pending_approvals(&snapshot),
+        HashSet::from(["c9".to_owned()])
+    );
+}
+
+#[test]
+fn answered_then_resumed_run_only_replays_the_pending_approval() {
+    let pending = HashSet::from(["c2".to_owned()]);
+    let answered =
+        json!({"type":"tool-call-approval","payload":{"toolCallId":"c1","requiresApproval":true}});
+    let current =
+        json!({"type":"tool-call-approval","payload":{"toolCallId":"c2","requiresApproval":true}});
+    let stale_suspended = json!({"type":"tool-call-suspended","payload":{"toolCallId":"c1"}});
+    let answered_call =
+        json!({"type":"tool-call","payload":{"toolCallId":"c1","requiresApproval":true}});
+    let ordinary_call =
+        json!({"type":"tool-call","payload":{"toolCallId":"c1","requiresApproval":false}});
+    assert!(skip_approval(&answered, &pending));
+    assert!(skip_approval(&stale_suspended, &pending));
+    assert!(skip_approval(&answered_call, &pending));
+    assert!(!skip_approval(&current, &pending));
+    assert!(!skip_approval(&ordinary_call, &pending));
 }
 
 #[test]

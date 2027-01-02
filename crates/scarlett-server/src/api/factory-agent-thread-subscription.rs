@@ -211,8 +211,7 @@ async fn open(
                 stored_resource,
                 page,
             )
-            .await
-            .map_err(OpenError::Database)?,
+            .await?,
         ),
         None => None,
     };
