@@ -1,7 +1,7 @@
 use super::*;
 
 fn review_resource_key(context: &ScreenContext) -> String {
-    format!("{}:{}", context.project_id, build_query(&context.query))
+    context.project_id.clone()
 }
 
 pub fn review_queue(context: ScreenContext) -> Element {
@@ -47,13 +47,16 @@ fn ReviewQueue(context: ScreenContext) -> Element {
     let featured = context.first("review").unwrap_or_default().to_owned();
 
     let resource_context = context.clone();
-    let queue = use_resource(move || {
+    let queue = use_resource(use_reactive!(|resource_context| {
         let _ = refresh();
-        let resource_context = resource_context.clone();
         async move { load_queue(&resource_context.project_id, &resource_context).await }
-    });
+    }));
 
-    let snapshot = queue.read().clone();
+    let snapshot = if queue.state()() == UseResourceState::Pending {
+        None
+    } else {
+        queue.read().clone()
+    };
     let data = snapshot
         .as_ref()
         .and_then(|result| result.as_ref().ok())
