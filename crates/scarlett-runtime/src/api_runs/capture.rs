@@ -6,7 +6,6 @@ use uuid::Uuid;
 
 use super::blobs::{BlobError, BlobStore, RunScope};
 use super::run_changes::{self, BaseCapture, ChangeState, FinalCapture};
-use super::run_lineage::{self, FinalLineage, LineageError};
 use crate::safe_git::{self, CaptureError, WorkspaceCapture};
 
 const NO_COMMIT: &str = "The workspace repository has no commits yet.";
@@ -21,48 +20,12 @@ fn storage_error(error: BlobError) -> Error {
     }
 }
 
-fn lineage_error(error: LineageError) -> Error {
-    match error {
-        LineageError::Database(error) => error,
-        other => Error::Protocol(other.to_string()),
-    }
-}
-
 fn detail(error: &CaptureError) -> String {
     match error {
         CaptureError::Gone => "The workspace directory is gone.".to_owned(),
         CaptureError::NotRepository => "The workspace is not a repository of its own.".to_owned(),
         CaptureError::Git(message) => format!("Run capture failed: {message}"),
     }
-}
-
-async fn has_base_lineage(
-    transaction: &mut Transaction<'_, Postgres>,
-    org: &str,
-    project: &str,
-    run_id: Uuid,
-) -> Result<bool, Error> {
-    let installed: bool =
-        sqlx::query_scalar("SELECT to_regclass('public.scarlett_api_run_lineage') IS NOT NULL")
-            .fetch_one(&mut *transaction)
-            .await?;
-    if !installed {
-        return Ok(false);
-    }
-    sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM public.scarlett_api_run_lineage
-         WHERE org_id = $1 AND project_id = $2 AND run_id = $3)",
-    )
-    .bind(org)
-    .bind(project)
-    .bind(run_id)
-    .fetch_one(&mut *transaction)
-    .await
-}
-
-fn concluded(value: DateTime<Utc>) -> Result<jiff::Timestamp, Error> {
-    jiff::Timestamp::from_millisecond(value.timestamp_millis())
-        .map_err(|error| Error::Protocol(error.to_string()))
 }
 
 pub async fn capture_base(pool: &PgPool, run_id: Uuid, workspace: &Path) -> Result<(), Error> {
@@ -173,8 +136,8 @@ pub async fn capture_final(pool: &PgPool, run_id: Uuid, workspace: &Path) -> Res
                 .await
                 .map_err(storage_error)?;
             let capture = FinalCapture::Captured {
-                sha: sha.clone(),
-                diff: diff.clone(),
+                sha,
+                diff,
                 concluded_at,
                 truncated,
                 patch_cut,
@@ -182,23 +145,6 @@ pub async fn capture_final(pool: &PgPool, run_id: Uuid, workspace: &Path) -> Res
                 ignored_content_present,
             };
             run_changes::record_final_within(&mut transaction, run_id, &capture).await?;
-            if has_base_lineage(&mut transaction, &org, &project, run_id).await? {
-                run_lineage::record_final(
-                    &mut transaction,
-                    org,
-                    project,
-                    run_id,
-                    &FinalLineage {
-                        final_sha: sha,
-                        final_diff_hash: diff.as_str().to_owned(),
-                        final_state: ChangeState::Captured.as_str().to_owned(),
-                        final_truncated: truncated,
-                        concluded_at: concluded(concluded_at)?,
-                    },
-                )
-                .await
-                .map_err(lineage_error)?;
-            }
         }
     }
     transaction.commit().await?;
