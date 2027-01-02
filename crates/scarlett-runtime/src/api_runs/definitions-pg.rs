@@ -111,8 +111,10 @@ pub(crate) async fn start_native_run(
     intent: &RunIntent,
     principal: &Principal,
 ) -> Result<i64, DefinitionError> {
-    if get(pool, scope, definition.run_id).await.is_ok() {
-        return Err(DefinitionError::AlreadyExists(definition.run_id));
+    match get(pool, scope, definition.run_id).await {
+        Ok(_) => return Err(DefinitionError::AlreadyExists(definition.run_id)),
+        Err(DefinitionError::NotFound(_)) => {}
+        Err(error) => return Err(error),
     }
     let run_scope = Scope::new(scope.org(), scope.project().to_string())
         .map_err(|error| DefinitionError::RunPort(error.to_string()))?;

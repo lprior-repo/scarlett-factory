@@ -69,15 +69,15 @@ impl LocalAuthority {
     }
 }
 
-fn parity_error(error: super::super::parity::ApiError) -> ApiError {
+fn parity_error(error: super::parity::ApiError) -> ApiError {
     match error {
-        super::super::parity::ApiError::Http(error) => ApiError {
+        super::parity::ApiError::Http(error) => ApiError {
             status: error.status,
             code: error.code,
             detail: error.detail,
             request_id: Uuid::new_v4(),
         },
-        super::super::parity::ApiError::Validation { issues, .. } => {
+        super::parity::ApiError::Validation { issues, .. } => {
             let detail = issues
                 .iter()
                 .map(|issue| {
@@ -112,7 +112,7 @@ impl Authority for LocalAuthority {
                     ApiError::without_code(StatusCode::INTERNAL_SERVER_ERROR, error.to_string())
                 })?;
             *request.headers_mut() = headers.clone();
-            let (principal, scope) = super::super::parity::authorize_request(&self.pool, &request)
+            let (principal, scope) = super::parity::authorize_request(&self.pool, &request)
                 .await
                 .map_err(parity_error)?;
             let can_manage = principal.require_user().is_ok();
