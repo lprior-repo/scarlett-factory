@@ -28,7 +28,7 @@ pub(super) async fn reserve_batch(
              SELECT r.project_id, 0::bigint, t.reserved_microusd
              FROM flow.record t JOIN flow.run r USING (run_id)
              WHERE t.run_id = ANY($3::uuid[])
-               AND r.status IN ('success','cancelled','failed') AND t.reserved_microusd > 0
+               AND r.status IN ('success','cancelled','failed','halted') AND t.reserved_microusd > 0
          ), projects AS (
              SELECT project_id, sum(cost) AS cost, sum(settle) AS settle
              FROM deltas GROUP BY project_id

@@ -4,8 +4,6 @@ use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, PgPool, Row};
 use uuid::Uuid;
 
-use super::budget::reserve_batch;
-
 const DEADLOCK_RETRIES: u8 = 3;
 
 const SIZE_SQL: &str = "pg_column_size(r) \
@@ -369,19 +367,6 @@ async fn prune_in_tx(
     };
     let stored = ProjectRun::from_row(&row)?;
     if !stored.may_be_deleted() {
-        return Ok(PrunedRun {
-            run_id: run,
-            outcome: Pruned::Protected,
-            size_bytes: 0,
-        });
-    }
-    let reserved: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM flow.record WHERE run_id = $1 AND reserved_microusd > 0)",
-    )
-    .bind(run)
-    .fetch_one(&mut **tx)
-    .await?;
-    if reserved && !reserve_batch(tx, &[run], &[0], &[run]).await? {
         return Ok(PrunedRun {
             run_id: run,
             outcome: Pruned::Protected,
