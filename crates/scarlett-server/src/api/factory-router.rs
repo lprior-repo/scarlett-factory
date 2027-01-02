@@ -1039,6 +1039,7 @@ pub(super) fn router_with_provider_registry(
         .merge(super::fabro::fb16::router(&projects))
         .merge(super::fabro::fb08::production_router(projects.pool.clone()))
         .merge(super::fabro::fb11::router(projects.pool.clone()))
+        .merge(super::fabro::fb17::router(projects.pool.clone()))
         .merge(vault)
         .merge(super::fabro::runs::router(
             super::fabro::runs::production_state(projects.pool.clone()),
