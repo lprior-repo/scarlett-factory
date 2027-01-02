@@ -20,6 +20,11 @@ use scarlett_runtime::api_runs::versions::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::PgPool;
+
+use super::configuration::{
+    ConfigurationError, Environment, McpServer, PgConfigurationStore, RunDefaults, Scope,
+    SettingsHostProcessPolicy,
+};
 use uuid::Uuid;
 
 #[path = "definitions-graph.rs"]
@@ -135,9 +140,11 @@ impl Authority for LocalAuthority {
 
 #[must_use]
 pub fn production_state(pool: PgPool) -> AppState {
+    let local_enabled = SettingsHostProcessPolicy::from_environment().local_provider_enabled();
     AppState {
         runs: Arc::new(PgRunDefinitions::new(pool.clone())),
         authority: Arc::new(LocalAuthority::new(pool.clone())),
+        configuration: Arc::new(PgConfigurationStore::new(pool.clone(), local_enabled)),
         pool,
     }
 }
@@ -147,6 +154,7 @@ pub struct AppState {
     pub pool: PgPool,
     pub runs: Arc<dyn RunDefinitions>,
     pub authority: Arc<dyn Authority>,
+    pub configuration: Arc<PgConfigurationStore>,
 }
 
 #[derive(Debug)]
@@ -423,6 +431,71 @@ fn version_error(error: VersionError) -> ApiError {
     }
 }
 
+fn configuration_error(error: ConfigurationError) -> ApiError {
+    match error {
+        ConfigurationError::RunEnvironment(_) => ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "run_compile_invalid",
+            "run intent could not be compiled: failed to resolve manifest settings",
+        ),
+        ConfigurationError::Store(_) => ApiError::without_code(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "run manifest settings store operation failed",
+        ),
+        other => ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "run_compile_invalid",
+            other.to_string(),
+        ),
+    }
+}
+
+#[derive(Serialize)]
+struct ManifestMcpServer<'a> {
+    id: &'a super::configuration::ConfigurationId,
+    revision: &'a super::configuration::ConfigurationRevision,
+    #[serde(flatten)]
+    replacement: &'a super::configuration::McpServerReplace,
+}
+
+#[derive(Serialize)]
+struct ManifestSettings<'a> {
+    environment: &'a Environment,
+    mcp_servers: Vec<ManifestMcpServer<'a>>,
+}
+
+fn manifest_snapshot(
+    defaults: &RunDefaults,
+    requested_id: Option<&str>,
+) -> Result<Value, ApiError> {
+    let requested_id = requested_id.unwrap_or("default");
+    let environment = defaults
+        .environments
+        .iter()
+        .find(|environment| environment.id.as_str() == requested_id)
+        .ok_or_else(|| {
+            configuration_error(ConfigurationError::RunEnvironment(requested_id.to_owned()))
+        })?;
+    let snapshot = ManifestSettings {
+        environment,
+        mcp_servers: defaults
+            .mcp_servers
+            .iter()
+            .map(|server: &McpServer| ManifestMcpServer {
+                id: &server.id,
+                revision: &server.revision,
+                replacement: &server.replacement,
+            })
+            .collect(),
+    };
+    serde_json::to_value(snapshot).map_err(|error| {
+        ApiError::without_code(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("run manifest settings could not be serialized: {error}"),
+        )
+    })
+}
+
 fn definition_error(error: DefinitionError) -> ApiError {
     match error {
         DefinitionError::Version(version) => match version {
@@ -566,12 +639,49 @@ async fn create_run(
     if let Err(error) = intent.target.validate() {
         return Err(definition_error(error));
     }
-    let run = definitions::create_run(
+    let scope = actor.scope();
+    let mut intent = intent;
+    let mut transaction = state.pool.begin().await.map_err(|error| {
+        ApiError::without_code(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("run manifest settings transaction failed: {error}"),
+        )
+    })?;
+    let version = versions::get_on(&mut transaction, &scope, intent.workflow_version_id)
+        .await
+        .map_err(version_error)?;
+    let defaults = state
+        .configuration
+        .resolve_run_defaults_for(
+            Scope::new(scope.org().to_owned(), scope.project()),
+            &mut transaction,
+            intent.environment_id.as_deref(),
+        )
+        .await
+        .map_err(configuration_error)?;
+    intent.manifest_settings = Some(manifest_snapshot(
+        &defaults,
+        intent.environment_id.as_deref(),
+    )?);
+    intent.environment_id = Some(
+        intent
+            .environment_id
+            .clone()
+            .unwrap_or_else(|| "default".to_owned()),
+    );
+    transaction.commit().await.map_err(|error| {
+        ApiError::without_code(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("run manifest settings transaction failed: {error}"),
+        )
+    })?;
+    let run = definitions::create_run_with_version(
         &state.pool,
         state.runs.as_ref(),
-        &actor.scope(),
+        &scope,
         intent,
-        actor.principal.clone(),
+        actor.principal,
+        version,
     )
     .await
     .map_err(definition_error)?;

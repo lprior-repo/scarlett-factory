@@ -43,6 +43,7 @@ fn intent(version: WorkflowVersionId) -> RunIntent {
         target: RunTarget::None {},
         args: RunIntentArgs::default(),
         environment_id: None,
+        manifest_settings: None,
         parent_id: None,
         title: Some("  Explicit server title  ".to_owned()),
         goal: Some("Ship the workflow".to_owned()),

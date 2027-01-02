@@ -4,7 +4,7 @@ use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use sqlx::{PgPool, Row};
+use sqlx::{PgConnection, PgPool, Postgres, Row};
 use thiserror::Error;
 use uuid::Uuid;
 
@@ -428,6 +428,25 @@ pub async fn get(
     scope: &ProjectScope,
     id: WorkflowVersionId,
 ) -> Result<StoredVersion, VersionError> {
+    get_using(pool, scope, id).await
+}
+
+pub async fn get_on(
+    connection: &mut PgConnection,
+    scope: &ProjectScope,
+    id: WorkflowVersionId,
+) -> Result<StoredVersion, VersionError> {
+    get_using(connection, scope, id).await
+}
+
+async fn get_using<'e, E>(
+    executor: E,
+    scope: &ProjectScope,
+    id: WorkflowVersionId,
+) -> Result<StoredVersion, VersionError>
+where
+    E: sqlx::Executor<'e, Database = Postgres>,
+{
     let row = sqlx::query(
         "SELECT workflow_version_id, entrypoint, workflow_name, workflow_slug, canonical_bytes, dependencies,
                 EXTRACT(EPOCH FROM created_at)::BIGINT AS created_at
@@ -437,7 +456,7 @@ pub async fn get(
     .bind(scope.org())
     .bind(scope.project())
     .bind(id.as_bytes().as_slice())
-    .fetch_optional(pool)
+    .fetch_optional(executor)
     .await?
     .ok_or(VersionError::NotFound(id))?;
     decode(row)

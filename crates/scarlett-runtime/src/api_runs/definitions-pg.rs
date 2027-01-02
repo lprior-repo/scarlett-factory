@@ -52,6 +52,7 @@ fn context_of(definition: &PreparedDefinition, intent: &RunIntent) -> Value {
         "target": definition.target,
         "environment_id": definition.environment_id,
         "args": intent.args,
+        "manifest_settings": intent.manifest_settings,
     })
 }
 

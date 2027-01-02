@@ -499,6 +499,8 @@ pub struct RunIntent {
     pub args: RunIntentArgs,
     #[serde(default = "default_environment")]
     pub environment_id: Option<String>,
+    #[serde(skip)]
+    pub manifest_settings: Option<serde_json::Value>,
     pub parent_id: Option<Ulid>,
     pub title: Option<String>,
     pub goal: Option<String>,
@@ -925,8 +927,19 @@ pub async fn create_run<R: RunDefinitions + ?Sized>(
     intent: RunIntent,
     principal: Principal,
 ) -> Result<CreatedRun, DefinitionError> {
-    let title = intent.validate()?;
     let version = super::versions::get(pool, scope, intent.workflow_version_id).await?;
+    create_run_with_version(pool, runs, scope, intent, principal, version).await
+}
+
+pub async fn create_run_with_version<R: RunDefinitions + ?Sized>(
+    pool: &PgPool,
+    runs: &R,
+    scope: &ProjectScope,
+    intent: RunIntent,
+    principal: Principal,
+    version: StoredVersion,
+) -> Result<CreatedRun, DefinitionError> {
+    let title = intent.validate()?;
     let title = title.unwrap_or_else(|| version.name.clone());
     let run_id = Ulid(ulid::Ulid::new());
     let definition = prepare(run_id, &intent, &version, title)?;
