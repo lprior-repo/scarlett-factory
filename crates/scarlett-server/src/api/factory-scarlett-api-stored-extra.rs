@@ -24,7 +24,7 @@ pub(super) async fn ensure_schema(pool: &PgPool) -> Result<(), sqlx::Error> {
         sqlx::query(ddl).execute(pool).await?;
     }
     sqlx::raw_sql(include_str!(
-        "../../../../../migrations/0460-stored-workflow-scope.sql"
+        "../../../../../migrations/0474-stored-workflow-scope.sql"
     ))
     .execute(pool)
     .await?;
