@@ -211,6 +211,13 @@ pub enum Pruned {
     Absent,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PrunedRun {
+    pub run_id: Uuid,
+    pub outcome: Pruned,
+    pub size_bytes: u64,
+}
+
 fn timestamp(micros: i64) -> Result<Timestamp, sqlx::Error> {
     Timestamp::from_microsecond(micros).map_err(|error| sqlx::Error::Decode(Box::new(error)))
 }
@@ -286,17 +293,35 @@ pub async fn prune_run(
     project: &str,
     run: Uuid,
 ) -> Result<Pruned, sqlx::Error> {
+    prune_runs(pool, org, project, &[run])
+        .await?
+        .into_iter()
+        .next()
+        .map(|pruned| pruned.outcome)
+        .ok_or_else(|| sqlx::Error::Protocol("prune result missing".into()))
+}
+
+pub async fn prune_runs(
+    pool: &PgPool,
+    org: &str,
+    project: &str,
+    runs: &[Uuid],
+) -> Result<Vec<PrunedRun>, sqlx::Error> {
     let mut attempt = 0;
     loop {
         let mut tx = pool.begin().await?;
-        match prune_in_tx(&mut tx, org, project, run).await {
-            Ok(Pruned::Removed) => {
-                tx.commit().await?;
-                return Ok(Pruned::Removed);
+        let mut pruned = Vec::with_capacity(runs.len());
+        let result = async {
+            for run in runs {
+                pruned.push(prune_in_tx(&mut tx, org, project, *run).await?);
             }
-            Ok(kept) => {
-                tx.rollback().await?;
-                return Ok(kept);
+            Ok::<(), sqlx::Error>(())
+        }
+        .await;
+        match result {
+            Ok(()) => {
+                tx.commit().await?;
+                return Ok(pruned);
             }
             Err(sqlx::Error::Database(error))
                 if error.code().as_deref() == Some("40P01") && attempt < DEADLOCK_RETRIES =>
@@ -313,10 +338,10 @@ async fn prune_in_tx(
     org: &str,
     project: &str,
     run: Uuid,
-) -> Result<Pruned, sqlx::Error> {
+) -> Result<PrunedRun, sqlx::Error> {
     lock_parents_and_run(tx, org, project, run).await?;
     let row = sqlx::query(&format!(
-        "{PROJECT_RUNS_SQL}, 0::bigint AS size_bytes {PROJECT_RUNS_FROM}"
+        "{PROJECT_RUNS_SQL}, ({SIZE_SQL})::bigint AS size_bytes {PROJECT_RUNS_FROM}"
     ))
     .bind(org)
     .bind(project)
@@ -324,10 +349,19 @@ async fn prune_in_tx(
     .fetch_optional(&mut **tx)
     .await?;
     let Some(row) = row else {
-        return Ok(Pruned::Absent);
+        return Ok(PrunedRun {
+            run_id: run,
+            outcome: Pruned::Absent,
+            size_bytes: 0,
+        });
     };
-    if !ProjectRun::from_row(&row)?.may_be_deleted() {
-        return Ok(Pruned::Protected);
+    let stored = ProjectRun::from_row(&row)?;
+    if !stored.may_be_deleted() {
+        return Ok(PrunedRun {
+            run_id: run,
+            outcome: Pruned::Protected,
+            size_bytes: 0,
+        });
     }
     let reserved: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM flow.record WHERE run_id = $1 AND reserved_microusd > 0)",
@@ -336,7 +370,11 @@ async fn prune_in_tx(
     .fetch_one(&mut **tx)
     .await?;
     if reserved && !reserve_batch(tx, &[run], &[0], &[run]).await? {
-        return Ok(Pruned::Protected);
+        return Ok(PrunedRun {
+            run_id: run,
+            outcome: Pruned::Protected,
+            size_bytes: 0,
+        });
     }
     sqlx::query("DELETE FROM flow.run WHERE project_id = $1 AND run_id = $2")
         .bind(project)
@@ -351,7 +389,11 @@ async fn prune_in_tx(
     .bind(run)
     .execute(&mut **tx)
     .await?;
-    Ok(Pruned::Removed)
+    Ok(PrunedRun {
+        run_id: run,
+        outcome: Pruned::Removed,
+        size_bytes: stored.size_bytes(),
+    })
 }
 
 async fn lock_parents_and_run(

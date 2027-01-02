@@ -2,8 +2,8 @@ use std::sync::Mutex;
 
 use super::runs::StoreFuture;
 use super::{
-    Deletion, HostRunUsage, ParentScope, RequestScope, RunRecord, RunStatus, RunStore, SystemError,
-    SystemRepairRunIssue, SystemRunCounts, saturating_i64,
+    Deletion, HostRunUsage, ParentScope, PruneDeletion, RequestScope, RunRecord, RunStatus,
+    RunStore, SystemError, SystemRepairRunIssue, SystemRunCounts, saturating_i64,
 };
 
 #[derive(Debug, Clone)]
@@ -41,6 +41,10 @@ impl SystemRunStore {
 
     fn scoped(&self, scope: &RequestScope) -> Vec<RunRecord> {
         let records = self.records.lock().unwrap();
+        Self::scoped_records(&records, scope)
+    }
+
+    fn scoped_records(records: &[StoredRecord], scope: &RequestScope) -> Vec<RunRecord> {
         records
             .iter()
             .filter(|stored| stored.project_id == scope.project_id)
@@ -122,20 +126,41 @@ impl RunStore for SystemRunStore {
         })
     }
 
-    fn delete<'a>(&'a self, scope: &'a RequestScope, run_id: &'a str) -> StoreFuture<'a, Deletion> {
-        Box::pin(async move {
-            let current = self.scoped(scope).into_iter().find(|run| run.id == run_id);
-            let Some(current) = current else {
-                return Ok(Deletion::Absent);
-            };
-            if current.deletion_blocked() {
-                return Ok(Deletion::Protected);
-            }
-            self.records
+    fn prune<'a>(
+        &'a self,
+        scope: &'a RequestScope,
+        run_ids: &'a [String],
+    ) -> StoreFuture<'a, Vec<PruneDeletion>> {
+        let result = (|| {
+            let mut records = self
+                .records
                 .lock()
-                .map_err(|_| SystemError::Store("run store lock poisoned".to_owned()))?
-                .retain(|stored| stored.record.id != run_id);
-            Ok(Deletion::Removed)
-        })
+                .map_err(|_| SystemError::Store("run store lock poisoned".to_owned()))?;
+            let current = Self::scoped_records(&records, scope);
+            let results = run_ids
+                .iter()
+                .map(|run_id| {
+                    let run = current.iter().find(|run| run.id == *run_id);
+                    let outcome = match run {
+                        None => Deletion::Absent,
+                        Some(run) if run.deletion_blocked() => Deletion::Protected,
+                        Some(_) => Deletion::Removed,
+                    };
+                    PruneDeletion {
+                        run_id: run_id.clone(),
+                        outcome,
+                        size_bytes: run.map_or(0, |run| run.size_bytes),
+                    }
+                })
+                .collect::<Vec<_>>();
+            records.retain(|stored| {
+                stored.project_id != scope.project_id
+                    || !results.iter().any(|result| {
+                        result.outcome == Deletion::Removed && result.run_id == stored.record.id
+                    })
+            });
+            Ok(results)
+        })();
+        Box::pin(async move { result })
     }
 }

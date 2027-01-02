@@ -4,8 +4,8 @@ use uuid::Uuid;
 
 use super::runs::StoreFuture;
 use super::{
-    Deletion, HostRunUsage, RequestScope, RunRecord, RunStore, SystemError, SystemRepairRunIssue,
-    SystemRunCounts,
+    Deletion, HostRunUsage, PruneDeletion, RequestScope, RunRecord, RunStore, SystemError,
+    SystemRepairRunIssue, SystemRunCounts,
 };
 
 pub struct StoredRuns {
@@ -87,18 +87,35 @@ impl RunStore for StoredRuns {
         })
     }
 
-    fn delete<'a>(&'a self, scope: &'a RequestScope, run_id: &'a str) -> StoreFuture<'a, Deletion> {
+    fn prune<'a>(
+        &'a self,
+        scope: &'a RequestScope,
+        run_ids: &'a [String],
+    ) -> StoreFuture<'a, Vec<PruneDeletion>> {
         Box::pin(async move {
-            let run =
-                Uuid::parse_str(run_id).map_err(|error| SystemError::Store(error.to_string()))?;
-            let pruned = prune::prune_run(&self.pool, &scope.org_id, &scope.project_id, run)
+            let runs = run_ids
+                .iter()
+                .map(|run_id| {
+                    Uuid::parse_str(run_id).map_err(|error| SystemError::Store(error.to_string()))
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            prune::prune_runs(&self.pool, &scope.org_id, &scope.project_id, &runs)
                 .await
-                .map_err(store)?;
-            Ok(match pruned {
-                Pruned::Removed => Deletion::Removed,
-                Pruned::Protected => Deletion::Protected,
-                Pruned::Absent => Deletion::Absent,
-            })
+                .map(|results| {
+                    results
+                        .into_iter()
+                        .map(|result| PruneDeletion {
+                            run_id: result.run_id.to_string(),
+                            outcome: match result.outcome {
+                                Pruned::Removed => Deletion::Removed,
+                                Pruned::Protected => Deletion::Protected,
+                                Pruned::Absent => Deletion::Absent,
+                            },
+                            size_bytes: result.size_bytes,
+                        })
+                        .collect()
+                })
+                .map_err(store)
         })
     }
 }

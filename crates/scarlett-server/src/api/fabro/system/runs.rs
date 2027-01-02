@@ -155,6 +155,13 @@ pub enum Deletion {
     Absent,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PruneDeletion {
+    pub run_id: String,
+    pub outcome: Deletion,
+    pub size_bytes: u64,
+}
+
 pub type StoreFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, SystemError>> + Send + 'a>>;
 
 pub trait RunStore: Send + Sync {
@@ -165,7 +172,11 @@ pub trait RunStore: Send + Sync {
         &'a self,
         scope: &'a RequestScope,
     ) -> StoreFuture<'a, Vec<SystemRepairRunIssue>>;
-    fn delete<'a>(&'a self, scope: &'a RequestScope, run_id: &'a str) -> StoreFuture<'a, Deletion>;
+    fn prune<'a>(
+        &'a self,
+        scope: &'a RequestScope,
+        run_ids: &'a [String],
+    ) -> StoreFuture<'a, Vec<PruneDeletion>>;
 }
 
 #[derive(Debug, Clone)]

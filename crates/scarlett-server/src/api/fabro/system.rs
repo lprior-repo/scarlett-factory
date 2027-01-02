@@ -30,7 +30,9 @@ pub use production::state as production_state;
 pub use resources::{
     CgroupMemory, CpuSample, DiskSample, HostResources, MemorySample, ResourceSampler,
 };
-pub use runs::{Deletion, HostRunUsage, ParentScope, PrunePlan, RunRecord, RunStatus, RunStore};
+pub use runs::{
+    Deletion, HostRunUsage, ParentScope, PruneDeletion, PrunePlan, RunRecord, RunStatus, RunStore,
+};
 pub use settings::*;
 pub use vault::{SecretNameLookup, VaultNameSnapshot};
 
@@ -222,24 +224,33 @@ async fn prune_runs(
             freed_bytes: 0,
         }));
     }
-    let mut deleted_count = 0_i64;
-    let mut freed_bytes = 0_i64;
-    for row in &plan.rows {
-        match state.runs.delete(&scope, &row.run_id).await? {
-            Deletion::Removed => {
-                deleted_count += 1;
-                freed_bytes = freed_bytes.saturating_add(row.size_bytes);
-            }
-            Deletion::Protected | Deletion::Absent => {}
-        }
-    }
+    let run_ids = plan
+        .rows
+        .iter()
+        .map(|row| row.run_id.clone())
+        .collect::<Vec<_>>();
+    let deleted = state.runs.prune(&scope, &run_ids).await?;
+    let deleted_count = saturating_i64(
+        deleted
+            .iter()
+            .filter(|result| result.outcome == Deletion::Removed)
+            .count(),
+    );
+    let freed_bytes = deleted
+        .iter()
+        .filter(|result| result.outcome == Deletion::Removed)
+        .try_fold(0_u64, |total, result| {
+            total
+                .checked_add(result.size_bytes)
+                .ok_or_else(|| SystemError::Store("freed byte count overflow".to_owned()))
+        })?;
     Ok(Json(PruneRunsResponse {
         dry_run: false,
         runs: None,
         total_count,
         total_size_bytes,
         deleted_count,
-        freed_bytes,
+        freed_bytes: saturating_i64(freed_bytes),
     }))
 }
 

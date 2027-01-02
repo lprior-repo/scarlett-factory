@@ -2,6 +2,7 @@ use crate::support::{TestResult, pool, request, scope};
 use scarlett_runtime::api_runs::{Scope, link_parent, start};
 use scarlett_runtime::flow::store::prune::{
     Pruned, RunCounts, StoredStatus, host_usage, project_run_counts, project_runs, prune_run,
+    prune_runs,
 };
 use sqlx::PgPool;
 use std::time::Duration;
@@ -163,6 +164,48 @@ async fn removal_takes_the_engine_rows_and_the_api_rows_together() -> TestResult
         prune_run(&pool, "acme", "demo", parent).await?,
         Pruned::Removed
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn batch_pruning_returns_actual_sizes_and_mixed_outcomes() -> TestResult {
+    let pool = pool().await?;
+    let scope = scope("demo")?;
+    let removed = finished(&pool, &scope, "batch-removed").await?;
+    let protected = finished(&pool, &scope, "batch-protected").await?;
+    sqlx::query(
+        "INSERT INTO flow.record (run_id, execution, first_seq, count, body)
+         VALUES ($1, 0, 1000, 1, decode(repeat('ab', 100), 'hex'))",
+    )
+    .bind(removed)
+    .execute(&pool)
+    .await?;
+    sqlx::query("UPDATE flow.run SET status = 'running', finished_at = NULL WHERE run_id = $1")
+        .bind(protected)
+        .execute(&pool)
+        .await?;
+    let listed = project_runs(&pool, "acme", "demo").await?;
+    let expected_size = listed
+        .iter()
+        .find(|run| run.id() == removed)
+        .ok_or("batch target missing")?
+        .size_bytes();
+    assert!(expected_size > 0);
+
+    let missing = Uuid::new_v4();
+    let results = prune_runs(&pool, "acme", "demo", &[removed, protected, missing]).await?;
+    assert_eq!(results.len(), 3);
+    assert_eq!(results[0].run_id, removed);
+    assert_eq!(results[0].outcome, Pruned::Removed);
+    assert_eq!(results[0].size_bytes, expected_size);
+    assert_eq!(results[1].run_id, protected);
+    assert_eq!(results[1].outcome, Pruned::Protected);
+    assert_eq!(results[1].size_bytes, 0);
+    assert_eq!(results[2].run_id, missing);
+    assert_eq!(results[2].outcome, Pruned::Absent);
+    assert_eq!(results[2].size_bytes, 0);
+    assert_eq!(stored(&pool, removed).await?, (false, false));
+    assert_eq!(stored(&pool, protected).await?, (true, true));
     Ok(())
 }
 
