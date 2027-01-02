@@ -1,6 +1,7 @@
 pub mod definitions;
 #[path = "definitions-pg.rs"]
 mod definitions_pg;
+pub mod git_materializer;
 pub mod run_settings;
 pub use definitions_pg::{PgRunDefinitions, reconcile_interrupted};
 mod alias;

@@ -73,6 +73,24 @@ async fn assert_agent_run_tools_column(
     Ok(())
 }
 
+async fn assert_provenance_schema(connection: &mut PgConnection) -> Result<(), Box<dyn Error>> {
+    let installed: bool = sqlx::query_scalar(
+        "SELECT EXISTS (
+             SELECT 1 FROM information_schema.columns
+             WHERE table_schema = 'public' AND table_name = 'scarlett_api_run_provenance'
+               AND column_name = 'workflow_source_resolved_sha' AND is_nullable = 'YES'
+         ) AND EXISTS (
+             SELECT 1 FROM pg_trigger
+             WHERE tgrelid = 'public.scarlett_api_run_provenance'::regclass
+               AND tgname = 'scarlett_api_run_provenance_no_update'
+         )",
+    )
+    .fetch_one(connection)
+    .await?;
+    assert!(installed);
+    Ok(())
+}
+
 pub(crate) async fn scratch_database(
     database_url: &str,
     tag: &str,
@@ -126,6 +144,7 @@ fn installed_tables(mut base: Vec<String>) -> Vec<String> {
         "scarlett_api_runs".to_owned(),
         "scarlett_api_run_alias".to_owned(),
         "scarlett_api_run_records".to_owned(),
+        "scarlett_api_run_provenance".to_owned(),
         "scarlett_provider_accounts".to_owned(),
         "scarlett_agent_model_selections".to_owned(),
         "factory_manual_run_consents".to_owned(),
@@ -214,6 +233,7 @@ async fn applies_schema_to_an_opted_in_empty_disposable_database() -> Result<(),
     .await?;
     assert!(lineage_columns_are_nullable);
     assert_agent_run_tools_column(&mut connection).await?;
+    assert_provenance_schema(&mut connection).await?;
     connection.close().await?;
     sqlx::query(&format!("DROP DATABASE {scratch}"))
         .execute(&mut admin)

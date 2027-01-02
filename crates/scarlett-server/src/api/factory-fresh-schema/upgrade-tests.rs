@@ -237,6 +237,24 @@ async fn assert_agent_run_tools_column(connection: &mut PgConnection) -> TestRes
     Ok(())
 }
 
+async fn assert_provenance_schema(connection: &mut PgConnection) -> TestResult {
+    let installed: bool = sqlx::query_scalar(
+        "SELECT EXISTS (
+             SELECT 1 FROM information_schema.columns
+             WHERE table_schema = 'public' AND table_name = 'scarlett_api_run_provenance'
+               AND column_name = 'workflow_source_resolved_sha' AND is_nullable = 'YES'
+         ) AND EXISTS (
+             SELECT 1 FROM pg_trigger
+             WHERE tgrelid = 'public.scarlett_api_run_provenance'::regclass
+               AND tgname = 'scarlett_api_run_provenance_no_update'
+         )",
+    )
+    .fetch_one(connection)
+    .await?;
+    assert!(installed);
+    Ok(())
+}
+
 async fn assert_same_schema_as_fresh(
     server: &mut Server,
     upgraded: &mut PgConnection,
@@ -246,6 +264,7 @@ async fn assert_same_schema_as_fresh(
     let wanted = catalog(&mut fresh).await?;
     let actual = catalog(upgraded).await?;
     assert_agent_run_tools_column(upgraded).await?;
+    assert_provenance_schema(upgraded).await?;
     let missing: Vec<_> = wanted.difference(&actual).collect();
     assert!(
         missing.is_empty(),
