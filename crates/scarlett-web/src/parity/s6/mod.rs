@@ -114,8 +114,8 @@ pub fn project_registration(
 
 pub mod routes {
     pub const SANDBOX: &str = "/workflows/:workflow_id/runs/:run_id/sandbox?:mode";
-    pub const TERMINAL: &str = "/workflows/:workflow_id/runs/:run_id/terminal";
-    pub const TERMINAL_FULL: &str = "/workflows/:workflow_id/runs/:run_id/terminal/full";
+    pub const TERMINAL: &str = "/workflows/:workflow_id/runs/:run_id/terminal?:project";
+    pub const TERMINAL_FULL: &str = "/workflows/:workflow_id/runs/:run_id/terminal/full?:project";
     pub const WORKSPACES: &str = "/factories/:project_id/workspaces?:file";
     pub const WORKSPACE: &str = "/factories/:project_id/workspaces/:workspace_id?:file";
 
@@ -140,12 +140,17 @@ pub mod routes {
         )
     }
 
-    pub fn terminal_full_path(workflow_id: &str, run_id: &str) -> String {
-        format!(
+    pub fn terminal_full_path(workflow_id: &str, run_id: &str, project_id: Option<&str>) -> String {
+        let mut path = format!(
             "/workflows/{}/runs/{}/terminal/full",
             super::api::encode(workflow_id),
             super::api::encode(run_id)
-        )
+        );
+        if let Some(project_id) = project_id {
+            path.push_str("?project=");
+            path.push_str(&super::api::encode(project_id));
+        }
+        path
     }
 
     pub fn workspace_path(

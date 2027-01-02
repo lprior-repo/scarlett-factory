@@ -1,4 +1,4 @@
-use crate::cost_controls::{CostBudgets, RoutingRecommendations};
+use crate::cost_controls::{CostBudgets, Recommendation};
 use crate::model::{DailyCost, FlowRun, Goal, Project, RunFilter};
 use std::collections::HashSet;
 
@@ -112,13 +112,81 @@ impl RunPages {
 }
 
 #[derive(Default)]
+pub struct RecommendationPages {
+    pub selection_project: String,
+    pub status: String,
+    pub rows: Vec<Recommendation>,
+    pub next_cursor: Option<String>,
+    pub loading: bool,
+    pub error: Option<String>,
+    pub loaded: bool,
+    pub refresh_required: bool,
+    pub in_flight: Option<Option<String>>,
+}
+
+impl RecommendationPages {
+    pub fn reset(&mut self, project: &str, status: &str) {
+        *self = Self {
+            selection_project: project.into(),
+            status: status.into(),
+            ..Self::default()
+        };
+    }
+
+    pub fn accepts(&self, project: &str, status: &str, before: Option<&str>) -> bool {
+        self.selection_project == project
+            && self.status == status
+            && self.in_flight.as_ref().map(Option::as_deref) == Some(before)
+    }
+
+    pub fn begin_page(&mut self, before: Option<&str>) {
+        self.loading = true;
+        self.error = None;
+        self.refresh_required = false;
+        self.in_flight = Some(before.map(str::to_owned));
+    }
+
+    pub fn apply_page(
+        &mut self,
+        before: Option<&str>,
+        recommendations: Vec<Recommendation>,
+        next_cursor: Option<String>,
+    ) {
+        if before.is_none() {
+            self.rows.clear();
+        }
+        let mut ids = self.rows.iter().map(|row| row.recommendation_id.clone()).collect::<HashSet<_>>();
+        self.rows.extend(recommendations.into_iter().filter(|row| ids.insert(row.recommendation_id.clone())));
+        self.next_cursor = next_cursor;
+        self.loading = false;
+        self.in_flight = None;
+        self.loaded = true;
+        self.error = None;
+        self.refresh_required = false;
+    }
+
+    pub fn fail_page(&mut self, message: String) {
+        self.loading = false;
+        self.in_flight = None;
+        self.error = Some(message);
+    }
+
+    pub fn list_changed(&mut self, message: String) {
+        self.loading = false;
+        self.in_flight = None;
+        self.next_cursor = None;
+        self.refresh_required = true;
+        self.error = Some(message);
+    }
+}
+
+#[derive(Default)]
 pub struct ReadState {
     pub projects: RemoteData<Vec<Project>>,
     pub goals: RemoteData<Vec<Goal>>,
     pub daily: RemoteData<DailyCost>,
     pub run_detail: RemoteData<String>,
     pub budgets: RemoteData<CostBudgets>,
-    pub recommendations: RemoteData<RoutingRecommendations>,
 }
 
 #[cfg(test)]
@@ -166,6 +234,44 @@ mod tests {
         assert_eq!(pages.rows.len(), 3);
         assert_eq!(pages.next_cursor.as_deref(), Some("r3"));
         assert_eq!(pages.error.as_deref(), Some("offline"));
+    }
+
+    #[test]
+    fn recommendation_pages_deduplicate_retain_failures_and_reject_stale_responses() {
+        let first = "00000000-0000-0000-0000-000000000001";
+        let second = "00000000-0000-0000-0000-000000000002";
+        let row = |id: &str| Recommendation { recommendation_id: id.into(), ..Recommendation::default() };
+        let mut pages = RecommendationPages::default();
+        pages.reset("p1", "pending");
+        pages.begin_page(None);
+        assert!(pages.accepts("p1", "pending", None));
+        assert!(!pages.accepts("p1", "pending", Some(first)));
+        pages.apply_page(None, vec![row(first)], Some(first.into()));
+        pages.begin_page(Some(first));
+        assert!(pages.accepts("p1", "pending", Some(first)));
+        assert!(!pages.accepts("p1", "pending", None));
+        assert!(!pages.accepts("p2", "pending", Some(first)));
+        assert!(!pages.accepts("p1", "applied", Some(first)));
+        assert!(!pages.accepts("p1", "pending", Some(second)));
+        pages.apply_page(Some(first), vec![row(first), row(second)], None);
+        assert_eq!(pages.rows.len(), 2);
+        pages.next_cursor = Some(second.into());
+        pages.begin_page(Some(second));
+        pages.fail_page("offline".into());
+        assert_eq!(pages.rows.len(), 2);
+        assert_eq!(pages.next_cursor.as_deref(), Some(second));
+        assert_eq!(pages.error.as_deref(), Some("offline"));
+        assert!(!pages.accepts("p1", "pending", Some(second)));
+        pages.begin_page(Some(second));
+        pages.list_changed("invalid_query".into());
+        assert_eq!(pages.rows.len(), 2);
+        assert_eq!(pages.next_cursor, None);
+        assert!(pages.refresh_required);
+        pages.begin_page(None);
+        assert!(pages.accepts("p1", "pending", None));
+        pages.apply_page(None, vec![row(second)], None);
+        assert_eq!(pages.rows.len(), 1);
+        assert!(!pages.refresh_required);
     }
 
     #[test]
