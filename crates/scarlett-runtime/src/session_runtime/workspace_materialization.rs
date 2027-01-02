@@ -11,6 +11,7 @@ use super::workspace_fs::{FsError, materializer_directory};
 use super::workspace_registration::{
     PublishError, SnapshotPolicy, WorkspaceBinding, authorize, snapshot_supported,
 };
+use super::workspace_scope::WorkspaceScope;
 use super::workspace_snapshot_disk::OwnedSnapshot;
 use super::{LiveSession, SessionRegistry};
 
@@ -49,8 +50,11 @@ impl SessionRegistry {
                 .block_on(authorize(
                     &pool,
                     integrations,
-                    &binding.org_id,
-                    &binding.owner_id,
+                    &WorkspaceScope::new(
+                        binding.org_id.clone(),
+                        binding.project_id,
+                        binding.owner_id.clone(),
+                    ),
                     session.id(),
                     &binding,
                 ))?

@@ -13,9 +13,24 @@ pub(super) fn propose(
         .get(firing.node.as_usize())
         .ok_or(ErrorKind::UnknownFiring)?;
     let context = env::after(s, id)?;
+    let failed = !node.tolerates_failure
+        && firing.outcome.as_ref().is_some_and(|outcome| outcome.status.failed());
+    propose_groups(s, node, &context, &|edge| {
+        !failed || s.live().graph().nodes.get(edge.to.as_usize())
+            .is_some_and(|target| target.kind != "publish")
+    }, errors)
+}
+
+pub(super) fn propose_groups(
+    s: &State,
+    node: &Node,
+    context: &env::Context<'_>,
+    keep: &dyn Fn(&Edge) -> bool,
+    errors: &mut Vec<ErrorKind>,
+) -> Result<Vec<Proposal>, ErrorKind> {
     let mut proposals = Vec::with_capacity(node.groups.len());
     for (group_index, group) in node.groups.iter().enumerate() {
-        let proposal = propose_group(s, group_index, group, &context, errors)?;
+        let proposal = propose_group(s, group_index, group, context, keep, errors)?;
         proposals.push(proposal);
     }
     Ok(proposals)
@@ -26,9 +41,10 @@ fn propose_group(
     group_index: usize,
     group: &Group,
     context: &env::Context<'_>,
+    keep: &dyn Fn(&Edge) -> bool,
     errors: &mut Vec<ErrorKind>,
 ) -> Result<Proposal, ErrorKind> {
-    let selected = select_tier(s, group, context, errors)?;
+    let selected = select_tier(s, group, context, keep, errors)?;
     let (tier, rule, candidates) = match selected {
         Some((tier_index, rule, candidates)) => {
             let tier = u32::try_from(tier_index).map_err(|_| ErrorKind::UnknownFiring)?;
@@ -48,10 +64,11 @@ fn select_tier(
     s: &State,
     group: &Group,
     context: &env::Context<'_>,
+    keep: &dyn Fn(&Edge) -> bool,
     errors: &mut Vec<ErrorKind>,
 ) -> Result<Option<(usize, Rule, Vec<Candidate>)>, ErrorKind> {
     for (tier_index, tier) in group.tiers.iter().enumerate() {
-        let candidates = collect_tier_candidates(s, tier, context, errors)?;
+        let candidates = collect_tier_candidates(s, tier, context, keep, errors)?;
         if let Some(candidates) = candidates {
             return Ok(Some((tier_index, tier.rule, candidates)));
         }
@@ -63,6 +80,7 @@ fn collect_tier_candidates(
     s: &State,
     tier: &Tier,
     context: &env::Context<'_>,
+    keep: &dyn Fn(&Edge) -> bool,
     errors: &mut Vec<ErrorKind>,
 ) -> Result<Option<Vec<Candidate>>, ErrorKind> {
     let mut candidates: Vec<Candidate> = Vec::new();
@@ -70,7 +88,7 @@ fn collect_tier_candidates(
         let Some(edge) = s.live().graph().edges.get(edge_id.as_usize()) else {
             continue;
         };
-        if !s.live().edge_active(edge.id) {
+        if !s.live().edge_active(edge.id) || !keep(edge) {
             continue;
         }
         if let Some(source) = edge.when.as_deref() {
@@ -138,7 +156,7 @@ fn to_candidate(
 
 fn ordered(rule: Rule, mut candidates: Vec<Candidate>, s: &State) -> Vec<Candidate> {
     match rule {
-        Rule::WeightedRandom | Rule::First => {},
+        Rule::WeightedRandom | Rule::First => {}
         Rule::HighestWeight => ordered_by_weight(&mut candidates, s),
         Rule::LowestRank => ordered_by_rank(&mut candidates),
     }
@@ -148,14 +166,13 @@ fn ordered(rule: Rule, mut candidates: Vec<Candidate>, s: &State) -> Vec<Candida
 fn ordered_by_weight(candidates: &mut [Candidate], s: &State) {
     let mut best: Option<usize> = None;
     for (index, item) in candidates.iter().enumerate() {
-        let better = match best {
+        let better = match best.and_then(|previous| candidates.get(previous)) {
             None => true,
-            Some(previous) => {
-                let prior = &candidates[previous];
-                item.weight > prior.weight
-                    || (item.weight == prior.weight
-                        && node_name(s, item.target) < node_name(s, prior.target))
-            }
+            Some(prior) => match item.weight.cmp(&prior.weight) {
+                std::cmp::Ordering::Greater => true,
+                std::cmp::Ordering::Less => false,
+                std::cmp::Ordering::Equal => node_name(s, item.target) < node_name(s, prior.target),
+            },
         };
         if better {
             best = Some(index);
@@ -170,9 +187,9 @@ fn ordered_by_rank(candidates: &mut [Candidate]) {
         let Some(rank) = item.rank else {
             continue;
         };
-        let better = match best {
+        let better = match best.and_then(|previous| candidates.get(previous)) {
             None => true,
-            Some(previous) => candidates[previous].rank.is_some_and(|prior| rank < prior),
+            Some(prior) => prior.rank.is_some_and(|prior_rank| rank < prior_rank),
         };
         if better {
             best = Some(index);
@@ -192,7 +209,9 @@ fn move_winner_to_front(candidates: &mut [Candidate], best: Option<usize>) {
     let Some(index) = best else {
         return;
     };
-    let prefix = &mut candidates[..index + 1];
+    let Some(prefix) = candidates.get_mut(..index.saturating_add(1)) else {
+        return;
+    };
     prefix.rotate_right(1);
 }
 
@@ -207,10 +226,16 @@ pub(super) fn validate(s: &State, id: FiringId, choices: &[Choice]) -> Result<()
         .nodes
         .get(firing.node.as_usize())
         .ok_or(ErrorKind::UnknownFiring)?;
-    let issued = s.issued_groups.get(&id);
-    let groups = issued.unwrap_or(&node.groups);
+    let groups = match s.issued_groups.get(&id) {
+        Some(issued) => issued,
+        None => &node.groups,
+    };
     for (index, proposal) in firing.groups.iter().enumerate() {
         let choice = choices.get(index).ok_or(ErrorKind::InvalidRouting)?;
+        let index = match u32::try_from(index) {
+            Ok(index) => index,
+            Err(_) => return Err(ErrorKind::InvalidRouting),
+        };
         let validator = Validator {
             s,
             firing,
@@ -228,7 +253,7 @@ struct Validator<'a> {
     s: &'a State,
     firing: &'a Firing,
     groups: &'a [Group],
-    index: usize,
+    index: u32,
     proposal: &'a Proposal,
     choice: &'a Choice,
 }
@@ -257,11 +282,14 @@ fn validate_group(v: &Validator) -> Result<(), ErrorKind> {
 }
 
 fn validate_group_header<'a>(v: &Validator<'a>) -> Result<&'a Group, ErrorKind> {
-    let index = u32::try_from(v.index).map_err(|_| ErrorKind::InvalidRouting)?;
-    if v.choice.group != index || v.proposal.group != index {
+    if v.choice.group != v.index || v.proposal.group != v.index {
         return Err(ErrorKind::InvalidRouting);
     }
-    let group = v.groups.get(v.index).ok_or(ErrorKind::InvalidRouting)?;
+    let raw = match usize::try_from(v.index) {
+        Ok(raw) => raw,
+        Err(_) => return Err(ErrorKind::InvalidRouting),
+    };
+    let group = v.groups.get(raw).ok_or(ErrorKind::InvalidRouting)?;
     Ok(group)
 }
 

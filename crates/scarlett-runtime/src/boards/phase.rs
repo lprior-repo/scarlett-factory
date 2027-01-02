@@ -233,7 +233,19 @@ fn resolve_runner(key: &str, phase: &PhaseDecl) -> BoardResult<PhaseRunner> {
     let label = format!("Phase \"{key}\"");
     let context = resolve_context(key, phase)?;
     let declared = phase.runner.as_ref();
-    let skill = declared.and_then(|runner| runner.skill.clone());
+    let mut skill = declared.and_then(|runner| runner.skill.clone());
+    let required_skill = match key {
+        "contract" => Some("rust-contract"),
+        "gate" => Some("test-reviewer"),
+        "improvement" => Some("skill-writer"),
+        _ => None,
+    };
+    if let Some(required) = required_skill {
+        if skill.as_deref().is_some_and(|name| name != required) {
+            return refuse(format!("{label} requires the {required} skill."));
+        }
+        skill = Some(required.to_owned());
+    }
     if skill.as_deref().is_some_and(|name| !is_skill_name(name)) {
         return refuse(format!("{label} runner.skill must be a skill name."));
     }
@@ -273,6 +285,10 @@ fn is_skill_name(name: &str) -> bool {
         })
 }
 
+fn goal_run_count(runs: f64) -> u32 {
+    runs as u32
+}
+
 fn resolve_goal(label: &str, goal: &GoalDecl) -> BoardResult<Goal> {
     let Some(objective) = goal.objective.clone() else {
         return refuse(format!("{label} runner.goal must state an objective."));
@@ -285,7 +301,7 @@ fn resolve_goal(label: &str, goal: &GoalDecl) -> BoardResult<Goal> {
     let max_runs = match goal.max_runs {
         None => None,
         Some(runs) if runs.fract() == 0.0 && (1.0..=f64::from(MAX_GOAL_RUNS)).contains(&runs) => {
-            Some(runs as u32)
+            Some(goal_run_count(runs))
         }
         Some(_) => {
             return refuse(format!(
@@ -515,9 +531,10 @@ fn resolve_context(key: &str, phase: &PhaseDecl) -> BoardResult<String> {
             "{label} sets both role and runner.context; drop the deprecated role."
         ));
     }
-    let context = declared
-        .or(phase.role.as_deref())
-        .unwrap_or(DEFAULT_PHASE_CONTEXT);
+    let context = match declared.or(phase.role.as_deref()) {
+        Some(context) => context,
+        None => DEFAULT_PHASE_CONTEXT,
+    };
     if !is_board_identifier(context) {
         return refuse(format!(
             "Working phase \"{key}\" must declare a valid context."

@@ -29,7 +29,7 @@ CREATE TABLE public.factory_board_items (
     changed_at timestamp with time zone
 );
 
-CREATE TABLE IF NOT EXISTS public.factory_board_phases (
+CREATE TABLE IF NOT EXISTS public.board_phases (
     id uuid NOT NULL,
     org_id text NOT NULL,
     factory_project_id text NOT NULL,

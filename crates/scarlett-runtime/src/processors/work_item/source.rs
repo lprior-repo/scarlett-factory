@@ -21,11 +21,14 @@ fn nonzero(number: Option<i64>) -> Option<i64> {
 }
 
 fn provider_of(source: &Value) -> &str {
-    source
+    match source
         .get("provider")
         .and_then(Value::as_str)
-        .filter(|p| PROVIDERS.contains(p))
-        .unwrap_or("manual")
+        .filter(|provider| PROVIDERS.contains(provider))
+    {
+        Some(provider) => provider,
+        None => "manual",
+    }
 }
 
 fn fetch_hint(source: &Value) -> Result<Option<String>, Thrown> {
@@ -63,9 +66,10 @@ pub fn source_line(source: &Value, card: &Value) -> Result<String, Thrown> {
         (true, false) => "pull request",
         (false, _) => "issue",
     };
-    let number_text = number
-        .map(|n| format!(" {}{n}", if gitlab { "!" } else { "#" }))
-        .unwrap_or_default();
+    let number_text = match number {
+        Some(number) => format!(" {}{number}", if gitlab { "!" } else { "#" }),
+        None => String::new(),
+    };
     let mut parts = vec![format!("{provider} {kind}{number_text}")];
     if let Some(key) = source.get("key").and_then(crate::non_empty_str) {
         parts.push(format!("key {key}"));

@@ -1,5 +1,0 @@
-mastra-routes:DELETE /stored/prompt-blocks/:storedPromptBlockId | pending | stored-prompt-blocks | packages/server/src/server/handlers/stored-prompt-blocks.ts:328 | - | - | -
-mastra-routes:GET /stored/prompt-blocks | pending | stored-prompt-blocks | packages/server/src/server/handlers/stored-prompt-blocks.ts:44 | - | - | -
-mastra-routes:GET /stored/prompt-blocks/:storedPromptBlockId | pending | stored-prompt-blocks | packages/server/src/server/handlers/stored-prompt-blocks.ts:97 | - | - | -
-mastra-routes:PATCH /stored/prompt-blocks/:storedPromptBlockId | pending | stored-prompt-blocks | packages/server/src/server/handlers/stored-prompt-blocks.ts:226 | - | - | -
-mastra-routes:POST /stored/prompt-blocks | pending | stored-prompt-blocks | packages/server/src/server/handlers/stored-prompt-blocks.ts:141 | - | - | -

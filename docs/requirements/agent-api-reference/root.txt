@@ -1,0 +1,1 @@
+agent-api-reference:https://docs.example.com/reference | pending | root | docs/src/content/en/reference/sidebars.js:10 | Overview | - | built, awaiting passing run: crates/scarlett-server/src/api/http/mounted-contracts/apidiscovery.rs:7 api_root_ignores_the_host_header_and_openapi_advertises_operations

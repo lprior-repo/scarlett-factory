@@ -48,5 +48,13 @@ pub fn snapshot_config_issues(body: &Map<String, Value>) -> Vec<Value> {
         Value::is_object,
     );
     push_issues(&mut issues, durable_issues(body));
+    union_issue(&mut issues, body, "knowledge", |value| {
+        value.is_string() || value.is_object()
+    });
+    union_issue(&mut issues, body, "scopes", |value| {
+        value.as_array().is_some_and(|scopes| {
+            scopes.iter().all(serde_json::Value::is_string)
+        })
+    });
     issues
 }

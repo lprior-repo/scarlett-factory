@@ -214,7 +214,7 @@ impl FundedStream {
             && let Ok(handle) = tokio::runtime::Handle::try_current()
         {
             let (pool, id) = (self.pool.clone(), ticket.ticket_id.clone());
-            handle.spawn(async move {
+            crate::background::dispatch_on(&handle, async move {
                 let requests = receipt.to_string();
                 if let Err(error) = record_provider_requests(&pool, &id, &requests, false).await {
                     tracing::warn!(ticket_id = %id, %error, "a running call's provider requests were not recorded");
@@ -363,7 +363,7 @@ impl Drop for FundedStream {
         if let Some(finalization) = self.finalization()
             && let Ok(handle) = tokio::runtime::Handle::try_current()
         {
-            handle.spawn(finalization);
+            crate::background::dispatch_on(&handle, finalization);
         }
     }
 }

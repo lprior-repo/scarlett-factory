@@ -105,26 +105,18 @@ async fn checked_run(
     let execution: i32 = row.try_get("execution")?;
     let next_seq: i64 = row.try_get("next_seq")?;
     let log_bytes: i64 = row.try_get("log_bytes")?;
-    fence(
-        &row,
-        lease,
-        &RunFields {
-            digest: digest.clone(),
-            execution,
-            next_seq,
-            log_bytes,
-        },
-    )?;
-    if verify_graph {
-        verify_graph_digest(&row).await?;
-    }
-    validate_run_bounds(next_seq, log_bytes)?;
-    Ok(RunFields {
+    let run = RunFields {
         digest,
         execution,
         next_seq,
         log_bytes,
-    })
+    };
+    fence(&row, lease, &run)?;
+    if verify_graph {
+        verify_graph_digest(&row).await?;
+    }
+    validate_run_bounds(next_seq, log_bytes)?;
+    Ok(run)
 }
 
 async fn run_row(
@@ -160,7 +152,7 @@ async fn fetch_graph(
     let graph: String = graph_row.try_get("source")?;
     let compiled: Vec<u8> = graph_row.try_get("body")?;
     let computed = sha2::Sha256::digest(&compiled);
-    if &computed[..] != digest {
+    if computed.as_slice() != digest {
         return Err(corrupt("graph digest mismatch"));
     }
     Ok(graph)
@@ -311,7 +303,7 @@ fn fence(row: &sqlx::postgres::PgRow, lease: &Lease, run: &RunFields) -> Result<
         || owner.as_deref() != Some(lease.owner.as_str())
         || !live
         || version != lease.version
-        || status != "running"
+        || !matches!(status.as_str(), "running" | "waiting-budget")
     {
         return Err(corrupt("stale lease"));
     }

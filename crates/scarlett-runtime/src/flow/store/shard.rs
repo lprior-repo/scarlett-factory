@@ -58,6 +58,11 @@ pub async fn claim(
     versions: &[i32],
     ttl_ms: i64,
 ) -> Result<Option<ShardLease>, sqlx::Error> {
+    if owner.contains('\0') {
+        return Err(sqlx::Error::Protocol(
+            "owner_id contains a NUL character".to_owned(),
+        ));
+    }
     if !claim_valid(shard, owner, versions, ttl_ms) {
         return Err(sqlx::Error::Protocol("invalid shard claim".to_owned()));
     }
@@ -210,7 +215,7 @@ pub async fn set_accepting(
         let running: bool = sqlx::query_scalar(
             "SELECT EXISTS (
                  SELECT 1 FROM flow.run r JOIN flow.shard s USING (shard)
-                 WHERE s.engine_version = $1 AND r.status = 'running'
+                 WHERE s.engine_version = $1 AND r.status IN ('running','waiting-budget')
              )",
         )
         .bind(version)
@@ -292,9 +297,7 @@ pub(super) async fn for_version(
             .fetch_optional(&mut **tx)
             .await?;
     match shard {
-        Some(id) => {
-            Ok(id)
-        }
+        Some(id) => Ok(id),
         None => {
             if slot < 0 || slot >= 64 {
                 return Err(sqlx::Error::Protocol("shard slot out of range".into()));
@@ -344,9 +347,11 @@ pub async fn live(pool: &PgPool, lease: &ShardLease) -> Result<Vec<Lease>, sqlx:
         "SELECT r.run_id, r.shard, r.execution, r.next_seq, r.graph_digest,
                 r.engine_version, s.lease_no
          FROM flow.run r JOIN flow.shard s USING (shard, engine_version)
-         WHERE r.shard = $1 AND r.status = 'running'
+         WHERE r.shard = $1 AND r.status IN ('running','waiting-budget')
            AND s.lease_no = $2 AND s.lease_owner = $3
            AND COALESCE(s.lease_until > clock_timestamp(), false)
+           AND NOT (r.execution = 0 AND r.next_seq = 0
+                    AND EXISTS (SELECT 1 FROM flow.hold p WHERE p.run_id = r.run_id))
          ORDER BY r.run_id",
     )
     .bind(lease.shard)

@@ -149,6 +149,28 @@ async fn queued_cancel_is_removed_and_late_completion_is_refused() -> Result<(),
 
 #[tokio::test]
 #[ignore]
+async fn queued_cancel_preserves_an_existing_completion() -> Result<(), sqlx::Error> {
+    let db = fixture().await?;
+    let pool = &db.pool;
+    let run_id = run(pool, "queued-completion-cancel").await?;
+    let run_lease = lease(pool, run_id).await?;
+    queue_step(pool, &run_lease, 17, 0).await?;
+    let body = scarlett_runtime::flow::store::codec::pack("{\"class\":\"success\"}")?;
+    sqlx::query("INSERT INTO flow.inbox (run_id, shard, dedupe_key, body) SELECT run_id, shard, 'step:0:17:0', $2 FROM flow.run WHERE run_id = $1")
+        .bind(run_id).bind(&body).execute(pool).await?;
+    apply_pending(pool, run_id, Save {
+        signals: vec![(17, 0, "cancel".into())],
+        ..Save::default()
+    }).await?;
+    let state: String = sqlx::query_scalar("SELECT state FROM flow.step WHERE run_id = $1 AND execution = 0 AND firing = 17 AND attempt = 0")
+        .bind(run_id).fetch_one(pool).await?;
+    assert_eq!(state, "dropped");
+    assert_eq!(outcomes(pool, run_id).await?, vec![("step:0:17:0".into(), body)]);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore]
 async fn queued_kill_emits_one_receipt_and_retires_its_timers() -> Result<(), sqlx::Error> {
     let db = fixture().await?;
     let pool = &db.pool;

@@ -1,4 +1,0 @@
-mastra-routes:DELETE /v1/conversations/:conversationId | pending | conversations | packages/server/src/server/handlers/conversations.ts:225 | - | - | -
-mastra-routes:GET /v1/conversations/:conversationId | pending | conversations | packages/server/src/server/handlers/conversations.ts:153 | - | - | -
-mastra-routes:GET /v1/conversations/:conversationId/items | pending | conversations | packages/server/src/server/handlers/conversations.ts:185 | - | - | -
-mastra-routes:POST /v1/conversations | pending | conversations | packages/server/src/server/handlers/conversations.ts:55 | - | - | -

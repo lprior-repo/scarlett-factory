@@ -1,8 +1,0 @@
-mastra-routes:DELETE /vector/:vectorName/indexes/:indexName | pending | vector | packages/server/src/server/handlers/vector.ts:365 | - | - | -
-mastra-routes:GET /embedders | pending | vector | packages/server/src/server/handlers/vector.ts:420 | - | - | -
-mastra-routes:GET /vector/:vectorName/indexes | pending | vector | packages/server/src/server/handlers/vector.ts:314 | - | - | -
-mastra-routes:GET /vector/:vectorName/indexes/:indexName | pending | vector | packages/server/src/server/handlers/vector.ts:335 | - | - | -
-mastra-routes:GET /vectors | pending | vector | packages/server/src/server/handlers/vector.ts:390 | - | - | -
-mastra-routes:POST /vector/:vectorName/create-index | pending | vector | packages/server/src/server/handlers/vector.ts:243 | - | - | -
-mastra-routes:POST /vector/:vectorName/query | pending | vector | packages/server/src/server/handlers/vector.ts:277 | - | - | -
-mastra-routes:POST /vector/:vectorName/upsert | pending | vector | packages/server/src/server/handlers/vector.ts:215 | - | - | -

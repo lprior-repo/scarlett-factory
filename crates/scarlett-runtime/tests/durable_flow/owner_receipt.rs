@@ -6,8 +6,12 @@ use scarlett_runtime::flow::{
 };
 use serde_json::{Value, json};
 use sqlx::PgPool;
+use std::time::Duration;
 use tokio::net::TcpListener;
 use uuid::Uuid;
+
+mod partial_report;
+mod publication_replay;
 
 const PROJECT: &str = "receipt-project";
 const MACHINE: &str = "receipt-machine";
@@ -46,7 +50,7 @@ async fn start(
 }
 
 async fn fund(pool: &PgPool, ceiling: i64) -> Test {
-    sqlx::query("INSERT INTO flow.budget (project_id,ceiling) VALUES ($1,$2)")
+    sqlx::query("INSERT INTO flow.budget (project_id,ceiling) VALUES ($1,$2) ON CONFLICT (project_id) DO UPDATE SET ceiling = EXCLUDED.ceiling")
         .bind(PROJECT)
         .bind(ceiling)
         .execute(pool)
@@ -64,13 +68,11 @@ async fn balance(pool: &PgPool) -> Result<(i64, i64), sqlx::Error> {
 #[tokio::test]
 #[ignore]
 async fn model_requires_a_positive_price_and_a_budget_covering_it() -> Test {
-    for (ceiling, price) in [(None, PRICE), (Some(PRICE - 1), PRICE), (Some(PRICE), 0)] {
+    for (ceiling, price) in [(0, PRICE), (PRICE - 1, PRICE), (PRICE, 0)] {
         let db = super::fixture().await?;
         let pool = &db.pool;
         owner::install(pool).await?;
-        if let Some(limit) = ceiling {
-            fund(pool, limit).await?;
-        }
+        fund(pool, ceiling).await?;
         let (run, shard, first) = start(pool, MODEL, price).await?;
         drop(first);
         super::expire(pool, shard).await?;
@@ -80,7 +82,7 @@ async fn model_requires_a_positive_price_and_a_budget_covering_it() -> Test {
         assert_eq!(report["active"][0]["phase"], "admission", "{report}");
         assert_eq!(report["active"][0]["node"], "summarize");
         assert_eq!(report["cost_microusd"], 0);
-        assert_eq!(budget::remaining(pool, PROJECT).await?, ceiling);
+        assert_eq!(budget::remaining(pool, PROJECT).await?, Some(ceiling));
         let counts: (i64, i64) = sqlx::query_as(
             "SELECT (SELECT count(*) FROM flow.step WHERE run_id=$1),
                     (SELECT count(*) FROM flow.model_receipt WHERE run_id=$1)",
@@ -201,6 +203,7 @@ async fn recover_model(saved: bool) -> Test {
         )?),
         judge: None,
         publish: None,
+        remote: None,
     };
     tokio::select! {
         biased;
@@ -213,6 +216,10 @@ async fn recover_model(saved: bool) -> Test {
     let report = finished(pool, run, if saved { "success" } else { "failed" }).await?;
     if saved {
         assert_eq!(report["outcomes"][0]["output"], "saved completion");
+        let replay = owner::replay_run(pool, PROJECT, run, None).await?;
+        assert_eq!(replay, json!({"execution": 0, "records": report["next_seq"],
+            "finished": true, "status": "success"}));
+        step_state(pool, run, "done", 2).await?;
     } else {
         assert_eq!(report["outcomes"][0]["class"], "uncertain");
     }
@@ -242,6 +249,7 @@ async fn old_claim_cannot_attach_a_late_model_response_to_the_replacement() -> T
         )?),
         judge: None,
         publish: None,
+        remote: None,
     };
     let respond = async {
         let (mut connection, _) = socket.accept().await?;
@@ -369,4 +377,90 @@ async fn never_worker_loss_survives_owner_takeover_without_another_start() -> Te
     assert_eq!(report["cost_microusd"], 0);
     assert!(!spaces.tick().await?);
     Ok(())
+}
+
+async fn timed_model(reply_after: Option<Duration>) -> Test {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let source = "nodes: {summarize: {step: model, config: {prompt: 'Summarize this input'}, budget: {timeout: 2s}}}";
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    owner::install(pool).await?;
+    fund(pool, PRICE).await?;
+    let (run, _, mut driver) = start(pool, source, PRICE).await?;
+    let socket = TcpListener::bind("127.0.0.1:0").await?;
+    let worker = Worker {
+        pool: pool.to_owned(),
+        machine: MACHINE.into(),
+        owner: "timed".into(),
+        model: Some(Model::new(
+            &format!("http://{}", socket.local_addr()?),
+            "receipt-only".into(),
+            pool.to_owned(),
+        )?),
+        judge: None,
+        publish: None,
+        remote: None,
+    };
+    let provider = async {
+        let (mut connection, _) = socket.accept().await?;
+        let mut request = [0; 4096];
+        assert!(connection.read(&mut request).await? > 0);
+        if let Some(delay) = reply_after {
+            tokio::time::sleep(delay).await;
+            let body = r#"{"choices":[{"message":{"content":"in time"}}]}"#;
+            connection
+                .write_all(
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    )
+                    .as_bytes(),
+                )
+                .await?;
+        }
+        while connection.read(&mut request).await? > 0 {}
+        Ok::<_, Box<dyn std::error::Error>>(())
+    };
+    let (reported, provider) = tokio::time::timeout(Duration::from_secs(5), async {
+        tokio::join!(worker.tick("model"), provider)
+    })
+    .await?;
+    provider?;
+    assert_eq!(reported?, reply_after.is_some());
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            driver.tick().await?;
+            let status: String = sqlx::query_scalar("SELECT status FROM flow.run WHERE run_id=$1")
+                .bind(run)
+                .fetch_one(pool)
+                .await?;
+            if status != "running" {
+                return Ok::<_, sqlx::Error>(());
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await??;
+    if reply_after.is_some() {
+        let report = finished(pool, run, "success").await?;
+        assert_eq!(report["outcomes"][0]["output"], "in time");
+        step_state(pool, run, "done", 1).await?;
+    } else {
+        let report = finished(pool, run, "failed").await?;
+        assert_eq!(report["outcomes"][0]["class"], "timeout");
+        step_state(pool, run, "dropped", 1).await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore]
+async fn model_call_is_closed_at_its_deadline_and_the_engine_reports_the_timeout() -> Test {
+    timed_model(None).await
+}
+
+#[tokio::test]
+#[ignore]
+async fn model_answer_before_the_deadline_keeps_its_result() -> Test {
+    timed_model(Some(Duration::from_secs(1))).await
 }

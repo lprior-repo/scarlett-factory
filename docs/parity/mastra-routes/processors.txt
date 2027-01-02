@@ -1,3 +1,0 @@
-mastra-routes:GET /processors | pending | processors | packages/server/src/server/handlers/processors.ts:144 | - | - | -
-mastra-routes:GET /processors/:processorId | pending | processors | packages/server/src/server/handlers/processors.ts:205 | - | - | -
-mastra-routes:POST /processors/:processorId/execute | pending | processors | packages/server/src/server/handlers/processors.ts:263 | - | - | -

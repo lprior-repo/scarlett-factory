@@ -1,6 +1,7 @@
 use crate::expr;
 use crate::graph::{Fanout, Join, Node, Permission, Retry};
 use crate::ids::{NodeId, ScopeId};
+use crate::question::{QUESTION_SETTING_KEYS, QuestionSpec};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -38,6 +39,7 @@ pub(super) fn parse(
                 node.budget_explicit = true;
                 parse_budget(value, &mut node)?;
             }
+            "stall_timeout" => node.stall_ms = Some(duration(value, key)?),
             "retry" => node.retry = parse_retry(value)?,
             "run_on_cancel" => node.run_on_cancel = boolean(value, key)?,
             "tolerates_failure" => node.tolerates_failure = boolean(value, key)?,
@@ -134,7 +136,7 @@ fn validate_noop_config(config: Option<&Value>) -> Result<(), String> {
 fn validate_settings(kind: &str, settings: &Map<String, Value>) -> Result<(), String> {
     let (required, optional): (&[&str], &[&str]) = match kind {
         "process" => (&["command"], &["shell", "cwd"]),
-        "model" => (&["prompt", "input"], &["model", "system"]),
+        "model" => (&["prompt", "input"], &["model", "system", "output_format"]),
         "ask" => (&["question"], &["prompt", "label"]),
         "judge" => (&["commit"], &[]),
         "publish" => (&["branch"], &["repository", "title", "body"]),
@@ -153,11 +155,40 @@ fn validate_settings(kind: &str, settings: &Map<String, Value>) -> Result<(), St
         }
         validate_standard_setting(kind, key, value, required, optional)?;
     }
+    if kind == "ask" {
+        QuestionSpec::from_settings(settings)?;
+    }
     Ok(())
 }
 
 fn validate_special_setting(kind: &str, key: &str, value: &Value) -> Result<bool, String> {
+    if kind == "model" && key == "session" {
+        if !value.is_null() {
+            boolean(value, key)?;
+        }
+        return Ok(true);
+    }
+    if kind == "model" && key == "stream" {
+        boolean(value, key)?;
+        return Ok(true);
+    }
+    if kind == "model" && key == "skills" {
+        let skills = value.as_object().ok_or("skills must be an object")?;
+        if skills.len() > 128 || skills.iter().any(|(name, value)| {
+            name.is_empty() || name.len() > 64 || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+                || !value.as_str().is_some_and(|text| !text.trim().is_empty())
+        }) {
+            return Err("invalid skills".to_owned());
+        }
+        return Ok(true);
+    }
+    if kind == "model" && key == "output_schema" {
+        return Ok(true);
+    }
     if kind == "workflow" && (key == "context" || key == "input") {
+        return Ok(true);
+    }
+    if kind == "ask" && QUESTION_SETTING_KEYS.contains(&key) {
         return Ok(true);
     }
     if kind == "process" {
@@ -278,7 +309,7 @@ fn parse_budget(value: &Value, node: &mut Node) -> Result<(), String> {
     Ok(())
 }
 
-fn parse_retry(value: &Value) -> Result<Retry, String> {
+pub(super) fn parse_retry(value: &Value) -> Result<Retry, String> {
     let fields = object(value, "retry")?;
     if fields.contains_key("delay") && fields.contains_key("initial") {
         return Err("retry.delay and retry.initial cannot both be set".to_owned());
@@ -388,7 +419,7 @@ fn positive_u32(value: &Value, field: &str) -> Result<u32, String> {
     Ok(number)
 }
 
-fn duration(value: &Value, field: &str) -> Result<u64, String> {
+pub(super) fn duration(value: &Value, field: &str) -> Result<u64, String> {
     const MAX_MS: u64 = 365 * 86_400_000;
     let invalid = || format!("invalid {field} duration");
     if let Some(millis) = value.as_u64() {

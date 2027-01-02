@@ -1,6 +1,0 @@
-mastra-reference:https://mastra.ai/reference/connect/channels | pending | connect | parity/source/mastra-reference.md:94 | channels() | - | -
-mastra-reference:https://mastra.ai/reference/connect/credential | pending | connect | parity/source/mastra-reference.md:95 | credential() | - | -
-mastra-reference:https://mastra.ai/reference/connect/event-fields | pending | connect | parity/source/mastra-reference.md:96 | Event fields | - | -
-mastra-reference:https://mastra.ai/reference/connect/providers | pending | connect | parity/source/mastra-reference.md:97 | Provider toolsets | - | -
-mastra-reference:https://mastra.ai/reference/connect/slack-channel-tools | pending | connect | parity/source/mastra-reference.md:98 | slackChannelTools() | - | -
-mastra-reference:https://mastra.ai/reference/connect/tools | pending | connect | parity/source/mastra-reference.md:99 | tools() | - | -

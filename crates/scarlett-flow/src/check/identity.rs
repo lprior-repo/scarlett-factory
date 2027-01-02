@@ -17,7 +17,19 @@ pub(super) fn inspect(graph: &Graph, errors: &mut Vec<Issue>, _warnings: &mut Ve
 }
 
 fn check_limits(graph: &Graph, errors: &mut Vec<Issue>) {
-    let limits = Limits::default();
+    let limits = Limits {
+        max_nodes: crate::limits::MAX_GRAPH_NODES,
+        max_edges: crate::limits::MAX_GRAPH_EDGES,
+        max_workflow_bytes: crate::limits::MAX_WORKFLOW_BYTES,
+        max_payload_bytes: crate::limits::MAX_PAYLOAD_BYTES,
+        max_running_steps: crate::limits::MAX_RUNNING_STEPS,
+        max_log_records: crate::limits::MAX_LOG_RECORDS,
+        max_log_bytes: crate::limits::MAX_LOG_BYTES,
+        max_snapshot_records: crate::limits::MAX_SNAPSHOT_RECORDS,
+        max_snapshot_bytes: crate::limits::MAX_SNAPSHOT_BYTES,
+        max_executions: crate::limits::MAX_EXECUTIONS,
+        max_nested_run_depth: crate::limits::MAX_NESTED_RUN_DEPTH,
+    };
     if graph.nodes.len() > limits.max_nodes {
         errors.push(Issue::new("NodeLimit", None));
     }
@@ -44,7 +56,7 @@ fn check_edges(graph: &Graph, errors: &mut Vec<Issue>) {
         let key = u64::from(edge.id.get());
         if !seen.insert(key) {
             errors.push(Issue::new("DuplicateEdge", None));
-        } else if u64::try_from(index).unwrap_or(u64::MAX) != key {
+        } else if !matches!(u64::try_from(index), Ok(value) if value == key) {
             errors.push(Issue::new("InvalidEdge", None));
         }
         if edge.from.as_usize() >= graph.nodes.len() {
@@ -121,5 +133,9 @@ fn check_finish(graph: &Graph, errors: &mut Vec<Issue>) {
 }
 
 fn node_id_from(index: usize) -> NodeId {
-    NodeId::new(u32::try_from(index).unwrap_or(u32::MAX))
+    let value = match u32::try_from(index) {
+        Ok(value) => value,
+        Err(_) => u32::MAX,
+    };
+    NodeId::new(value)
 }

@@ -1,32 +1,41 @@
 use rig_reqwest::reqwest;
 mod catalog_environment;
+mod connection_metadata;
 mod gitlab_group_review;
+mod gitlab_pacing;
 mod health_mode;
+mod install_runtime;
 mod launch_environment;
 mod launch_root;
 mod logging;
+mod request_view;
+mod server_process;
 
-#[path = "api/factory-spa.rs"]
-mod factory_spa;
-#[path = "api/factory-host-gate.rs"]
+#[path = "api/identity/host-gate.rs"]
 mod host_gate;
-#[path = "api/factory-input-guard.rs"]
+#[path = "api/http/input-guard.rs"]
 mod input_guard;
-#[path = "api/factory-units.rs"]
+#[path = "api/http/spa.rs"]
+mod spa;
+#[path = "api/http/units.rs"]
 mod units;
 pub(crate) use units::original;
 use units::original as delegation;
 
-#[path = "api/factory-boot.rs"]
+#[path = "api/http/boot.rs"]
 mod boot;
-#[path = "api/factory-fresh-schema.rs"]
+#[path = "api/schema/fresh-schema.rs"]
 mod fresh_schema;
 mod http1_front;
 mod http1_serve;
 mod model_router;
-mod workflow_smoke;
+mod run_engine;
+mod run_identity;
 mod studio_assets;
+#[path = "contract/agent_api/vault.rs"]
+pub mod vault;
 mod workflow_import_boot;
+mod workflow_smoke;
 
 use std::error::Error;
 use std::future::Future;
@@ -43,13 +52,23 @@ use axum::{
     middleware::{self, Next},
     response::{IntoResponse, Response},
 };
-use factory_spa::UiDist;
 use hyper::body::Incoming;
 use launch_root::shutdown_signal;
 use scarlett_runtime::environment;
 use scarlett_runtime::workspace::local_sandbox::{LocalFactorySandbox, SandboxEnv};
+use spa::UiDist;
 use sqlx::{PgPool, postgres::PgPoolOptions};
 use tokio::sync::watch;
+
+#[cfg(feature = "e2e-lab")]
+fn github_lab_token_result()
+-> Result<Option<units::github_collaborator::GithubTokenAuth>, Box<dyn Error>> {
+    let api_base = units::github_collaborator::github_lab_base()
+        .map_err(|error| -> Box<dyn Error> { error.into() })?;
+    Ok(Some(units::github_collaborator::github_lab_client(
+        &api_base,
+    )?))
+}
 
 fn github_test_root() -> Result<Option<reqwest::Certificate>, Box<dyn Error>> {
     if !launch_root::lab_mode() {
@@ -180,6 +199,24 @@ struct UiRoutes {
     dioxus: Option<UiDist>,
 }
 
+fn dioxus_install_redirect(routes: &UiRoutes, request: &Request) -> Option<Response> {
+    if routes.dioxus.is_none()
+        || !matches!(*request.method(), Method::GET | Method::HEAD)
+        || !local_ui_request(request)
+        || !host_gate::is_bare_install_page(request.uri().path())
+    {
+        return None;
+    }
+    let path = request.uri().path();
+    let destination = match request.uri().query() {
+        Some(query) => format!("/dioxus{path}?{query}"),
+        None => format!("/dioxus{path}"),
+    };
+    let mut response = (StatusCode::FOUND, [(header::LOCATION, destination)]).into_response();
+    units::add_cors(request.headers(), response.headers_mut());
+    Some(response)
+}
+
 fn strip_dioxus_prefix(uri: &Uri) -> Option<Uri> {
     let rest = uri.path().strip_prefix("/dioxus")?;
     if !rest.is_empty() && !rest.starts_with('/') {
@@ -198,11 +235,10 @@ fn dioxus_home_redirect(routes: &UiRoutes, request: &Request) -> Option<Response
         || !matches!(*request.method(), Method::GET | Method::HEAD)
         || request.uri().path() != "/"
         || !local_ui_request(request)
-        || !request.headers().get(header::ACCEPT).is_some_and(|value| {
-            value
-                .to_str()
-                .is_ok_and(factory_spa::explicitly_accepts_html)
-        })
+        || !request
+            .headers()
+            .get(header::ACCEPT)
+            .is_some_and(|value| value.to_str().is_ok_and(spa::explicitly_accepts_html))
     {
         return None;
     }
@@ -220,6 +256,12 @@ async fn serve_ui(
     request: Request,
     next: Next,
 ) -> Response {
+    if matches!(*request.method(), Method::GET | Method::HEAD)
+        && request.uri().path() == "/"
+        && units::run_api::access::root_json_requested(request.headers())
+    {
+        return next.run(request).await;
+    }
     if units::builtin_mcp::discovery_path(request.uri().path())
         || request.uri().path().starts_with("/browser/")
     {
@@ -250,10 +292,16 @@ async fn serve_ui(
         )
             .into_response();
     }
+    if let Some(response) = dioxus_install_redirect(&routes, &request) {
+        return response;
+    }
     let dioxus_route = match &routes.dioxus {
         Some(dist) => strip_dioxus_prefix(request.uri()).map(|uri| (dist, uri)),
         None => None,
     };
+    let install_route = dioxus_route.is_some()
+        && matches!(*request.method(), Method::GET | Method::HEAD)
+        && host_gate::is_install_page(request.uri().path());
     let (dist, uri) = match dioxus_route {
         Some(route) => route,
         None => match &routes.studio {
@@ -279,7 +327,7 @@ async fn serve_ui(
             request.method(),
             &uri,
             request.headers(),
-            allow_vite_html_fallback,
+            allow_vite_html_fallback || install_route,
             mcp_discovery_mounted,
             mcp_enabled,
         )
@@ -339,6 +387,7 @@ mod ui_entry_tests {
         };
         let request = |method, path, accept| {
             Request::builder()
+                .extension(crate::connection_metadata::loopback())
                 .method(method)
                 .uri(path)
                 .header(header::HOST, "localhost")
@@ -411,6 +460,73 @@ mod ui_entry_tests {
         }
         Ok(())
     }
+
+    #[tokio::test]
+    async fn installer_token_url_redirects_to_dioxus_without_intercepting_api() -> anyhow::Result<()>
+    {
+        let temp = tempfile::tempdir()?;
+        std::fs::write(temp.path().join("index.html"), "Dioxus bundle")?;
+        let dioxus = UiDist::open(temp.path()).await?;
+        let app = Router::new()
+            .route("/install/session", get(|| async { "API response" }))
+            .fallback(|| async { "Studio fallback" })
+            .layer(middleware::from_fn_with_state(
+                (
+                    UiRoutes {
+                        studio: None,
+                        dioxus: Some(dioxus),
+                    },
+                    false,
+                    false,
+                ),
+                serve_ui,
+            ));
+        let request = |path| {
+            Request::builder()
+                .extension(crate::connection_metadata::loopback())
+                .method(Method::GET)
+                .uri(path)
+                .header(header::HOST, "localhost")
+                .header(header::ACCEPT, "text/html")
+                .body(Body::empty())
+        };
+        for (path, destination, body) in [
+            (
+                "/install?token=secret",
+                Some("/dioxus/install?token=secret"),
+                None,
+            ),
+            (
+                "/install/server?token=secret",
+                Some("/dioxus/install/server?token=secret"),
+                None,
+            ),
+            ("/install/session", None, Some("API response")),
+            ("/install/other", None, Some("Studio fallback")),
+            ("/dioxus/install?token=secret", None, Some("Dioxus bundle")),
+        ] {
+            let response = app.clone().oneshot(request(path)?).await?;
+            assert_eq!(
+                response
+                    .headers()
+                    .get(header::LOCATION)
+                    .and_then(|header| header.to_str().ok()),
+                destination,
+                "{path}"
+            );
+            match body {
+                Some(expected) => {
+                    assert_eq!(response.status(), StatusCode::OK, "{path}");
+                    assert_eq!(
+                        axum::body::to_bytes(response.into_body(), 128).await?,
+                        expected
+                    );
+                }
+                None => assert_eq!(response.status(), StatusCode::FOUND, "{path}"),
+            }
+        }
+        Ok(())
+    }
 }
 
 fn is_js_whitespace(character: char) -> bool {
@@ -436,7 +552,7 @@ async fn validate_fleet_catalog(
     };
     for lane in config.lanes() {
         let actual = sqlx::query_as::<_, (String, String)>(
-            "SELECT id::text, name FROM factory_projects WHERE org_id = 'local' AND id::text = $1",
+            "SELECT id::text, name FROM projects WHERE org_id = 'local' AND id::text = $1",
         )
         .bind(lane.project_id())
         .fetch_optional(pool)
@@ -481,561 +597,13 @@ mod fleet_catalog_startup_tests {
     }
 }
 
+mod queue_workers;
+mod startup;
+mod startup_workers;
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
-    logging::install();
-    if let Some(address) = health_mode::address(std::env::args_os().skip(1))? {
-        return serve_health_only(address).await;
-    }
-    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--build-mode")) {
-        println!("{BUILD_MODE}");
-        return Ok(());
-    }
-    match std::env::args_os()
-        .nth(1)
-        .as_deref()
-        .and_then(std::ffi::OsStr::to_str)
-    {
-        Some("workflow-smoke") => return workflow_smoke::run().await,
-        Some("verify") => {
-            return scarlett_runtime::cli::verify::run(std::env::args_os().skip(2)).await;
-        }
-        Some("fleet-control") => {
-            if let Err(error) =
-                scarlett_runtime::cli::fleet_control::run(std::env::args_os().skip(2)).await
-            {
-                eprintln!("fleet control failed: {error}");
-                std::process::exit(1);
-            }
-            return Ok(());
-        }
-        _ => {}
-    }
-    launch_environment::load(PathBuf::from("."))?;
-    let offline = matches!(
-        launch_environment::var("SCARLETT_OFFLINE").as_deref(),
-        Some("1" | "true")
-    );
-    let group_review = gitlab_group_review::Worker::load(offline)?;
-    let dispatch_pause = scarlett_runtime::dispatcher::pause::DispatchPause::from_config(
-        launch_environment::var(scarlett_runtime::dispatcher::pause::PAUSE_FILE_ENV).as_deref(),
-    )?;
-    let funding_policy = scarlett_runtime::funding_policy::FundingPolicy::load_from_env()
-        .map_err(|error| {
-            std::io::Error::other(format!("SCARLETT_FUNDING_POLICY cannot be used: {error}"))
-        })?
-        .map(Arc::new);
-    let port = match launch_environment::var("PORT") {
-        Some(port) => port.parse()?,
-        None => 8080,
-    };
-    let address = listener_address(
-        launch_environment::var("SCARLETT_LISTEN_ADDRESS")
-            .or_else(|| {
-                launch_environment::var("HOST").map(|host| {
-                    if host.eq_ignore_ascii_case("localhost") {
-                        Ipv4Addr::LOCALHOST.to_string()
-                    } else {
-                        host
-                    }
-                })
-            })
-            .as_deref(),
-        port,
-    )?;
-    let database_url = database_url()?;
-    let raw = match launch_environment::var("FACTORY_CREDENTIAL_ENCRYPTION_KEY") {
-        Some(raw) if !raw.trim_matches(is_js_whitespace).is_empty() => raw,
-        _ => {
-            eprintln!("Error: FACTORY_CREDENTIAL_ENCRYPTION_KEY is required. See .env.example.");
-            std::process::exit(1);
-        }
-    };
-    let sandboxes = sandbox_factory()?;
-    let Some(sandbox_env_key) = units::SandboxEnvKey::from_config(&raw) else {
-        eprintln!("Error: [FactorySecretEncryption] Key \"v1\" must be exactly 32 bytes.");
-        std::process::exit(1);
-    };
-    let browser = if let Some(app_dir) = catalog_environment::app_data_dir() {
-        let settings_path = app_dir.join("settings.json");
-        let settings = match scarlett_runtime::settings::load_settings(&app_dir, &settings_path) {
-            Ok(settings) => settings,
-            Err(error) => {
-                eprintln!("Error: loadSettings failed at startup: {error}");
-                std::process::exit(1);
-            }
-        };
-        if let Err(error) = scarlett_runtime::settings::load::check_boot_mode_defaults(&settings) {
-            eprintln!("Error: applyModeDefaultsToModes failed at startup: {error}");
-            std::process::exit(1);
-        }
-        settings
-            .doc
-            .get("browser")
-            .and_then(units::browser::Runtime::configured)
-    } else {
-        None
-    };
-    let source_control_config = build_source_control_config()?;
-    let ui_routes = UiRoutes {
-        studio: match launch_environment::var("SCARLETT_UI_DIST") {
-            Some(path) if !path.is_empty() => Some(UiDist::open(path).await?),
-            Some(_) | None => None,
-        },
-        dioxus: match launch_environment::var("SCARLETT_DIOXUS_UI_DIST") {
-            Some(path) if !path.is_empty() => Some(UiDist::open(path).await?),
-            Some(_) => None,
-            None => match studio_assets::installed_dioxus_dist() {
-                Some(path) => Some(UiDist::open(path).await?),
-                None => None,
-            },
-        },
-    };
-    let capacity = |name: &'static str, default: u32, min: u32| -> Result<u32, std::io::Error> {
-        match launch_environment::var(name) {
-            None => Ok(default),
-            Some(value) => value
-                .parse::<u32>()
-                .ok()
-                .filter(|v| (min..=256).contains(v))
-                .ok_or_else(|| std::io::Error::other(format!("{name} must be in {min}..=256"))),
-        }
-    };
-    let runs = capacity("SCARLETT_RUN_SLOTS", 8, 1)?;
-    let interactive = capacity("SCARLETT_INTERACTIVE_SLOTS", 2, 1)?;
-    let pool = PgPoolOptions::new()
-        .max_connections(capacity("SCARLETT_DB_CONNECTIONS", 4, 4)?)
-        .connect_with(scarlett_runtime::pg::native_database::connect_options(
-            &database_url,
-        )?)
-        .await?;
-    let mut connection = pool.acquire().await?;
-    let schema_outcome = match fresh_schema::ensure_public_schema(&mut connection).await {
-        Ok(outcome) => outcome,
-        Err(error) => {
-            eprintln!("native startup schema check failed: {error}");
-            return Err(error.into());
-        }
-    };
-    eprintln!("public schema startup: {schema_outcome:?}");
-    let ddl = fresh_schema::startup_ddl_pool(&pool).await?;
-    let altered = fresh_schema::reconcile_scarlett_tables(&ddl).await?;
-    eprintln!("reconciled {altered} existing scarlett table(s) to expected columns");
-    boot::initialize(&ddl)
-        .await
-        .map_err(std::io::Error::other)?;
-    let mcp_configuration = units::mcp_metadata::discover();
-    let fleet_config = scarlett_runtime::fleet_config::FleetConfig::load_from_env()?.map(Arc::new);
-    units::observability_store::ensure_schema(&ddl).await?;
-    match scarlett_runtime::events::ensure_schema(&ddl).await {
-        Ok(installed) => eprintln!("scarlett outcome events: {installed:?}"),
-        Err(error) => {
-            return Err(
-                std::io::Error::other(format!("kickoff dispatcher schema: {error}")).into(),
-            );
-        }
-    }
-    validate_fleet_catalog(&pool, fleet_config.as_deref()).await?;
-    if let Some(config) = fleet_config.as_ref() {
-        scarlett_runtime::pg::fleet::ensure_fleet_schema_in(&ddl, "public", config.policy())
-            .await
-            .map_err(|error| {
-                let detail = match error {
-                    scarlett_runtime::pg::fleet::FleetError::PolicyMismatch => {
-                        "SCARLETT_FLEET_CONFIG policy differs from the persisted public fleet policy; align the config with the stored policy or update it through the Fleet policy CAS API".to_owned()
-                    }
-                    error => format!("could not ensure the public schema: {error}"),
-                };
-                std::io::Error::other(format!("Fleet startup failed: {detail}"))
-            })?;
-    }
-    ddl.close().await;
-    drop(connection);
-    let vector_store = match units::factory_scarlett_api_vector_pg::VectorPgConfig::from_env(
-        launch_environment::var,
-    )
-    .map_err(|error| -> Box<dyn Error> { error.message.into() })?
-    {
-        Some(config) => Some(Arc::new(
-            units::factory_scarlett_api_vector_pg::VectorPgStore::open(pool.clone(), config)
-                .await
-                .map_err(|error| -> Box<dyn Error> { error.message.into() })?,
-        )),
-        None => None,
-    };
-    let oauth_gitlab_token = if source_control_config.gitlab.is_none()
-        && launch_environment::var("SCARLETT_DEPLOYMENT_ID").is_none()
-    {
-        units::load_gitlab_oauth_access_token(&pool, &sandbox_env_key).await?
-    } else {
-        None
-    };
-    let gitlab = if launch_environment::var("SCARLETT_DEPLOYMENT_ID").is_some() {
-        None
-    } else {
-        let base = source_control_config
-            .gitlab
-            .as_ref()
-            .and_then(|auth| auth.base_url.as_deref())
-            .map(str::trim)
-            .filter(|base| !base.is_empty())
-            .map(str::to_owned)
-            .or_else(|| {
-                launch_environment::var("GITLAB_BASE_URL").filter(|base| !base.trim().is_empty())
-            })
-            .unwrap_or_else(|| "https://gitlab.com".to_owned());
-        let token = source_control_config
-            .gitlab
-            .as_ref()
-            .map(|auth| auth.access_token.clone())
-            .or(oauth_gitlab_token);
-        token
-            .map(|token| units::gitlab::DirectGitLab::new(&base, &token).map(Arc::new))
-            .transpose()?
-    };
-    let gitlab_oauth_configured = launch_environment::var("GITLAB_OAUTH_CLIENT_ID").is_some()
-        && launch_environment::var("GITLAB_OAUTH_CLIENT_SECRET").is_some();
-    let integrations = source_control_integrations(
-        source_control_config.github.is_some(),
-        gitlab.is_some() || gitlab_oauth_configured,
-    )?;
-    let linear = ["LINEAR_ACCESS_TOKEN", "LINEAR_API_KEY", "LINEAR_CLIENT_ID"]
-        .iter().any(|key| launch_environment::var(key).is_some_and(|v| !v.trim().is_empty()))
-        || sqlx::query_scalar::<_,bool>("SELECT EXISTS(SELECT FROM integration_connections WHERE integration_id='linear' AND org_id='local' AND user_id='local')")
-            .fetch_one(&pool).await?;
-    let integrations: &'static [&'static str] = match (linear, integrations) {
-        (true, ["github"]) => &["github", "linear"],
-        (true, ["gitlab"]) => &["gitlab", "linear"],
-        (true, _) => &["github", "gitlab", "linear"],
-        (false, ids) => ids,
-    };
-    let version_control_configured = source_control_config.github.is_some() || gitlab.is_some();
-    let split_dry_run =
-        launch_environment::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() == Some("dry-run");
-    let split_window = units::SplitWindow::default();
-    if !split_dry_run {
-        let copied = units::complete_older_split(&pool, &split_window).await?;
-        eprintln!("work item split copied {copied} legacy card(s)");
-    }
-    units::preload_boards(&pool).await;
-    units::run_boot_source_migrations(&pool).await;
-    if let Err(error) = units::migrate_sessions(&pool).await {
-        tracing::warn!(%error, "Could not load sessions for resource migration");
-    }
-    let retired = workflow_import_boot::complete(&pool).await?;
-    eprintln!(
-        "workflow history import complete; confirmed retirement of {retired} legacy snapshot(s)"
-    );
-    let listener = tokio::net::TcpListener::bind(address).await?;
-    let custom_providers = Arc::new(units::CustomProviders::new(
-        pool.clone(),
-        sandbox_env_key.clone(),
-        launch_environment::var("SCARLETT_DEPLOYMENT_ID")
-            .is_some_and(|id| !id.trim_matches(is_js_whitespace).is_empty()),
-    ));
-    let integration_readiness =
-        units::IntegrationReadiness::start(pool.clone(), sandbox_env_key.clone()).await;
-
-    let catalog_state = catalog_environment::catalog_state();
-    let original = delegation::Original::Disabled;
-    let feed = Arc::new(units::Feed::default());
-    let (stop, _) = watch::channel(false);
-    let model_router = model_router::start().await?;
-    let router_failure = model_router.as_ref().map(|router| router.failure());
-    let router_failure = async {
-        match router_failure {
-            Some(failure) => failure.await,
-            None => std::future::pending().await,
-        }
-    };
-    let runtime = units::DispatchRuntime::with_fleet_config(
-        pool.clone(),
-        stop.subscribe(),
-        fleet_config.clone(),
-        funding_policy,
-    );
-    let http_shutdown = stop.subscribe();
-    let signal = async {
-        tokio::select! {
-            () = shutdown_signal() => {}
-            // Every turn would fail without it, so let the supervisor restart us.
-            () = router_failure => {}
-        }
-        stop.send_replace(true);
-    };
-    tokio::pin!(signal);
-    let dist_dir = PathBuf::from(".").join("dist");
-    if let Some(home) = std::env::var_os("HOME")
-        .map(std::path::PathBuf::from)
-        .filter(|_| {
-            scarlett_runtime::provider_registry_sync::auto_refresh_enabled(
-                launch_environment::var("SCARLETT_OFFLINE").as_deref(),
-                launch_environment::var("SCARLETT_AUTO_REFRESH_PROVIDERS").as_deref(),
-                launch_environment::var("SCARLETT_DEV").as_deref(),
-            )
-        })
-    {
-        let cache = home.join(".cache/scarlett");
-        let targets = scarlett_runtime::provider_registry_sync::Targets {
-            global_json: cache.join("provider-registry.json"),
-            global_types: cache.join("provider-types.generated.d.ts"),
-            dist_json: dist_dir.join("provider-registry.json"),
-            dist_types: dist_dir.join("llm/model/provider-types.generated.d.ts"),
-            refresh_time: cache.join("gateway-refresh-time"),
-        };
-        let upstreams = scarlett_runtime::provider_registry_sync::Upstreams::default();
-        let client = reqwest::Client::builder()
-            .no_proxy()
-            .retry(reqwest::retry::never())
-            .build()?;
-        tokio::spawn(async move {
-            scarlett_runtime::provider_registry_sync::run_auto_refresh(
-                &client,
-                &upstreams,
-                &targets,
-                scarlett_runtime::provider_registry_sync::REFRESH_INTERVAL,
-            )
-            .await
-        });
-    }
-    let stage_wake = runtime.wake.clone();
-    let route_again_wake = units::RouteAgainWake(runtime.wake.clone());
-    let dispatch_ledger = scarlett_runtime::dispatcher::slots::SlotsLedger::new();
-    let dispatch_limits = scarlett_core::contracts::factory_dispatch_policy::DispatchLimits::new(
-        Some(runs.into()),
-        Some(interactive.into()),
-    );
-    let projects = units::ProjectReads {
-        pool,
-        fleet_config: fleet_config.clone(),
-        integrations,
-        session_repository_registered: version_control_configured
-            || std::env::var_os("SCARLETT_SOURCE_CONTROL_FIXTURE").is_some(),
-        version_control_configured,
-        #[cfg(target_os = "linux")]
-        session_workspace_map: std::env::var_os("SCARLETT_SESSION_WORKSPACE_MAP")
-            .map(|path| {
-                units::factory_session_workspace::Mappings::load(std::path::Path::new(&path))
-            })
-            .transpose()?
-            .map(Arc::new),
-        native_features: true,
-        mcp_configuration: mcp_configuration.clone(),
-        github_configured: source_control_config.github.is_some()
-            || std::env::var_os("SCARLETT_SOURCE_CONTROL_FIXTURE").is_some()
-                && integrations.contains(&"github"),
-        dispatch_enabled: true,
-        sandbox_env_key,
-        integrations_readiness: integration_readiness,
-        sessions: Arc::new(scarlett_runtime::session_runtime::SessionRegistry::new(
-            sandboxes,
-        )),
-        cold_model_catalog: std::env::var("SCARLETT_COLD_MODEL_CATALOG").as_deref() == Ok("yes")
-            && launch_environment::var("SCARLETT_DEPLOYMENT_ID").is_none(),
-        bm25_search: std::env::var("SCARLETT_WORKSPACE_BM25").as_deref() == Ok("yes"),
-        catalog_state,
-        gitlab,
-        review_group: group_review.as_ref().map(|worker| worker.group.clone()),
-        github_webhook_secret: match &source_control_config.github {
-            Some(environment::GithubAuth::App { webhook_secret, .. }) => {
-                webhook_secret.clone().unwrap_or_default()
-            }
-            _ => String::new(),
-        },
-        github_app: match &source_control_config.github {
-            Some(environment::GithubAuth::App {
-                app_id,
-                private_key,
-                slug,
-                ..
-            }) => Some(Arc::new(units::github_collaborator::GithubAppAuth::new(
-                app_id.clone(),
-                private_key.clone(),
-                slug.clone(),
-                github_test_root()?,
-            )?)),
-            _ => None,
-        },
-        github_token: match &source_control_config.github {
-            Some(environment::GithubAuth::Token(token)) => {
-                Some(Arc::new(units::github_collaborator::GithubTokenAuth::new(
-                    token.clone(),
-                    github_test_root()?,
-                )?))
-            }
-            _ => None,
-        },
-        gitlab_webhook_secret: source_control_config
-            .gitlab
-            .as_ref()
-            .and_then(|gitlab| gitlab.webhook_secret.clone())
-            .unwrap_or_default(),
-        provider_check_client: reqwest::Client::builder()
-            .no_proxy()
-            .redirect(reqwest::redirect::Policy::none())
-            .retry(reqwest::retry::never())
-            .build()?,
-        run_slots: dispatch_ledger,
-        dispatch_limits,
-        dispatch_pause,
-        vector_store,
-        split_window,
-    };
-    let group_review = group_review
-        .map(|worker| tokio::spawn(worker.run(projects.dispatch_pause.clone(), stop.subscribe())));
-    let gitlab_backlog = (projects.gitlab.is_some()
-        && projects.integrations.contains(&"gitlab")
-        && !offline)
-        .then(|| {
-            tokio::spawn(units::run_gitlab_backlog(
-                projects.clone(),
-                Arc::clone(&feed),
-                stop.subscribe(),
-            ))
-        });
-    let review_comments = (!offline).then(|| {
-        tokio::spawn(units::run_review_comments(
-            projects.clone(),
-            stop.subscribe(),
-        ))
-    });
-    let github_backlog = ((projects.github_app.is_some() || projects.github_token.is_some())
-        && projects.integrations.contains(&"github")
-        && !offline)
-        .then(|| {
-            tokio::spawn(units::run_github_backlog(
-                projects.clone(),
-                Arc::clone(&feed),
-                stop.subscribe(),
-            ))
-        });
-    let notifications = projects
-        .gitlab
-        .is_some()
-        .then(|| tokio::spawn(units::run_notifications(projects.clone(), stop.subscribe())));
-    let stored_judge = units::factory_stored_judge_runtime::StoredJudgeConfig::from_process_env();
-    let experiment_scoring = units::ScoringRuntime::new(stored_judge.clone());
-    let experiment_scorers = tokio::spawn(
-        experiment_scoring
-            .clone()
-            .run(projects.pool.clone(), stop.subscribe()),
-    );
-    let managed_dataset_runs =
-        tokio::spawn(units::ManagedDatasetRuntime::new(projects.clone()).run(stop.subscribe()));
-    let schedule_wake = units::ScheduleWake::default();
-    let schedules = tokio::spawn(units::run_schedules(
-        projects.clone(),
-        stop.subscribe(),
-        schedule_wake.clone(),
-    ));
-    let workflow_recovery = tokio::spawn(units::run_workflow_recovery(
-        projects.clone(),
-        stop.subscribe(),
-    ));
-    let dispatcher = tokio::spawn(runtime.clone().run(
-        projects.clone(),
-        feed.clone(),
-        stop.subscribe(),
-    ));
-    let background_task_reads = units::BackgroundTaskReads::from_setting(
-        launch_environment::var("SCARLETT_BACKGROUND_TASK_READS").as_deref(),
-    );
-    let app = units::router(projects, feed, stage_wake, original.clone(), runtime)
-        .layer(axum::Extension(route_again_wake))
-        .layer(axum::Extension(schedule_wake))
-        .layer(axum::Extension(background_task_reads))
-        .layer(axum::Extension(Arc::clone(&custom_providers)))
-        .layer(axum::Extension(experiment_scoring))
-        .layer(axum::Extension(stored_judge));
-    let app = app.layer(axum::Extension(dispatcher.abort_handle()));
-    let mcp_discovery_mounted =
-        units::mcp_metadata::discovery_mounted(mcp_configuration.as_deref());
-    let mcp_enabled = units::mcp_metadata::routes_enabled(mcp_configuration.as_deref());
-    let app = units::mcp_metadata::mount(app, mcp_configuration, original.clone());
-    let app = match browser {
-        Some(runtime) => app.layer(axum::Extension(runtime)),
-        None => app,
-    };
-    let app = units::builtin_mcp::mount(
-        app,
-        units::builtin_mcp::discover(listener.local_addr()?.port()),
-    );
-    let app = if ui_routes.studio.is_some() || ui_routes.dioxus.is_some() {
-        app.layer(middleware::from_fn_with_state(
-            (ui_routes, mcp_discovery_mounted, mcp_enabled),
-            serve_ui,
-        ))
-    } else {
-        app
-    };
-    let app = tower::ServiceBuilder::new()
-        .map_request(|request: Request<Incoming>| request.map(Body::new))
-        .layer(middleware::from_fn(host_gate::host_gate))
-        .layer(middleware::from_fn(input_guard::input_guard))
-        .map_request(units::route_on_hono_path)
-        .service(app);
-    let serving = http1_serve::serve(listener, app, async move {
-        let mut shutdown = http_shutdown;
-        drop(shutdown.wait_for(|stopped| *stopped).await);
-    });
-    let result = serve_until_shutdown(serving, signal, Duration::from_secs(10)).await;
-    stop.send_replace(true);
-    let (
-        notification_result,
-        backlog_result,
-        gitlab_backlog_result,
-        group_review_result,
-        review_comments_result,
-        schedule_result,
-        workflow_recovery_result,
-        experiment_scoring_result,
-        managed_dataset_result,
-        custom_provider_result,
-        dispatch_result,
-    ) = tokio::join!(
-        drain_dispatch_worker("notification", notifications, Duration::from_secs(5)),
-        drain_dispatch_worker("GitHub backlog", github_backlog, Duration::from_secs(5)),
-        drain_dispatch_worker("GitLab backlog", gitlab_backlog, Duration::from_secs(5)),
-        drain_dispatch_worker("GitLab group review", group_review, Duration::from_secs(5)),
-        drain_dispatch_worker("review comments", review_comments, Duration::from_secs(5)),
-        drain_dispatch_worker("schedule", Some(schedules), units::SCHEDULE_DRAIN_BUDGET),
-        drain_dispatch_worker(
-            "workflow recovery",
-            Some(workflow_recovery),
-            Duration::from_secs(5)
-        ),
-        drain_dispatch_worker(
-            "experiment-scoring",
-            Some(experiment_scorers),
-            units::ScoringRuntime::DRAIN_BUDGET,
-        ),
-        drain_dispatch_worker(
-            "managed-dataset-runs",
-            Some(managed_dataset_runs),
-            Duration::from_secs(5)
-        ),
-        tokio::time::timeout(Duration::from_secs(5), custom_providers.drain()),
-        drain_dispatch_worker("dispatch", Some(dispatcher), Duration::from_secs(5)),
-    );
-    // Turns call the router, so it stops after the workers.
-    let router_result = match model_router {
-        Some(router) => router.shutdown().await,
-        None => Ok(()),
-    };
-    result?;
-    notification_result?;
-    backlog_result?;
-    gitlab_backlog_result?;
-    group_review_result?;
-    review_comments_result?;
-    schedule_result?;
-    workflow_recovery_result?;
-    experiment_scoring_result?;
-    managed_dataset_result?;
-    custom_provider_result??;
-    dispatch_result?;
-    router_result?;
-    Ok(())
+    startup::run().await
 }
 
 async fn serve_until_shutdown<S, Sig>(
@@ -1159,7 +727,7 @@ async fn drain_dispatch_worker<T: DrainReport + Send + 'static>(
         Ok(Err(error)) => Err(std::io::Error::other(error)),
         Err(_) => {
             worker.abort();
-            if let Err(error) = worker.await
+            if let Ok(Err(error)) = tokio::time::timeout(Duration::from_secs(1), worker).await
                 && !error.is_cancelled()
             {
                 return Err(std::io::Error::other(error));

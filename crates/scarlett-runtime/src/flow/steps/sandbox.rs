@@ -1,22 +1,32 @@
+use std::collections::BTreeMap;
 use std::fs::File;
 use std::path::{Component, Path, PathBuf};
 use std::process::Output;
+use std::sync::Arc;
 use std::time::Duration;
 
 use rustix::fs::{self, CWD, FlockOperation, Mode, OFlags, ResolveFlags};
+use rustix::process::{Pid, Signal, kill_process_group};
 use scarlett_flow::engine::{Outcome, Status};
 use scarlett_flow::limits::MAX_PAYLOAD_BYTES;
 use serde_json::{Value, json};
 use tokio::io::AsyncReadExt;
 use tokio::process::{Child, Command};
 
-use super::{Job, Repeat, Signals, StepInput, StepKind, failure, results};
+use super::remote::{RemoteFailure, RemoteLauncher, RemoteOutcome};
+use super::{Job, Repeat, Signals, StepInput, StepKind, failure, remote, results};
 use crate::sandbox::bwrap;
 
+mod frozen_tree;
+pub(crate) mod stage_finish;
 mod verdict;
+#[cfg(test)]
+mod checkpoint_tests;
+#[cfg(test)]
+mod secret_tests;
 
 const ROOT: &str = "/workspace";
-const PROCESS_DEADLINE: Duration = Duration::from_secs(900);
+pub(super) const PROCESS_DEADLINE: Duration = Duration::from_secs(900);
 const DIRECTORY: OFlags = OFlags::RDONLY
     .union(OFlags::DIRECTORY)
     .union(OFlags::CLOEXEC);
@@ -24,7 +34,15 @@ type StepResult<T> = Result<T, &'static str>;
 
 const MAX_FLOCK_RETRIES: u32 = 120_000;
 
-pub struct Process;
+pub struct Process {
+    launcher: Option<Arc<dyn RemoteLauncher>>,
+}
+
+impl Process {
+    pub fn new(launcher: Option<Arc<dyn RemoteLauncher>>) -> Self {
+        Self { launcher }
+    }
+}
 
 pub struct Judge {
     base: String,
@@ -61,10 +79,124 @@ impl Judge {
 
 impl StepKind for Process {
     const NAME: &'static str = "process";
-    const REPEAT: Repeat = Repeat::Safe;
+    const REPEAT: Repeat = Repeat::Never;
 
     async fn run(&self, input: StepInput, signals: Signals) -> Outcome {
-        outcome(process(&input.job, &signals).await)
+        self.run_with_environment(input, signals, &BTreeMap::new())
+            .await
+    }
+}
+
+impl Process {
+    pub async fn run_with_environment(
+        &self,
+        input: StepInput,
+        signals: Signals,
+        environment: &BTreeMap<String, String>,
+    ) -> Outcome {
+        self.run_with_checkpoint(input, signals, environment, false).await
+    }
+
+    pub(super) async fn run_with_checkpoint(
+        &self,
+        input: StepInput,
+        signals: Signals,
+        environment: &BTreeMap<String, String>,
+        checkpoint: bool,
+    ) -> Outcome {
+        self.run_with_secrets(input, signals, environment, checkpoint, None).await
+    }
+
+    pub(super) async fn run_with_secrets(
+        &self,
+        input: StepInput,
+        signals: Signals,
+        environment: &BTreeMap<String, String>,
+        checkpoint: bool,
+        secrets: Option<&crate::api_vault::run_secrets::RunSecrets>,
+    ) -> Outcome {
+        let mut environment = environment.clone();
+        let masker = match super::worker::command_secrets::resolve(&input.job.config, &mut environment, secrets).await {
+            Ok(masker) => masker,
+            Err(error) => return error,
+        };
+        let result = self.run_resolved(input, signals, &environment, checkpoint).await;
+        super::worker::command_secrets::mask(result, masker.as_ref())
+    }
+
+    async fn run_resolved(
+        &self,
+        input: StepInput,
+        signals: Signals,
+        environment: &BTreeMap<String, String>,
+        checkpoint: bool,
+    ) -> Outcome {
+        if let Some(launcher) = &self.launcher {
+            match launch(launcher, &input, &signals, environment).await {
+                Ok(output) => return remote_outcome(output),
+                Err(RemoteFailure::LocalSelected) => {}
+                Err(error) => return failure(error.class()),
+            }
+        }
+        let stage = checkpoint.then_some(crate::api_runs::stage_checkpoints::StageAttempt {
+            run_id: input.key.run_id,
+            execution: input.key.execution,
+            firing: input.key.firing,
+            attempt: input.key.attempt,
+        });
+        outcome(process_stage(&input.job, &signals, environment, stage).await)
+    }
+}
+
+impl Process {
+    pub(super) async fn run_stage(
+        &self, input: StepInput, signals: Signals, environment: &BTreeMap<String, String>,
+        run: stage_finish::RunWorkspace, capture: &mut Option<crate::api_runs::stage_checkpoints::Capture>,
+        secrets: Option<&crate::api_vault::run_secrets::RunSecrets>, pool: &sqlx::PgPool,
+    ) -> Outcome {
+        let mut environment = environment.clone();
+        let masker = match super::worker::command_secrets::resolve(&input.job.config, &mut environment, secrets).await {
+            Ok(masker) => masker,
+            Err(error) => return error,
+        };
+        let environment = &environment;
+        if let Some(launcher) = &self.launcher {
+            match launch(launcher, &input, &signals, environment).await {
+                Ok(output) => return super::worker::command_secrets::mask(remote_outcome(output), masker.as_ref()),
+                Err(RemoteFailure::LocalSelected) => {}
+                Err(error) => return failure(error.class()),
+            }
+        }
+        let Ok(path) = workspace_path(&input.job) else { return failure("workspace_checkpoint_failed"); };
+        let Ok(workspace) = lock_workspace(path, FlockOperation::NonBlockingLockExclusive, &signals).await else {
+            return failure("workspace_checkpoint_failed");
+        };
+        let result = execute_process(&input.job, &signals, environment, &workspace).await;
+        let Some(stage_id) = input.job.stage_id.clone() else { return failure("workspace_checkpoint_failed"); };
+        match run.capture(pool, path, &workspace, stage_id, input.key).await {
+            Ok(record) => *capture = Some(record),
+            Err(class) => return failure(class),
+        }
+        super::worker::command_secrets::mask(outcome(result), masker.as_ref())
+    }
+}
+
+async fn launch(
+    launcher: &Arc<dyn RemoteLauncher>,
+    input: &StepInput,
+    signals: &Signals,
+    environment: &BTreeMap<String, String>,
+) -> Result<RemoteOutcome, RemoteFailure> {
+    let mut command = remote::command(input.key.run_id, &input.job.config, environment)
+        .map_err(RemoteFailure::Permanent)?;
+    command.cancel = signals.cancel.clone();
+    command.kill = signals.kill.clone();
+    let mut work = launcher.launch(command);
+    tokio::select! {
+        biased;
+        () = signals.kill.cancelled() => Err(RemoteFailure::Killed),
+        () = signals.cancel.cancelled() => Err(RemoteFailure::Cancelled),
+        result = &mut work => result,
     }
 }
 
@@ -145,15 +277,16 @@ fn command(
     workspace: &File,
     cwd: &Path,
     tools: Option<&bwrap::JudgeRun<'_>>,
+    environment: &BTreeMap<String, String>,
 ) -> StepResult<Command> {
     assert!(cwd.is_absolute());
     let pinned = workspace.try_clone().map_err(|_| "workspace")?;
-    let built = bwrap::flow_command(pinned, cwd, tools).map_err(|_| "sandbox")?;
+    let built = bwrap::flow_command(pinned, cwd, tools, environment).map_err(|_| "sandbox")?;
     assert!(!built.as_std().get_program().is_empty());
     Ok(built)
 }
 
-fn text(value: &Value) -> StepResult<&str> {
+pub(super) fn text(value: &Value) -> StepResult<&str> {
     let result = value
         .as_str()
         .filter(|s| !s.contains('\0'))
@@ -162,6 +295,12 @@ fn text(value: &Value) -> StepResult<&str> {
     Ok(result)
 }
 
+fn process_environment(
+    config: &Value,
+    environment: &BTreeMap<String, String>,
+) -> StepResult<BTreeMap<String, String>> {
+    remote::environment(config, environment)
+}
 fn process_args(child: &mut Command, config: &Value) -> StepResult<()> {
     let program = text(config.get("command").ok_or("process_config")?)?;
     if program.trim().is_empty() || !results::safe(config) {
@@ -169,15 +308,6 @@ fn process_args(child: &mut Command, config: &Value) -> StepResult<()> {
     }
     assert!(!program.trim().is_empty());
     assert!(results::safe(config));
-    if let Some(env) = config.get("env") {
-        child.args(["/usr/bin/env", "--"]);
-        for (name, value) in env.as_object().ok_or("process_config")? {
-            if name.is_empty() || name.contains(['=', '\0']) {
-                return Err("process_config");
-            }
-            child.arg(format!("{name}={}", text(value)?));
-        }
-    }
     let args = config.get("args");
     if let Some(shell) = config.get("shell") {
         let shell = text(shell)?;
@@ -202,20 +332,62 @@ fn process_args(child: &mut Command, config: &Value) -> StepResult<()> {
     Ok(())
 }
 
-async fn process(job: &Job, signals: &Signals) -> StepResult<Output> {
-    let workspace = lock_workspace(
-        workspace_path(job)?,
-        FlockOperation::NonBlockingLockShared,
-        signals,
-    )
-    .await?;
+#[cfg(test)]
+async fn process(
+    job: &Job,
+    signals: &Signals,
+    environment: &BTreeMap<String, String>,
+    checkpoint: bool,
+) -> StepResult<Output> {
+    let stage = checkpoint.then_some(crate::api_runs::stage_checkpoints::StageAttempt {
+        run_id: uuid::Uuid::nil(), execution: 0, firing: 0, attempt: 0,
+    });
+    process_stage(job, signals, environment, stage).await
+}
+
+async fn process_stage(
+    job: &Job,
+    signals: &Signals,
+    environment: &BTreeMap<String, String>,
+    checkpoint: Option<crate::api_runs::stage_checkpoints::StageAttempt>,
+) -> StepResult<Output> {
+    let path = workspace_path(job)?;
+    let lock = if checkpoint.is_some() {
+        FlockOperation::NonBlockingLockExclusive
+    } else {
+        FlockOperation::NonBlockingLockShared
+    };
+    let workspace = lock_workspace(path, lock, signals).await?;
+    let output = execute_process(job, signals, environment, &workspace).await?;
+    if let Some(stage) = checkpoint {
+        checkpoint_after_process(signals, async {
+            crate::api_runs::git_materializer::checkpoint_local(path, stage).await.map(|_| ())
+        }).await?;
+    }
+    Ok(output)
+}
+
+async fn execute_process(job: &Job, signals: &Signals, environment: &BTreeMap<String, String>, workspace: &File) -> StepResult<Output> {
     let cwd = match job.config.get("cwd") {
         Some(value) => sandbox_cwd(&workspace, text(value)?)?,
         None => PathBuf::from(ROOT),
     };
-    let mut child = command(&workspace, &cwd, None)?;
+    let variables = process_environment(&job.config, environment)?;
+    let mut child = command(&workspace, &cwd, None, &variables)?;
     process_args(&mut child, &job.config)?;
     execute(child, signals, MAX_PAYLOAD_BYTES, PROCESS_DEADLINE).await
+}
+
+async fn checkpoint_after_process<E>(
+    signals: &Signals,
+    checkpoint: impl Future<Output = Result<(), E>>,
+) -> StepResult<()> {
+    tokio::select! {
+        biased;
+        () = signals.kill.cancelled() => Err("uncertain"),
+        () = signals.cancel.cancelled() => Err("uncertain"),
+        result = checkpoint => result.map_err(|_| "checkpoint"),
+    }
 }
 
 fn exact_commit(config: &Value) -> StepResult<&str> {
@@ -242,7 +414,7 @@ fn exact_commit(config: &Value) -> StepResult<&str> {
 
 async fn check_head(workspace: &File, expected: &str, signals: &Signals) -> StepResult<()> {
     assert!(scarlett_flow::check::is_commit_id(expected));
-    let mut git = command(workspace, Path::new(ROOT), None)?;
+    let mut git = command(workspace, Path::new(ROOT), None, &BTreeMap::new())?;
     git.args([
         "/usr/bin/git",
         "--no-replace-objects",
@@ -271,9 +443,9 @@ async fn judge(service: &Judge, job: &Job, signals: &Signals) -> StepResult<Outc
     let commit = exact_commit(&job.config)?;
     let path = workspace_path(job)?;
     let workspace = lock_workspace(path, FlockOperation::NonBlockingLockExclusive, signals).await?;
+    frozen_tree::check(&workspace, commit, signals).await?;
     let run = service.tools.prepare(path)?;
-    check_head(&workspace, commit, signals).await?;
-    let mut child = command(&workspace, Path::new(ROOT), Some(&run))?;
+    let mut child = command(&workspace, Path::new(ROOT), Some(&run), &BTreeMap::new())?;
     child.args([
         "/titania-check",
         "judge",
@@ -290,7 +462,7 @@ async fn judge(service: &Judge, job: &Job, signals: &Signals) -> StepResult<Outc
     run.cleanup().await?;
     let output = output?;
     assert!(verdict::MAX_REPORT_BYTES > 0);
-    check_head(&workspace, commit, signals).await?;
+    frozen_tree::check(&workspace, commit, signals).await?;
     verdict::project(&service.base, commit, &output)
 }
 
@@ -308,6 +480,7 @@ async fn execute(
     }
     assert!(limit > 0);
     assert!(!deadline.is_zero());
+    command.process_group(0);
     let mut child = command.spawn().map_err(|_| "spawn")?;
     let result = tokio::select! {
         biased;
@@ -317,6 +490,13 @@ async fn execute(
         result = capture(&mut child, limit) => result,
     };
     if result.is_err() {
+        let group = child.id().and_then(|id| match i32::try_from(id) {
+            Ok(id) => Pid::from_raw(id),
+            Err(_) => None,
+        });
+        if let Some(group) = group {
+            let _ = kill_process_group(group, Signal::KILL);
+        }
         let _ = child.start_kill();
         let _ = child.wait().await;
     }
@@ -328,7 +508,11 @@ async fn capture(child: &mut Child, limit: usize) -> StepResult<Output> {
     let mut err = child.stderr.take().ok_or("sandbox_execution")?;
     let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
     let (mut out_done, mut err_done) = (false, false);
-    while !out_done || !err_done {
+    for _ in 0..limit.saturating_add(2) {
+        if out_done && err_done {
+            return captured_output(child, stdout, stderr).await;
+        }
+        let before = stdout.len().saturating_add(stderr.len());
         tokio::select! {
             n = out.read_buf(&mut stdout), if !out_done => out_done = n.map_err(|_| "sandbox_execution")? == 0,
             n = err.read_buf(&mut stderr), if !err_done => err_done = n.map_err(|_| "sandbox_execution")? == 0,
@@ -336,9 +520,23 @@ async fn capture(child: &mut Child, limit: usize) -> StepResult<Output> {
         if stdout.len().saturating_add(stderr.len()) > limit {
             return Err("output_limit");
         }
+        if stdout.len().saturating_add(stderr.len()) > before {
+            super::worker::output();
+        }
         assert!(stdout.len() <= limit);
         assert!(stderr.len() <= limit);
     }
+    if out_done && err_done {
+        return captured_output(child, stdout, stderr).await;
+    }
+    Err("output_limit")
+}
+
+async fn captured_output(
+    child: &mut Child,
+    stdout: Vec<u8>,
+    stderr: Vec<u8>,
+) -> StepResult<Output> {
     let status = child.wait().await.map_err(|_| "sandbox_execution")?;
     if !status.success() && stderr.starts_with(b"bwrap:") {
         return Err("sandbox");
@@ -348,6 +546,27 @@ async fn capture(child: &mut Child, limit: usize) -> StepResult<Output> {
         stdout,
         stderr,
     })
+}
+
+fn remote_outcome(output: RemoteOutcome) -> Outcome {
+    let succeeded = output.exit_code == Some(0);
+    let status = if succeeded {
+        Status::Success
+    } else {
+        Status::Failure
+    };
+    let mut outcome = Outcome::new(
+        status,
+        json!({
+            "stdout": String::from_utf8_lossy(&output.stdout),
+            "stderr": String::from_utf8_lossy(&output.stderr),
+            "code": output.exit_code,
+        }),
+    );
+    if !succeeded {
+        outcome.class = Some(Process::NAME.to_owned());
+    }
+    outcome
 }
 
 fn outcome(result: StepResult<Output>) -> Outcome {
@@ -390,7 +609,119 @@ mod tests {
             generation: 0,
             scope: 0,
             workspace: path.to_str().map(str::to_owned),
+            stage_id: None,
         }
+    }
+
+    #[tokio::test]
+    async fn process_receives_run_identity_over_conflicting_step_environment() -> Result<(), Box<dyn Error>> {
+        bwrap::ensure_isolated_root().map_err(std::io::Error::other)?;
+        let root = tempfile::tempdir()?;
+        let step = job(root.path(), json!({
+            "command": "printf '%s|%s|%s|%s|%s' \"$GIT_AUTHOR_NAME\" \"$GIT_AUTHOR_EMAIL\" \"$GIT_COMMITTER_NAME\" \"$GIT_COMMITTER_EMAIL\" \"$OTHER\"",
+            "env": {"GIT_AUTHOR_NAME":"old", "GIT_AUTHOR_EMAIL":"old", "GIT_COMMITTER_NAME":"old", "GIT_COMMITTER_EMAIL":"old", "OTHER":"kept"}
+        }));
+        let pinned = BTreeMap::from([
+            ("GIT_AUTHOR_NAME".to_owned(), "Run Author".to_owned()),
+            ("GIT_AUTHOR_EMAIL".to_owned(), "run@example.invalid".to_owned()),
+            ("GIT_COMMITTER_NAME".to_owned(), "Run Author".to_owned()),
+            ("GIT_COMMITTER_EMAIL".to_owned(), "run@example.invalid".to_owned()),
+        ]);
+        let output = process(&step, &Signals::default(), &pinned, false).await?;
+        assert!(output.status.success());
+        assert_eq!(output.stdout, b"Run Author|run@example.invalid|Run Author|run@example.invalid|kept");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn checkpoint_commit_contains_stage_identity_and_changes() -> Result<(), Box<dyn Error>> {
+        bwrap::ensure_isolated_root().map_err(std::io::Error::other)?;
+        use std::os::unix::fs::PermissionsExt;
+        let root = tempfile::tempdir()?;
+        std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o700))?;
+        crate::api_runs::git_materializer::initialize_empty(root.path()).await?;
+        let stage = crate::api_runs::stage_checkpoints::StageAttempt {
+            run_id: uuid::Uuid::new_v4(), execution: 2, firing: 17, attempt: 3,
+        };
+        let step = job(root.path(), json!({"command":"printf data > result.txt"}));
+        let result = process_stage(&step, &Signals::default(), &BTreeMap::new(), Some(stage)).await?;
+        assert!(result.status.success());
+        let message = std::process::Command::new("git").current_dir(root.path())
+            .args(["log", "-1", "--format=%B"]).output()?;
+        assert!(message.status.success());
+        let message = String::from_utf8(message.stdout)?;
+        assert_eq!(message.trim_end(), format!("Record stage checkpoint\n\nRun-Id: {}\nExecution: 2\nFiring: 17\nAttempt: 3", stage.run_id));
+        let content = std::process::Command::new("git").current_dir(root.path())
+            .args(["show", "HEAD:result.txt"]).output()?;
+        assert!(content.status.success());
+        assert_eq!(content.stdout, b"data");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn dry_workspace_checkpoints_the_successful_process_output() -> Result<(), Box<dyn Error>> {
+        bwrap::ensure_isolated_root().map_err(std::io::Error::other)?;
+        use std::os::unix::fs::PermissionsExt;
+        let root = tempfile::tempdir()?;
+        std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o700))?;
+        crate::api_runs::git_materializer::initialize_empty(root.path()).await?;
+        let step = job(root.path(), json!({"command":"printf 'checkpoint contents' > result.txt"}));
+        let output = process(&step, &Signals::default(), &BTreeMap::new(), true).await?;
+        assert!(output.status.success());
+        let content = std::process::Command::new("git")
+            .current_dir(root.path())
+            .args(["show", "HEAD:result.txt"])
+            .output()?;
+        assert!(content.status.success());
+        assert_eq!(content.stdout, b"checkpoint contents");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn process_reports_checkpoint_failure_after_execution() -> Result<(), Box<dyn Error>> {
+        bwrap::ensure_isolated_root().map_err(std::io::Error::other)?;
+        use std::os::unix::fs::PermissionsExt;
+        let root = tempfile::tempdir()?;
+        std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o700))?;
+        let step = job(root.path(), json!({"command":"printf completed > result.txt"}));
+        let result = outcome(process(&step, &Signals::default(), &BTreeMap::new(), true).await);
+        assert_eq!(result.status, Status::Failure);
+        assert_eq!(result.class.as_deref(), Some("checkpoint"));
+        assert_eq!(std::fs::read(root.path().join("result.txt"))?, b"completed");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn dry_workspace_checkpoints_a_failed_process_output() -> Result<(), Box<dyn Error>> {
+        bwrap::ensure_isolated_root().map_err(std::io::Error::other)?;
+        use std::os::unix::fs::PermissionsExt;
+        let root = tempfile::tempdir()?;
+        std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o700))?;
+        crate::api_runs::git_materializer::initialize_empty(root.path()).await?;
+        let step = job(root.path(), json!({"command":"printf 'partial' > result.txt; exit 3"}));
+        let output = process(&step, &Signals::default(), &BTreeMap::new(), true).await?;
+        assert!(!output.status.success());
+        let content = std::process::Command::new("git")
+            .current_dir(root.path())
+            .args(["show", "HEAD:result.txt"])
+            .output()?;
+        assert!(content.status.success());
+        assert_eq!(content.stdout, b"partial");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn dry_workspace_without_a_repository_fails_the_finish() -> Result<(), Box<dyn Error>> {
+        bwrap::ensure_isolated_root().map_err(std::io::Error::other)?;
+        use std::os::unix::fs::PermissionsExt;
+        let root = tempfile::tempdir()?;
+        std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o700))?;
+        let step = job(root.path(), json!({"command":"printf 'partial' > result.txt"}));
+        let result = outcome(process(&step, &Signals::default(), &BTreeMap::new(), true).await);
+        assert_eq!(result.status, Status::Failure);
+        assert_eq!(result.class.as_deref(), Some("checkpoint"));
+        assert_eq!(std::fs::read(root.path().join("result.txt"))?, b"partial");
+        Ok(())
     }
 
     #[test]
@@ -418,12 +749,42 @@ mod tests {
             json!({"command":"echo", "args":"wrong"}),
             json!({"command":"echo", "args":[1]}),
             json!({"command":"echo", "args":["a\0b"]}),
+            json!({"command":"bad\0command"}),
+        ] {
+            let mut child = Command::new("/usr/bin/bwrap");
+            assert!(process_args(&mut child, &config).is_err());
+        }
+        for config in [
             json!({"command":"echo", "env":["A=B"]}),
             json!({"command":"echo", "env":{"A=B":"C"}}),
             json!({"command":"echo", "env":{"A":false}}),
+            json!({"command":"echo", "env":{"1BAD":"C"}}),
+            json!({"command":"echo", "env":{"LD_PRELOAD":"C"}}),
+            json!({"command":"echo", "env":{"PATH":"/host/bin"}}),
+            json!({"command":"echo", "env":{"BAD\0NAME":"C"}}),
+            json!({"command":"echo", "env":{"GOOD":"a\0b"}}),
         ] {
-            assert!(process_args(&mut Command::new("/usr/bin/bwrap"), &config).is_err());
+            assert!(process_environment(&config, &BTreeMap::new()).is_err());
         }
+        let mut variables = BTreeMap::new();
+        for index in 0..=remote::MAX_ENVIRONMENT_VARIABLES {
+            variables.insert(format!("VAR_{index}"), "value".to_owned());
+        }
+        let config = json!({"command":"echo", "env":{}});
+        assert!(process_environment(&config, &variables).is_err());
+        let mut variables = BTreeMap::new();
+        variables.insert(
+            "HUGE".to_owned(),
+            "x".repeat(remote::MAX_ENVIRONMENT_BYTES),
+        );
+        assert!(process_environment(&config, &variables).is_err());
+        let mut variables = BTreeMap::new();
+        variables.insert("PATH".to_owned(), "/host/bin".to_owned());
+        assert!(process_environment(&config, &variables).is_err());
+        assert!(
+            process_environment(&config, &BTreeMap::from([("A".to_owned(), "b".to_owned())]))
+                .is_ok()
+        );
     }
 
     #[test]
@@ -450,7 +811,7 @@ mod tests {
             }),
         );
         let signals = Signals::default();
-        let output = process(&init, &signals).await?;
+        let output = process(&init, &signals, &BTreeMap::new(), false).await?;
         assert!(output.status.success());
         let head = std::str::from_utf8(&output.stdout)?.trim_end();
         let workspace = File::open(root.path())?;
@@ -495,11 +856,80 @@ mod tests {
             root.path(),
             json!({"command":"head -c 300000 /dev/zero >&2"}),
         );
-        let result =
-            tokio::time::timeout(Duration::from_secs(5), process(&flood, &Signals::default()))
-                .await?;
+        let result = tokio::time::timeout(
+            Duration::from_secs(5),
+            process(&flood, &Signals::default(), &BTreeMap::new(), false),
+        )
+        .await?;
         assert!(matches!(result, Err("output_limit")));
         Ok(())
+    }
+
+    #[tokio::test]
+    async fn environment_values_stay_out_of_every_process_cmdline() -> Result<(), Box<dyn Error>> {
+        if bwrap::ensure_isolated_root().is_err() {
+            return Ok(());
+        }
+        let root = tempfile::tempdir()?;
+        let marker = "fb03-environment-marker-7f3c9a";
+        let step = job(
+            root.path(),
+            json!({
+                "command": "/usr/bin/sh",
+                "args": ["-c", "printf '%s' \"$FB03_PROBE\"; sleep 0.3"],
+                "env": {"FB03_PROBE": marker}
+            }),
+        );
+        let running =
+            tokio::spawn(
+                async move { process(&step, &Signals::default(), &BTreeMap::new(), false).await },
+            );
+        let mut observed_sandbox = false;
+        let mut leaked = false;
+        while !running.is_finished() {
+            for command in process_cmdlines() {
+                leaked |= contains(&command, marker.as_bytes());
+                observed_sandbox |= contains(&command, b"/usr/bin/bwrap");
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        let output = running.await??;
+        assert!(observed_sandbox);
+        assert!(!leaked);
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(output.stdout, marker.as_bytes());
+        Ok(())
+    }
+
+    fn process_cmdlines() -> Vec<Vec<u8>> {
+        let mut cmdlines = Vec::new();
+        let Ok(entries) = std::fs::read_dir("/proc") else {
+            return cmdlines;
+        };
+        for entry in entries.flatten() {
+            if !entry
+                .file_name()
+                .to_string_lossy()
+                .bytes()
+                .all(|byte| byte.is_ascii_digit())
+            {
+                continue;
+            }
+            if let Ok(command) = std::fs::read(entry.path().join("cmdline")) {
+                cmdlines.push(command);
+            }
+        }
+        cmdlines
+    }
+
+    fn contains(haystack: &[u8], needle: &[u8]) -> bool {
+        haystack
+            .windows(needle.len())
+            .any(|window| window == needle)
     }
 
     #[tokio::test]
@@ -520,12 +950,17 @@ mod tests {
             }),
         );
         let signals = Signals::default();
-        assert!(process(&step, &signals).await?.status.success());
+        assert!(
+            process(&step, &signals, &BTreeMap::new(), false)
+                .await?
+                .status
+                .success()
+        );
         let next = job(
             root.path(),
             json!({"command":"test -z \"$MY_VAR\" && cat sub/out"}),
         );
-        let output = process(&next, &signals).await?;
+        let output = process(&next, &signals, &BTreeMap::new(), false).await?;
         assert!(output.status.success());
         assert_eq!(output.stdout, b"a b:$(false)");
         Ok(())

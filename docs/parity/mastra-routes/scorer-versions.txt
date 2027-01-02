@@ -1,7 +1,0 @@
-mastra-routes:DELETE /stored/scorers/:scorerId/versions/:versionId | pending | scorer-versions | packages/server/src/server/handlers/scorer-versions.ts:378 | - | - | -
-mastra-routes:GET /stored/scorers/:scorerId/versions | pending | scorer-versions | packages/server/src/server/handlers/scorer-versions.ts:43 | - | - | -
-mastra-routes:GET /stored/scorers/:scorerId/versions/:versionId | pending | scorer-versions | packages/server/src/server/handlers/scorer-versions.ts:177 | - | - | -
-mastra-routes:GET /stored/scorers/:scorerId/versions/compare | pending | scorer-versions | packages/server/src/server/handlers/scorer-versions.ts:441 | - | - | -
-mastra-routes:POST /stored/scorers/:scorerId/versions | pending | scorer-versions | packages/server/src/server/handlers/scorer-versions.ts:90 | - | - | -
-mastra-routes:POST /stored/scorers/:scorerId/versions/:versionId/activate | pending | scorer-versions | packages/server/src/server/handlers/scorer-versions.ts:224 | - | - | -
-mastra-routes:POST /stored/scorers/:scorerId/versions/:versionId/restore | pending | scorer-versions | packages/server/src/server/handlers/scorer-versions.ts:286 | - | - | -

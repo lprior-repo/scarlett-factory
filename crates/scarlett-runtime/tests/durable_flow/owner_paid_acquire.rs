@@ -38,7 +38,7 @@ async fn recheck_waits_for_shared_workspace_before_charging_the_project() -> Tes
     let run = owner::start_yaml(pool, project, "fund", "nodes: {agent: {step: model, config: {prompt: answer}, next: verify}, verify: {run: 'exit 0'}}", json!({})).await?;
     let (mut first, shard) = driver(pool, run, "delayed-a").await?;
     first.tick().await?;
-    sqlx::query("INSERT INTO flow.budget(project_id,ceiling) VALUES ($1,$2)")
+    sqlx::query("INSERT INTO flow.budget(project_id,ceiling) VALUES ($1,$2) ON CONFLICT (project_id) DO UPDATE SET ceiling = EXCLUDED.ceiling")
         .bind(project)
         .bind(PRICE)
         .execute(pool)
@@ -88,7 +88,7 @@ async fn paid_scope_acquire_survives_owner_takeover_with_one_machine_pin_and_res
     let pool = &db.pool;
     owner::install(pool).await?;
     let project = format!("owner-paid-acquire-{}", Uuid::new_v4());
-    sqlx::query("INSERT INTO flow.budget (project_id, ceiling, reserved) VALUES ($1, $2, 0)")
+    sqlx::query("INSERT INTO flow.budget (project_id, ceiling, reserved) VALUES ($1, $2, 0) ON CONFLICT (project_id) DO UPDATE SET ceiling = EXCLUDED.ceiling")
         .bind(&project)
         .bind(PRICE)
         .execute(pool)

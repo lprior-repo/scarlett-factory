@@ -110,7 +110,7 @@ async fn run_fixture(pool: &PgPool) -> Result<(Uuid, i16), sqlx::Error> {
         .execute(pool)
         .await?;
     sqlx::query("INSERT INTO flow.run (run_id, shard, project_id, start_key, graph_digest, engine_version) VALUES ($1, $2, $3, 'start', $4, 1)").bind(run_id).bind(shard).bind(&project).bind(digest.as_slice()).execute(pool).await?;
-    sqlx::query("INSERT INTO flow.budget (project_id, ceiling, reserved) VALUES ($1, 1, 0)")
+    sqlx::query("INSERT INTO flow.budget (project_id, ceiling, reserved) VALUES ($1, 1, 0) ON CONFLICT (project_id) DO UPDATE SET ceiling = EXCLUDED.ceiling")
         .bind(project)
         .execute(pool)
         .await?;

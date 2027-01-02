@@ -2,11 +2,46 @@ use std::collections::HashMap;
 use std::env;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{LazyLock, OnceLock, RwLock};
 
 const DOTENV_FILES: [&str; 3] = [".env", ".env.local", ".env.development"];
 
 static LOADED: OnceLock<HashMap<String, String>> = OnceLock::new();
+static TEMPLATE_SOURCE: OnceLock<TemplateSource> = OnceLock::new();
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct TemplateSource {
+    owner: String,
+    catalogue_url: String,
+}
+
+pub(crate) fn template_source() -> Option<&'static TemplateSource> {
+    TEMPLATE_SOURCE.get()
+}
+
+fn parse_template_source(
+    owner: Option<String>,
+    catalogue_url: Option<String>,
+) -> io::Result<Option<TemplateSource>> {
+    if let Some(name) = &owner
+        && (name.is_empty() || name.len() > 39 || name.starts_with('-') || name.ends_with('-')
+            || name.contains("--") || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'))
+    {
+        return Err(io::Error::new(ErrorKind::InvalidInput,
+            "SCARLETT_TEMPLATE_OWNER must be a GitHub owner name"));
+    }
+    let catalogue_url = catalogue_url.map(|raw| {
+        url::Url::parse(&raw).ok().filter(|url| {
+            url.scheme() == "https" && url.has_host() && url.username().is_empty()
+                && url.password().is_none() && raw.get(..8).is_some_and(|s| s.eq_ignore_ascii_case("https://"))
+        }).map(String::from).ok_or_else(|| io::Error::new(ErrorKind::InvalidInput,
+            "SCARLETT_TEMPLATE_CATALOGUE_URL must be a public HTTPS URL without credentials"))
+    }).transpose()?;
+    Ok(owner.zip(catalogue_url).map(|(owner, catalogue_url)| TemplateSource { owner, catalogue_url }))
+}
+static OVERLAY: LazyLock<RwLock<HashMap<String, String>>> =
+    LazyLock::new(|| RwLock::new(HashMap::new()));
 
 pub(crate) fn load(repo_root: PathBuf) -> io::Result<()> {
     let root = if repo_root.is_absolute() {
@@ -21,13 +56,33 @@ pub(crate) fn load(repo_root: PathBuf) -> io::Result<()> {
     };
     LOADED
         .set(values)
-        .map_err(|_| io::Error::other("the launch environment is already loaded"))
+        .map_err(|_| io::Error::other("the launch environment is already loaded"))?;
+    if let Some(source) = parse_template_source(
+        operator_var("SCARLETT_TEMPLATE_OWNER"),
+        operator_var("SCARLETT_TEMPLATE_CATALOGUE_URL"),
+    )? {
+        TEMPLATE_SOURCE.set(source).map_err(|_| io::Error::other("template source already loaded"))?;
+    }
+    Ok(())
 }
 
 pub(crate) fn var(name: &str) -> Option<String> {
     env::var_os(name)
         .map(|value| value.to_string_lossy().into_owned())
+        .or_else(|| OVERLAY.read().ok()?.get(name).cloned())
         .or_else(|| LOADED.get()?.get(name).cloned())
+}
+
+pub(crate) fn operator_var(name: &str) -> Option<String> {
+    env::var_os(name)
+        .map(|value| value.to_string_lossy().into_owned())
+        .or_else(|| LOADED.get()?.get(name).cloned())
+}
+
+pub(crate) fn set_overlay(values: HashMap<String, String>) {
+    if let Ok(mut overlay) = OVERLAY.write() {
+        *overlay = values;
+    }
 }
 
 fn skip_dotenv() -> bool {
@@ -250,8 +305,24 @@ mod tests {
     use super::*;
 
     #[test]
+    fn startup_rejects_invalid_template_settings_even_when_the_other_is_missing() {
+        for name in ["", "-org", "org-", "org--name", "org/repo", "org_name", &"a".repeat(40)] {
+            assert!(parse_template_source(Some(name.into()), None).is_err());
+        }
+        for url in ["http://catalog.test", "file:///tmp/catalog", "https://", "https://user:pass@catalog.test"] {
+            assert!(parse_template_source(None, Some(url.into())).is_err());
+        }
+        let owner = Some("team-42".to_owned());
+        assert!(parse_template_source(owner.clone(), None).unwrap().is_none());
+        let source = parse_template_source(owner, Some("https://catalog.test/list".into())).unwrap();
+        assert_eq!(serde_json::to_value(source).unwrap(), serde_json::json!({
+            "owner": "team-42", "catalogueUrl": "https://catalog.test/list"
+        }));
+    }
+
+    #[test]
     fn dotenv_supplies_named_vector_store_and_limits() {
-        use crate::units::factory_scarlett_api_vector_pg::VectorPgConfig;
+        use crate::units::vector_pg::VectorPgConfig;
 
         let mut values = HashMap::new();
         parse_into(

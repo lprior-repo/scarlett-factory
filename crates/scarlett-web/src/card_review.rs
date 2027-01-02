@@ -32,6 +32,7 @@ pub(super) struct Review<'a> {
     url: Option<&'a str>,
     pub(super) verdict: Verdict,
     findings: Option<&'a str>,
+    rubric: Option<&'a scarlett_core::review_rubric::ReviewRubric>,
 }
 
 impl<'a> Review<'a> {
@@ -68,6 +69,10 @@ impl<'a> Review<'a> {
             url,
             verdict,
             findings,
+            rubric: metadata
+                .review_rubric
+                .as_ref()
+                .filter(|_| verdict != Verdict::Waiting),
         })
     }
 }
@@ -102,6 +107,20 @@ pub(super) fn CardReview(card: ReadSignal<Card>) -> Element {
             if let Some(findings) = review.findings {
                 h4 { "Review findings" }
                 p { class: "description", "{findings}" }
+            }
+            if let Some(rubric) = review.rubric {
+                h4 { "Review questions" }
+                dl {
+                    for (question, answer) in rubric.answers() {
+                        div { key: "{question}",
+                            dt { "{question}" }
+                            dd {
+                                if answer.yes { "Yes: " } else { "No: " }
+                                "{answer.reason()}"
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -144,6 +163,7 @@ mod tests {
                     url: Some(URL),
                     verdict: expected,
                     findings: (expected != Verdict::Waiting).then_some("why"),
+                    rubric: None,
                 })
             );
         }

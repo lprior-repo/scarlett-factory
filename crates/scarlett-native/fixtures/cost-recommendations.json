@@ -1,0 +1,35 @@
+{
+  "recommendations": [
+    {
+      "recommendationId": "ab100000-0000-4000-8000-000000000501",
+      "revision": 2,
+      "status": "pending",
+      "taskType": "code-review",
+      "repoArea": "server",
+      "current": {
+        "tier": "standard",
+        "model": "current-model"
+      },
+      "proposed": {
+        "tier": "premium",
+        "model": "proposed-model"
+      },
+      "reasonCodes": [
+        "quality",
+        "cost"
+      ],
+      "evidence": {
+        "from": "2026-01-01T00:00:00Z",
+        "to": "2026-01-02T00:00:00Z",
+        "samples": 12,
+        "escalationRate": 0.25,
+        "spend": {
+          "microUsd": "2400"
+        },
+        "costPerOutcomePoint": null
+      },
+      "createdAt": "2026-01-02T00:00:00Z"
+    }
+  ],
+  "nextCursor": null
+}

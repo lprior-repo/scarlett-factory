@@ -78,14 +78,35 @@ struct Grant {
 struct GatewayState {
     pool: PgPool,
     manifest: Arc<Vec<ManifestEntry>>,
-    artifact_root: PathBuf,
+    artifact_store: Arc<scarlett_runtime::artifacts::ArtifactStore>,
     artifact_reads: Arc<tokio::sync::Semaphore>,
 }
 
 pub fn router(pool: PgPool, manifest: &[u8], artifact_root: PathBuf) -> anyhow::Result<Router> {
-    let entries = parse_manifest(manifest)?;
-    let artifact_store = scarlett_runtime::artifacts::ArtifactStore::open(&artifact_root)
+    router_with_remote(pool, manifest, artifact_root, None)
+}
+
+pub fn router_with_remote(
+    pool: PgPool,
+    manifest: &[u8],
+    artifact_root: PathBuf,
+    remote: Option<Arc<scarlett_runtime::artifacts::s3::S3Artifacts>>,
+) -> anyhow::Result<Router> {
+    let store = scarlett_runtime::artifacts::ArtifactStore::open(&artifact_root)
         .context("could not open artifact store")?;
+    let store = match remote {
+        Some(remote) => store.with_remote(remote),
+        None => store,
+    };
+    router_with_store(pool, manifest, store)
+}
+
+fn router_with_store(
+    pool: PgPool,
+    manifest: &[u8],
+    artifact_store: scarlett_runtime::artifacts::ArtifactStore,
+) -> anyhow::Result<Router> {
+    let entries = parse_manifest(manifest)?;
     for entry in &entries {
         let binding = STANDARD
             .decode(&entry.artifact_binding)
@@ -108,7 +129,7 @@ pub fn router(pool: PgPool, manifest: &[u8], artifact_root: PathBuf) -> anyhow::
         .with_state(GatewayState {
             pool,
             manifest: Arc::new(entries),
-            artifact_root,
+            artifact_store: Arc::new(artifact_store),
             artifact_reads: Arc::new(tokio::sync::Semaphore::new(4)),
         }))
 }
@@ -353,12 +374,11 @@ async fn artifact(
         Ok(permit) => permit,
         Err(_) => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
     };
-    let artifact_root = state.artifact_root.clone();
+    let artifact_store = state.artifact_store.clone();
     let digest_for_read = digest.clone();
     let read = tokio::task::spawn_blocking(move || {
-        let store = scarlett_runtime::artifacts::ArtifactStore::open(&artifact_root)?;
-        let access = store.authorize_signed_binding(&binding)?;
-        store
+        let access = artifact_store.authorize_signed_binding(&binding)?;
+        artifact_store
             .get_scoped(&digest_for_read, &access)
             .map(|bytes| (bytes, permit))
     })
@@ -398,6 +418,147 @@ fn artifact_response(bytes: Vec<u8>, permit: tokio::sync::OwnedSemaphorePermit) 
 mod tests {
     use super::*;
     use ring::signature::KeyPair;
+
+    type RemoteObjects = Arc<std::sync::Mutex<std::collections::BTreeMap<String, Vec<u8>>>>;
+
+    fn authorize_remote(headers: &axum::http::HeaderMap, payload: &[u8]) -> Result<(), StatusCode> {
+        use sha2::Digest as _;
+        let authorization = headers
+            .get(axum::http::header::AUTHORIZATION)
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or_default();
+        if !authorization.starts_with("AWS4-HMAC-SHA256 Credential=gateway-test/")
+            || !authorization.contains("/us-east-1/s3/aws4_request")
+        {
+            return Err(StatusCode::FORBIDDEN);
+        }
+        let expected = sha2::Sha256::digest(payload)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>();
+        let actual = headers
+            .get("x-amz-content-sha256")
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or_default();
+        if actual != expected {
+            return Err(StatusCode::FORBIDDEN);
+        }
+        Ok(())
+    }
+
+    async fn remote_object_server() -> (String, RemoteObjects) {
+        async fn put_object(
+            Path((bucket, key)): Path<(String, String)>,
+            State(objects): State<RemoteObjects>,
+            headers: axum::http::HeaderMap,
+            body: axum::body::Bytes,
+        ) -> Result<StatusCode, StatusCode> {
+            if bucket != "gateway-test" {
+                return Err(StatusCode::NOT_FOUND);
+            }
+            authorize_remote(&headers, &body)?;
+            objects
+                .lock()
+                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+                .insert(key, body.to_vec());
+            Ok(StatusCode::OK)
+        }
+        async fn get_object(
+            Path((bucket, key)): Path<(String, String)>,
+            State(objects): State<RemoteObjects>,
+            headers: axum::http::HeaderMap,
+        ) -> Result<Vec<u8>, StatusCode> {
+            if bucket != "gateway-test" {
+                return Err(StatusCode::NOT_FOUND);
+            }
+            authorize_remote(&headers, &[])?;
+            objects
+                .lock()
+                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+                .get(&key)
+                .cloned()
+                .ok_or(StatusCode::NOT_FOUND)
+        }
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind remote object server");
+        let address = listener.local_addr().expect("remote object address");
+        let objects = RemoteObjects::default();
+        let app = Router::new()
+            .route("/{bucket}/{*key}", get(get_object).put(put_object))
+            .with_state(objects.clone());
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        (format!("http://{address}"), objects)
+    }
+
+    fn test_remote(endpoint: &str) -> Arc<scarlett_runtime::artifacts::s3::S3Artifacts> {
+        Arc::new(
+            scarlett_runtime::artifacts::s3::S3Artifacts::new(
+                rig_reqwest::reqwest::Client::new(),
+                Some(endpoint.to_owned()),
+                "gateway-test".to_owned(),
+                "us-east-1".to_owned(),
+                scarlett_runtime::artifacts::s3::AwsCredentials {
+                    access_key_id: "gateway-test".to_owned(),
+                    secret_access_key: "**redacted**".to_owned(),
+                    session_token: None,
+                },
+            )
+            .expect("test remote artifacts"),
+        )
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn remote_artifact_reads_require_a_local_scope_grant() {
+        let (endpoint, objects) = remote_object_server().await;
+        let writer_root = tempfile::tempdir().expect("writer root");
+        let writer = test_store(writer_root.path()).with_remote(test_remote(&endpoint));
+        let access = test_access(&writer, "owner-1", "repo-1");
+        let content = b"remote only artifact";
+        let digest = writer
+            .put_scoped(&access, content)
+            .expect("publish mirrored artifact");
+        assert_eq!(objects.lock().expect("remote object mutex").len(), 1);
+
+        let reader_root = tempfile::tempdir().expect("reader root");
+        let reader = test_store(reader_root.path()).with_remote(test_remote(&endpoint));
+        assert_eq!(
+            reader
+                .get_scoped(&digest, &access)
+                .err()
+                .map(|error| error.kind()),
+            Some(std::io::ErrorKind::PermissionDenied)
+        );
+
+        reader
+            .put_scoped(&access, content)
+            .expect("publish reader grant");
+        for directory in ["objects", "indexes"] {
+            std::fs::remove_dir_all(reader_root.path().join(directory).join(&digest[..2]))
+                .expect("remove cached artifact");
+        }
+        for _ in 0..4 {
+            assert_eq!(
+                reader
+                    .get_scoped(&digest, &access)
+                    .expect("granted remote read"),
+                content.to_vec()
+            );
+            for directory in ["objects", "indexes"] {
+                std::fs::remove_dir_all(reader_root.path().join(directory).join(&digest[..2]))
+                    .expect("remove cached artifact");
+            }
+        }
+
+        let foreign = test_access(&reader, "other-owner", "repo-1");
+        assert_eq!(
+            reader
+                .get_scoped(&digest, &foreign)
+                .err()
+                .map(|error| error.kind()),
+            Some(std::io::ErrorKind::PermissionDenied)
+        );
+    }
 
     fn valid_entry() -> serde_json::Value {
         let binding = test_binding("owner-1", "repo-1");

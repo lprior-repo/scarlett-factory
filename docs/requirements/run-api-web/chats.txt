@@ -1,0 +1,3 @@
+run-api-web:chats | pending | chats | apps/run-api-web/app/router.tsx:112 | ChatsLayout | - | not built (quick look): Add a dedicated chats screen or route under the existing Scarlett shell.
+run-api-web:chats/:chatId | pending | chats | apps/run-api-web/app/router.tsx:115 | ChatsDetail | - | built, needs test: Assert navigation opens the chats/:chatId equivalent and renders its data and controls.
+run-api-web:chats/new | pending | chats | apps/run-api-web/app/router.tsx:114 | ChatsNew | - | built, needs test: Assert navigation opens the chats/new equivalent and renders its data and controls.

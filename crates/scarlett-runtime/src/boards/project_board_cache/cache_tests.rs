@@ -16,6 +16,7 @@ struct Storage {
     snapshot: Rc<RefCell<Snapshot>>,
     pause_next_version: Cell<bool>,
     version_gate: Rc<VersionGate>,
+    snapshot_reads: Cell<usize>,
 }
 
 #[derive(Default)]
@@ -69,6 +70,7 @@ impl BoardStorage for Storage {
     }
 
     fn snapshot(&self, _: Scope) -> Fut<PortResult<Snapshot>> {
+        self.snapshot_reads.set(self.snapshot_reads.get() + 1);
         let snapshot = self.snapshot.borrow().clone();
         Box::pin(async move { Ok(snapshot) })
     }
@@ -98,6 +100,7 @@ fn cache() -> (ProjectBoardCache, Scope, Rc<Storage>) {
         })),
         pause_next_version: Cell::new(false),
         version_gate: Rc::default(),
+        snapshot_reads: Cell::new(0),
     });
     let mut options = ProjectBoardCacheOptions::new(
         vec![CodeBoard {
@@ -112,6 +115,55 @@ fn cache() -> (ProjectBoardCache, Scope, Rc<Storage>) {
         Scope::new("org", "project"),
         storage,
     )
+}
+
+#[test]
+fn concurrent_consumers_share_a_board_fetch() {
+    let (cache, scope, storage) = cache();
+    storage.pause_next_version.set(true);
+    let mut first = Box::pin(cache.describe(&scope));
+    let mut second = Box::pin(cache.describe(&scope));
+    let mut context = Context::from_waker(Waker::noop());
+    for _ in 0..100 {
+        assert!(first.as_mut().poll(&mut context).is_pending());
+        if storage.version_gate.waker.borrow().is_some() {
+            break;
+        }
+    }
+    assert!(storage.version_gate.waker.borrow().is_some());
+    assert!(second.as_mut().poll(&mut context).is_pending());
+    storage.version_gate.open();
+    let (first, second) = futures_executor::block_on(async { futures::join!(first, second) });
+    let first = first.unwrap();
+    let second = second.unwrap();
+    assert!(first.registry.get("project").is_some());
+    assert!(second.registry.get("project").is_some());
+    assert!(first.registry.get("work").is_none());
+    assert!(second.registry.get("work").is_none());
+    assert_eq!(storage.snapshot_reads.get(), 1);
+}
+
+#[test]
+fn canceled_consumer_does_not_cancel_shared_board_fetch() {
+    let (cache, scope, storage) = cache();
+    storage.pause_next_version.set(true);
+    let mut first = Box::pin(cache.describe(&scope));
+    let mut second = Box::pin(cache.describe(&scope));
+    let mut context = Context::from_waker(Waker::noop());
+    for _ in 0..100 {
+        assert!(first.as_mut().poll(&mut context).is_pending());
+        if storage.version_gate.waker.borrow().is_some() {
+            break;
+        }
+    }
+    assert!(storage.version_gate.waker.borrow().is_some());
+    assert!(second.as_mut().poll(&mut context).is_pending());
+    drop(first);
+    storage.version_gate.open();
+    let result = futures_executor::block_on(second).unwrap();
+    assert!(result.registry.get("project").is_some());
+    assert!(result.registry.get("work").is_none());
+    assert_eq!(storage.snapshot_reads.get(), 1);
 }
 
 #[test]

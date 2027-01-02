@@ -109,7 +109,7 @@ pub async fn set_binding(
         .execute(&mut *tx)
         .await?;
     let exists: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM factory_projects WHERE org_id = $1 AND id::text = $2)",
+        "SELECT EXISTS (SELECT 1 FROM projects WHERE org_id = $1 AND id::text = $2)",
     )
     .bind(org_id)
     .bind(factory_project_id)

@@ -1,6 +1,6 @@
 use super::types::{Lease, Save};
-use sqlx::{PgPool, Postgres, Row, Transaction};
 use sqlx::postgres::PgRow;
+use sqlx::{PgPool, Postgres, Row, Transaction};
 use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 
@@ -48,7 +48,10 @@ fn validate_save(save: &Save) -> Result<(), sqlx::Error> {
         super::types::validate_json(body, super::types::MAX_PAYLOAD)?;
     }
     if let Some((status, result)) = &save.finish {
-        if !matches!(status.as_str(), "success" | "failed" | "cancelled" | "halted") {
+        if !matches!(
+            status.as_str(),
+            "success" | "failed" | "cancelled" | "halted"
+        ) {
             return Err(invalid("invalid terminal status".into()));
         }
         super::types::validate_json(result, super::types::MAX_PAYLOAD)?;
@@ -155,7 +158,9 @@ fn row_opt_string(row: &PgRow, key: &str) -> Result<Option<String>, sqlx::Error>
 }
 
 fn locked_rows_ok(locked: &[PgRow], expected: &BTreeMap<i16, (i64, String)>) -> bool {
-    if locked.len() != expected.len() { return false; }
+    if locked.len() != expected.len() {
+        return false;
+    }
     for row in locked {
         let shard = row_i16(row, "shard");
         let no = row_i64(row, "lease_no");
@@ -231,7 +236,7 @@ async fn lock_runs(
             SELECT p.run_id
             FROM flow.run c
             JOIN flow.run p ON p.run_id = c.parent_run AND p.project_id = c.project_id
-            WHERE c.run_id = ANY($2::uuid[]) AND p.status = 'running'
+            WHERE c.run_id = ANY($2::uuid[]) AND p.status IN ('running','waiting-budget')
         )
         SELECT r.run_id
         FROM flow.run r
@@ -261,7 +266,7 @@ async fn fetch_expected_rows(
         "SELECT r.log_bytes FROM UNNEST($1::uuid[], $2::integer[], $3::integer[], $4::smallint[], $5::bytea[], $6::bigint[]) WITH ORDINALITY AS v(run_id, execution, engine_version, shard, digest, next_seq, ord) \
          JOIN flow.run r ON r.run_id = v.run_id AND r.execution = v.execution \
            AND r.engine_version = v.engine_version AND r.shard = v.shard \
-           AND r.graph_digest = v.digest AND r.next_seq = v.next_seq AND r.status = 'running' \
+           AND r.graph_digest = v.digest AND r.next_seq = v.next_seq AND r.status IN ('running','waiting-budget') \
          ORDER BY v.ord",
     )
     .bind(&vectors.run_ids)
@@ -375,6 +380,9 @@ async fn apply_updates(
     for (_, save) in batch {
         match &save.finish {
             Some((_, result)) => results.push(Some(super::codec::pack(result)?)),
+            None if save.fired.iter().any(|(_, _, kind)| kind == "run_stall") => {
+                results.push(Some(super::codec::pack(r#"{"reason":"run_inactivity_timeout"}"#)?));
+            }
             None => results.push(None),
         }
     }
@@ -392,12 +400,14 @@ async fn apply_updates(
                  next_seq = CASE WHEN i.restarting THEN 0 ELSE i.old_seq + i.record_count END,
                  log_bytes = CASE WHEN i.restarting THEN 0 ELSE i.log_bytes END,
                  status = COALESCE(i.status, r.status),
-                 result = CASE WHEN i.restarting THEN NULL ELSE COALESCE(i.result, r.result) END,
+                 result = CASE WHEN i.restarting THEN NULL
+                               WHEN i.status='cancelled' THEN COALESCE(r.result, i.result)
+                               ELSE COALESCE(i.result, r.result) END,
                  finished_at = CASE WHEN i.status IS NULL THEN r.finished_at ELSE clock_timestamp() END
              FROM input i
              WHERE r.run_id = i.run_id AND r.execution = i.execution
                AND r.engine_version = i.engine_version AND r.shard = i.shard
-               AND r.graph_digest = i.digest AND r.status = 'running' AND r.next_seq = i.old_seq
+               AND r.graph_digest = i.digest AND r.status IN ('running','waiting-budget') AND r.next_seq = i.old_seq
              RETURNING r.run_id
          )
          INSERT INTO flow.record (run_id, execution, first_seq, count, body, reserved_microusd)
@@ -489,6 +499,22 @@ pub async fn save(pool: &PgPool, lease: &Lease, save: &Save) -> Result<bool, sql
 }
 
 pub async fn save_batch(pool: &PgPool, batch: &[(&Lease, &Save)]) -> Result<bool, sqlx::Error> {
+    let mut attempt = 0;
+    loop {
+        match save_batch_once(pool, batch).await {
+            Ok(done) => return Ok(done),
+            Err(error) if is_retryable_deadlock(&error) && attempt < 3 => attempt += 1,
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+fn is_retryable_deadlock(error: &sqlx::Error) -> bool {
+    matches!(error, sqlx::Error::Database(db)
+        if matches!(db.code().as_deref(), Some("40P01") | Some("40001")))
+}
+
+async fn save_batch_once(pool: &PgPool, batch: &[(&Lease, &Save)]) -> Result<bool, sqlx::Error> {
     if batch.is_empty() || batch.len() > MAX_BATCH {
         return Err(invalid("invalid batch size".into()));
     }
@@ -519,6 +545,13 @@ pub async fn save_batch(pool: &PgPool, batch: &[(&Lease, &Save)]) -> Result<bool
         tx.rollback().await?;
         return Ok(false);
     }
+    super::budget::restore_running_fenced(
+        &mut tx,
+        &vectors.run_ids,
+        &vectors.executions,
+        &vectors.seqs,
+    )
+    .await?;
     let payloads = build_payloads(batch, &rows)?;
     if !super::effects::write_batch(&mut tx, batch).await? {
         tx.rollback().await?;
@@ -531,6 +564,27 @@ pub async fn save_batch(pool: &PgPool, batch: &[(&Lease, &Save)]) -> Result<bool
         tx.rollback().await?;
         return Ok(false);
     }
+    if !terminal.is_empty() {
+        sqlx::query("DELETE FROM flow.run_control WHERE run_id = ANY($1::uuid[])")
+            .bind(&terminal)
+            .execute(&mut *tx)
+            .await?;
+    }
+    let mut stream_items: Vec<super::stream::StreamAppend> = Vec::with_capacity(batch.len());
+    for ((lease, _), count) in batch.iter().zip(payloads.rec_counts.iter()) {
+        if *count <= 0 {
+            continue;
+        }
+        stream_items.push(super::stream::StreamAppend {
+            run_id: lease.run_id,
+            execution: lease.execution,
+            first_seq: lease.next_seq,
+            record_count: *count,
+        });
+    }
+    if !stream_items.is_empty() {
+        super::stream::append_flow_records(&mut tx, &stream_items).await?;
+    }
     super::snapshots::save_batch(&mut tx, batch, &payloads.total_bytes).await?;
     super::inbox::apply_batch(&mut tx, batch).await?;
     if !payloads.restart_runs.is_empty() {
@@ -540,6 +594,36 @@ pub async fn save_batch(pool: &PgPool, batch: &[(&Lease, &Save)]) -> Result<bool
         .await?
     {
         tx.rollback().await?;
+        let mut waiting: Vec<(Uuid, i32, i64, i64)> = Vec::new();
+        for (idx, run_id) in vectors.run_ids.iter().enumerate() {
+            if payloads.charges[idx] > 0 && !terminal.contains(run_id) {
+                waiting.push((
+                    *run_id,
+                    vectors.executions[idx],
+                    vectors.seqs[idx],
+                    payloads.charges[idx],
+                ));
+            }
+        }
+        if !waiting.is_empty() {
+            let mut mark_tx = pool.begin().await?;
+            let waiting_ids: Vec<Uuid> = waiting.iter().map(|(run, _, _, _)| *run).collect();
+            sqlx::query("SELECT run_id FROM flow.run WHERE run_id = ANY($1::uuid[]) ORDER BY run_id FOR UPDATE")
+                .bind(&waiting_ids)
+                .execute(&mut *mark_tx)
+                .await?;
+            for (run_id, execution, next_seq, needed) in &waiting {
+                super::budget::mark_waiting_for_budget_fenced(
+                    &mut mark_tx,
+                    *run_id,
+                    *execution,
+                    *next_seq,
+                    *needed,
+                )
+                .await?;
+            }
+            mark_tx.commit().await?;
+        }
         return Err(invalid("budget_conflict".to_owned()));
     }
     if !fence_rows_ok(&mut tx, &expected_fences).await? {
@@ -547,5 +631,8 @@ pub async fn save_batch(pool: &PgPool, batch: &[(&Lease, &Save)]) -> Result<bool
         return Ok(false);
     }
     tx.commit().await?;
+    for (lease, save) in batch {
+        super::super::super::api_runs::run_logs::enqueue(pool, lease.run_id, &save.records);
+    }
     Ok(true)
 }

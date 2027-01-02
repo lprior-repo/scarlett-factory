@@ -156,10 +156,10 @@ async fn revoke(
     }
 }
 
-pub(crate) async fn halt(pool: &PgPool, lease: &Lease, reason: &str) -> Result<bool, sqlx::Error> {
-    assert!(reason.len() >= 1);
-    assert!(reason.len() <= 4096);
-    match halt_fenced(pool, lease, reason).await {
+pub(crate) async fn halt(pool: &PgPool, lease: &Lease, conclusion: &str) -> Result<bool, sqlx::Error> {
+    assert!(conclusion.len() >= 1);
+    assert!(conclusion.len() <= 64 * 1024);
+    match halt_fenced(pool, lease, conclusion).await {
         Err(error) if ambiguous(&error) => {
             Err(revoke(pool, &BTreeSet::from([authority(lease)]), error).await)
         }
@@ -167,9 +167,9 @@ pub(crate) async fn halt(pool: &PgPool, lease: &Lease, reason: &str) -> Result<b
     }
 }
 
-async fn halt_fenced(pool: &PgPool, lease: &Lease, reason: &str) -> Result<bool, sqlx::Error> {
-    assert!(reason.len() >= 1);
-    assert!(reason.len() <= 4096);
+async fn halt_fenced(pool: &PgPool, lease: &Lease, conclusion: &str) -> Result<bool, sqlx::Error> {
+    assert!(conclusion.len() >= 1);
+    assert!(conclusion.len() <= 64 * 1024);
     let mut tx = pool.begin().await?;
     let fence = ShardLease {
         shard: lease.shard,
@@ -182,12 +182,7 @@ async fn halt_fenced(pool: &PgPool, lease: &Lease, reason: &str) -> Result<bool,
         tx.rollback().await?;
         return Ok(false);
     }
-    halt_locked(
-        tx,
-        lease,
-        fence,
-        serde_json::json!({"error": reason}).to_string(),
-    )
+    halt_locked(tx, lease, fence, conclusion.to_owned())
     .await
 }
 
@@ -198,7 +193,7 @@ async fn locked_ids(
     let locked = sqlx::query_scalar::<_, Uuid>(
         "SELECT r.run_id FROM flow.run c
          JOIN flow.run r ON r.run_id IN (c.run_id, c.parent_run) AND r.project_id = c.project_id
-         WHERE c.run_id = $1 AND r.status = 'running'
+         WHERE c.run_id = $1 AND r.status IN ('running','waiting-budget')
          ORDER BY r.run_id FOR NO KEY UPDATE OF r",
     )
     .bind(lease.run_id)
@@ -219,7 +214,7 @@ async fn mark_halted(
         "UPDATE flow.run r SET status = 'halted', result = $1, finished_at = clock_timestamp()
          FROM flow.shard s
          WHERE r.run_id = $2 AND r.shard = $3 AND r.execution = $4 AND r.next_seq = $5
-           AND r.engine_version = $6 AND r.graph_digest = $7 AND r.status = 'running'
+           AND r.engine_version = $6 AND r.graph_digest = $7 AND r.status IN ('running','waiting-budget')
            AND s.shard = r.shard AND r.engine_version = s.engine_version",
     )
     .bind(codec::pack(result)?)
@@ -281,6 +276,10 @@ pub(super) async fn halt_locked(
     if !mark_halted(&mut tx, lease, &result).await? {
         tx.rollback().await?;
         return Ok(false);
+    }
+    if !super::budget::reserve_batch(&mut tx, &[lease.run_id], &[0], &[lease.run_id]).await? {
+        tx.rollback().await?;
+        return Err(sqlx::Error::Protocol("budget_conflict".to_owned()));
     }
     write_halt_effect(&mut tx, lease, result).await?;
     wake_parent_if_any(&mut tx, locked, lease).await?;
@@ -356,6 +355,25 @@ async fn isolate_single(
     Ok(())
 }
 
+fn push_half<'batch>(
+    stack: &mut Vec<&'batch [(&'batch Lease, &'batch Save)]>,
+    current: &'batch [(&'batch Lease, &'batch Save)],
+) {
+    let midpoint = current.len() / 2;
+    assert!(midpoint >= 1);
+    assert!(midpoint < current.len());
+    let upper = match current.get(midpoint..) {
+        Some(upper) => upper,
+        None => return,
+    };
+    let lower = match current.get(..midpoint) {
+        Some(lower) => lower,
+        None => return,
+    };
+    stack.push(upper);
+    stack.push(lower);
+}
+
 async fn isolate(
     pool: &PgPool,
     batch: &[(&Lease, &Save)],
@@ -379,33 +397,21 @@ async fn isolate(
                 if current.len() == 1 {
                     push_stale(out, current);
                 } else {
-                    let midpoint = current.len() / 2;
-                    assert!(midpoint >= 1);
-                    assert!(midpoint < current.len());
-                    stack.push(&current[midpoint..]);
-                    stack.push(&current[..midpoint]);
+                    push_half(&mut stack, current);
                 }
             }
             Err(error) if refresh_error(&error) => {
                 if current.len() == 1 {
                     push_refresh(out, current);
                 } else {
-                    let midpoint = current.len() / 2;
-                    assert!(midpoint >= 1);
-                    assert!(midpoint < current.len());
-                    stack.push(&current[midpoint..]);
-                    stack.push(&current[..midpoint]);
+                    push_half(&mut stack, current);
                 }
             }
             Err(error) if deterministic(&error) => {
                 if current.len() == 1 {
                     isolate_single(pool, current, out).await?;
                 } else {
-                    let midpoint = current.len() / 2;
-                    assert!(midpoint >= 1);
-                    assert!(midpoint < current.len());
-                    stack.push(&current[midpoint..]);
-                    stack.push(&current[..midpoint]);
+                    push_half(&mut stack, current);
                 }
             }
             Err(error) => return Err(error),

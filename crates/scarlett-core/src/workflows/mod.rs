@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 pub mod engine;
 mod entries;
@@ -33,7 +33,7 @@ struct Issue {
 pub fn prepare(config: &Value) -> Result<Vec<usize>, String> {
     let root = parse_definition(config, "")?;
     let dependencies = match config.get("dependencies") {
-        None => &[][..],
+        None => &[],
         Some(Value::Array(values)) => values.as_slice(),
         Some(_) => return Err("Dynamic workflow dependencies must be an array.".to_owned()),
     };
@@ -69,58 +69,9 @@ fn parse_definition<'a>(value: &'a Value, prefix: &str) -> Result<Definition<'a>
     let Some(object) = value.as_object() else {
         return Err(format!("{prefix} must be a workflow definition object."));
     };
-    if let Some(key) = object.keys().find(|key| {
-        !(prefix.is_empty() && key.as_str() == "dependencies")
-            && ![
-                "id",
-                "description",
-                "metadata",
-                "authorId",
-                "inputSchema",
-                "outputSchema",
-                "stateSchema",
-                "requestContextSchema",
-                "graph",
-                "schedule",
-            ]
-            .contains(&key.as_str())
-    }) {
-        return Err(format!("{prefix} contains unrecognized key {key}."));
-    }
-    let Some(id) = object
-        .get("id")
-        .and_then(Value::as_str)
-        .filter(|id| !id.is_empty())
-    else {
-        return Err(format!("{prefix} workflow id must be a non-empty string."));
-    };
-    for field in ["inputSchema", "outputSchema"] {
-        if !object.get(field).is_some_and(Value::is_object) {
-            return Err(format!("{prefix} {field} must be a JSON Schema object."));
-        }
-    }
-    for field in [
-        "stateSchema",
-        "requestContextSchema",
-        "metadata",
-        "schedule",
-    ] {
-        if object.get(field).is_some_and(|value| {
-            !value.is_object()
-                && !(field == "schedule"
-                    && value
-                        .as_array()
-                        .is_some_and(|schedules| schedules.iter().all(Value::is_object)))
-        }) {
-            return Err(format!("{prefix} {field} must be an object."));
-        }
-    }
-    if object
-        .get("description")
-        .is_some_and(|value| !value.is_string())
-    {
-        return Err(format!("{prefix} description must be a string."));
-    }
+    reject_unknown_keys(object, prefix)?;
+    let id = definition_id(object, prefix)?;
+    validate_schema_fields(object, prefix)?;
     let Some(graph) = object.get("graph").and_then(Value::as_array) else {
         return Err(format!("{prefix} graph must be an array."));
     };
@@ -135,10 +86,89 @@ fn parse_definition<'a>(value: &'a Value, prefix: &str) -> Result<Definition<'a>
         state: object.get("stateSchema"),
         request_context: object.get("requestContextSchema"),
         id,
-        input: &object["inputSchema"],
-        output: &object["outputSchema"],
+        input: match object.get("inputSchema") {
+            Some(value) => value,
+            None => &Value::Null,
+        },
+        output: match object.get("outputSchema") {
+            Some(value) => value,
+            None => &Value::Null,
+        },
         graph,
     })
+}
+
+const DEFINITION_KEYS: &[&str] = &[
+    "id",
+    "description",
+    "metadata",
+    "authorId",
+    "inputSchema",
+    "outputSchema",
+    "stateSchema",
+    "requestContextSchema",
+    "graph",
+    "schedule",
+];
+
+fn reject_unknown_keys(object: &Map<String, Value>, prefix: &str) -> Result<(), String> {
+    let unknown = object.keys().find(|key| {
+        !(prefix.is_empty() && key.as_str() == "dependencies")
+            && !DEFINITION_KEYS.contains(&key.as_str())
+    });
+    match unknown {
+        Some(key) => Err(format!("{prefix} contains unrecognized key {key}.")),
+        None => Ok(()),
+    }
+}
+
+fn definition_id<'a>(object: &'a Map<String, Value>, prefix: &str) -> Result<&'a str, String> {
+    match object
+        .get("id")
+        .and_then(Value::as_str)
+        .filter(|id| !id.is_empty())
+    {
+        Some(id) => Ok(id),
+        None => Err(format!("{prefix} workflow id must be a non-empty string.")),
+    }
+}
+
+fn valid_optional_field(field: &str, value: &Value) -> bool {
+    if value.is_object() {
+        return true;
+    }
+    field == "schedule"
+        && value
+            .as_array()
+            .is_some_and(|schedules| schedules.iter().all(Value::is_object))
+}
+
+fn validate_schema_fields(object: &Map<String, Value>, prefix: &str) -> Result<(), String> {
+    for field in ["inputSchema", "outputSchema"] {
+        if !object.get(field).is_some_and(Value::is_object) {
+            return Err(format!("{prefix} {field} must be a JSON Schema object."));
+        }
+    }
+    for field in [
+        "stateSchema",
+        "requestContextSchema",
+        "metadata",
+        "schedule",
+    ] {
+        if object
+            .get(field)
+            .is_some_and(|value| !valid_optional_field(field, value))
+        {
+            return Err(format!("{prefix} {field} must be an object."));
+        }
+    }
+    if object
+        .get("description")
+        .is_some_and(|value| !value.is_string())
+    {
+        return Err(format!("{prefix} description must be a string."));
+    }
+    Ok(())
 }
 
 fn validate_member(member: &Definition<'_>, issues: &mut Vec<Issue>) {
@@ -187,18 +217,29 @@ mod tests {
     }
 
     #[test]
-    fn unsupported_entries_are_rejected_with_or_without_a_marker() {
+    fn stored_effects_are_admitted_with_or_without_a_marker() {
         for entry in [
             json!({"type":"agent","id":"worker","agentId":"worker"}),
             json!({"type":"tool","id":"run","toolId":"read"}),
             json!({"type":"workflow","id":"nested","workflowId":"child"}),
+        ] {
+            let mut config = definition("sample", json!([entry]));
+            assert_eq!(prepare(&config), Ok(vec![0]));
+            config["metadata"] = json!({"scarlettEngine":"scarlett-v1"});
+            assert_eq!(prepare(&config), Ok(vec![0]));
+        }
+    }
+
+    #[test]
+    fn malformed_controls_are_rejected_with_or_without_a_marker() {
+        for entry in [
             json!({"type":"classifier","id":"classify","classifierId":"score"}),
             json!({"type":"loop","loopType":"dowhile","step":{"type":"agent","id":"a","agentId":"worker"}}),
             json!({"type":"foreach","opts":{"concurrency":u64::MAX},"step":{"type":"agent","id":"a","agentId":"worker"}}),
         ] {
             let mut config = definition("sample", json!([entry]));
             let error = prepare(&config).unwrap_err();
-            assert!(error.contains("unsupported Scarlett entry type"));
+            assert!(error.contains("graph.0"));
             config["metadata"] = json!({"scarlettEngine":"scarlett-v1"});
             assert_eq!(prepare(&config), Err(error));
         }
@@ -218,8 +259,10 @@ mod tests {
             config["dependencies"][0]["metadata"] = metadata;
             config["dependencies"][0]["graph"] =
                 json!([{"type":"tool","id":"child-tool","toolId":"read"}]);
+            assert_eq!(prepare(&config), Ok(vec![0, 1]));
+            config["dependencies"][0]["graph"][0]["toolId"] = json!("");
             let error = prepare(&config).unwrap_err();
-            assert!(error.contains("dependencies") && error.contains("tool"));
+            assert!(error.contains("dependencies") && error.contains("toolId"));
         }
     }
 

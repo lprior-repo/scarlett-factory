@@ -32,7 +32,7 @@ impl Scope {
         // inside the worktree, the read-only source snapshot copies the
         // overlay itself and every job dies on the digest recheck, so
         // the two roots must stay disjoint.
-        if temp.starts_with(&worktree) {
+        if temp.starts_with(&worktree) || worktree.starts_with(&temp) {
             return Err(SandboxError::PathEscape { path: temp });
         }
         Ok(Self { worktree, temp })
@@ -180,6 +180,19 @@ mod tests {
             worktree: fixture.worktree.clone(),
             temp: fixture.temp.clone(),
         })
+    }
+
+    #[test]
+    fn temporary_root_cannot_contain_the_worktree() -> Result<(), Box<dyn Error>> {
+        let fixture = fixture()?;
+        assert!(matches!(
+            Scope::new(AllowedRoots {
+                worktree: fixture.worktree.clone(),
+                temp: fixture.base.clone(),
+            }),
+            Err(SandboxError::PathEscape { .. })
+        ));
+        Ok(())
     }
 
     #[test]

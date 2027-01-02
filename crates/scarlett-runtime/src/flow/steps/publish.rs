@@ -1,4 +1,5 @@
-use super::{Repeat, Signals, StepInput, StepKind, failure};
+use super::{Repeat, Signals, StepInput, StepKind, failure, results};
+use crate::flow::store::effect_receipt::{self, Claimed, Effect};
 use crate::flow::store::types::StepKey;
 use crate::run_start::checkout::{Checkout, PublishError, check_commit_message, validate_revision};
 use scarlett_flow::engine::{Outcome, Status};
@@ -106,12 +107,12 @@ impl Publish {
                 WHERE s.run_id=$1 AND s.execution=$2 AND s.firing=$3 AND s.attempt=$4
                   AND s.queue='publish' AND s.repeat='never' AND s.state='running'
                   AND s.claim_no=1 AND s.claimed_by=$5 AND s.signal IS NULL
-                  AND s.claim_until > clock_timestamp() AND r.status='running'
+                  AND s.claim_until > clock_timestamp() AND r.status IN ('running','waiting-budget')
                   AND r.project_id=$6 AND r.engine_version=$7
                   AND NOT EXISTS (
                       SELECT 1 FROM flow.timer t
                       WHERE t.run_id=$1 AND t.execution=$2 AND t.firing=$3 AND t.attempt=$4
-                        AND t.kind IN ('timeout','cancel_grace') AND t.due_at <= clock_timestamp()
+                        AND t.kind IN ('timeout','cancel_grace','stall','run_stall') AND t.due_at <= clock_timestamp()
                   )
             )",
         )
@@ -125,6 +126,38 @@ impl Publish {
         .fetch_one(&self.pool)
         .await;
         matches!(active, Ok(true))
+    }
+
+    fn claimed(&self) -> Claimed<'_> {
+        Claimed {
+            key: self.authorization.key,
+            claim_no: 1,
+            owner: &self.owner,
+        }
+    }
+
+    async fn seal(
+        &self,
+        sealed: crate::run_start::checkout::SealedPublication,
+    ) -> Result<bool, PublishError> {
+        effect_receipt::seal(&self.pool, self.claimed(), &sealed)
+            .await
+            .map_err(|_| PublishError::SealStorage)
+    }
+
+    async fn record(&self, commit: &str) {
+        let written = match results::finish(self.authorization.key, committed(commit)) {
+            Ok(body) => effect_receipt::record(&self.pool, self.claimed(), &body).await,
+            Err(error) => Err(error),
+        };
+        if !matches!(written, Ok(true)) {
+            tracing::warn!(
+                run = %self.authorization.key.run_id,
+                commit,
+                error = written.err().map(tracing::field::display),
+                "published commit has no effect receipt"
+            );
+        }
     }
 
     async fn execute(&self, signals: &Signals) -> Result<String, &'static str> {
@@ -144,7 +177,8 @@ impl Publish {
                 .await
                 .map_err(|_| "inactive_publication")?,
         );
-        self.checkout
+        let commit = self
+            .checkout
             .publish(
                 &auth.tree,
                 &auth.branch,
@@ -169,6 +203,7 @@ impl Publish {
                         && !signals.cancel.is_cancelled()
                         && !signals.kill.is_cancelled()
                 },
+                |sealed| self.seal(sealed),
             )
             .await
             .map_err(|error| match error {
@@ -178,8 +213,14 @@ impl Publish {
                 PublishError::MovedParentAtSeal { .. }
                 | PublishError::MovedParentAtDelivery { .. } => "moved_parent",
                 _ => "publish_failed",
-            })
+            })?;
+        self.record(&commit).await;
+        Ok(commit)
     }
+}
+
+pub(super) fn committed(commit: &str) -> Outcome {
+    Outcome::new(Status::Success, json!({ "commit": commit }))
 }
 
 impl StepKind for Publish {
@@ -199,7 +240,7 @@ impl StepKind for Publish {
             result = self.execute(&signals) => result,
         };
         match result {
-            Ok(commit) => Outcome::new(Status::Success, json!({"commit": commit})),
+            Ok(commit) => committed(&commit),
             Err(class) => failure(class),
         }
     }
@@ -240,6 +281,7 @@ mod tests {
                 generation: 0,
                 scope: 0,
                 workspace: None,
+                stage_id: None,
             },
             claim_no: 1,
         }

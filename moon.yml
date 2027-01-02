@@ -4,6 +4,43 @@ $schema: 'https://moonrepo.dev/schemas/project.json'
 # inherited by every nested project. runInCI stays off so that `moon ci`
 # runs the same checks as before.
 tasks:
+  dependency-policy:
+    command: 'cargo run --locked -p scarlett-requirements -- dependencies'
+    inputs: ['/Cargo.toml', '/Cargo.lock', '/deny.toml', '/crates/**/Cargo.toml', '/crates/scarlett-requirements/src/**/*']
+    options: &quality
+      cache: false
+      runInCI: true
+  unsafe-evidence:
+    command: 'cargo run --locked -p scarlett-requirements -- unsafe-evidence'
+    inputs: ['@group(rust)', '@group(dependencies)']
+    options: *quality
+  loom-evidence:
+    command: 'cargo run --locked -p scarlett-requirements -- loom-evidence'
+    inputs: ['@group(rust)', '@group(dependencies)']
+    options: *quality
+  public-api-compatibility:
+    command: 'cargo run --locked -p scarlett-requirements -- public-api'
+    inputs: ['@group(rust)', '@group(dependencies)']
+    options: *quality
+  compatibility-and-dependencies:
+    command: 'cargo run --locked -p scarlett-requirements -- compatibility-and-dependencies'
+    deps: ['~:fuzz-touched']
+    inputs: ['@group(rust)', '@group(dependencies)']
+    options: *quality
+  changed-mutation-score:
+    command: 'cargo run --locked -p scarlett-requirements -- mutation-score'
+    deps: ['~:test-properties']
+    inputs: ['@group(rust)', '@group(dependencies)']
+    options: *quality
+  fuzz-touched:
+    command: 'cargo run --locked -p scarlett-requirements -- fuzz-touched'
+    deps: ['~:changed-mutation-score']
+    inputs: ['@group(rust)', '@group(dependencies)']
+    options: *quality
+  test:
+    deps: ['~:test-properties']
+    options:
+      runInCI: false
   release-gate:
     command: 'bash scripts/release-gate.sh'
     options: &release

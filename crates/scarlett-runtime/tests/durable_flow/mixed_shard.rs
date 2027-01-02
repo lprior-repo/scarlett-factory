@@ -78,7 +78,7 @@ async fn malformed_local_dispatch_is_halted_without_affecting_healthy_run()
     let pool = &db.pool;
     let (bad_project, good_project) = distinct_projects().await?;
     sqlx::query(
-        "INSERT INTO flow.budget (project_id, ceiling, reserved) VALUES ($1, 10, 0), ($2, 10, 0)",
+        "INSERT INTO flow.budget (project_id, ceiling, reserved) VALUES ($1, 10, 0), ($2, 10, 0) ON CONFLICT (project_id) DO UPDATE SET ceiling = EXCLUDED.ceiling",
     )
     .bind(&bad_project)
     .bind(&good_project)
@@ -131,7 +131,7 @@ async fn mixed_shard_batch_rolls_back_both_orders_and_group_isolates_expired_lea
     let db = super::fixture().await?;
     let pool = &db.pool;
     let project = "mixed-shard-project";
-    sqlx::query("INSERT INTO flow.budget (project_id, ceiling, reserved) VALUES ($1, 10, 0)")
+    sqlx::query("INSERT INTO flow.budget (project_id, ceiling, reserved) VALUES ($1, 10, 0) ON CONFLICT (project_id) DO UPDATE SET ceiling = EXCLUDED.ceiling")
         .bind(project)
         .execute(pool)
         .await?;

@@ -11,14 +11,17 @@ mod tests;
 
 use scarlett_core::contracts::factory_dispatch_errors::FailureCode;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum StartError {
+    #[error("{message}")]
     Failed {
         code: FailureCode,
         message: String,
         ended_in_error: bool,
     },
+    #[error("{0}")]
     Unknown(String),
+    #[error("run start was stopped")]
     Stopped,
 }
 

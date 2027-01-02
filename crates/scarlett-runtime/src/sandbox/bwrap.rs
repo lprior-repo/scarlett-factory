@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -90,7 +91,6 @@ fn isolation_ops(limits: &ResourceLimits) -> Vec<OsString> {
             "ALL",
             "--die-with-parent",
             "--new-session",
-            "--clearenv",
         ]
         .into_iter()
         .map(OsString::from),
@@ -276,6 +276,7 @@ pub(crate) fn flow_command(
     workspace: fs::File,
     cwd: &Path,
     judge: Option<&JudgeRun<'_>>,
+    environment: &BTreeMap<String, String>,
 ) -> Result<tokio::process::Command, SandboxError> {
     ensure_isolated_root()?;
     let limits = ResourceLimits::from_environment()?;
@@ -312,12 +313,47 @@ pub(crate) fn flow_command(
         .arg(cwd)
         .args(["--setenv", "PATH", path])
         .args(["--setenv", "HOME", "/tmp"])
-        .args(["--setenv", "CARGO_NET_OFFLINE", "true"])
+        .args(["--setenv", "CARGO_NET_OFFLINE", "true"]);
+    command.arg("--").args(limit_ops(
+        &limits,
+        &["--nofile=1024", "--cpu=600", "--fsize=2147483648"],
+    ));
+    for (name, value) in environment {
+        command.env(name, value);
+    }
+    Ok(command)
+}
+
+pub(crate) fn helper_command(
+    helper: &Path,
+    workspace: fs::File,
+    request: &[OsString],
+) -> Result<tokio::process::Command, SandboxError> {
+    ensure_isolated_root()?;
+    let limits = ResourceLimits::from_environment()?;
+    let mut command = tokio::process::Command::new(BWRAP);
+    command
+        .kill_on_drop(true)
+        .env_clear()
+        .current_dir("/")
+        .process_group(0)
+        .stdin(std::process::Stdio::from(workspace))
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .args(isolation_ops(&limits));
+    command
+        .args(["--ro-bind-fd", "0", "/workspace"])
+        .args(bind_ops("--ro-bind", helper, Path::new("/safe-git-helper")))
+        .args(["--remount-ro", "/", "--chdir", "/workspace"])
+        .args(["--setenv", "PATH", "/usr/bin:/bin"])
+        .args(["--setenv", "HOME", "/tmp"])
         .arg("--")
         .args(limit_ops(
             &limits,
-            &["--nofile=1024", "--cpu=600", "--fsize=2147483648"],
-        ));
+            &["--nofile=1024", "--cpu=600", "--fsize=536870912"],
+        ))
+        .arg("/safe-git-helper")
+        .args(request);
     Ok(command)
 }
 
@@ -768,7 +804,6 @@ mod tests {
             "ALL".into(),
             "--die-with-parent".into(),
             "--new-session".into(),
-            "--clearenv".into(),
             "--proc".into(),
             "/proc".into(),
             "--dev".into(),

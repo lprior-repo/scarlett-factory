@@ -7,7 +7,8 @@ use crate::{api, shell::ErrorNotice};
 
 mod answer;
 mod cancel;
-mod picker;
+mod pause;
+pub(crate) mod picker;
 mod preview;
 mod start;
 mod timeline;
@@ -56,6 +57,18 @@ const NATIVE_STYLES: &str = r#"
 }
 "#;
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum TargetError { Project, Run }
+
+impl TargetError {
+    fn message(self) -> &'static str {
+        match self {
+            Self::Project => "Enter the UUID of a registered Factory project.",
+            Self::Run => "Enter a run UUID in the form xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx.",
+        }
+    }
+}
+
 #[derive(Clone, PartialEq)]
 struct RunTarget {
     project: String,
@@ -63,14 +76,14 @@ struct RunTarget {
 }
 
 impl RunTarget {
-    fn parse(project: &str, run: &str) -> Result<Self, &'static str> {
+    fn parse(project: &str, run: &str) -> Result<Self, TargetError> {
         let project = project.trim();
         let run = run.trim();
         if !valid_uuid(project) {
-            return Err("Enter the UUID of a registered Factory project.");
+            return Err(TargetError::Project);
         }
         if !valid_uuid(run) {
-            return Err("Enter a run UUID in the form xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx.");
+            return Err(TargetError::Run);
         }
         Ok(Self {
             project: project.to_ascii_lowercase(),
@@ -99,19 +112,21 @@ fn valid_uuid(value: &str) -> bool {
 }
 
 #[component]
-pub(super) fn NativeInspector() -> Element {
-    let mut project = use_signal(String::new);
+pub(super) fn NativeInspector(#[props(default)] initial_project: Option<String>) -> Element {
+    let mut project = use_signal(|| initial_project.clone().unwrap_or_default());
     let mut run = use_signal(String::new);
     let mut selected = use_signal(|| None::<RunTarget>);
-    let mut error = use_signal(|| None::<&'static str>);
+    let mut error = use_signal(|| None::<TargetError>);
     rsx! {
         section { class: "native-inspector", aria_labelledby: "native-run-heading",
             style { "{NATIVE_STYLES}" }
             h2 { id: "native-run-heading", "Native workflow run" }
             p { id: "native-project-help", "Only registered Factory projects are accessible here. Standalone project labels are not supported." }
-            ProjectPicker { project, onproject: move |value: String| {
-                project.set(value); run.set(String::new()); selected.set(None); error.set(None);
-            } }
+            if initial_project.is_none() {
+                ProjectPicker { project, onproject: move |value: String| {
+                    project.set(value); run.set(String::new()); selected.set(None); error.set(None);
+                } }
+            }
             if valid_uuid(&project.read()) {
                 div { key: "{project}",
                     YamlPreview { project, onselect: move |target: RunTarget| {
@@ -132,21 +147,26 @@ pub(super) fn NativeInspector() -> Element {
                         Err(message) => { selected.set(None); error.set(Some(message)); }
                     }
                 },
-                label { r#for: "native-project-id", "Factory project UUID" }
-                input { id: "native-project-id", name: "project", required: true,
-                    aria_describedby: "native-project-help", maxlength: 36,
-                    value: "{project}", oninput: move |event| {
-                        project.set(event.value()); selected.set(None); error.set(None);
-                    } }
+                if initial_project.is_none() {
+                    label { r#for: "native-project-id", "Factory project UUID" }
+                    input { id: "native-project-id", name: "project", required: true,
+                        aria_invalid: if error() == Some(TargetError::Project) { "true" } else { "false" },
+                        aria_describedby: if error() == Some(TargetError::Project) { "native-project-help native-inspect-error" } else { "native-project-help" }, maxlength: 36,
+                        value: "{project}", oninput: move |event| {
+                            project.set(event.value()); selected.set(None); error.set(None);
+                        } }
+                }
                 label { r#for: "native-run-id", "Run UUID" }
                 input { id: "native-run-id", name: "run", required: true,
+                    aria_invalid: if error() == Some(TargetError::Run) { "true" } else { "false" },
+                    aria_describedby: if error() == Some(TargetError::Run) { "native-inspect-error" } else { "" },
                     maxlength: 36, value: "{run}", oninput: move |event| {
                         run.set(event.value()); selected.set(None); error.set(None);
                     } }
                 button { r#type: "submit", "Inspect native run" }
             }
-            if let Some(message) = error() {
-                ErrorNotice { message: message.to_owned() }
+            if let Some(error) = error() {
+                p { id: "native-inspect-error", role: "alert", {error.message()} }
             }
             if let Some(target) = selected() {
                 NativeRun { key: "{target.path()}", target }
@@ -190,6 +210,11 @@ fn NativeRun(target: RunTarget) -> Element {
                 match cancellable_execution(value) {
                     Ok(Some(current)) if selected.is_none_or(|id| id == current) => rsx! {
                         CancelRun { key: "{current}-{loaded_revision}", target: target.clone(), execution: current }
+                        if let Some(paused) = value.get("paused").and_then(Value::as_bool) {
+                            pause::PauseRun { target: target.clone(), execution: current, paused, on_changed: move |_| {
+                                if let Some(next) = revision().checked_add(1) { revision.set(next); }
+                            } }
+                        }
                         {answer::questions(value, &target, current, *loaded_revision)}
                     },
                     Ok(Some(_)) => rsx! { ErrorNotice { message: "Execution selection changed. Refresh the run.".to_owned() } },
@@ -282,6 +307,12 @@ fn report_contents(report: &Rc<Value>, revision: u64) -> Element {
             dd { "{field(report, \"execution\")}" }
             dt { "Current execution" }
             dd { "{field(report, \"current_execution\")}" }
+            if matches!(report.get("status").and_then(Value::as_str), Some("running" | "waiting-budget")) {
+                if let Some(paused) = report.get("paused").and_then(Value::as_bool) {
+                    dt { "Dispatch" }
+                    dd { if paused { "Paused" } else { "Enabled" } }
+                }
+            }
         }
         if report.get("execution") != report.get("current_execution") {
             p { "Viewing a historical execution. Current run status and total cost describe the run now, not this attempt." }
@@ -340,7 +371,7 @@ mod tests {
     }
 
     #[test]
-    fn native_target_builds_scoped_path_and_normalizes_uuid() -> Result<(), &'static str> {
+    fn native_target_builds_scoped_path_and_normalizes_uuid() -> Result<(), TargetError> {
         let target = RunTarget::parse(
             "FEDCBA98-7654-3210-FEDC-BA9876543210",
             "01234567-89AB-CDEF-0123-456789ABCDEF",

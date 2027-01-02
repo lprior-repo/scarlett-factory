@@ -9,7 +9,18 @@ pub async fn answer(
     key: StepKey,
     body: &str,
 ) -> Result<bool, sqlx::Error> {
-    answer_locked(pool.begin().await?, project, key, body).await
+    let mut tx = pool.begin().await?;
+    let accepted = answer_locked(&mut tx, project, key, body).await?;
+    settle(tx, accepted).await
+}
+
+async fn settle(tx: Transaction<'_, Postgres>, accepted: bool) -> Result<bool, sqlx::Error> {
+    if accepted {
+        tx.commit().await?;
+    } else {
+        tx.rollback().await?;
+    }
+    Ok(accepted)
 }
 
 fn answer_key(key: StepKey) -> String {
@@ -33,7 +44,7 @@ pub(crate) async fn matches_answer(
 }
 
 pub(crate) async fn answer_locked(
-    tx: Transaction<'_, Postgres>,
+    tx: &mut Transaction<'_, Postgres>,
     project: &str,
     key: StepKey,
     body: &str,
@@ -113,7 +124,7 @@ impl Request<'_> {
              JOIN flow.run AS r USING (run_id, execution, shard)
              JOIN flow.shard h USING (shard, engine_version)
              WHERE s.run_id = $1 AND s.execution = $2 AND s.firing = $3 AND s.attempt = $4
-               AND r.project_id = $5 AND r.status = 'running'
+               AND r.project_id = $5 AND r.status IN ('running','waiting-budget')
                AND ($6::smallint IS NULL OR r.shard = $6)
                AND s.state = 'queued' AND s.queue = 'wait'
                AND s.claimed_by IS NULL AND s.claim_until IS NULL AND s.local_lease IS NULL
@@ -145,7 +156,7 @@ impl Request<'_> {
                    SELECT 1 FROM flow.timer t
                    WHERE t.run_id = s.run_id AND t.execution = s.execution
                      AND t.firing = s.firing AND t.attempt = s.attempt
-                     AND t.kind IN ('timeout', 'cancel_grace')
+                     AND t.kind IN ('timeout','cancel_grace','stall','run_stall')
                      AND t.due_at <= clock_timestamp()
                )
                AND NOT EXISTS (
@@ -170,7 +181,7 @@ impl Request<'_> {
         let _deleted = sqlx::query(
             "DELETE FROM flow.timer
              WHERE run_id = $1 AND execution = $2 AND firing = $3 AND attempt = $4
-               AND kind IN ('timeout', 'cancel_grace')",
+               AND kind IN ('timeout','cancel_grace','stall','run_stall')",
         )
         .bind(key.run_id)
         .bind(key.execution)
@@ -182,35 +193,22 @@ impl Request<'_> {
     }
 
     async fn resolve(self, pool: &PgPool) -> Result<bool, sqlx::Error> {
-        self.resolve_in(pool.begin().await?).await
+        let mut tx = pool.begin().await?;
+        let accepted = self.resolve_in(&mut tx).await?;
+        settle(tx, accepted).await
     }
 
-    async fn resolve_in(self, mut tx: Transaction<'_, Postgres>) -> Result<bool, sqlx::Error> {
+    async fn resolve_in(self, tx: &mut Transaction<'_, Postgres>) -> Result<bool, sqlx::Error> {
         assert!(!self.dedupe.is_empty());
         assert!(self.dedupe.len() <= super::inbox::MAX_DEDUPE_KEY);
-        if !self.fence(&mut tx).await? {
-            return reject(tx).await;
+        if !self.fence(tx).await?
+            || !self.pending(tx).await?
+            || !self.answer_step(tx).await?
+            || !enqueue_locked(tx, self.key.run_id, self.dedupe, self.body).await?
+        {
+            return Ok(false);
         }
-        if !self.pending(&mut tx).await? {
-            return reject(tx).await;
-        }
-        if !self.answer_step(&mut tx).await? {
-            return reject(tx).await;
-        }
-        if !enqueue_locked(&mut tx, self.key.run_id, self.dedupe, self.body).await? {
-            return reject(tx).await;
-        }
-        self.clear_timers(&mut tx).await?;
-        if !self.fence(&mut tx).await? {
-            return reject(tx).await;
-        }
-        tx.commit().await?;
-        assert!(!self.dedupe.is_empty());
-        Ok(true)
+        self.clear_timers(tx).await?;
+        self.fence(tx).await
     }
-}
-
-async fn reject(tx: Transaction<'_, Postgres>) -> Result<bool, sqlx::Error> {
-    tx.rollback().await?;
-    Ok(false)
 }

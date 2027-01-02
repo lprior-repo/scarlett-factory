@@ -26,6 +26,7 @@ fn request<'a>(
     repo_id: &'a str,
 ) -> ReserveRequest<'a> {
     ReserveRequest {
+        project_id: "fixture-project",
         reservation_id,
         work_id,
         owner_id,
@@ -39,6 +40,29 @@ fn request<'a>(
         reserved_slots: 1,
         lease_ms: 30_000,
     }
+}
+
+#[tokio::test]
+#[ignore = "requires SCARLETT_TEST_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
+async fn reservation_retains_project_and_rejects_cross_project_replay() -> TestResult {
+    let (pool, schema) = factory_schema::fresh_factory_pool("fleetproject").await?;
+    let result: TestResult = async {
+        ensure_fleet_schema_in(&pool, &schema, policy()?).await?;
+        let mut first = request("reservation", "work", "owner", "repo");
+        first.project_id = "project-a";
+        assert!(matches!(reserve(&pool, &schema, first).await?, ReserveOutcome::Granted(_)));
+        let stored: Option<String> = sqlx::query_scalar(&format!("SELECT project_id FROM \"{schema}\".scarlett_fleet_reservations WHERE reservation_id='reservation'"))
+            .fetch_one(&pool).await?;
+        assert_eq!(stored.as_deref(), Some("project-a"));
+        let mut other = request("reservation", "work", "owner", "repo");
+        other.project_id = "project-b";
+        assert!(!matches!(reserve(&pool, &schema, other).await?, ReserveOutcome::Granted(_)));
+        Ok(())
+    }.await;
+    let cleanup = factory_schema::drop_factory_schema(pool, &schema).await;
+    result?;
+    cleanup?;
+    Ok(())
 }
 
 #[tokio::test]

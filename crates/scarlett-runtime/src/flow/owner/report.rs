@@ -8,13 +8,29 @@ use sqlx::{
 };
 use uuid::Uuid;
 
+mod descendants;
+mod progress;
 mod questions;
+mod tools;
 
 use super::{ENGINE_VERSION, wire};
-use crate::flow::{steps::results, store::{codec, rejections}};
+use crate::flow::{
+    steps::results,
+    store::{codec, rejections},
+};
 
 fn invalid() -> sqlx::Error {
     sqlx::Error::Protocol("invalid workflow history".into())
+}
+
+fn set_field(report: &mut Value, key: &str, value: Value) {
+    if report.is_null() {
+        *report = Value::Object(Default::default());
+    }
+    assert!(report.is_object());
+    if let Some(object) = report.as_object_mut() {
+        object.insert(String::from(key), value);
+    }
 }
 
 pub async fn inspect(pool: &PgPool, project: &str, run: Uuid) -> Result<Value, sqlx::Error> {
@@ -22,6 +38,17 @@ pub async fn inspect(pool: &PgPool, project: &str, run: Uuid) -> Result<Value, s
 }
 
 pub async fn inspect_execution(
+    pool: &PgPool,
+    project: &str,
+    run: Uuid,
+    requested: Option<i32>,
+) -> Result<Value, sqlx::Error> {
+    let mut report = inspect_single(pool, project, run, requested).await?;
+    descendants::attach(pool, project, run, &mut report).await?;
+    Ok(report)
+}
+
+async fn inspect_single(
     pool: &PgPool,
     project: &str,
     run: Uuid,
@@ -48,18 +75,52 @@ pub async fn inspect_execution(
         return Err(invalid());
     }
     let summaries = fetch_summaries(&mut tx, project, run).await?;
-    let (total, selected, executions) = summarize_executions(summaries, execution)?;
+    let (total, selected, executions) = summarize_executions(summaries, execution, current, status)?;
     let (length, bytes, cost) = select_current(&row, execution, current, selected)?;
     let mut report = build_base_report(
         &row, project, run, version, execution, current, status, total, cost, executions, length,
     )?;
     if version != ENGINE_VERSION {
         tx.commit().await?;
-        report["history_error"] = json!("unsupported_version");
+        set_field(&mut report, "history_error", json!("unsupported_version"));
         return Ok(report);
     }
+    let paused: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM flow.hold h JOIN flow.run r USING (run_id)
+         WHERE r.project_id = $1 AND r.run_id = $2 AND r.execution = $3 AND h.reason = 'paused')",
+    )
+    .bind(project)
+    .bind(run)
+    .bind(execution)
+    .fetch_one(&mut *tx)
+    .await?;
+    set_field(&mut report, "paused", json!(paused));
+    let steers: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM flow.run_signal s JOIN flow.run r USING (run_id)
+         WHERE r.project_id = $1 AND r.run_id = $2 AND s.kind = 'steer' AND s.execution = $3",
+    )
+    .bind(project)
+    .bind(run)
+    .bind(execution)
+    .fetch_one(&mut *tx)
+    .await?;
+    set_field(&mut report, "recorded_steering_count", json!(steers));
+    let interventions: Option<i64> = sqlx::query_scalar(
+        "SELECT CASE WHEN r.intervention_audit_enabled THEN
+            (SELECT count(*) FROM flow.intervention_audit a
+             WHERE a.project_id = r.project_id AND a.run_id = r.run_id
+               AND NOT a.system_actor)
+         ELSE NULL END FROM flow.run r WHERE r.project_id = $1 AND r.run_id = $2",
+    )
+    .bind(project)
+    .bind(run)
+    .fetch_one(&mut *tx)
+    .await?;
+    set_field(&mut report, "human_intervention_count", json!(interventions));
     let frames = fetch_frames(&mut tx, project, run, execution, bytes).await?;
-    let pending = if execution == current && status == "running" {
+    let workspaces = workspace_records(&mut tx, project, run, execution).await?;
+    set_field(&mut report, "workspace_records", Value::Array(workspaces));
+    let pending = if execution == current && matches!(status, "running" | "waiting-budget") {
         questions::pending(&mut tx, project, run, execution).await?
     } else {
         questions::Pending::new()
@@ -74,7 +135,11 @@ pub async fn inspect_execution(
         .into_iter()
         .map(|(key, reason)| {
             let shown = json!(key);
-            let shown = if results::safe(&shown) { shown } else { json!("[redacted]") };
+            let shown = if results::safe(&shown) {
+                shown
+            } else {
+                json!("[redacted]")
+            };
             json!({"key": shown, "reason": reason})
         })
         .collect();
@@ -102,7 +167,10 @@ async fn fetch_run_row(
         "SELECT r.engine_version, r.execution, r.next_seq, r.log_bytes, r.status,
                 CASE WHEN octet_length(r.result) > $3::bigint THEN ''::bytea ELSE r.result END AS result,
                 encode(r.graph_digest, 'hex') AS digest,
-                CASE WHEN sha256(g.body) = r.graph_digest THEN g.body END AS graph
+                CASE WHEN sha256(g.body) = r.graph_digest THEN g.body END AS graph,
+                CASE WHEN r.finished_at IS NOT NULL THEN
+                    GREATEST(0, floor(extract(epoch FROM (r.finished_at - r.created_at)) * 1000))::bigint
+                END AS elapsed_ms
          FROM flow.run r JOIN flow.graph g ON g.digest = r.graph_digest
          WHERE r.project_id = $1 AND r.run_id = $2",
     )
@@ -112,7 +180,7 @@ async fn fetch_run_row(
     .fetch_one(&mut **tx)
     .await?;
     assert!(row.len() > 0);
-    assert!(row.len() <= 8);
+    assert!(row.len() <= 9);
     Ok(row)
 }
 
@@ -123,7 +191,7 @@ async fn fetch_summaries(
 ) -> Result<Vec<(i32, i64, i64, i64)>, sqlx::Error> {
     let summaries = sqlx::query_as::<_, (i32, i64, i64, i64)>(
         "SELECT t.execution, sum(t.count)::bigint, sum(octet_length(t.body))::bigint,
-                sum(t.reserved_microusd)::bigint
+                sum(COALESCE(t.settled_microusd, t.reserved_microusd))::bigint
          FROM flow.record t JOIN flow.run r USING (run_id)
          WHERE r.project_id=$1 AND r.run_id=$2 AND t.execution BETWEEN 0 AND r.execution
          GROUP BY t.execution ORDER BY t.execution LIMIT 32",
@@ -149,7 +217,8 @@ async fn fetch_frames(
     let bound = bytes.min(cap);
     assert!(bound <= cap);
     let frames = sqlx::query(
-        "SELECT t.first_seq, t.count, t.recorded_at::text AS at, t.reserved_microusd,
+        "SELECT t.first_seq, t.count, t.recorded_at::text AS at,
+                COALESCE(t.settled_microusd, t.reserved_microusd) AS reserved_microusd,
                 CASE WHEN sum(octet_length(t.body)) OVER (ORDER BY t.first_seq) <= $4
                      THEN t.body END AS body
          FROM flow.record t JOIN flow.run r USING (run_id)
@@ -167,6 +236,8 @@ async fn fetch_frames(
 fn summarize_executions(
     summaries: Vec<(i32, i64, i64, i64)>,
     execution: i32,
+    current: i32,
+    status: &str,
 ) -> Result<(i64, Option<(i64, i64, i64)>, Vec<Value>), sqlx::Error> {
     assert!(summaries.len() <= 32);
     assert!(summaries.len() <= limits::MAX_EXECUTIONS);
@@ -178,11 +249,38 @@ fn summarize_executions(
         if id == execution {
             selected = Some((count, size, cost));
         }
-        executions.push(json!({"execution":id,"records":count,"cost_microusd":cost}));
+        let execution_status = if id != current { "restarted" } else if status == "success" { "finished" } else { status };
+        executions.push(json!({"execution":id,"records":count,"cost_microusd":cost,"status":execution_status}));
     }
     assert!(executions.len() <= 32);
     assert!(executions.len() <= limits::MAX_EXECUTIONS);
     Ok((total, selected, executions))
+}
+
+async fn workspace_records(
+    tx: &mut sqlx::Transaction<'_, Postgres>,
+    project: &str,
+    run: Uuid,
+    execution: i32,
+) -> Result<Vec<Value>, sqlx::Error> {
+    let prefix = format!("scope:{execution}:%");
+    let rows: Vec<Vec<u8>> = sqlx::query_scalar(
+        "SELECT i.body FROM flow.inbox i JOIN flow.run r USING (run_id)
+         WHERE r.project_id=$1 AND r.run_id=$2 AND i.applied_at IS NOT NULL
+           AND i.dedupe_key LIKE $3 AND i.dedupe_key NOT LIKE '%:lost'
+         ORDER BY i.inbox_id LIMIT 1025",
+    ).bind(project).bind(run).bind(prefix).fetch_all(&mut **tx).await?;
+    if rows.len() > 1024 { return Err(invalid()); }
+    let mut records = Vec::new();
+    for body in rows {
+        let text = codec::unpack(&body)?;
+        let value: Value = serde_json::from_str(&text).map_err(|_| invalid())?;
+        if value.get("state").and_then(Value::as_str) == Some("acquired") {
+            let workspace = value.get("sandbox_ref").and_then(Value::as_str).ok_or_else(invalid)?;
+            records.push(json!({"execution": execution, "scope": value["scope"], "workspace": workspace}));
+        }
+    }
+    Ok(records)
 }
 
 fn select_current(
@@ -222,6 +320,7 @@ fn build_base_report(
         "run_id": run.to_string(), "project": project, "engine_version": version,
         "execution": execution, "current_execution": current, "status": status, "digest": digest,
         "cost_microusd": total, "execution_cost_microusd":cost, "executions":executions, "next_seq": length,
+        "elapsed_ms": row.try_get::<Option<i64>, _>("elapsed_ms")?,
         "questions": []
     });
     assert!(report.is_object());
@@ -240,10 +339,10 @@ fn attach_result(
     }
     if let Some(bytes) = row.try_get::<Option<&[u8]>, _>("result")? {
         if let Some(value) = decode_result(bytes) {
-            report["result"] = value;
+            set_field(report, "result", value);
             return Ok(());
         }
-        report["result_error"] = json!("invalid_result");
+        set_field(report, "result_error", json!("invalid_result"));
     }
     Ok(())
 }
@@ -252,11 +351,17 @@ fn decode_result(bytes: &[u8]) -> Option<Value> {
     if bytes.is_empty() || bytes.len() > limits::MAX_LOG_BYTES {
         return None;
     }
-    let text = codec::unpack(bytes).ok()?;
+    let text = match codec::unpack(bytes) {
+        Ok(text) => text,
+        Err(_) => return None,
+    };
     if text.is_empty() || text.len() > limits::MAX_LOG_BYTES {
         return None;
     }
-    let value = serde_json::from_str::<Value>(&text).ok()?;
+    let value = match serde_json::from_str::<Value>(&text) {
+        Ok(value) => value,
+        Err(_) => return None,
+    };
     results::safe(&value).then_some(value)
 }
 
@@ -272,7 +377,7 @@ fn merge_projection(
             Ok(report)
         }
         Err(sqlx::Error::Protocol(_)) => {
-            report["history_error"] = json!("invalid_history");
+            set_field(&mut report, "history_error", json!("invalid_history"));
             Ok(report)
         }
         Err(error) => Err(error),
@@ -302,6 +407,58 @@ fn projection(
     {
         return Err(invalid());
     }
+    let (log, timeline, total) = decode_frames(frames, length)?;
+    let total_i64 = i64::try_from(total).map_err(|_| invalid())?;
+    if log.len() != length || total_i64 != expected_bytes {
+        return Err(invalid());
+    }
+    let state = replay(graph, &log).map_err(|_| invalid())?;
+    if state.unverified().next().is_some() {
+        return Err(invalid());
+    }
+    let commands = owed(&state);
+    let finished = state.finished();
+    let questions = questions::project(state.live().graph(), &commands, pending);
+    let (active, never_ran) = activity(&state, &log, commands)?;
+    let outcomes = outcome_values(&state)?;
+    let failures = failure_values(&state, &log)?;
+    let mut report = json!({"errors": state.errors(), "execution_finished": finished});
+    assert!(report.is_object());
+    assert!(report["errors"].is_array());
+    set_field(&mut report, "questions", Value::Array(questions));
+    set_field(&mut report, "active", Value::Array(active));
+    set_field(&mut report, "never_ran", Value::Array(never_ran));
+    set_field(&mut report, "timeline", Value::Array(timeline));
+    set_field(&mut report, "outcomes", Value::Array(outcomes));
+    set_field(&mut report, "step_failures", Value::Array(failures));
+    Ok(report)
+}
+
+fn failure_values(state: &State, log: &[Record]) -> Result<Vec<Value>, sqlx::Error> {
+    let mut failures = Vec::new();
+    for record in log {
+        let Record::Host(Event::Finished { firing, attempt, outcome }) = record else { continue };
+        let node = state.firing_node(*firing).ok_or_else(invalid)?;
+        let path = node_name(state.live().graph(), node)?;
+        if !outcome.status.failed() { continue; }
+        let code = match outcome.class.as_deref().filter(|text| !text.trim().is_empty() && results::safe(&json!(text))) {
+            Some(code) => code,
+            None => "step_failed",
+        };
+        let message = match outcome.message.as_deref().filter(|text| !text.trim().is_empty() && results::safe(&json!(text))) {
+            Some(message) => message,
+            None => "Step failed",
+        };
+        let path = if results::safe(&json!(path)) { path } else { "step" };
+        failures.push(json!({"code": code, "path": path, "message": message, "firing": firing.get(), "attempt": attempt}));
+    }
+    Ok(failures)
+}
+
+fn decode_frames(
+    frames: Vec<PgRow>,
+    length: usize,
+) -> Result<(Vec<Record>, Vec<Value>, usize), sqlx::Error> {
     let mut log = Vec::with_capacity(length);
     let mut timeline = Vec::with_capacity(frames.len());
     let mut total = 0_usize;
@@ -340,48 +497,67 @@ fn projection(
         }
         timeline.push(json!({"first_seq": first, "count": count, "at": at, "cost_microusd": cost, "events": events}));
     }
-    let total_i64 = i64::try_from(total).map_err(|_| invalid())?;
-    if log.len() != length || total_i64 != expected_bytes {
-        return Err(invalid());
-    }
-    let state = replay(graph, &log).map_err(|_| invalid())?;
-    if state.unverified().next().is_some() {
-        return Err(invalid());
-    }
-    let commands = owed(&state);
-    let questions = questions::project(state.live().graph(), &commands, pending);
-    let (active, never_ran) = activity(&state, &log, commands)?;
+    tools::mark_invoked(&mut timeline);
+    Ok((log, timeline, total))
+}
+
+fn outcome_values(state: &State) -> Result<Vec<Value>, sqlx::Error> {
     let mut outcomes = Vec::new();
     for (node, generation, attempts, outcome) in state.completions() {
         let name = node_name(state.live().graph(), node)?;
         let mut value = json!({"node": name, "generation": generation, "attempts": attempts, "status": status_value(outcome.status)?});
+        if outcome.status.failed() {
+            let code = match outcome.class.as_deref() {
+                Some(class) if !class.trim().is_empty() && results::safe(&json!(class)) => class,
+                _ => "step_failed",
+            };
+            let message = match outcome.message.as_deref() {
+                Some(message) if !message.trim().is_empty() && results::safe(&json!(message)) => message,
+                _ => "Step failed",
+            };
+            set_field(&mut value, "error", json!({"code": code, "path": name, "message": message}));
+            if let Some(errors) = outcome.output.get("child_errors").and_then(Value::as_array).filter(|_| outcome.class.as_deref() == Some("child_failed")) {
+                let nested: Vec<Value> = errors.iter().filter_map(|error| {
+                    let path = error.get("path")?.as_str()?;
+                    let code = error.get("code")?.as_str()?;
+                    let message = error.get("message")?.as_str()?;
+                    let diagnostic = json!({"code": code, "path": format!("{name}.{path}"), "message": message});
+                    results::safe(&diagnostic).then_some(diagnostic)
+                }).collect();
+                if !nested.is_empty() {
+                    set_field(&mut value, "child_errors", Value::Array(nested));
+                }
+            }
+        }
         if results::safe(&outcome.output) {
-            value["output"] = (*outcome.output).clone();
+            set_field(&mut value, "output", (*outcome.output).clone());
         }
         if let Some(class) = &outcome.class {
             let class_value = Value::String(class.clone());
             if results::safe(&class_value) {
-                value["class"] = class_value;
+                set_field(&mut value, "class", class_value);
             }
+        }
+        if let Some(original) = &outcome.original {
+            let mut summary = json!({"status": status_value(original.status)?});
+            if let Some(class) = &original.class {
+                let class = Value::String(class.clone());
+                if results::safe(&class) {
+                    set_field(&mut summary, "class", class);
+                }
+            }
+            set_field(&mut value, "original", summary);
         }
         outcomes.push(value);
     }
-    let mut report = json!({"errors": state.errors()});
-    assert!(report.is_object());
-    assert!(report["errors"].is_array());
-    report["questions"] = Value::Array(questions);
-    report["active"] = Value::Array(active);
-    report["never_ran"] = Value::Array(never_ran);
-    report["timeline"] = Value::Array(timeline);
-    report["outcomes"] = Value::Array(outcomes);
-    Ok(report)
+    Ok(outcomes)
 }
 
-fn node_name(graph: &Graph, node: NodeId) -> Result<String, sqlx::Error> {
+fn node_name(graph: &Graph, node: NodeId) -> Result<&str, sqlx::Error> {
     assert!(graph.nodes.len() <= limits::MAX_GRAPH_NODES);
     let index = node.as_usize();
     match graph.nodes.get(index) {
-        Some(node) => Ok(node.name.clone()),
+        Some(node) => Ok(node.name.as_str()),
         None => Err(invalid()),
     }
 }
@@ -402,7 +578,7 @@ fn event_summary(event: &Event, seq: usize) -> Value {
     assert!(seq <= limits::MAX_LOG_RECORDS);
     assert!(seq < limits::MAX_LOG_RECORDS || seq == limits::MAX_LOG_RECORDS);
     match event {
-        Event::Started { .. } | Event::StartedWithCounts { .. } => {
+        Event::Started { .. } | Event::StartedUnder { .. } | Event::StartedWithCounts { .. } => {
             json!({"seq":seq, "kind":"started"})
         }
         Event::Admitted {
@@ -414,8 +590,17 @@ fn event_summary(event: &Event, seq: usize) -> Value {
             json!({"seq":seq, "kind":"step_started", "firing":firing.get(), "attempt":attempt})
         }
         Event::Progress {
-            firing, attempt, ..
-        } => json!({"seq":seq, "kind":"progress", "firing":firing.get(), "attempt":attempt}),
+            firing, attempt, value,
+        } => {
+            let mut summary = json!({"seq":seq, "kind":"progress", "firing":firing.get(), "attempt":attempt, "progress_kind":progress::kind(value)});
+            if let Some(offered) = tools::offered(value) {
+                set_field(&mut summary, "offered_tools", Value::Array(offered));
+            }
+            if let Some(name) = tools::invoked(value) {
+                set_field(&mut summary, "invoked_tool", Value::String(name.to_owned()));
+            }
+            summary
+        }
         Event::Finished {
             firing,
             attempt,
@@ -450,7 +635,7 @@ fn route_group(graph: &Graph, group: Proposal) -> Result<Value, sqlx::Error> {
     }
     assert!(candidates.len() <= limits::MAX_GRAPH_EDGES);
     assert!(candidates.len() == candidate_count);
-    value["candidates"] = Value::Array(candidates);
+    set_field(&mut value, "candidates", Value::Array(candidates));
     Ok(value)
 }
 
@@ -459,12 +644,20 @@ fn activity(
     log: &[Record],
     commands: Vec<Command>,
 ) -> Result<(Vec<Value>, Vec<Value>), sqlx::Error> {
-    let live = state.live();
-    let graph = live.graph();
+    let graph = state.live().graph();
     assert!(graph.nodes.len() <= limits::MAX_GRAPH_NODES);
     assert!(graph.edges.len() <= limits::MAX_GRAPH_EDGES);
+    let (active, busy) = active_values(state, graph, commands)?;
+    let never_ran = never_ran_values(state, graph, log, &busy)?;
+    Ok((active, never_ran))
+}
+
+fn active_values(
+    state: &State,
+    graph: &Graph,
+    commands: Vec<Command>,
+) -> Result<(Vec<Value>, Vec<bool>), sqlx::Error> {
     let node_count = graph.nodes.len();
-    let edge_count = graph.edges.len();
     let mut active = Vec::new();
     let mut busy = vec![false; node_count];
     for command in commands.into_iter().chain(state.pending_starts()) {
@@ -505,8 +698,8 @@ fn activity(
             }
             assert!(group_values.len() <= limits::MAX_GRAPH_EDGES);
             assert!(group_values.len() == group_count);
-            value["restart_allowed"] = json!(restart_allowed);
-            value["groups"] = Value::Array(group_values);
+            set_field(&mut value, "restart_allowed", json!(restart_allowed));
+            set_field(&mut value, "groups", Value::Array(group_values));
         }
         match busy.get_mut(node.as_usize()) {
             Some(slot) => {
@@ -516,6 +709,18 @@ fn activity(
         }
         active.push(value);
     }
+    Ok((active, busy))
+}
+
+fn never_ran_values(
+    state: &State,
+    graph: &Graph,
+    log: &[Record],
+    busy: &[bool],
+) -> Result<Vec<Value>, sqlx::Error> {
+    let live = state.live();
+    let node_count = graph.nodes.len();
+    let edge_count = graph.edges.len();
     let mut arrivals = vec![None; edge_count];
     let mut latest = vec![0; node_count];
     for record in log {
@@ -551,7 +756,7 @@ fn activity(
         if !edge.restart && !edge.back && live.edge_active(edge.id) && arrival != Some(latest_gen) {
             let from_name = node_name(graph, edge.from)?;
             if let Some(slot) = missing.get_mut(to) {
-                slot.push(from_name);
+                slot.push(from_name.to_owned());
             }
         }
     }
@@ -574,5 +779,5 @@ fn activity(
             never_ran.push(json!({"node": name, "waiting_on": Value::Array(waiting.into_iter().map(Value::String).collect())}));
         }
     }
-    Ok((active, never_ran))
+    Ok(never_ran)
 }

@@ -15,10 +15,10 @@ use reqwest::{Client, Url};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
-#[path = "../../../crates/scarlett-server/src/api/factory-spa.rs"]
-mod factory_spa;
+#[path = "../../../crates/scarlett-server/src/api/http/spa.rs"]
+mod spa;
 
-use factory_spa::UiDist;
+use spa::UiDist;
 
 const LIMIT: u64 = 32 * 1024 * 1024;
 const MAX_ASSET_ENTRIES: usize = 256;

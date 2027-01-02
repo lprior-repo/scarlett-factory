@@ -1,2 +1,0 @@
-mastra-routes:GET /processor-providers | pending | processor-providers | packages/server/src/server/handlers/processor-providers.ts:20 | - | - | -
-mastra-routes:GET /processor-providers/:providerId | pending | processor-providers | packages/server/src/server/handlers/processor-providers.ts:54 | - | - | -

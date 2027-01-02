@@ -246,6 +246,44 @@ async fn spec_205_events_are_append_only(pool: PgPool) {
 
 #[sqlx::test(migrations = false)]
 #[ignore = "needs DATABASE_URL"]
+async fn activities_keep_their_work_item_across_roles_and_retries(pool: PgPool) {
+    installed(&pool).await;
+    for (id, role, attempt) in [
+        ("contract-1", "contract", 1),
+        ("build-1", "build", 1),
+        ("review-1", "review", 1),
+        ("build-2", "build", 2),
+    ] {
+        let activity = Run {
+            run_id: id,
+            role,
+            attempt,
+            ..run(id)
+        };
+        record_run_start(&pool, &activity, 1_797_210_000_000, None)
+            .await
+            .unwrap();
+    }
+    let rows: Vec<(String, String, String, String, String, i64)> = sqlx::query_as(
+        "SELECT org_id, factory_project_id, work_item_id, run_id, role, attempt \
+         FROM scarlett.event WHERE org_id = 'org' AND factory_project_id = 'p1' \
+         AND work_item_id = 'w1' AND kind = 'run_start' ORDER BY run_id",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(rows, [
+        ("org", "p1", "w1", "build-1", "build", 1),
+        ("org", "p1", "w1", "build-2", "build", 2),
+        ("org", "p1", "w1", "contract-1", "contract", 1),
+        ("org", "p1", "w1", "review-1", "review", 1),
+    ].map(|(org, project, item, id, role, attempt)| (
+        org.to_owned(), project.to_owned(), item.to_owned(), id.to_owned(), role.to_owned(), attempt,
+    )));
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "needs DATABASE_URL"]
 async fn spec_206_run_start_and_end_are_recorded_once(pool: PgPool) {
     installed(&pool).await;
     let r = run("factory-kickoff:k1:1");

@@ -64,6 +64,25 @@ fn a_successful_exit_alone_cannot_approve_a_change() -> Test {
 }
 
 #[test]
+fn release_rejects_narrowed_format_and_compile_checks() -> Test {
+    for (index, argument) in [(0, "--package"), (1, "--package")] {
+        let mut report = clean()?;
+        let evidence = &mut report["per_lane"][index]["outcome"]["Clean"]["evidence"];
+        evidence["command"]["argv"]
+            .as_array_mut()
+            .ok_or("missing command arguments")?
+            .extend([json!(argument), json!("scarlett-core")]);
+        let digest = blake3::hash(&serde_json::to_vec(evidence)?)
+            .to_hex()
+            .to_string();
+        report["receipt"]["lanes"][index]["evidence_digest"] = json!(digest);
+        assert_eq!(report_summary(0, &serde_json::to_vec(&report)?), Err(INVALID));
+    }
+    assert!(report_summary(0, &serde_json::to_vec(&clean()?)?).is_ok());
+    Ok(())
+}
+
+#[test]
 fn rehashed_invalid_commands_and_reused_proofs_do_not_pass() -> Test {
     for invalid in [
         json!({"executable":"","argv":["",null]}),

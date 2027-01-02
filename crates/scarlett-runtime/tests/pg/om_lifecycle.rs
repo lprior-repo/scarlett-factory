@@ -47,9 +47,7 @@ where
     if std::env::var("SCARLETT_PG_WORKFLOW_DISPOSABLE_DB").as_deref() != Ok("yes")
         || std::env::var("SCARLETT_PG_WORKFLOW_TEST_URL").as_deref() != Ok(marker.as_str())
     {
-        return Err(
-            io::Error::other("om lifecycle tests require the disposable PostgreSQL lab").into(),
-        );
+        return Err(io::Error::other("om lifecycle tests require the disposable PostgreSQL lab").into());
     }
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -158,6 +156,7 @@ impl OmClock for AdvancingClock {
 }
 
 #[tokio::test]
+#[ignore = "requires disposable PostgreSQL lab: SCARLETT_PG_WORKFLOW_DISPOSABLE_DB=yes + SCARLETT_PG_WORKFLOW_TEST_URL"]
 async fn commit_applies_only_when_the_expected_observations_still_match()
 -> Result<(), Box<dyn Error>> {
     with_database(|pool| async move {
@@ -203,6 +202,7 @@ async fn commit_applies_only_when_the_expected_observations_still_match()
 }
 
 #[tokio::test]
+#[ignore = "requires disposable PostgreSQL lab: SCARLETT_PG_WORKFLOW_DISPOSABLE_DB=yes + SCARLETT_PG_WORKFLOW_TEST_URL"]
 async fn update_active_observations_reports_a_write_that_was_not_applied()
 -> Result<(), Box<dyn Error>> {
     with_database(|pool| async move {
@@ -229,6 +229,7 @@ async fn update_active_observations_reports_a_write_that_was_not_applied()
 }
 
 #[tokio::test]
+#[ignore = "requires disposable PostgreSQL lab: SCARLETT_PG_WORKFLOW_DISPOSABLE_DB=yes + SCARLETT_PG_WORKFLOW_TEST_URL"]
 async fn commit_on_a_superseded_record_reports_retired_and_writes_nothing()
 -> Result<(), Box<dyn Error>> {
     with_database(|pool| async move {
@@ -268,6 +269,7 @@ async fn commit_on_a_superseded_record_reports_retired_and_writes_nothing()
 }
 
 #[tokio::test]
+#[ignore = "requires disposable PostgreSQL lab: SCARLETT_PG_WORKFLOW_DISPOSABLE_DB=yes + SCARLETT_PG_WORKFLOW_TEST_URL"]
 async fn reflection_on_equal_observations_replaces_them_with_the_reflection()
 -> Result<(), Box<dyn Error>> {
     with_database(|pool| async move {
@@ -295,6 +297,7 @@ async fn reflection_on_equal_observations_replaces_them_with_the_reflection()
 }
 
 #[tokio::test]
+#[ignore = "requires disposable PostgreSQL lab: SCARLETT_PG_WORKFLOW_DISPOSABLE_DB=yes + SCARLETT_PG_WORKFLOW_TEST_URL"]
 async fn reflection_on_an_appended_snapshot_keeps_the_tail() -> Result<(), Box<dyn Error>> {
     with_database(|pool| async move {
         seed(&pool).await?;
@@ -346,6 +349,7 @@ async fn reflection_on_an_appended_snapshot_keeps_the_tail() -> Result<(), Box<d
 }
 
 #[tokio::test]
+#[ignore = "requires disposable PostgreSQL lab: SCARLETT_PG_WORKFLOW_DISPOSABLE_DB=yes + SCARLETT_PG_WORKFLOW_TEST_URL"]
 async fn pending_tokens_on_a_superseded_record_resolve_to_the_live_head()
 -> Result<(), Box<dyn Error>> {
     with_database(|pool| async move {
@@ -379,6 +383,7 @@ async fn pending_tokens_on_a_superseded_record_resolve_to_the_live_head()
 }
 
 #[tokio::test]
+#[ignore = "requires disposable PostgreSQL lab: SCARLETT_PG_WORKFLOW_DISPOSABLE_DB=yes + SCARLETT_PG_WORKFLOW_TEST_URL"]
 async fn flags_are_written_to_the_record_and_observation_flag_keeps_its_token_mark()
 -> Result<(), Box<dyn Error>> {
     with_database(|pool| async move {
@@ -404,6 +409,7 @@ async fn flags_are_written_to_the_record_and_observation_flag_keeps_its_token_ma
 }
 
 #[tokio::test]
+#[ignore = "requires disposable PostgreSQL lab: SCARLETT_PG_WORKFLOW_DISPOSABLE_DB=yes + SCARLETT_PG_WORKFLOW_TEST_URL"]
 async fn clear_removes_every_generation_for_the_lookup_key() -> Result<(), Box<dyn Error>> {
     with_database(|pool| async move {
         seed(&pool).await?;
@@ -415,6 +421,7 @@ async fn clear_removes_every_generation_for_the_lookup_key() -> Result<(), Box<d
 }
 
 #[tokio::test]
+#[ignore = "requires disposable PostgreSQL lab: SCARLETT_PG_WORKFLOW_DISPOSABLE_DB=yes + SCARLETT_PG_WORKFLOW_TEST_URL"]
 async fn two_commits_on_the_same_expected_observations_apply_exactly_once()
 -> Result<(), Box<dyn Error>> {
     with_database(|pool| async move {
@@ -455,6 +462,7 @@ async fn two_commits_on_the_same_expected_observations_apply_exactly_once()
 }
 
 #[tokio::test]
+#[ignore = "requires disposable PostgreSQL lab: SCARLETT_PG_WORKFLOW_DISPOSABLE_DB=yes + SCARLETT_PG_WORKFLOW_TEST_URL"]
 async fn two_reflections_on_the_same_snapshot_resolve_to_one_generation()
 -> Result<(), Box<dyn Error>> {
     with_database(|pool| async move {
@@ -487,6 +495,7 @@ async fn two_reflections_on_the_same_snapshot_resolve_to_one_generation()
 }
 
 #[tokio::test]
+#[ignore = "requires disposable PostgreSQL lab: SCARLETT_PG_WORKFLOW_DISPOSABLE_DB=yes + SCARLETT_PG_WORKFLOW_TEST_URL"]
 async fn reflection_takes_its_clock_reading_after_the_lookup_lock() -> Result<(), Box<dyn Error>> {
     with_database(|pool| async move {
         seed(&pool).await?;

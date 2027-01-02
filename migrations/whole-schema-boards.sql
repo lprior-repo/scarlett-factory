@@ -42,7 +42,7 @@ CREATE TABLE IF NOT EXISTS public.factory_board_items (
 );
 
 
-CREATE TABLE IF NOT EXISTS public.factory_board_phases (
+CREATE TABLE IF NOT EXISTS public.board_phases (
     id uuid NOT NULL,
     org_id text NOT NULL,
     factory_project_id text NOT NULL,
@@ -118,7 +118,7 @@ DO $$ BEGIN
     IF NOT EXISTS (
         SELECT 1 FROM pg_constraint WHERE conname = 'factory_board_phases_pkey'
     ) THEN
-        ALTER TABLE ONLY public.factory_board_phases ADD CONSTRAINT factory_board_phases_pkey PRIMARY KEY (id);
+        ALTER TABLE ONLY public.board_phases ADD CONSTRAINT factory_board_phases_pkey PRIMARY KEY (id);
     END IF;
 END $$;
 
@@ -159,10 +159,10 @@ CREATE INDEX IF NOT EXISTS factory_board_items_project_parent_idx ON public.fact
 CREATE UNIQUE INDEX IF NOT EXISTS factory_board_items_work_item_unique ON public.factory_board_items USING btree (work_item_id);
 
 
-CREATE INDEX IF NOT EXISTS factory_board_phases_project ON public.factory_board_phases USING btree (org_id, factory_project_id);
+CREATE INDEX IF NOT EXISTS factory_board_phases_project ON public.board_phases USING btree (org_id, factory_project_id);
 
 
-CREATE UNIQUE INDEX IF NOT EXISTS factory_board_phases_project_board_phase ON public.factory_board_phases USING btree (org_id, factory_project_id, board_key, phase_key);
+CREATE UNIQUE INDEX IF NOT EXISTS factory_board_phases_project_board_phase ON public.board_phases USING btree (org_id, factory_project_id, board_key, phase_key);
 
 
 CREATE UNIQUE INDEX IF NOT EXISTS factory_board_versions_scope_unique ON public.factory_board_versions USING btree (org_id, factory_project_id);

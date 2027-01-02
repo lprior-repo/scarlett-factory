@@ -54,12 +54,20 @@ fn start_context(bytes: &[u8]) -> Result<Value, Error> {
         origin: "host".into(),
         body: codec::unpack(bytes)?,
     };
-    let Record::Host(Event::Started {
-        context,
-        execution,
-        entry,
-        ..
-    }) = wire::decode(&input).map_err(|_| invalid())?
+    let Record::Host(
+        Event::Started {
+            context,
+            execution,
+            entry,
+            ..
+        }
+        | Event::StartedUnder {
+            context,
+            execution,
+            entry,
+            ..
+        },
+    ) = wire::decode(&input).map_err(|_| invalid())?
     else {
         return Err(invalid());
     };
@@ -108,6 +116,13 @@ fn validate_start_record(
     Ok(())
 }
 
+fn start_of(record: &Record) -> Option<(u32, &Rc<Value>)> {
+    match record {
+        Record::Host(event) => event.start_view(),
+        _ => None,
+    }
+}
+
 fn play(
     lease: &Lease,
     graph: &[u8],
@@ -123,34 +138,20 @@ fn play(
     let records_len = records.len();
     let mut bytes = 0usize;
     let mut log = Vec::with_capacity(records_len);
-    let mut index = 0usize;
-    while index < records_len {
-        let stored = records.get(index).ok_or_else(invalid)?;
+    for stored in &records {
         bytes = bytes.checked_add(stored.body.len()).ok_or_else(invalid)?;
         if bytes > limits::MAX_LOG_BYTES {
             return Err(invalid());
         }
         let record = wire::decode(stored).map_err(|_| invalid())?;
-        match &record {
-            Record::Host(
-                Event::Started {
-                    execution,
-                    context: input,
-                    ..
-                }
-                | Event::StartedWithCounts {
-                    execution,
-                    context: input,
-                    ..
-                },
-            ) => {
-                validate_start_record(offset, log.len(), lease, *execution, input, context)?;
+        match start_of(&record) {
+            Some((execution, input)) => {
+                validate_start_record(offset, log.len(), lease, execution, input, context)?;
             }
-            _ if offset == 0 && log.is_empty() => return Err(invalid()),
-            _ => {}
+            None if offset == 0 && log.is_empty() => return Err(invalid()),
+            None => {}
         }
         log.push(record);
-        index = index.checked_add(1).ok_or_else(invalid)?;
     }
     let state = match base {
         Some(state) => catch_up(state, &log),
@@ -189,9 +190,10 @@ async fn playback(
     };
     let restored = State::restore(checked(graph)?, &bytes);
     drop(bytes);
-    let base = restored
-        .ok()
-        .filter(|state| base_state_is_valid(state, cold.next_seq));
+    let base = match restored {
+        Ok(state) if base_state_is_valid(&state, cold.next_seq) => Some(state),
+        Ok(_) | Err(_) => None,
+    };
     let Some(base) = base else {
         drop(cold.tail);
         let all = history::tail(pool, lease, 0).await?;
@@ -255,8 +257,7 @@ async fn held(
     let row_count = rows.len();
     let scopes_len = state.live().graph().scopes.len();
     let mut spaces = BTreeMap::new();
-    let mut index = 0usize;
-    while index < row_count {
+    for index in 0..row_count {
         let row = rows.get(index).ok_or_else(invalid)?;
         let scope = u32::try_from(row.try_get::<i32, _>("scope")?).map_err(|_| invalid())?;
         let shard = row.try_get::<i16, _>("shard")?;
@@ -270,16 +271,11 @@ async fn held(
         if spaces.insert(scope, (machine, path)).is_some() {
             return Err(invalid());
         }
-        index = index.checked_add(1).ok_or_else(invalid)?;
     }
     Ok(spaces)
 }
 
-async fn acquiring(
-    pool: &PgPool,
-    lease: &Lease,
-    state: &State,
-) -> Result<BTreeSet<u32>, Error> {
+async fn acquiring(pool: &PgPool, lease: &Lease, state: &State) -> Result<BTreeSet<u32>, Error> {
     let rows: Vec<i32> = sqlx::query_scalar(
         "SELECT scope FROM (
              SELECT DISTINCT ON (scope) scope, state
@@ -295,8 +291,9 @@ async fn acquiring(
     let mut scopes = BTreeSet::new();
     for row in rows {
         let scope = u32::try_from(row).map_err(|_| invalid())?;
-        if usize::try_from(scope).map_or(true, |index| index >= scopes_len) {
-            return Err(invalid());
+        match usize::try_from(scope) {
+            Ok(index) if index < scopes_len => {}
+            Ok(_) | Err(_) => return Err(invalid()),
         }
         scopes.insert(scope);
     }
@@ -317,8 +314,7 @@ fn started(lease: &Lease, state: &State) -> Result<Vec<StepKey>, Error> {
     let commands = owed(state);
     let command_count = commands.len();
     let mut keys = Vec::new();
-    let mut index = 0usize;
-    while index < command_count {
+    for index in 0..command_count {
         let command = commands.get(index).ok_or_else(invalid)?;
         if let Command::Start {
             firing, attempt, ..
@@ -326,7 +322,6 @@ fn started(lease: &Lease, state: &State) -> Result<Vec<StepKey>, Error> {
         {
             keys.push(step_key_from_start(lease, firing.get(), *attempt)?);
         }
-        index = index.checked_add(1).ok_or_else(invalid)?;
     }
     if keys.len() > limits::MAX_LOG_RECORDS {
         return Err(invalid());
@@ -404,22 +399,16 @@ fn activate_prefetch_row(part: &mut Partition, row: PrefetchRow) -> Result<(), E
     if row.runs.len() != row.inputs.len() {
         return Err(invalid());
     }
-    let runs_len = row.runs.len();
-    let mut pair_index = 0usize;
-    while pair_index < runs_len {
-        let run_id = row.runs.get(pair_index).ok_or_else(invalid)?.clone();
-        let input = row.inputs.get(pair_index).ok_or_else(invalid)?.clone();
-        let Ok(context) = start_context(&input) else {
-            pair_index = pair_index.checked_add(1).ok_or_else(invalid)?;
+    for (run_id, input) in row.runs.iter().zip(row.inputs.iter()) {
+        let Ok(context) = start_context(input) else {
             continue;
         };
-        let lease = prefetch_lease(part, run_id, &row.digest);
+        let lease = prefetch_lease(part, *run_id, &row.digest);
         if part
             .cold
-            .get(&run_id)
+            .get(run_id)
             .is_some_and(|expected| *expected != lease)
         {
-            pair_index = pair_index.checked_add(1).ok_or_else(invalid)?;
             continue;
         }
         insert_prefetch_active(
@@ -429,7 +418,6 @@ fn activate_prefetch_row(part: &mut Partition, row: PrefetchRow) -> Result<(), E
             context,
             row.graph.clone(),
         );
-        pair_index = pair_index.checked_add(1).ok_or_else(invalid)?;
     }
     Ok(())
 }
@@ -448,7 +436,7 @@ pub(super) async fn prefetch_starts(
              JOIN flow.inbox i ON i.run_id=r.run_id AND i.shard=r.shard AND i.dedupe_key='start'
              WHERE r.run_id=ANY($1) AND r.shard=$2 AND r.engine_version=$3 AND s.engine_version=$3
                AND s.lease_no=$4 AND s.lease_owner=$5 AND s.lease_until>clock_timestamp()
-               AND r.status='running' AND r.execution=0
+               AND r.status IN ('running','waiting-budget') AND r.execution=0
                AND r.next_seq=0 AND r.log_bytes=0 AND i.applied_at IS NULL AND octet_length(i.body)<=$6
                AND NOT EXISTS (SELECT 1 FROM flow.record t WHERE t.run_id=r.run_id)
                AND NOT EXISTS (SELECT 1 FROM flow.snapshot n WHERE n.run_id=r.run_id)
@@ -464,18 +452,16 @@ pub(super) async fn prefetch_starts(
     .bind(part.lease.shard)
     .bind(ENGINE_VERSION)
     .bind(part.lease.lease_no)
-    .bind(part.lease.owner.to_owned())
+    .bind(part.lease.owner.clone())
     .bind(max_workflow_bytes)
     .fetch(pool);
-    let mut row_index = 0usize;
-    while row_index < limits::MAX_LOG_RECORDS {
+    for _ in 0..limits::MAX_LOG_RECORDS {
         let Some(row) = rows.try_next().await? else {
             break;
         };
         if let Some(row) = decode_prefetch_row(row)? {
             activate_prefetch_row(part, row)?;
         }
-        row_index = row_index.checked_add(1).ok_or_else(invalid)?;
     }
     Ok(())
 }
@@ -569,7 +555,7 @@ pub(super) async fn load(
             recovered.keys,
         ),
         Err(Error::Protocol(reason)) if corrupt(&reason) => {
-            group::halt(pool, &lease, INVALID).await?;
+            group::halt(pool, &lease, &store::host_chain::reason(INVALID)).await?;
             return Ok(None);
         }
         Err(Error::Protocol(reason))

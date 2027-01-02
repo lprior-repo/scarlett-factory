@@ -1,7 +1,0 @@
-fabro-api:DELETE /api/v1/automations/{id} | pending | automations | docs/public/api-reference/fabro-api.yaml:4532 | deleteAutomation | - | -
-fabro-api:GET /api/v1/automations | pending | automations | docs/public/api-reference/fabro-api.yaml:4378 | listAutomations | - | -
-fabro-api:GET /api/v1/automations/{id} | pending | automations | docs/public/api-reference/fabro-api.yaml:4437 | retrieveAutomation | - | -
-fabro-api:GET /api/v1/automations/{id}/runs | pending | automations | docs/public/api-reference/fabro-api.yaml:4581 | listAutomationRuns | - | -
-fabro-api:POST /api/v1/automations | pending | automations | docs/public/api-reference/fabro-api.yaml:4390 | createAutomation | - | -
-fabro-api:POST /api/v1/automations/{id}/runs | pending | automations | docs/public/api-reference/fabro-api.yaml:4615 | createAutomationRun | - | -
-fabro-api:PUT /api/v1/automations/{id} | pending | automations | docs/public/api-reference/fabro-api.yaml:4463 | replaceAutomation | - | -

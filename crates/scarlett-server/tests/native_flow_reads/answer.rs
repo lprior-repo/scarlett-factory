@@ -2,6 +2,12 @@ use super::*;
 use discovery::effects;
 use reqwest::StatusCode;
 
+#[path = "early_answer.rs"]
+mod early_answer;
+
+#[path = "typed_answer.rs"]
+mod typed_answer;
+
 async fn drive(db: &ReplayDb, run: Uuid) -> anyhow::Result<()> {
     let pool = PgPool::connect(&db.url()).await?;
     let shard: i16 = sqlx::query_scalar("SELECT shard FROM flow.run WHERE run_id = $1")

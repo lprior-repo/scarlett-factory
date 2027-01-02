@@ -216,6 +216,30 @@ pub struct Token {
     pub payload: Rc<Value>,
 }
 
+const EMPTY_FAN_EDGE_BASE: u32 = u32::MAX / 2;
+
+impl Token {
+    #[must_use]
+    pub fn entry_edge(node: NodeId) -> EdgeId {
+        EdgeId::new(u32::MAX.saturating_sub(node.get()))
+    }
+
+    #[must_use]
+    pub fn empty_fan_edge(node: NodeId) -> EdgeId {
+        EdgeId::new(EMPTY_FAN_EDGE_BASE.saturating_sub(node.get()))
+    }
+
+    #[must_use]
+    pub fn is_empty_fan(&self) -> bool {
+        self.from.get() == 0 && self.edge.get() <= EMPTY_FAN_EDGE_BASE
+    }
+
+    #[must_use]
+    pub fn sourceless_edge_for(&self, node: NodeId) -> bool {
+        self.edge == Self::entry_edge(node) || self.edge == Self::empty_fan_edge(node)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Admission {
     Admit,
@@ -271,6 +295,13 @@ pub enum Event {
         execution: u32,
         max_executions: u32,
     },
+    StartedUnder {
+        rules: super::rules::RulesVersion,
+        context: Rc<Value>,
+        entry: Option<NodeId>,
+        execution: u32,
+        max_executions: u32,
+    },
     StartedWithCounts {
         context: Rc<Value>,
         entry: Option<NodeId>,
@@ -317,6 +348,58 @@ pub enum Event {
     RejectedPayload,
 }
 
+impl Event {
+    #[must_use]
+    pub fn started(
+        rules: super::rules::Rules,
+        context: Rc<Value>,
+        entry: Option<NodeId>,
+        execution: u32,
+        max_executions: u32,
+    ) -> Self {
+        if rules == super::rules::Rules::ORIGINAL {
+            Self::Started {
+                context,
+                entry,
+                execution,
+                max_executions,
+            }
+        } else {
+            Self::StartedUnder {
+                rules: rules.version(),
+                context,
+                entry,
+                execution,
+                max_executions,
+            }
+        }
+    }
+
+    #[must_use]
+    pub fn is_start(&self) -> bool {
+        matches!(
+            self,
+            Self::Started { .. } | Self::StartedUnder { .. } | Self::StartedWithCounts { .. }
+        )
+    }
+
+    #[must_use]
+    pub fn start_view(&self) -> Option<(u32, &Rc<Value>)> {
+        match self {
+            Self::Started {
+                execution, context, ..
+            }
+            | Self::StartedUnder {
+                execution, context, ..
+            }
+            | Self::StartedWithCounts {
+                execution, context, ..
+            } => Some((*execution, context)),
+            _ => None,
+        }
+    }
+}
+
 impl Default for Event {
     fn default() -> Self {
         let event = Self::Started {
@@ -357,9 +440,16 @@ pub enum ErrorKind {
     RoutingBlocked,
     Fallthrough,
     ScopeFailed,
+    WorkspaceCheckpoint,
     Expansion,
     Limit,
     RestartLimit,
+    QuorumUnreachable {
+        node: NodeId,
+        needed: u32,
+        available: u32,
+    },
+    UnsupportedRules,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

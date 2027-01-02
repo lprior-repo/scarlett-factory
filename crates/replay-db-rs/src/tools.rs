@@ -67,15 +67,23 @@ fn validate_tool(name: &'static str, path: &Path) -> Result<OsString, ReplayDbEr
 }
 
 fn resolve_tool(name: &'static str) -> Result<PathBuf, ReplayDbError> {
-    let paths = std::env::var_os("PATH").unwrap_or_default();
-    std::env::split_paths(&paths)
-        .map(|dir| dir.join(name))
-        .find(|candidate| candidate.is_file())
-        .and_then(|path| std::path::absolute(path).ok())
-        .ok_or_else(|| ReplayDbError::ToolMissing {
-            tool: name,
-            path: PathBuf::from(name),
-        })
+    let paths = match std::env::var_os("PATH") {
+        Some(paths) => paths,
+        None => OsString::new(),
+    };
+    for candidate in std::env::split_paths(&paths).map(|dir| dir.join(name)) {
+        if !candidate.is_file() {
+            continue;
+        }
+        match std::path::absolute(&candidate) {
+            Ok(path) => return Ok(path),
+            Err(_) => continue,
+        }
+    }
+    Err(ReplayDbError::ToolMissing {
+        tool: name,
+        path: PathBuf::from(name),
+    })
 }
 
 #[cfg(test)]

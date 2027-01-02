@@ -21,8 +21,8 @@ async fn insert_connection(
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
         "INSERT INTO scarlett_tool_provider_connections
-             (\"authorId\", \"providerId\", \"connectionId\", toolkit, scope, \"createdAt\", \"updatedAt\")
-         VALUES ($1, $2, $3, 'fixture-toolkit', 'per-author', now(), now())",
+             (\"authorId\", \"providerId\", \"connectionId\", toolkit, scope, org_id, project_id, \"createdAt\", \"updatedAt\")
+         VALUES ($1, $2, $3, 'fixture-toolkit', 'per-author', 'local', '00000000-0000-4000-8000-000000000001', now(), now())",
     )
     .bind(author_id)
     .bind(provider_id)
@@ -62,7 +62,7 @@ async fn tool_provider_connection_delete_is_scoped_to_owner_provider_and_toolkit
     let (columns, _) = rest
         .split_once(';')
         .ok_or("unterminated connection table")?;
-    support::with_scratch_database(&format!("{CONNECTION_TABLE}{columns}"), |pool| async move {
+    support::with_scratch_database(&format!("{CONNECTION_TABLE}{columns}; ALTER TABLE scarlett_tool_provider_connections ADD COLUMN org_id text, ADD COLUMN project_id uuid"), |pool| async move {
         for (author, provider) in [
             ("owner-a", "provider-a"),
             ("owner-b", "provider-a"),
@@ -72,6 +72,8 @@ async fn tool_provider_connection_delete_is_scoped_to_owner_provider_and_toolkit
         }
         let key = ToolProviderConnectionKey {
             author_id: "owner-a",
+            org_id: "local",
+            project_id: uuid::Uuid::parse_str("00000000-0000-4000-8000-000000000001")?,
             provider_id: "provider-a",
             toolkit: Some("fixture-toolkit"),
             connection_id: "connection-a",

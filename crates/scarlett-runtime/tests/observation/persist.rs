@@ -70,6 +70,7 @@ where
 }
 
 #[tokio::test]
+#[ignore = "requires disposable PostgreSQL lab: SCARLETT_PG_WORKFLOW_DISPOSABLE_DB=yes + SCARLETT_PG_WORKFLOW_TEST_URL"]
 async fn persist_thread_writes_the_planned_title_and_metadata() -> TestResult {
     with_database(|pool| async move {
         sqlx::query(
@@ -120,6 +121,7 @@ async fn persist_thread_writes_the_planned_title_and_metadata() -> TestResult {
 }
 
 #[tokio::test]
+#[ignore = "requires disposable PostgreSQL lab: SCARLETT_PG_WORKFLOW_DISPOSABLE_DB=yes + SCARLETT_PG_WORKFLOW_TEST_URL"]
 async fn persist_thread_of_an_unknown_thread_writes_nothing() -> TestResult {
     with_database(|pool| async move {
         let input = PersistInput {

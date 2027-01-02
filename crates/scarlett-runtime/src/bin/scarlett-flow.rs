@@ -38,6 +38,17 @@ enum Cmd {
         )]
         database_url: String,
     },
+    #[command(about = "Open a run in the browser")]
+    OpenRun {
+        #[arg(long)]
+        base_url: String,
+        #[arg(long)]
+        project: String,
+        #[arg(long)]
+        run: String,
+        #[arg(long, help = "Print the URL without opening a browser")]
+        print: bool,
+    },
     #[command(flatten)]
     Engine(commands::Command),
 }
@@ -63,6 +74,39 @@ async fn run(
 
 #[tokio::main]
 async fn main() -> ExitCode {
+    let result = execute().await;
+    if let Err(error) = scarlett_runtime::background::drain(std::time::Duration::from_secs(10)).await {
+        eprintln!("Workflow shutdown: {error}");
+        return ExitCode::FAILURE;
+    }
+    result
+}
+
+fn run_url(base: &str, project: &str, run: &str) -> Result<url::Url, &'static str> {
+    if project.is_empty() || run.is_empty() || project.len() > 512 || run.len() > 512 {
+        return Err("Invalid project or run identifier");
+    }
+    let mut url = url::Url::parse(base).map_err(|_| "Invalid base URL")?;
+    if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() || !url.username().is_empty() || url.password().is_some() || url.query().is_some() || url.fragment().is_some() {
+        return Err("Base URL must be an HTTP origin or path without credentials, query or fragment");
+    }
+    url.path_segments_mut().map_err(|_| "Invalid base URL")?
+        .pop_if_empty().extend(["dioxus", "factories", project, "runs", run]);
+    Ok(url)
+}
+
+fn open_run(base: &str, project: &str, run: &str, print: bool) -> Result<(), String> {
+    let url = run_url(base, project, run).map_err(str::to_owned)?;
+    if print {
+        writeln!(std::io::stdout().lock(), "{url}").map_err(|error| error.to_string())?;
+    } else {
+        let status = std::process::Command::new("xdg-open").arg(url.as_str()).status().map_err(|error| error.to_string())?;
+        if !status.success() { return Err("Could not open browser".to_owned()); }
+    }
+    Ok(())
+}
+
+async fn execute() -> ExitCode {
     let (org, project, hours, json, database_url) = match Cli::parse().command {
         Cmd::Report {
             org,
@@ -71,6 +115,12 @@ async fn main() -> ExitCode {
             json,
             database_url,
         } => (org, project, hours, json, database_url),
+        Cmd::OpenRun { base_url, project, run, print } => {
+            return match open_run(&base_url, &project, &run, print) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => { eprintln!("{error}"); ExitCode::FAILURE }
+            };
+        }
         Cmd::Engine(command) => {
             let compare = matches!(command, commands::Command::Compare { .. });
             return match commands::execute(command).await {

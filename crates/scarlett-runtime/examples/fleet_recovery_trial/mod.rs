@@ -657,6 +657,7 @@ async fn reserve_attempt(
         pool,
         &lab.schema,
         fleet::ReserveRequest {
+            project_id: "trial-project",
             reservation_id: &reservation_id,
             work_id,
             owner_id,

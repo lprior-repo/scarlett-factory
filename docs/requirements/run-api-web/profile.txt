@@ -1,0 +1,3 @@
+run-api-web:profile | pending | profile | apps/run-api-web/app/router.tsx:172 | Profile | - | not built (quick look): Add a dedicated profile screen or route under the existing Scarlett shell.
+run-api-web:profile#index | pending | profile | apps/run-api-web/app/router.tsx:174 | ProfileOverview | - | not built (quick look): Add a dedicated profile#index screen or route under the existing Scarlett shell.
+run-api-web:profile/sessions | pending | profile | apps/run-api-web/app/router.tsx:175 | ProfileSessions | - | not built (quick look): Add a dedicated profile/sessions screen or route under the existing Scarlett shell.

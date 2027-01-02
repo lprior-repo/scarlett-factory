@@ -612,29 +612,6 @@ kbd { font: 500 .68rem/1.6 system-ui; padding-inline: .32rem; border-radius: .3r
 .build-history-detail { min-width: 0; overflow-wrap: anywhere; }
 .build-history-logs { max-block-size: 24rem; overflow: auto; white-space: pre-wrap; }
 
-.sandbox-envs { margin-block: 1.5rem; }
-.sandbox-envs-header, .sandbox-env-actions { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; }
-.sandbox-envs-header { justify-content: space-between; }
-.sandbox-envs-header h2 { margin: 0; }
-.sandbox-env-table { overflow-x: auto; }
-.sandbox-env-table table { width: 100%; border-collapse: collapse; }
-.sandbox-env-table :is(td, th) { border-block-end: 1px solid var(--rule); padding: .55rem .4rem; text-align: start; }
-.sandbox-env-table code { overflow-wrap: anywhere; }
-.sandbox-env-dialog {
-  inline-size: min(28rem, calc(100% - 2rem));
-  color: var(--text);
-  background: var(--panel);
-  border: 1px solid var(--rule);
-  border-radius: .65rem;
-  padding: 1rem;
-}
-.sandbox-env-dialog::backdrop { background: #0006; }
-.sandbox-env-dialog h3 { margin-block-start: 0; }
-.sandbox-env-dialog form { display: grid; gap: .5rem; }
-.sandbox-env-dialog fieldset { border: 1px solid var(--rule); }
-.sandbox-env-dialog fieldset label + label { margin-inline-start: .5rem; }
-.sandbox-env-dialog footer { display: flex; justify-content: end; gap: .5rem; }
-
 .custom-providers { margin-block: 1.5rem; }
 .provider-list { list-style: none; padding: 0; display: grid; gap: .6rem; }
 .provider-list > li { border: 1px solid var(--rule); border-radius: .6rem; padding: .75rem; overflow-wrap: anywhere; }
@@ -789,11 +766,6 @@ kbd { font: 500 .68rem/1.6 system-ui; padding-inline: .32rem; border-radius: .3r
 .overview-table { width: 100%; font-variant-numeric: tabular-nums; }
 .overview-table caption { color: var(--muted); font-size: 13px; }
 .overview-table th { font-weight: 500; }
-.metrics-volume { width: 66%; }
-.metrics-volume meter { width: 100%; height: 12px; accent-color: var(--primary); }
-.metrics-volume meter::-webkit-meter-bar { border: 0; background: var(--soft); border-radius: 2px; }
-.metrics-volume meter::-webkit-meter-optimum-value { background: light-dark(#8495ad, #6a83a5); border-radius: 2px; }
-.overview-table tr:last-child meter::-webkit-meter-optimum-value { background: var(--primary); }
 .attention-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .attention-filters { position: relative; }
 .attention-filters summary { cursor: pointer; padding: 8px 12px; color: var(--accent); }
@@ -887,9 +859,7 @@ kbd { font: 500 .68rem/1.6 system-ui; padding-inline: .32rem; border-radius: .3r
 .fleet-page-header button { align-self: center; }
 .fleet-scope { display: flex; align-items: center; flex-wrap: wrap; gap: .75rem; padding: .75rem 0; border-block: 1px solid var(--rule); }
 .fleet-scope-label { color: var(--muted); font-size: .8rem; text-transform: uppercase; letter-spacing: .05em; }
-.fleet-badge { padding: .25rem .55rem; border-radius: 999px; font-size: .8rem; font-weight: 600; }
-.fleet-badge-warning { color: var(--error); background: var(--soft); }
-.fleet-badge-good, .fleet-drift-good { color: var(--success); }
+.fleet-drift-good { color: var(--success); }
 .fleet-drift-warning { color: var(--error); }
 .fleet-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); gap: 1rem; align-items: start; margin-block: 1rem; }
 .fleet-card h2 { margin: 0 0 .75rem; font-size: 1.05rem; }

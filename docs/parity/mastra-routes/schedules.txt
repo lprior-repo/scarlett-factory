@@ -1,9 +1,0 @@
-mastra-routes:DELETE /schedules/:scheduleId | pending | schedules | packages/server/src/server/handlers/schedules.ts:302 | - | - | -
-mastra-routes:GET /schedules | pending | schedules | packages/server/src/server/handlers/schedules.ts:141 | - | - | -
-mastra-routes:GET /schedules/:scheduleId | pending | schedules | packages/server/src/server/handlers/schedules.ts:168 | - | - | -
-mastra-routes:GET /schedules/:scheduleId/triggers | pending | schedules | packages/server/src/server/handlers/schedules.ts:372 | - | - | -
-mastra-routes:PATCH /schedules/:scheduleId | pending | schedules | packages/server/src/server/handlers/schedules.ts:264 | - | - | -
-mastra-routes:POST /schedules | pending | schedules | packages/server/src/server/handlers/schedules.ts:184 | - | - | -
-mastra-routes:POST /schedules/:scheduleId/pause | pending | schedules | packages/server/src/server/handlers/schedules.ts:319 | - | - | -
-mastra-routes:POST /schedules/:scheduleId/resume | pending | schedules | packages/server/src/server/handlers/schedules.ts:337 | - | - | -
-mastra-routes:POST /schedules/:scheduleId/run | pending | schedules | packages/server/src/server/handlers/schedules.ts:355 | - | - | -

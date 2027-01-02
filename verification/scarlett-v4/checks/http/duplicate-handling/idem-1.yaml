@@ -59,7 +59,7 @@
   actual: natural_key
   key: legacy_threads id (the session's thread, matched by id within resourceId)
   evidence: "crates/scarlett-server/src/api/factory-legacy-api-agent-controller-lifecycle.rs:818-845 - attach_thread looks up the requested thread for the resource and binds it, creating a thread only when no candidate is found."
-  note: "Without a sessionId, thread id, or factory project the lookup falls back to the latest thread for the resource (lifecycle.rs:830-832), so the key is only the session id in some paths; the insert is ON CONFLICT (id) DO NOTHING (factory-controller-thread-storage.rs:66)."
+  note: "Without a sessionId, thread id, or factory project the lookup falls back to the latest thread for the resource (lifecycle.rs:830-832), so the key is only the session id in some paths; the insert is ON CONFLICT (id) DO NOTHING (agents/controller-thread-storage.rs:66)."
 
 - id: post_api_agent_controller_controllerId_sessions_sessionId_notifications
   claimed: natural_key
@@ -94,7 +94,7 @@
   actual: natural_key
   key: legacy_agents.id (newId, or the id derived from the name when newId is absent)
   evidence: "crates/scarlett-server/src/api/factory-legacy-api-stored-agents-mutations.rs:144-156 - the insert is ON CONFLICT (id) DO NOTHING and returns DuplicateAgent when no row is inserted, which maps to 409 (mutations.rs:101-104)."
-  note: "The clone body's newId-to-id mapping was only partly traced (factory-agent-clone.rs:144); the derived id path is mutations.rs:304-310."
+  note: "The clone body's newId-to-id mapping was only partly traced (agents/agent-clone.rs:144); the derived id path is mutations.rs:304-310."
 
 - id: post_api_agents_agentId_decline_network_tool_call
   claimed: natural_key
@@ -121,19 +121,19 @@
   claimed: request_id
   actual: none
   key: none
-  evidence: "crates/scarlett-server/src/api/factory-agent-thread-handoff.rs:225-231 - a duplicate runId is rejected only while that run is the active run or is queued, and complete() clears the active run (factory-agent-thread-handoff.rs:334)."
+  evidence: "crates/scarlett-server/src/api/agents/agent-thread-handoff.rs:225-231 - a duplicate runId is rejected only while that run is the active run or is queued, and complete() clears the active run (agents/agent-thread-handoff.rs:334)."
   note: "Once the first run finishes the same runId is admitted again and a second run with model_inference executes; no stored key or result replay was found, and the standalone (no-thread) admission path was not traced."
 
 - id: post_api_agents_agentId_generate_legacy
   claimed: request_id
   actual: none
   key: none
-  evidence: "crates/scarlett-server/src/api/factory-agent-thread-handoff.rs:225-231 - a duplicate runId is rejected only while that run is the active run or is queued, and complete() clears the active run (factory-agent-thread-handoff.rs:334)."
+  evidence: "crates/scarlett-server/src/api/agents/agent-thread-handoff.rs:225-231 - a duplicate runId is rejected only while that run is the active run or is queued, and complete() clears the active run (agents/agent-thread-handoff.rs:334)."
   note: "Same handler and check as generate; the legacy format does not change the dedupe behaviour."
 
 - id: post_api_agents_agentId_generate_vnext
   claimed: request_id
   actual: none
   key: none
-  evidence: "crates/scarlett-server/src/api/factory-agent-thread-handoff.rs:225-231 - a duplicate runId is rejected only while that run is the active run or is queued, and complete() clears the active run (factory-agent-thread-handoff.rs:334)."
+  evidence: "crates/scarlett-server/src/api/agents/agent-thread-handoff.rs:225-231 - a duplicate runId is rejected only while that run is the active run or is queued, and complete() clears the active run (agents/agent-thread-handoff.rs:334)."
   note: "Same handler and check as generate; a repeat after completion starts a second run."

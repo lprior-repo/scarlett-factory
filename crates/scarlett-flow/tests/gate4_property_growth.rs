@@ -67,7 +67,7 @@ fn assert_invariants(live: &LiveGraph, old_next: (u32, u32, u32)) {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig { cases: 96, max_shrink_iters: 128, rng_algorithm: RngAlgorithm::ChaCha, rng_seed: RngSeed::Fixed(0x5ca771e4), .. ProptestConfig::default() })]
+    #![proptest_config(ProptestConfig { cases: ProptestConfig::default().cases.max(1_000), max_shrink_iters: 128, rng_algorithm: RngAlgorithm::ChaCha, rng_seed: RngSeed::Fixed(0x5ca771e4), .. ProptestConfig::default() })]
     #[test]
     fn random_growth_sequences_are_atomic(operations in prop::collection::vec(operation_strategy(), 1..32)) {
         let checked = check(admitted_graph()).map_err(|issues| TestCaseError::fail(format!("admission failed: {issues:?}")))?;

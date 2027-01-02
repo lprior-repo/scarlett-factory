@@ -95,29 +95,32 @@ pub async fn ensure_schema_in(tx: &mut Transaction<'_, Postgres>) -> Result<(), 
     Ok(())
 }
 
+struct RetryPlan {
+    successor: AttemptIdentity,
+    available_at_ms: i64,
+    reservation_amount: i64,
+    project_limit: Option<i64>,
+}
+
+enum RetryPlanError {
+    Exhausted,
+    Invalid(AttemptArchiveError),
+}
+
+enum ReserveStep {
+    Reserved,
+    BudgetExhausted,
+}
+
 pub async fn retire_moved_parent_attempt(
     tx: &mut Transaction<'_, Postgres>,
     input: AttemptRetirement,
     authorization: &FundingAuthorization,
 ) -> Result<RetirementOutcome, AttemptArchiveError> {
     validate_input(&input, authorization)?;
-    let lineage_identity = PendingAttemptIdentity {
-        pending_start_id: input.identity.pending_start_id.clone(),
-        org_id: input.identity.org_id.clone(),
-        factory_project_id: input.identity.factory_project_id.clone(),
-        work_item_id: input.identity.work_item_id.clone(),
-        lease_owner: input.identity.lease_owner.clone(),
-        claim_generation: input.identity.claim_generation,
-    };
-    let Some(lineage) = lock_pending_attempt(tx, &lineage_identity).await? else {
+    let Some(lineage_identity) = lock_lineage(tx, &input).await? else {
         return Ok(RetirementOutcome::Stale);
     };
-    if lineage.work_item_generation != input.identity.work_item_generation
-        || lineage.attempt_ordinal != input.identity.attempt_ordinal
-        || Some(lineage.observed_parent.as_str()) != input.identity.parent.as_deref()
-    {
-        return Ok(RetirementOutcome::Stale);
-    }
     let pinned_parent = input
         .identity
         .parent
@@ -126,38 +129,90 @@ pub async fn retire_moved_parent_attempt(
     if input.observed_parent == pinned_parent {
         return Ok(RetirementOutcome::Stale);
     }
-    let generation = match next_generation(input.identity.work_item_generation) {
-        Ok(next) => next,
-        Err(LineageError::CounterExhausted) => {
+    let plan = match retry_plan(&input, authorization) {
+        Ok(plan) => plan,
+        Err(RetryPlanError::Exhausted) => {
             return terminalize(tx, &input, ExhaustionReason::GenerationExhausted).await;
         }
-        Err(_) => return Err(AttemptArchiveError::Lineage),
+        Err(RetryPlanError::Invalid(error)) => return Err(error),
+    };
+    let generation = plan.successor.work_item_generation;
+    let available_at_ms = plan.available_at_ms;
+    match reserve_successor(tx, &input, &lineage_identity, pinned_parent, &plan).await? {
+        ReserveStep::Reserved => {}
+        ReserveStep::BudgetExhausted => {
+            return terminalize(tx, &input, ExhaustionReason::BudgetExhausted).await;
+        }
+    }
+    queue_retry(tx, &input, generation, available_at_ms).await?;
+    Ok(RetirementOutcome::Queued {
+        successor: plan.successor,
+        available_at_ms,
+    })
+}
+
+async fn lock_lineage(
+    tx: &mut Transaction<'_, Postgres>,
+    input: &AttemptRetirement,
+) -> Result<Option<PendingAttemptIdentity>, AttemptArchiveError> {
+    let identity = PendingAttemptIdentity {
+        pending_start_id: input.identity.pending_start_id.clone(),
+        org_id: input.identity.org_id.clone(),
+        factory_project_id: input.identity.factory_project_id.clone(),
+        work_item_id: input.identity.work_item_id.clone(),
+        lease_owner: input.identity.lease_owner.clone(),
+        claim_generation: input.identity.claim_generation,
+    };
+    let Some(lineage) = lock_pending_attempt(tx, &identity).await? else {
+        return Ok(None);
+    };
+    if lineage.work_item_generation != input.identity.work_item_generation
+        || lineage.attempt_ordinal != input.identity.attempt_ordinal
+        || Some(lineage.observed_parent.as_str()) != input.identity.parent.as_deref()
+    {
+        return Ok(None);
+    }
+    Ok(Some(identity))
+}
+
+fn retry_plan(
+    input: &AttemptRetirement,
+    authorization: &FundingAuthorization,
+) -> Result<RetryPlan, RetryPlanError> {
+    let generation = match next_generation(input.identity.work_item_generation) {
+        Ok(next) => next,
+        Err(LineageError::CounterExhausted) => return Err(RetryPlanError::Exhausted),
+        Err(_) => {
+            return Err(RetryPlanError::Invalid(AttemptArchiveError::Lineage));
+        }
     };
     let generation_cap = i64::from(authorization.retry_policy().generation_cap());
     if input.identity.work_item_generation >= generation_cap {
-        return terminalize(tx, &input, ExhaustionReason::GenerationExhausted).await;
+        return Err(RetryPlanError::Exhausted);
     }
     let ordinal = match next_attempt_ordinal(input.identity.attempt_ordinal) {
         Ok(next) => next,
-        Err(LineageError::CounterExhausted) => {
-            return terminalize(tx, &input, ExhaustionReason::GenerationExhausted).await;
+        Err(LineageError::CounterExhausted) => return Err(RetryPlanError::Exhausted),
+        Err(_) => {
+            return Err(RetryPlanError::Invalid(AttemptArchiveError::Lineage));
         }
-        Err(_) => return Err(AttemptArchiveError::Lineage),
     };
     let delay = i64::try_from(authorization.retry_policy().retry_delay_ms())
-        .map_err(|_| AttemptArchiveError::InvalidRetryPolicy)?;
+        .map_err(|_| RetryPlanError::Invalid(AttemptArchiveError::InvalidRetryPolicy))?;
     let available_at_ms = input
         .now_ms
         .checked_add(delay)
         .filter(|available_at| *available_at <= MAX_TIMESTAMP_MILLIS)
-        .ok_or(AttemptArchiveError::InvalidRetryPolicy)?;
+        .ok_or(RetryPlanError::Invalid(
+            AttemptArchiveError::InvalidRetryPolicy,
+        ))?;
     let reservation_amount = i64::try_from(authorization.retry_policy().reservation_microusd())
-        .map_err(|_| AttemptArchiveError::InvalidRetryPolicy)?;
+        .map_err(|_| RetryPlanError::Invalid(AttemptArchiveError::InvalidRetryPolicy))?;
     let project_limit = authorization
         .project_limit_microusd()
         .map(i64::try_from)
         .transpose()
-        .map_err(|_| AttemptArchiveError::InvalidRetryPolicy)?;
+        .map_err(|_| RetryPlanError::Invalid(AttemptArchiveError::InvalidRetryPolicy))?;
     let successor = AttemptIdentity {
         pending_start_id: input.identity.pending_start_id.clone(),
         org_id: input.identity.org_id.clone(),
@@ -169,6 +224,21 @@ pub async fn retire_moved_parent_attempt(
         lease_owner: input.identity.lease_owner.clone(),
         claim_generation: input.identity.claim_generation,
     };
+    Ok(RetryPlan {
+        successor,
+        available_at_ms,
+        reservation_amount,
+        project_limit,
+    })
+}
+
+async fn reserve_successor(
+    tx: &mut Transaction<'_, Postgres>,
+    input: &AttemptRetirement,
+    lineage_identity: &PendingAttemptIdentity,
+    pinned_parent: &str,
+    plan: &RetryPlan,
+) -> Result<ReserveStep, AttemptArchiveError> {
     let retired = release_retry_in(tx, &input.identity).await?;
     if retired.status != ReservationStatus::Released {
         return Err(FundingError::ReservationConflict.into());
@@ -176,12 +246,12 @@ pub async fn retire_moved_parent_attempt(
     let mut retry = (&mut **tx).begin().await?;
     let advanced = advance_pending_attempt(
         &mut retry,
-        &lineage_identity,
+        lineage_identity,
         input.identity.work_item_generation,
         pinned_parent,
         input.identity.attempt_ordinal,
         &input.observed_parent,
-        ordinal,
+        plan.successor.attempt_ordinal,
     )
     .await?;
     if !advanced {
@@ -191,24 +261,42 @@ pub async fn retire_moved_parent_attempt(
         )
         .into());
     }
-    match reserve_retry_in(&mut retry, &successor, reservation_amount, project_limit).await {
-        Ok(reservation) if reservation.identity == successor => retry.commit().await?,
+    match reserve_retry_in(
+        &mut retry,
+        &plan.successor,
+        plan.reservation_amount,
+        plan.project_limit,
+    )
+    .await
+    {
+        Ok(reservation) if reservation.identity == plan.successor => {
+            retry.commit().await?;
+            Ok(ReserveStep::Reserved)
+        }
         Ok(_) => {
             retry.rollback().await?;
-            return Err(FundingError::ReservationConflict.into());
+            Err(FundingError::ReservationConflict.into())
         }
         Err(FundingError::InsufficientFunds { .. } | FundingError::ProjectLimitReached { .. }) => {
             retry.rollback().await?;
-            return terminalize(tx, &input, ExhaustionReason::BudgetExhausted).await;
+            Ok(ReserveStep::BudgetExhausted)
         }
         Err(error) => {
             retry.rollback().await?;
-            return Err(error.into());
+            Err(error.into())
         }
     }
+}
+
+async fn queue_retry(
+    tx: &mut Transaction<'_, Postgres>,
+    input: &AttemptRetirement,
+    generation: i64,
+    available_at_ms: i64,
+) -> Result<(), AttemptArchiveError> {
     insert_archive(
         tx,
-        &input,
+        input,
         &input.effect_history,
         "retrying",
         None,
@@ -229,7 +317,7 @@ pub async fn retire_moved_parent_attempt(
     .bind(&input.identity.lease_owner)
     .bind(input.identity.claim_generation)
     .bind(generation)
-    .bind(available_at_ms as f64)
+    .bind(available_at_ms)
     .execute(&mut **tx)
     .await?
     .rows_affected();
@@ -239,10 +327,7 @@ pub async fn retire_moved_parent_attempt(
         )
         .into());
     }
-    Ok(RetirementOutcome::Queued {
-        successor,
-        available_at_ms,
-    })
+    Ok(())
 }
 
 async fn terminalize(
@@ -323,8 +408,8 @@ async fn insert_archive(
     .bind(&input.identity.lease_owner)
     .bind(input.identity.claim_generation)
     .bind(effect_history)
-    .bind(available_at_ms.map(|ms| ms as f64))
-    .bind(input.now_ms as f64)
+    .bind(available_at_ms)
+    .bind(input.now_ms)
     .execute(&mut **tx)
     .await?;
     Ok(())

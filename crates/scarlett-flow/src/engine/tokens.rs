@@ -12,9 +12,12 @@ fn valid_token(s: &State, n: NodeId, token: &Token) -> bool {
     let valid = node_known && (no_source || source_edge);
     if valid {
         assert!(node_known);
-        assert!(no_source || source_edge);
-    } else {
-        assert!(!node_known || (!no_source && !source_edge));
+        if !no_source {
+            assert!(source_edge);
+        }
+    } else if node_known {
+        assert!(!no_source);
+        assert!(!source_edge);
     }
     valid
 }
@@ -26,10 +29,13 @@ fn needed(s: &State, n: NodeId) -> u32 {
     };
     assert!(s.live.graph().nodes.get(n.as_usize()).is_some());
     match node.join {
-        Join::All => s
-            .slots
-            .get(n.as_usize())
-            .map_or(0, |slot| u32::try_from(slot.incoming).unwrap_or(u32::MAX)),
+        Join::All => match s.slots.get(n.as_usize()) {
+            Some(slot) => match u32::try_from(slot.incoming) {
+                Ok(count) => count,
+                Err(_) => u32::MAX,
+            },
+            None => 0,
+        },
         Join::Any => 1,
         Join::Quorum(limit) => limit,
     }
@@ -53,9 +59,12 @@ fn cancelled_source(s: &State, token: &Token) -> bool {
         .is_some_and(|slot| slot.cancelled);
     let cancelled = firing.cancelled || slot_cancelled;
     if cancelled {
-        assert!(firing.cancelled || slot_cancelled);
+        if !firing.cancelled {
+            assert!(slot_cancelled);
+        }
     } else {
-        assert!(!firing.cancelled && !slot_cancelled);
+        assert!(!firing.cancelled);
+        assert!(!slot_cancelled);
     }
     cancelled
 }
@@ -95,7 +104,10 @@ fn synthetic(status: Status, output: Value) -> Outcome {
 
 fn next_firing_id(s: &State) -> Option<FiringId> {
     let next = s.firings.len().saturating_add(1);
-    u32::try_from(next).ok().map(FiringId::new)
+    match u32::try_from(next) {
+        Ok(raw) => Some(FiringId::new(raw)),
+        Err(_) => None,
+    }
 }
 
 struct Completion {
@@ -154,12 +166,8 @@ fn claim_slot(s: &mut State, n: NodeId, generation: u32, o: &mut Out) -> Option<
 }
 
 fn sorted_inputs(mut inputs: Vec<Token>) -> Vec<Token> {
-    let mut index = 1usize;
-    while index < inputs.len() {
-        assert!(index < inputs.len());
-        let mut previous = index;
-        while previous > 0 {
-            assert!(previous > 0);
+    for index in 1..inputs.len() {
+        for previous in (1..=index).rev() {
             let Some(left) = inputs.get(previous - 1) else {
                 break;
             };
@@ -170,11 +178,8 @@ fn sorted_inputs(mut inputs: Vec<Token>) -> Vec<Token> {
                 break;
             }
             inputs.swap(previous - 1, previous);
-            previous = previous.saturating_sub(1);
         }
-        index = index.saturating_add(1);
     }
-    assert!(index == inputs.len());
     assert!(inputs.windows(2).all(|pair| {
         pair.first()
             .is_some_and(|first| pair.last().is_some_and(|second| first.edge < second.edge))
@@ -313,6 +318,26 @@ fn bump_count(s: &mut State, node: NodeId, max_firings: u32) {
     }
 }
 
+fn cancel_without_work(
+    s: &mut State,
+    node: NodeId,
+    generation: u32,
+    inputs: Vec<Token>,
+    o: &mut Out,
+) {
+    complete_without_work(
+        s,
+        Completion {
+            node,
+            generation,
+            inputs,
+            cancelled: true,
+            outcome: synthetic(Status::Cancelled, Value::Null),
+        },
+        o,
+    );
+}
+
 fn admit_inputs(s: &mut State, call: AdmitInputs, o: &mut Out) {
     let AdmitInputs {
         node,
@@ -329,17 +354,7 @@ fn admit_inputs(s: &mut State, call: AdmitInputs, o: &mut Out) {
     if !guards::within_budget(count, max_firings) {
         if cancel_completion {
             if !forced {
-                complete_without_work(
-                    s,
-                    Completion {
-                        node,
-                        generation,
-                        inputs,
-                        cancelled: true,
-                        outcome: synthetic(Status::Cancelled, Value::Null),
-                    },
-                    o,
-                );
+                cancel_without_work(s, node, generation, inputs, o);
             }
         } else {
             s.error(ErrorKind::Budget, o);
@@ -348,32 +363,12 @@ fn admit_inputs(s: &mut State, call: AdmitInputs, o: &mut Out) {
     }
     bump_count(s, node, max_firings);
     if cancelled && !run_on_cancel {
-        complete_without_work(
-            s,
-            Completion {
-                node,
-                generation,
-                inputs,
-                cancelled: true,
-                outcome: synthetic(Status::Cancelled, Value::Null),
-            },
-            o,
-        );
+        cancel_without_work(s, node, generation, inputs, o);
         return;
     }
     if fanout {
         if cancelled {
-            complete_without_work(
-                s,
-                Completion {
-                    node,
-                    generation,
-                    inputs,
-                    cancelled: true,
-                    outcome: synthetic(Status::Cancelled, Value::Null),
-                },
-                o,
-            );
+            cancel_without_work(s, node, generation, inputs, o);
         } else {
             fan::expand(s, node, generation, inputs, o);
         }
@@ -453,7 +448,7 @@ fn process_immediate(s: &mut State, n: NodeId, token: Token, o: &mut Out) {
     assert!(valid_token(s, n, &token));
     assert!(s.live.graph().nodes.get(n.as_usize()).is_some());
     let generation = token.generation;
-    let forced = token.from.get() == 0;
+    let forced = token.from.get() == 0 && !token.is_empty_fan();
     let bypass_permit = synthetic_cancel_ready(s, n, std::slice::from_ref(&token));
     if !bypass_permit && !fan::permit(s, n) {
         let inputs = s.single_input(token);
@@ -484,8 +479,9 @@ fn process_immediate(s: &mut State, n: NodeId, token: Token, o: &mut Out) {
 
 fn process_pending(s: &mut State, n: NodeId, token: Token, o: &mut Out) {
     let generation = token.generation;
-    let forced = token.from.get() == 0;
+    let forced = token.from.get() == 0 && !token.is_empty_fan();
     let need = needed(s, n);
+    let join = join_of(s, n);
     let can_fire = {
         let Some(slot) = s.slots.get_mut(n.as_usize()) else {
             s.error(ErrorKind::UnknownFiring, o);
@@ -493,16 +489,44 @@ fn process_pending(s: &mut State, n: NodeId, token: Token, o: &mut Out) {
         };
         let pending = slot.pending.entry(generation).or_default();
         pending.push(token);
-        guards::may_fire(
-            false,
-            forced,
-            u32::try_from(pending.len()).unwrap_or(u32::MAX),
-            need,
-        )
+        let present = counted(join, pending);
+        guards::may_fire(false, forced, present, need)
     };
     if !can_fire {
         return;
     }
+    fire_pending(s, n, generation, forced, o);
+}
+
+fn join_of(s: &State, n: NodeId) -> Option<Join> {
+    s.live.graph().nodes.get(n.as_usize()).map(|node| node.join)
+}
+
+fn counted(join: Option<Join>, tokens: &[Token]) -> u32 {
+    let real = tokens.iter().filter(|token| !token.is_empty_fan()).count();
+    let poked = usize::from(tokens.iter().any(Token::is_empty_fan));
+    let shared = match join {
+        Some(Join::Any) => poked,
+        Some(Join::Quorum(limit)) if limit <= 1 => poked,
+        Some(Join::Quorum(_)) => 0,
+        Some(Join::All) | None => 0,
+    };
+    match u32::try_from(real.saturating_add(shared)) {
+        Ok(count) => count,
+        Err(_) => u32::MAX,
+    }
+}
+
+fn poke_satisfies(s: &State, n: NodeId, need: u32) -> bool {
+    match s.live.graph().nodes.get(n.as_usize()).map(|node| node.join) {
+        Some(Join::Any) => true,
+        Some(Join::All) => need == 0,
+        Some(Join::Quorum(limit)) => limit <= 1,
+        None => false,
+    }
+}
+
+fn fire_pending(s: &mut State, n: NodeId, generation: u32, forced: bool, o: &mut Out) {
     let bypass_permit = s
         .slots
         .get(n.as_usize())
@@ -533,7 +557,40 @@ fn process_pending(s: &mut State, n: NodeId, token: Token, o: &mut Out) {
         o,
     );
     assert!(s.live.graph().nodes.get(n.as_usize()).is_some());
-    assert!(s.live.graph().nodes.get(n.as_usize()).is_some());
+}
+
+pub(super) fn recheck_pending(s: &mut State, o: &mut Out) {
+    let mut ready: Vec<(NodeId, u32, bool)> = Vec::new();
+    for (index, slot) in s.slots.iter().enumerate() {
+        let Ok(raw) = u32::try_from(index) else {
+            break;
+        };
+        let n = NodeId::new(raw);
+        if slot.killed || slot.pending.is_empty() || !s.live.active(n) {
+            continue;
+        }
+        let need = needed(s, n);
+        let join = join_of(s, n);
+        for (generation, tokens) in &slot.pending {
+            let parked = s
+                .parked
+                .iter()
+                .any(|(node, parked)| *node == n && parked == generation);
+            if tokens.is_empty() || slot.fired.contains(generation) || parked {
+                continue;
+            }
+            let forced = tokens
+                .iter()
+                .any(|token| token.from.get() == 0 && !token.is_empty_fan());
+            let satisfied = guards::may_fire(false, forced, counted(join, tokens), need);
+            if satisfied {
+                ready.push((n, *generation, forced));
+            }
+        }
+    }
+    for (n, generation, forced) in ready {
+        fire_pending(s, n, generation, forced, o);
+    }
 }
 
 fn process(s: &mut State, n: NodeId, token: Token, o: &mut Out) {
@@ -543,7 +600,8 @@ fn process(s: &mut State, n: NodeId, token: Token, o: &mut Out) {
         return;
     }
     let generation = token.generation;
-    let forced = token.from.get() == 0;
+    let poke = token.is_empty_fan();
+    let forced = token.from.get() == 0 && !poke;
     let need = needed(s, n);
     let immediate = {
         let Some(slot) = s.slots.get(n.as_usize()) else {
@@ -557,7 +615,12 @@ fn process(s: &mut State, n: NodeId, token: Token, o: &mut Out) {
         if pending.is_some_and(|items| items.iter().any(|old| old.edge == token.edge)) {
             return;
         }
-        pending.is_none_or(Vec::is_empty) && (forced || need <= 1)
+        let alone = pending.is_none_or(Vec::is_empty);
+        if poke {
+            alone && poke_satisfies(s, n, need)
+        } else {
+            alone && (forced || need <= 1)
+        }
     };
     if immediate {
         process_immediate(s, n, token, o);

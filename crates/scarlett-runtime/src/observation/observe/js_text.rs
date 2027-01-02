@@ -9,10 +9,39 @@ pub fn safe_slice_units(text: &str, max_units: usize) -> &str {
     for (index, ch) in text.char_indices() {
         units += ch.len_utf16();
         if units > max_units {
-            return &text[..index];
+            return text.split_at(index).0;
         }
     }
     text
+}
+
+pub(super) fn f64_from_u64(value: u64) -> f64 {
+    const SCALE: u64 = 1_u64 << 32;
+    let scale = f64::from(65_536_u32) * f64::from(65_536_u32);
+    let high = match u32::try_from(value / SCALE) {
+        Ok(high) => f64::from(high) * scale,
+        Err(_) => 0.0,
+    };
+    let low = match u32::try_from(value % SCALE) {
+        Ok(low) => f64::from(low),
+        Err(_) => 0.0,
+    };
+    high + low
+}
+
+pub(super) fn f64_from_i64(value: i64) -> f64 {
+    let magnitude = f64_from_u64(value.unsigned_abs());
+    match value.is_negative() {
+        true => -magnitude,
+        false => magnitude,
+    }
+}
+
+pub(super) fn f64_from_usize(value: usize) -> f64 {
+    match u64::try_from(value) {
+        Ok(value) => f64_from_u64(value),
+        Err(_) => f64_from_u64(u64::MAX),
+    }
 }
 
 #[cfg(test)]

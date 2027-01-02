@@ -79,10 +79,11 @@ nodes:
   verify: {run: 'exit 0', scope: shared}
 "#;
     let (mut d, run) = begin(pool, "zz-ack", src, json!({})).await?;
+    sqlx::query("UPDATE flow.budget SET ceiling = 0 WHERE project_id = 'zz-ack'").execute(pool).await?;
     for _ in 0..3 { d.tick().await?; }
     let acq = "SELECT count(*) FROM flow.scope WHERE run_id=$1 AND state='acquiring'";
     assert_eq!(n(pool, acq, run).await?, 0);
-    sqlx::query("INSERT INTO flow.budget(project_id,ceiling) VALUES('zz-ack',19)").execute(pool).await?;
+    sqlx::query("INSERT INTO flow.budget(project_id,ceiling) VALUES('zz-ack',19) ON CONFLICT (project_id) DO UPDATE SET ceiling = EXCLUDED.ceiling").execute(pool).await?;
     let (ask,): (i64,) = sqlx::query_as("SELECT firing FROM flow.step WHERE run_id=$1 AND queue='wait' AND state='queued'").bind(run).fetch_one(pool).await?;
     let mut accepted = 0;
     for firing in 1..=3 { if firing != ask && owner::recheck(pool, "zz-ack", StepKey{run_id:run,execution:0,firing,attempt:1}, &format!("f{firing}")).await.unwrap_or(false) { accepted += 1; } }

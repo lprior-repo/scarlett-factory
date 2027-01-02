@@ -10,23 +10,32 @@ use crate::pg::native_database::connect_options;
 pub mod awakeable;
 pub mod budget;
 pub mod codec;
+pub mod controls;
+pub mod delete;
+pub mod decision_model;
+pub mod effect_receipt;
 mod effects;
 pub mod expiry;
 pub mod group;
 pub mod history;
+pub mod holds;
+pub mod host_chain;
 pub mod inbox;
 pub mod machines;
 pub mod observability;
 pub mod projects;
+pub mod prune;
 pub mod reconcile;
-pub mod rejections;
 pub mod recovery;
+pub mod recovery_evidence;
+pub mod rejections;
 pub mod retention;
 pub mod runs;
 pub mod schema;
 pub mod shard;
 pub mod snapshots;
 pub mod steps;
+pub mod stream;
 pub mod takeover;
 pub mod timers;
 pub mod turn;
@@ -55,7 +64,7 @@ pub enum StoreError {
     InvalidUrl,
 }
 
-const PHASES_SQL: &str = "SELECT board_key, phase_key, kind FROM factory_board_phases \
+const PHASES_SQL: &str = "SELECT board_key, phase_key, kind FROM board_phases \
 WHERE org_id = $1 AND factory_project_id = $2 \
 ORDER BY board_key, \"position\"";
 

@@ -86,26 +86,11 @@ pub fn build_authorize_url(client_id: &str, redirect_uri: &str, state: &str) -> 
         ("state", state),
         ("prompt", "consent"),
     ];
-    let query = pairs
-        .iter()
-        .map(|(k, v)| format!("{}={}", form_encode(k), form_encode(v)))
-        .collect::<Vec<_>>()
-        .join("&");
-    format!("{AUTHORIZE_URL}?{query}")
-}
-
-fn form_encode(value: &str) -> String {
-    let mut out = String::with_capacity(value.len());
-    for byte in value.bytes() {
-        match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'*' | b'-' | b'.' | b'_' => {
-                out.push(char::from(byte));
-            }
-            b' ' => out.push('+'),
-            other => out.push_str(&format!("%{other:02X}")),
-        }
-    }
-    out
+    let url = format!("{AUTHORIZE_URL}?");
+    let start = url.len();
+    form_urlencoded::Serializer::for_suffix(url, start)
+        .extend_pairs(pairs)
+        .finish()
 }
 
 impl OAuthApp<'_> {
@@ -184,11 +169,12 @@ pub fn normalize_token_response(
     }
     let body: Value =
         serde_json::from_str(&response.body).map_err(|e| LinearError::Transport(e.to_string()))?;
-    let access_token = body["access_token"]
-        .as_str()
+    let access_token = body
+        .get("access_token")
+        .and_then(Value::as_str)
         .filter(|t| !t.is_empty())
         .ok_or(LinearError::TokenNoAccessToken { label })?;
-    let expires_at_ms = match body["expires_in"].as_f64() {
+    let expires_at_ms = match body.get("expires_in").and_then(Value::as_f64) {
         Some(secs) => {
             // Linear supplies a duration in seconds. Refuse nonsensical or
             // unrepresentable values rather than allowing float-to-int
@@ -212,9 +198,12 @@ pub fn normalize_token_response(
     };
     Ok(TokenSet {
         access_token: access_token.to_owned(),
-        refresh_token: body["refresh_token"].as_str().map(str::to_owned),
+        refresh_token: body
+            .get("refresh_token")
+            .and_then(Value::as_str)
+            .map(str::to_owned),
         expires_at_ms,
-        scope: body["scope"].as_str().map(str::to_owned),
+        scope: body.get("scope").and_then(Value::as_str).map(str::to_owned),
     })
 }
 

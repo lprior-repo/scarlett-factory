@@ -1,6 +1,6 @@
 const SCARLETT_HTTP: &str = include_str!("../../../verification/tla/ScarlettHTTP.tla");
 const ROUTE_REGISTRY: &str =
-    include_str!("../../../crates/scarlett-server/src/api/factory-route-registry.generated.rs");
+    include_str!("../../scarlett-server/src/api/http/route-registry-api.generated.rs");
 
 #[test]
 fn superseded_a2a_operations_are_absent_from_model_and_router_metadata() {

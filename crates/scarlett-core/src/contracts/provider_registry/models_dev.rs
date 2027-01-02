@@ -107,7 +107,12 @@ pub fn fetch_providers(data: &Value) -> Result<Gateway, TransformError> {
     let mut gateway = Gateway {
         id: GATEWAY_ID,
         providers: Vec::new(),
-        capabilities: Capabilities::default(),
+        capabilities: Capabilities {
+            attachment: Map::new(),
+            temperature: Map::new(),
+            structured_output: Map::new(),
+            reasoning: Map::new(),
+        },
     };
     for (provider_id, info) in top_level_entries(data)? {
         if EXCLUDED_PROVIDERS.contains(&provider_id.as_str()) {
@@ -180,11 +185,10 @@ fn provider_config(
     if !installed {
         config.insert("apiKeyHeader".to_owned(), json!("Authorization"));
     }
-    let name = info
-        .get("name")
-        .filter(|name| truthy(Some(*name)))
-        .cloned()
-        .unwrap_or_else(|| json!(capitalize_first(provider_id)));
+    let name = match info.get("name").filter(|name| truthy(Some(*name))) {
+        Some(name) => name.clone(),
+        None => json!(capitalize_first(provider_id)),
+    };
     config.insert("name".to_owned(), name);
     config.insert("models".to_owned(), json!(sorted_ids(entries, |_| true)));
     let release = release_dates(entries);

@@ -6,6 +6,7 @@ fn draft_conditions(
     mut draft_condition_rows: Signal<Vec<super::super::conditions::ConditionDraft>>,
     mut draft_condition_operator: Signal<String>,
 ) -> Element {
+    let rows = draft_condition_rows.read();
     rsx! {
         label { input { r#type: "checkbox", name: "conditions-enabled", checked: draft_conditions_enabled(), disabled: busy(),
             onchange: move |event| draft_conditions_enabled.set(event.checked()) }
@@ -13,30 +14,47 @@ fn draft_conditions(
         if draft_conditions_enabled() {
             fieldset {
                 legend { "Condition (AND or OR)" }
-            select { name: "conditions-operator", disabled: busy(), value: "{draft_condition_operator}",
+            select { name: "conditions-operator", aria_label: "Condition group operator", disabled: busy(), value: "{draft_condition_operator}",
                 oninput: move |event| draft_condition_operator.set(event.value()),
-                option { value: "AND", "AND" }
-                option { value: "OR", "OR" }
+                option { value: "AND", selected: draft_condition_operator() == "AND", "AND" }
+                option { value: "OR", selected: draft_condition_operator() == "OR", "OR" }
             }
             input { r#type: "hidden", name: "condition-count", value: "{draft_condition_rows.read().len()}" }
-            for (index, row) in draft_condition_rows().iter().enumerate() {
+            for (index, row) in rows.iter().enumerate() {
                 fieldset { key: "draft-condition-{index}",
-                    select { name: "condition-{index}-field", disabled: busy(), value: "{row.field}",
+                    select { name: "condition-{index}-field", aria_label: "Condition {index} field", disabled: busy(), value: "{row.field}",
                         oninput: move |event| draft_condition_rows.with_mut(|rows| rows[index].field = event.value()),
-                        for field in CONDITION_FIELDS { option { value: "{field}", "{field}" } }
+                        for field in CONDITION_FIELDS {
+                            option { value: "{field}", selected: row.field == *field, "{field}" }
+                        }
                     }
-                    select { name: "condition-{index}-operator", disabled: busy(), value: "{row.operator}",
-                        oninput: move |event| draft_condition_rows.with_mut(|rows| rows[index].operator = event.value()),
-                        for operator in CONDITION_OPERATORS { option { value: "{operator}", "{operator}" } }
+                    select { name: "condition-{index}-operator", aria_label: "Condition {index} operator", disabled: busy(), value: "{row.operator}",
+                        oninput: {
+                            let row_operator = row.operator.clone();
+                            move |event: FormEvent| {
+                            let operator = event.value();
+                            let was_list = matches!(row_operator.as_str(), "in" | "not_in");
+                            let is_list = matches!(operator.as_str(), "in" | "not_in");
+                            draft_condition_rows.with_mut(|rows| {
+                                rows[index].operator = operator;
+                                if was_list && !is_list {
+                                    rows[index].value = rows[index].value.trim_end_matches('\n').to_owned();
+                                }
+                            });
+                            }
+                        },
+                        for operator in CONDITION_OPERATORS {
+                            option { value: "{operator}", selected: row.operator == *operator, "{operator}" }
+                        }
                     }
                     if !matches!(row.operator.as_str(), "exists" | "not_exists") {
-                        select { name: "condition-{index}-value-type", disabled: busy(), value: "{row.value_type}",
+                        select { name: "condition-{index}-value-type", aria_label: "Condition {index} value type", disabled: busy(), value: "{row.value_type}",
                             oninput: move |event| draft_condition_rows.with_mut(|rows| rows[index].value_type = match event.value().as_str() { "number" => "number", "boolean" => "boolean", "mixed" => "mixed", _ => "string" }),
-                            option { value: "string", "Text" }
-                            option { value: "number", "Number" }
-                            option { value: "boolean", "True / false" }
+                            option { value: "string", selected: row.value_type == "string", "Text" }
+                            option { value: "number", selected: row.value_type == "number", "Number" }
+                            option { value: "boolean", selected: row.value_type == "boolean", "True / false" }
                             if matches!(row.operator.as_str(), "in" | "not_in") {
-                                option { value: "mixed", "Mixed scalar list" }
+                                option { value: "mixed", selected: row.value_type == "mixed", "Mixed scalar list" }
                             }
                         }
                         label { "Value (lists: one value per line)"
@@ -60,6 +78,7 @@ fn draft_target(
     busy: Signal<bool>,
     mut draft_board: Signal<String>,
     mut draft_phase: Signal<String>,
+    mut draft_move: Signal<String>,
     catalog: Option<crate::api::BoardCatalog>,
 ) -> Element {
     let missing_draft_phase = draft_phase()
@@ -84,33 +103,35 @@ fn draft_target(
             },
             if let Some(catalog) = &catalog {
                 for board in &catalog.boards {
-                    option { key: "{board.id}", value: "{board.id}", "{board.title}" }
+                    option { key: "{board.id}", value: "{board.id}", selected: board.id == draft_board(), "{board.title}" }
                 }
             }
         }
         label { r#for: "draft-target-phase", "Target phase" }
         select { id: "draft-target-phase", name: "target-phase", disabled: busy(), value: "{draft_phase}",
             oninput: move |event| draft_phase.set(event.value()),
-            option { value: "", "No phase" }
+            option { value: "", selected: draft_phase().is_empty(), "No phase" }
             if let Some(catalog) = &catalog {
                 for board in &catalog.boards {
                     if board.id == draft_board() {
                         for phase in &board.phases {
-                            option { key: "{board.id}::{phase.id}", value: "{board.id}::{phase.id}", "{phase.title}" }
+                            option { key: "{board.id}::{phase.id}", value: "{board.id}::{phase.id}",
+                                selected: draft_phase() == format!("{}::{}", board.id, phase.id), "{phase.title}" }
                         }
                     }
                 }
             }
             if let Some(phase_key) = &missing_draft_phase {
-                option { value: "{draft_phase}", "Unavailable phase: {phase_key}" }
+                option { value: "{draft_phase}", selected: true, "Unavailable phase: {phase_key}" }
             }
         }
         label { r#for: "draft-target-move", "Move existing card to board" }
-        select { id: "draft-target-move", name: "target-move-board", disabled: busy(),
-            option { value: "", "Do not move" }
+        select { id: "draft-target-move", name: "target-move-board", disabled: busy(), value: "{draft_move}",
+            oninput: move |event| draft_move.set(event.value()),
+            option { value: "", selected: draft_move().is_empty(), "Do not move" }
             if let Some(catalog) = &catalog {
                 for board in &catalog.boards {
-                    option { value: "{board.id}", "{board.title}" }
+                    option { value: "{board.id}", selected: board.id == draft_move(), "{board.title}" }
                 }
             }
         }
@@ -125,6 +146,7 @@ struct CreateRule {
     error: Signal<Option<String>>,
     draft_board: Signal<String>,
     draft_phase: Signal<String>,
+    draft_move: Signal<String>,
 }
 impl CreateRule {
     fn submit(self, catalog: Option<crate::api::BoardCatalog>) -> impl FnMut(Event<FormData>) {
@@ -137,19 +159,22 @@ impl CreateRule {
             mut error,
             draft_board,
             draft_phase,
+            draft_move,
         } = self;
         move |event: Event<FormData>| {
             event.prevent_default();
-            let initial_target = Target {
-                board_key: draft_board(),
-                phase_key: draft_phase()
-                    .split_once("::")
-                    .filter(|(board, _)| *board == draft_board())
-                    .map(|(_, phase)| phase.to_owned()),
-                move_to_board_key: form_text(&event, "target-move-board")
-                    .filter(|value| !value.is_empty()),
-                join_closed_issue: false,
-                extra: serde_json::Map::new(),
+            let initial_target = match super::edited_target(
+                &draft_board(),
+                &draft_phase(),
+                &draft_move(),
+                false,
+                &serde_json::Map::new(),
+            ) {
+                Ok(target) => target,
+                Err(problem) => {
+                    error.set(Some(problem));
+                    return;
+                }
             };
             let fields = match RuleFields::read(&event, &STATUS_EVENTS, &initial_target) {
                 Ok(fields) => fields,
@@ -201,6 +226,7 @@ pub(in crate::intake) fn RuleForm(
     let catalog = use_board_catalog();
     let draft_board = use_signal(|| board_key.clone());
     let draft_phase = use_signal(String::new);
+    let draft_move = use_signal(String::new);
     let draft_condition_rows = use_signal(|| vec![empty_condition_draft()]);
     let draft_condition_operator = use_signal(|| "AND".to_owned());
     let draft_conditions_enabled = use_signal(|| false);
@@ -213,6 +239,7 @@ pub(in crate::intake) fn RuleForm(
         error,
         draft_board,
         draft_phase,
+        draft_move,
     };
     let submit = create.submit(catalog.clone());
     rsx! {
@@ -220,7 +247,7 @@ pub(in crate::intake) fn RuleForm(
                 onsubmit: submit,
             label { r#for: "draft-name", "Name" }
             input { id: "draft-name", name: "name", required: true }
-            {draft_target(busy,draft_board,draft_phase,catalog)}
+            {draft_target(busy,draft_board,draft_phase,draft_move,catalog)}
             label { input { r#type: "checkbox", name: "enabled", checked: true } "Enabled" }
             {draft_conditions(busy,draft_conditions_enabled,draft_condition_rows,draft_condition_operator)}
             fieldset {

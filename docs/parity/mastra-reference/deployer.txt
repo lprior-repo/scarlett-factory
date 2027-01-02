@@ -1,4 +1,0 @@
-mastra-reference:https://mastra.ai/reference/deployer | pending | deployer | parity/source/mastra-reference.md:141 | Deployer | - | -
-mastra-reference:https://mastra.ai/reference/deployer/cloudflare | pending | deployer | parity/source/mastra-reference.md:140 | Cloudflare | - | -
-mastra-reference:https://mastra.ai/reference/deployer/netlify | pending | deployer | parity/source/mastra-reference.md:142 | Netlify | - | -
-mastra-reference:https://mastra.ai/reference/deployer/vercel | pending | deployer | parity/source/mastra-reference.md:143 | Vercel | - | -

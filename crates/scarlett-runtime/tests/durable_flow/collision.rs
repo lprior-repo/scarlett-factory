@@ -61,7 +61,7 @@ async fn colliding_projects_share_owner_but_keep_all_authority_scoped() -> Resul
     let shard_a = shard::for_project(&project_a);
     assert_eq!(shard_a, shard::for_project(&project_b));
     sqlx::query(
-        "INSERT INTO flow.budget (project_id, ceiling, reserved) VALUES ($1, 7, 0), ($2, 11, 0)",
+        "INSERT INTO flow.budget (project_id, ceiling, reserved) VALUES ($1, 7, 0), ($2, 11, 0) ON CONFLICT (project_id) DO UPDATE SET ceiling = EXCLUDED.ceiling",
     )
     .bind(&project_a)
     .bind(&project_b)

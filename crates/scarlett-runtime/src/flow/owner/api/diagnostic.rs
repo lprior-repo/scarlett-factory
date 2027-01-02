@@ -6,7 +6,7 @@ use std::fmt;
 /// time; it never echoes input, unknown keys, node names or raw parser
 /// messages. The only dynamic data is the 1-based source location, which
 /// is useful for browser rendering and carries no input content.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct SourceDiagnostic {
     reason: &'static str,
     location: Option<(usize, usize)>,
@@ -20,17 +20,12 @@ impl SourceDiagnostic {
         }
     }
 
-    /// Map a parser error to an allowlisted static reason.
-    ///
-    /// Exact static messages keep their meaning; messages that interpolate
-    /// input (keys, node names, kinds, fields) collapse to a static
-    /// generic reason so the browser never sees the submitted source.
-    pub(super) fn yaml(message: &str, line: usize, column: usize) -> Self {
+    fn exact(message: &str) -> Option<&'static str> {
         let reason = match message {
-            // Exact static messages from the YAML parser (literal copies
-            // keep the reason `&'static str` and input-free).
             "nodes must be a mapping" => "nodes must be a mapping",
             "invalid node count" => "invalid node count",
+            "invalid stall_timeout duration" => "invalid stall_timeout duration",
+            "goal must be a nonblank string" => "goal must be a nonblank string",
             "expected named node mapping" => "expected named node mapping",
             "unknown node" => "unknown node reference",
             "name must be a nonblank string" => "name must be a nonblank string",
@@ -47,18 +42,48 @@ impl SourceDiagnostic {
             "expected a step mapping" => "expected a step mapping",
             "step requires id" => "step requires id",
             "expected a unique identifier" => "expected a unique identifier",
-            "needs must be a list of earlier step ids" => "needs must be a list of earlier step ids",
+            "needs must be a list of earlier step ids" => {
+                "needs must be a list of earlier step ids"
+            }
             "dependency allocation failed" => "dependency allocation failed",
             "node must be a mapping" => "node must be a mapping",
             "node index exceeds the supported range" => "node index exceeds the supported range",
-            "fresh_workspace is required for scope reentry" => "fresh_workspace is required for scope reentry",
+            "fresh_workspace is required for scope reentry" => {
+                "fresh_workspace is required for scope reentry"
+            }
             "invalid workflow" => "invalid workflow",
             "invalid or duplicate scope" => "invalid or duplicate scope",
             "scopes must be a mapping or list" => "scopes must be a mapping or list",
             "scope limit exceeded" => "scope limit exceeded",
             "expected scope name" => "expected scope name",
             "source too large" => "source too large",
-            // Static prefix, input-derived suffix: keep only the static part.
+            "handler steps cannot declare needs, on_error, finish, ask, together, choose, for_each, splice, retry or timeout" => {
+                "handler steps cannot declare needs, on_error, finish, ask, together, choose, for_each, splice, retry or timeout"
+            }
+            "invalid route" => "invalid route",
+            "join conflicts with the preceding on_error" => {
+                "join conflicts with the preceding on_error"
+            }
+            "on_error must be a list of steps" => "on_error must be a list of steps",
+            "on_error must hold 1..64 steps" => "on_error must hold 1..64 steps",
+            "on_error owner is missing" => "on_error owner is missing",
+            "retry.attempts exceeds the supported maximum of 100" => {
+                "retry.attempts exceeds the supported maximum of 100"
+            }
+            "timeout cannot be combined with budget" => "timeout cannot be combined with budget",
+            "retry, timeout and on_error are not supported in workflows that use choose" => {
+                "retry, timeout and on_error are not supported in workflows that use choose"
+            }
+            "retry, timeout and on_error apply only to run or engine steps, not to noop, set, finish, ask or bare steps" => {
+                "retry, timeout and on_error apply only to run or engine steps, not to noop, set, finish, ask or bare steps"
+            }
+            _ => return None,
+        };
+        Some(reason)
+    }
+
+    fn interpolated(message: &str) -> &'static str {
+        match message {
             _ if message.starts_with("unknown workflow key ") => "unknown workflow key",
             _ if message.starts_with("unknown node key: ") => "unknown node key",
             _ if message.starts_with("unknown scope: ") => "unknown scope reference",
@@ -90,9 +115,19 @@ impl SourceDiagnostic {
             _ if message.ends_with(" must be a positive 32-bit integer") => "invalid integer field",
             _ if message.ends_with(" must be a positive integer") => "invalid integer field",
             _ if message.ends_with(" must be an object") => "invalid object field",
-            // Anything else (including "{name}: {detail}" serial forms and
-            // raw parser errors) is a generic, static fallback.
             _ => "invalid workflow YAML",
+        }
+    }
+
+    /// Map a parser error to an allowlisted static reason.
+    ///
+    /// Exact static messages keep their meaning; messages that interpolate
+    /// input (keys, node names, kinds, fields) collapse to a static
+    /// generic reason so the browser never sees the submitted source.
+    pub(super) fn yaml(message: &str, line: usize, column: usize) -> Self {
+        let reason = match Self::exact(message) {
+            Some(reason) => reason,
+            None => Self::interpolated(message),
         };
         Self {
             reason,
@@ -144,16 +179,53 @@ mod tests {
         );
         assert!(!diagnostic.browser_message().contains("private_field"));
         let diagnostic = SourceDiagnostic::yaml("nodes: [", 0, 0);
-        assert_eq!(diagnostic.browser_message(), "invalid workflow YAML at line 1, column 1");
+        assert_eq!(
+            diagnostic.browser_message(),
+            "invalid workflow YAML at line 1, column 1"
+        );
+    }
+
+    #[test]
+    fn step_policy_messages_reach_the_browser() {
+        for message in [
+            "handler steps cannot declare needs, on_error, finish, ask, together, choose, for_each, splice, retry or timeout",
+            "invalid route",
+            "join conflicts with the preceding on_error",
+            "on_error must be a list of steps",
+            "on_error must hold 1..64 steps",
+            "on_error owner is missing",
+            "retry.attempts exceeds the supported maximum of 100",
+            "timeout cannot be combined with budget",
+            "retry, timeout and on_error are not supported in workflows that use choose",
+            "retry, timeout and on_error apply only to run or engine steps, not to noop, set, finish, ask or bare steps",
+        ] {
+            let diagnostic = SourceDiagnostic::yaml(message, 3, 1);
+            assert_eq!(
+                diagnostic.browser_message(),
+                format!("{message} at line 3, column 1")
+            );
+        }
     }
 
     #[test]
     fn yaml_interpolated_messages_collapse_to_static_reasons() {
         for (message, expected) in [
-            ("unknown node key: secret_key", "unknown node key at line 1, column 1"),
-            ("unknown scope: private_scope", "unknown scope reference at line 1, column 1"),
-            ("invalid noop config: {error}", "invalid noop config at line 1, column 1"),
-            ("secret_node: invalid node key: x", "invalid workflow YAML at line 1, column 1"),
+            (
+                "unknown node key: secret_key",
+                "unknown node key at line 1, column 1",
+            ),
+            (
+                "unknown scope: private_scope",
+                "unknown scope reference at line 1, column 1",
+            ),
+            (
+                "invalid noop config: {error}",
+                "invalid noop config at line 1, column 1",
+            ),
+            (
+                "secret_node: invalid node key: x",
+                "invalid workflow YAML at line 1, column 1",
+            ),
         ] {
             let diagnostic = SourceDiagnostic::yaml(message, 1, 1);
             assert_eq!(diagnostic.browser_message(), expected);

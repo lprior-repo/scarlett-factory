@@ -51,6 +51,7 @@ pub struct StageEntry<'a> {
 pub struct CardInput<'a, B> {
     pub board: B,
     pub created_at_ms: i64,
+    pub requested_at_ms: i64,
     pub has_factory_run: bool,
     pub source: Option<(&'a str, &'a str)>,
     pub stage_history: &'a [StageEntry<'a>],
@@ -171,47 +172,33 @@ where
     }
     let w = window;
     let runs: Vec<&CardInput<'a, B>> = cards.iter().filter(|c| c.has_factory_run).collect();
-
-    let board_start = runs
-        .iter()
-        .map(|c| utc_day_start(c.created_at_ms))
-        .min()
-        .unwrap_or(utc_day_start(w.start_ms));
-    let mut by_day = BTreeMap::<i64, u64>::new();
-    let mut day = utc_day_start(w.start_ms).max(board_start);
-    while day < w.end_ms {
-        by_day.insert(day, 0);
-        day += DAY_MS;
-    }
-    let mut lead_times: Vec<i64> = Vec::new();
-    for card in &runs {
-        for e in card.stage_history {
-            if !in_window(e.entered_at_ms, w)
-                || outcome_of(&card.board, e.stage) != PhaseOutcome::Completed
-            {
-                continue;
-            }
-            *by_day.entry(utc_day_start(e.entered_at_ms)).or_default() += 1;
-            lead_times.push(e.entered_at_ms.saturating_sub(card.created_at_ms).max(0));
+    let by_day = day_buckets(&runs, w, &outcome_of);
+    let mut lead_times = Vec::new();
+    for card in cards {
+        let first_delivery = card
+            .stage_history
+            .iter()
+            .filter(|entry| {
+                entry.entered_at_ms >= card.requested_at_ms
+                    && outcome_of(&card.board, entry.stage) == PhaseOutcome::Completed
+            })
+            .map(|entry| entry.entered_at_ms)
+            .min();
+        if let Some(delivered_at) = first_delivery.filter(|&time| in_window(time, w)) {
+            lead_times.push(delivered_at.saturating_sub(card.requested_at_ms));
         }
     }
     let throughput = by_day
         .into_iter()
         .map(|(day, count)| {
-            let date = DateTime::from_timestamp_millis(day)
-                .ok_or(MetricsError::DateOutOfRange)?
-                .format("%Y-%m-%d")
-                .to_string();
+            let date = match DateTime::from_timestamp_millis(day) {
+                Some(datetime) => datetime.format("%Y-%m-%d").to_string(),
+                None => return Err(MetricsError::DateOutOfRange),
+            };
             Ok(DayCount { date, count })
         })
         .collect::<Result<Vec<_>, MetricsError>>()?;
-    lead_times.sort_unstable();
-    let lead_time = LeadTime {
-        median_ms: percentile_nearest_rank(&lead_times, 0.5),
-        p90_ms: percentile_nearest_rank(&lead_times, 0.9),
-        samples: lead_times.len() as u64,
-    };
-
+    let lead_time = lead_time_summary(&mut lead_times);
     let wip_total = runs
         .iter()
         .filter(|c| {
@@ -219,8 +206,75 @@ where
                 .iter()
                 .any(|s| outcome_of(&c.board, s) == PhaseOutcome::Pipeline)
         })
-        .count() as u64;
+        .count();
+    let wip_total = match u64::try_from(wip_total) {
+        Ok(total) => total,
+        Err(_) => u64::MAX,
+    };
+    let source_mix = source_mix(&runs, w);
+    let agent_coverage = agent_coverage(&runs, w, &outcome_of);
+    let days_covered = match u64::try_from(throughput.len()) {
+        Ok(days) => days,
+        Err(_) => u64::MAX,
+    };
 
+    Ok(FactoryMetrics {
+        days_covered,
+        throughput,
+        lead_time,
+        wip_total,
+        source_mix,
+        agent_coverage,
+    })
+}
+
+fn day_buckets<'a, B, F>(
+    runs: &[&CardInput<'a, B>],
+    w: Window,
+    outcome_of: &F,
+) -> BTreeMap<i64, u64>
+where
+    F: Fn(&B, &str) -> PhaseOutcome,
+{
+    let board_start = match runs.iter().map(|c| utc_day_start(c.created_at_ms)).min() {
+        Some(start) => start,
+        None => utc_day_start(w.start_ms),
+    };
+    let mut by_day = BTreeMap::<i64, u64>::new();
+    let mut day = utc_day_start(w.start_ms).max(board_start);
+    for _ in 0..=MAX_WINDOW_DAYS {
+        if day >= w.end_ms {
+            break;
+        }
+        by_day.insert(day, 0);
+        day += DAY_MS;
+    }
+    for card in runs {
+        for e in card.stage_history {
+            if !in_window(e.entered_at_ms, w)
+                || outcome_of(&card.board, e.stage) != PhaseOutcome::Completed
+            {
+                continue;
+            }
+            *by_day.entry(utc_day_start(e.entered_at_ms)).or_default() += 1;
+        }
+    }
+    by_day
+}
+
+fn lead_time_summary(lead_times: &mut [i64]) -> LeadTime {
+    lead_times.sort_unstable();
+    LeadTime {
+        median_ms: percentile_nearest_rank(lead_times, 0.5),
+        p90_ms: percentile_nearest_rank(lead_times, 0.9),
+        samples: match u64::try_from(lead_times.len()) {
+            Ok(samples) => samples,
+            Err(_) => u64::MAX,
+        },
+    }
+}
+
+fn source_mix<'a, B>(runs: &[&CardInput<'a, B>], w: Window) -> Vec<SourceCount> {
     let mut src_index: HashMap<String, usize> = HashMap::new();
     let mut source_mix: Vec<SourceCount> = Vec::new();
     for card in runs.iter().filter(|c| in_window(c.created_at_ms, w)) {
@@ -229,7 +283,11 @@ where
             None => "manual".to_owned(),
         };
         match src_index.get(&key) {
-            Some(&i) => source_mix[i].count += 1,
+            Some(&i) => {
+                if let Some(source) = source_mix.get_mut(i) {
+                    source.count += 1;
+                }
+            }
             None => {
                 src_index.insert(key.clone(), source_mix.len());
                 source_mix.push(SourceCount {
@@ -240,17 +298,7 @@ where
         }
     }
     source_mix.sort_by_key(|source| std::cmp::Reverse(source.count));
-
-    let agent_coverage = agent_coverage(&runs, w, &outcome_of);
-
-    Ok(FactoryMetrics {
-        days_covered: throughput.len() as u64,
-        throughput,
-        lead_time,
-        wip_total,
-        source_mix,
-        agent_coverage,
-    })
+    source_mix
 }
 
 fn agent_coverage<'a, B, F>(
@@ -264,71 +312,138 @@ where
     let mut row_index: HashMap<&'a str, usize> = HashMap::new();
     let mut rows: Vec<StageCoverage> = Vec::new();
     for card in runs {
-        let h = card.stage_history;
-        let mut rework = vec![false; h.len()];
-        let mut later: HashSet<&str> = HashSet::new();
-        for i in (0..h.len()).rev() {
-            rework[i] = later.contains(&h[i].stage);
-            if h[i].entered_at_ms < w.end_ms {
-                later.insert(h[i].stage);
-            }
-        }
-        let mut held: Option<(bool, bool)> = None;
-        for i in 0..h.len() {
-            let e = &h[i];
-            if outcome_of(&card.board, e.stage) != PhaseOutcome::Pipeline {
-                continue;
-            }
-            let Some(exit) = e.exited_at_ms else { continue };
-            if !in_window(exit, w) {
-                continue;
-            }
-            let idx = *row_index.entry(e.stage).or_insert_with(|| {
-                rows.push(StageCoverage {
-                    stage: e.stage.to_owned(),
-                    passes: 0,
-                    by_agent: 0,
-                    outcomes: OutcomeCounts::default(),
-                });
-                rows.len() - 1
-            });
-            rows[idx].passes += 1;
-            if !is_agent_actor(e.exited_by) {
-                continue;
-            }
-            rows[idx].by_agent += 1;
-            if rework[i] {
-                rows[idx].outcomes.reworked += 1;
-                continue;
-            }
-            let (any_done, any_canceled) = *held.get_or_insert_with(|| {
-                let mut done = false;
-                let mut canceled = false;
-                for x in h.iter().filter(|x| held_at(x, w.end_ms)) {
-                    match outcome_of(&card.board, x.stage) {
-                        PhaseOutcome::Completed => done = true,
-                        PhaseOutcome::Canceled => canceled = true,
-                        _ => {}
-                    }
-                }
-                (done, canceled)
-            });
-            if any_done {
-                rows[idx].outcomes.done += 1;
-            } else if any_canceled {
-                rows[idx].outcomes.canceled += 1;
-            } else {
-                rows[idx].outcomes.in_flight += 1;
-            }
-        }
+        card_coverage(card, w, outcome_of, &mut row_index, &mut rows);
     }
     rows
+}
+
+fn rework_flags<'a, B>(card: &CardInput<'a, B>, w: Window) -> Vec<bool> {
+    let h = card.stage_history;
+    let mut rework = vec![false; h.len()];
+    let mut later: HashSet<&str> = HashSet::new();
+    for (i, e) in h.iter().enumerate().rev() {
+        if let Some(flag) = rework.get_mut(i) {
+            *flag = later.contains(&e.stage);
+        }
+        if e.entered_at_ms < w.end_ms {
+            later.insert(e.stage);
+        }
+    }
+    rework
+}
+
+fn card_coverage<'a, B, F>(
+    card: &CardInput<'a, B>,
+    w: Window,
+    outcome_of: &F,
+    row_index: &mut HashMap<&'a str, usize>,
+    rows: &mut Vec<StageCoverage>,
+) where
+    F: Fn(&B, &str) -> PhaseOutcome,
+{
+    let h = card.stage_history;
+    let rework = rework_flags(card, w);
+    let mut held: Option<(bool, bool)> = None;
+    for (i, e) in h.iter().enumerate() {
+        if outcome_of(&card.board, e.stage) != PhaseOutcome::Pipeline {
+            continue;
+        }
+        let Some(exit) = e.exited_at_ms else {
+            continue;
+        };
+        if !in_window(exit, w) {
+            continue;
+        }
+        let idx = *row_index.entry(e.stage).or_insert_with(|| {
+            rows.push(StageCoverage {
+                stage: e.stage.to_owned(),
+                passes: 0,
+                by_agent: 0,
+                outcomes: OutcomeCounts {
+                    done: 0,
+                    canceled: 0,
+                    reworked: 0,
+                    in_flight: 0,
+                },
+            });
+            rows.len() - 1
+        });
+        let Some(row) = rows.get_mut(idx) else {
+            continue;
+        };
+        row.passes += 1;
+        if !is_agent_actor(e.exited_by) {
+            continue;
+        }
+        row.by_agent += 1;
+        if matches!(rework.get(i), Some(true)) {
+            row.outcomes.reworked += 1;
+            continue;
+        }
+        let (any_done, any_canceled) = *held.get_or_insert_with(|| {
+            let mut done = false;
+            let mut canceled = false;
+            for x in h.iter().filter(|x| held_at(x, w.end_ms)) {
+                match outcome_of(&card.board, x.stage) {
+                    PhaseOutcome::Completed => done = true,
+                    PhaseOutcome::Canceled => canceled = true,
+                    _ => {}
+                }
+            }
+            (done, canceled)
+        });
+        if any_done {
+            row.outcomes.done += 1;
+        } else if any_canceled {
+            row.outcomes.canceled += 1;
+        } else {
+            row.outcomes.in_flight += 1;
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::{CardInput, PhaseOutcome, StageEntry, Window, compute_factory_metrics};
     use serde_json::json;
+
+    #[test]
+    fn lead_time_counts_first_delivery_once_even_after_reentry() {
+        let history = [
+            StageEntry {
+                stage: "done",
+                entered_at_ms: 150,
+                exited_at_ms: Some(160),
+                exited_by: None,
+            },
+            StageEntry {
+                stage: "done",
+                entered_at_ms: 100,
+                exited_at_ms: Some(110),
+                exited_by: None,
+            },
+        ];
+        let card = CardInput {
+            board: (),
+            created_at_ms: 0,
+            requested_at_ms: 20,
+            has_factory_run: false,
+            source: None,
+            stage_history: &history,
+            current_stages: &[],
+        };
+        let outcome = |_: &(), stage: &str| {
+            if stage == "done" {
+                PhaseOutcome::Completed
+            } else {
+                PhaseOutcome::Pipeline
+            }
+        };
+        let metrics = compute_factory_metrics(&[card], Window { start_ms: 0, end_ms: 200 }, outcome).unwrap();
+        assert_eq!(metrics.to_json()["leadTime"], json!({"samples": 1, "medianMs": 80, "p90Ms": 80}));
+        let later = compute_factory_metrics(&[card], Window { start_ms: 120, end_ms: 200 }, outcome).unwrap();
+        assert_eq!(later.to_json()["leadTime"], json!({"samples": 0, "medianMs": null, "p90Ms": null}));
+    }
 
     #[test]
     fn stage_coverage_counts_each_reentry_without_counting_a_card_twice() {
@@ -356,6 +471,7 @@ mod tests {
         let card = CardInput {
             board: (),
             created_at_ms: 10,
+            requested_at_ms: 10,
             has_factory_run: true,
             source: Some(("tracker", "issue")),
             stage_history: &history,
@@ -426,6 +542,7 @@ mod tests {
         let card = CardInput {
             board: (),
             created_at_ms: 10,
+            requested_at_ms: 10,
             has_factory_run: true,
             source: None,
             stage_history: &history,

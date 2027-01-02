@@ -74,8 +74,8 @@ impl Inner {
     }
 }
 
-impl Compiling<'_> {
-    fn row(&self, key: &str) -> Option<&StoredBoard> {
+impl<'a> Compiling<'a> {
+    fn row(&self, key: &str) -> Option<&'a StoredBoard> {
         self.rows.iter().rev().find(|row| row.key == key)
     }
 
@@ -118,10 +118,9 @@ impl Compiling<'_> {
                 self.details.delete(id);
                 continue;
             }
-            let row = row.clone();
-            match merge_code_behaviour(&row, &code.board) {
-                Err(error) => self.report(&row, vec![could_not_load(&row.key, error.message())]),
-                Ok(merged) => self.merged(&row, code.board.id(), merged.board, merged.problems),
+            match merge_code_behaviour(row, &code.board) {
+                Err(error) => self.report(row, vec![could_not_load(&row.key, error.message())]),
+                Ok(merged) => self.merged(row, code.board.id(), merged.board, merged.problems),
             }
         }
     }
@@ -130,25 +129,26 @@ impl Compiling<'_> {
         self.report(row, problems.clone());
         let mut all = problems;
         all.extend(self.skill_problems(&board));
-        let details = self
+        let known = self
             .details
             .0
             .iter()
             .find(|(key, _)| key == id)
-            .map(|(_, known)| known.clone())
+            .map(|(_, known)| (known.source, known.editable))
             .or_else(|| {
                 self.inner
                     .code_details
                     .iter()
                     .find(|(key, _)| key == id)
-                    .map(|(_, known)| known.clone())
+                    .map(|(_, known)| (known.source, known.editable))
             });
-        if let Some(known) = details {
+        if let Some((source, editable)) = known {
             self.details.set(
                 id,
                 BoardDetails {
+                    source,
+                    editable,
                     problems: all,
-                    ..known
                 },
             );
         }

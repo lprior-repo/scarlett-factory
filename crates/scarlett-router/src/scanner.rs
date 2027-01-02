@@ -16,8 +16,9 @@ use crate::{
     benchmark::{self, Benchmarks, slug},
     markets::{self, FEEDS, Price, Quote, SI},
     net::{SCAN_CONCURRENCY, get, load, save},
-    scrub, source,
+    source,
 };
+use scarlett_scrub as scrub;
 
 pub const HOT: [&str; 7] = [
     "deepseek-v4.1-flash-1214",

@@ -82,7 +82,7 @@ pub(super) fn encode(record: &Record) -> Result<Stored, Error> {
     })
 }
 
-pub(super) fn decode(record: &Stored) -> Result<Record, Error> {
+pub(crate) fn decode(record: &Stored) -> Result<Record, Error> {
     match record.origin.as_str() {
         "host" => canonical(&record.body).map(Record::Host),
         "engine" => match canonical(&record.body)? {
@@ -113,14 +113,24 @@ fn component(key: &str) -> Result<(u32, &str), Error> {
 
 fn started(active: &Active, execution: u32, body: &str) -> Result<Event, Error> {
     let event = canonical(body)?;
-    let Event::Started {
-        execution: actual,
-        entry,
-        max_executions,
-        ..
-    } = &event
-    else {
-        return Err(invalid());
+    let (actual, entry, max_executions) = match &event {
+        Event::Started {
+            execution,
+            entry,
+            max_executions,
+            ..
+        } => (execution, entry, max_executions),
+        Event::StartedUnder {
+            rules,
+            execution,
+            entry,
+            max_executions,
+            ..
+        } => {
+            scarlett_flow::Rules::from_version(*rules).map_err(|_| invalid())?;
+            (execution, entry, max_executions)
+        }
+        _ => return Err(invalid()),
     };
     let limit = usize::try_from(*max_executions).map_err(|_| invalid())?;
     if active.lease.next_seq != 0
@@ -379,6 +389,12 @@ pub(super) fn inbox(
         None
     } else if let Some(value) = key.strip_prefix("external:cancel:") {
         Some(execution_cancel(value, execution, body)?)
+    } else if let Some(value) = key.strip_prefix("external:release:") {
+        if Uuid::try_parse(value).is_err() || body != "{}" {
+            return Err(invalid());
+        }
+        ready.released = true;
+        None
     } else if let Some(value) = key.strip_prefix("external:recheck:") {
         let (version, request) = component(value)?;
         let (firing, attempt): (FiringId, u32) = canonical(body)?;
@@ -432,15 +448,31 @@ pub(super) fn timer(key: StepKey, kind: String, ready: &mut Ready) -> Result<(),
     }
     assert!(firing.get() != 0);
     assert!(execution < MAX_EXECUTIONS);
+    if matches!(kind.as_str(), "stall" | "run_stall")
+        && ready.events.iter().any(|event| matches!(event, Event::Cancel(Target::Root) | Event::Kill(Target::Root)))
+        && !ready.fired.iter().any(|(_, _, kind)| kind == "run_stall")
+    {
+        return Ok(());
+    }
     let event = match kind.as_str() {
         "retry" => Event::Elapsed { firing, attempt },
-        "timeout" | "cancel_grace" => {
+        "timeout" | "cancel_grace" | "stall" | "run_stall" => {
             if ready.fired.iter().any(|(id, n, previous)| {
                 *id == key.firing && *n == key.attempt && previous != "retry"
             }) {
                 return Ok(());
             }
-            if kind == "timeout" {
+            if kind == "run_stall" {
+                if !ready.events.iter().any(|event| matches!(event, Event::Cancel(Target::Root) | Event::Kill(Target::Root))) {
+                    ready.events.push(Event::Kill(Target::Root));
+                }
+                finished(firing, attempt, Status::Cancelled, "run_inactivity_timeout")
+            } else if kind == "stall" {
+                let mut outcome = steps::failure("step_inactivity_timeout");
+                outcome.status = Status::TimedOut;
+                outcome.output = std::rc::Rc::new(serde_json::json!({"reason":"step_inactivity_timeout"}));
+                Event::Finished { firing, attempt, outcome }
+            } else if kind == "timeout" {
                 finished(firing, attempt, Status::TimedOut, "timeout")
             } else {
                 finished(firing, attempt, Status::Cancelled, "killed")
@@ -554,18 +586,54 @@ mod tests {
     #[test]
     fn leftover_messages_from_an_earlier_execution_are_stale_not_malformed() {
         use crate::flow::store::rejections::Reason;
-        assert_eq!(external_rejection("external:control:0:ask", 1), Some(Reason::Stale));
-        assert_eq!(external_rejection("external:cancel:0", 2), Some(Reason::Stale));
-        assert_eq!(external_rejection("external:recheck:1:x", 2), Some(Reason::Stale));
-        assert_eq!(external_rejection("external:control:1:ask", 1), Some(Reason::Malformed));
-        assert_eq!(external_rejection("external:control:2:ask", 1), Some(Reason::Malformed));
-        assert_eq!(external_rejection("external:control:nope", 1), Some(Reason::Malformed));
-        assert_eq!(external_rejection("external:approve", 1), Some(Reason::UnknownKey));
+        assert_eq!(
+            external_rejection("external:control:0:ask", 1),
+            Some(Reason::Stale)
+        );
+        assert_eq!(
+            external_rejection("external:cancel:0", 2),
+            Some(Reason::Stale)
+        );
+        assert_eq!(
+            external_rejection("external:recheck:1:x", 2),
+            Some(Reason::Stale)
+        );
+        assert_eq!(
+            external_rejection("external:control:1:ask", 1),
+            Some(Reason::Malformed)
+        );
+        assert_eq!(
+            external_rejection("external:control:2:ask", 1),
+            Some(Reason::Malformed)
+        );
+        assert_eq!(
+            external_rejection("external:control:nope", 1),
+            Some(Reason::Malformed)
+        );
+        assert_eq!(
+            external_rejection("external:approve", 1),
+            Some(Reason::UnknownKey)
+        );
         assert_eq!(external_rejection("approve", 0), Some(Reason::UnknownKey));
-        assert_eq!(external_rejection("approve:again", 0), Some(Reason::UnknownKey));
+        assert_eq!(
+            external_rejection("approve:again", 0),
+            Some(Reason::UnknownKey)
+        );
         assert_eq!(external_rejection("step:0:9:1", 0), None);
         assert_eq!(external_rejection("internal:x", 0), None);
         assert_eq!(external_rejection("start", 0), None);
+    }
+
+    #[test]
+    fn explicit_cancellation_wins_over_a_simultaneous_stall() -> Result<(), Error> {
+        let key = StepKey { run_id: Uuid::nil(), execution: 0, firing: 1, attempt: 1 };
+        let mut ready = Ready::default();
+        ready.events.push(Event::Cancel(Target::Root));
+        timer(key, "run_stall".into(), &mut ready)?;
+        timer(key, "stall".into(), &mut ready)?;
+        assert!(matches!(ready.events.as_slice(), [Event::Cancel(Target::Root)]));
+        assert!(ready.fired.is_empty());
+        Ok(())
     }
 
     #[test]
@@ -587,15 +655,29 @@ mod tests {
     }
 }
 
-pub(super) fn external_rejection(key: &str, execution: u32) -> Option<crate::flow::store::rejections::Reason> {
+pub(super) fn external_rejection(
+    key: &str,
+    execution: u32,
+) -> Option<crate::flow::store::rejections::Reason> {
     use crate::flow::store::rejections::Reason;
     let Some(subkind) = key.strip_prefix("external:") else {
         let owner_written = key == "start"
-            || ["step:", "scope:", "child:", "restart:", "control:", "internal:", "machine:"]
-                .iter()
-                .any(|prefix| key.starts_with(prefix));
+            || [
+                "step:",
+                "scope:",
+                "child:",
+                "restart:",
+                "control:",
+                "internal:",
+                "machine:",
+            ]
+            .iter()
+            .any(|prefix| key.starts_with(prefix));
         return (!owner_written).then_some(Reason::UnknownKey);
     };
+    if subkind.starts_with("release:") {
+        return Some(Reason::Malformed);
+    }
     for prefix in ["control:", "cancel:", "recheck:"] {
         if let Some(rest) = subkind.strip_prefix(prefix) {
             let earlier = rest
@@ -603,7 +685,11 @@ pub(super) fn external_rejection(key: &str, execution: u32) -> Option<crate::flo
                 .next()
                 .map(str::parse::<u32>)
                 .is_some_and(|parsed| matches!(parsed, Ok(value) if value < execution));
-            return Some(if earlier { Reason::Stale } else { Reason::Malformed });
+            return Some(if earlier {
+                Reason::Stale
+            } else {
+                Reason::Malformed
+            });
         }
     }
     Some(Reason::UnknownKey)

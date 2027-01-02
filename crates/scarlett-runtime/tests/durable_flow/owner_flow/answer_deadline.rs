@@ -5,7 +5,13 @@ use uuid::Uuid;
 const SOURCE: &str = "nodes:
   confirm:
     step: ask
-    config: {question: 'Confirm?'}
+    config:
+      question: 'Confirm?'
+      prompt: 'Choose a release'
+      question_type: multiple_choice
+      options:
+        - {key: 'yes', label: 'Yes', description: 'Ship now', preview: 'Release notes'}
+        - {key: 'no', label: 'No', description: 'Wait'}
     budget: {timeout: 5m}
 ";
 
@@ -29,6 +35,16 @@ async fn due_timeout_rejects_answer_before_owner_tick() -> Result<(), sqlx::Erro
     assert_eq!(before["status"], "running");
     assert_eq!(before["questions"][0]["node"], "confirm");
     assert_eq!(before["questions"][0]["question"], "Confirm?");
+    assert_eq!(before["questions"][0]["context"], "Choose a release");
+    assert_eq!(before["questions"][0]["question_type"], "multiple_choice");
+    assert_eq!(before["questions"][0]["options"][0]["description"], "Ship now");
+    assert_eq!(before["questions"][0]["options"][0]["preview"], "Release notes");
+    let deadline: String = sqlx::query_scalar(
+        "SELECT due_at::text FROM flow.timer WHERE run_id = $1 AND execution = $2 AND firing = $3 AND attempt = $4 AND kind = 'timeout'",
+    )
+    .bind(run).bind(key.execution).bind(key.firing).bind(key.attempt)
+    .fetch_one(pool).await?;
+    assert_eq!(before["questions"][0]["deadline"], deadline);
 
     // Make the timeout due without letting the owner process it.
     let expired = sqlx::query(
@@ -50,7 +66,7 @@ async fn due_timeout_rejects_answer_before_owner_tick() -> Result<(), sqlx::Erro
     assert_eq!(due["questions"], json!([]));
 
     // The answer is rejected and leaves no durable answer behind.
-    assert!(!owner::answer_execution(pool, &project, key, json!("yes")).await?);
+    assert!(!owner::answer_execution(pool, &project, key, json!("yes"), &scarlett_runtime::api_runs::control::Actor::System("test".into())).await?);
     assert_eq!(wait_key(pool, run).await?, key);
     let answers: i64 =
         sqlx::query_scalar("SELECT count(*) FROM flow.inbox WHERE run_id = $1 AND dedupe_key = $2")

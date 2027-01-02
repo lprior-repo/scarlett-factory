@@ -213,6 +213,7 @@ struct RawRoute {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct RawEscalation {
+    #[serde(default = "default_escalation_attempts")]
     after_failures: u32,
     route: RawTierRoute,
     reason: String,
@@ -222,6 +223,7 @@ struct RawEscalation {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct RawExploration {
+    #[serde(default = "default_exploration_percent")]
     percent: u8,
     route: RawTierRoute,
     reason: String,
@@ -238,6 +240,14 @@ struct RawTierRoute {
     #[serde(default, deserialize_with = "deserialize_effort")]
     effort: Option<String>,
     resources: RawResources,
+}
+
+fn default_escalation_attempts() -> u32 {
+    3
+}
+
+fn default_exploration_percent() -> u8 {
+    5
 }
 
 impl RawTierRoute {
@@ -660,6 +670,17 @@ impl FleetRoute {
         self.escalation.is_some() || self.exploration.is_some()
     }
 
+    pub fn choose_for_difficulty(&self, work_item_id: &str, failed_tries: u32, difficulty: Option<crate::pg::difficulty_routing::Difficulty>) -> Option<(RouteTier, &FleetRoute)> {
+        use crate::pg::difficulty_routing::Difficulty;
+        match difficulty {
+            None => Some(self.choose(work_item_id, failed_tries)),
+            Some(Difficulty::Routine) if failed_tries == 0 => Some((RouteTier::Base, self)),
+            Some(Difficulty::Moderate) if failed_tries == 0 => Some((RouteTier::Base, self)),
+            Some(Difficulty::Moderate) | Some(Difficulty::Hard) => self.escalation.as_ref().map(|tier| (RouteTier::Escalated, tier.route.as_ref())),
+            Some(Difficulty::Routine) => Some(self.choose(work_item_id, failed_tries)),
+        }
+    }
+
     pub fn choose(&self, work_item_id: &str, failed_tries: u32) -> (RouteTier, &FleetRoute) {
         if let Some(escalation) = &self.escalation
             && failed_tries >= escalation.after_failures
@@ -853,12 +874,33 @@ mod tests {
     }
 
     #[test]
-    fn a_card_escalates_at_the_limit_and_a_fixed_share_explores() {
+    fn difficulty_selects_the_starting_route_and_early_escalation() {
+        use crate::pg::difficulty_routing::Difficulty;
         let temp = tempdir().expect("temporary root");
         let root = temp.path().join("workspace");
         fs::create_dir(&root).expect("workspace directory");
         let parsed = load(temp.path(), &tiered(&root)).expect("tiered config");
         let route = parsed.route_for_role("p1", "work").expect("route");
+        assert_eq!(route.choose_for_difficulty("card", 0, Some(Difficulty::Routine)).unwrap().0, RouteTier::Base);
+        assert_eq!(route.choose_for_difficulty("card", 0, Some(Difficulty::Moderate)).unwrap().0, RouteTier::Base);
+        assert_eq!(route.choose_for_difficulty("card", 1, Some(Difficulty::Moderate)).unwrap().0, RouteTier::Escalated);
+        assert_eq!(route.choose_for_difficulty("card", 0, Some(Difficulty::Hard)).unwrap().0, RouteTier::Escalated);
+    }
+
+    #[test]
+    fn a_card_escalates_at_the_limit_and_a_fixed_share_explores() {
+        let temp = tempdir().expect("temporary root");
+        let root = temp.path().join("workspace");
+        fs::create_dir(&root).expect("workspace directory");
+        let mut defaults = tiered(&root);
+        let tiers = &mut defaults["lanes"][0]["routes"][0];
+        for (tier, field) in [("escalation", "afterFailures"), ("exploration", "percent")] {
+            tiers[tier].as_object_mut().expect("tier").remove(field);
+        }
+        let parsed = load(temp.path(), &defaults).expect("tiered config");
+        let route = parsed.route_for_role("p1", "work").expect("route");
+        let configured = load(temp.path(), &tiered(&root)).expect("explicit limits");
+        let explicit = configured.route_for_role("p1", "work").expect("route");
         let cards: Vec<String> = (0..2_000).map(|index| format!("card-{index}")).collect();
         let exploring: Vec<&String> = cards
             .iter()
@@ -866,6 +908,7 @@ mod tests {
             .collect();
         assert!((60..=140).contains(&exploring.len()), "{}", exploring.len());
         for card in &cards {
+            assert_eq!(route.choose(card, 0).0, explicit.choose(card, 0).0);
             assert_eq!(route.choose(card, 1).0, RouteTier::Base);
             assert_eq!(route.choose(card, 2).0, RouteTier::Base);
             assert_eq!(route.choose(card, 3).0, RouteTier::Escalated);

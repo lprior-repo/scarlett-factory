@@ -123,7 +123,9 @@ fn fanout_until(state: &State, start: NodeId, finish: Option<NodeId>) -> Option<
     }
     let slot = state.slots.get(start.as_usize());
     let unadded = slot.is_some_and(|entry| entry.added_by.is_none());
-    assert!(!unadded || slot.is_some());
+    if unadded {
+        assert!(slot.is_some());
+    }
     if unadded {
         assert!(graph.nodes.get(start.as_usize()).is_some());
         finish
@@ -182,6 +184,7 @@ pub(super) struct Piece {
     pub growth: Growth,
     pub templates: Vec<NodeId>,
     pub members: Vec<Vec<NodeId>>,
+    pub exits: Vec<NodeId>,
 }
 
 struct CopyPlan<'a> {
@@ -193,8 +196,24 @@ struct CopyPlan<'a> {
     edge_base: u32,
 }
 
+fn hard_limits() -> Limits {
+    Limits {
+        max_nodes: crate::limits::MAX_GRAPH_NODES,
+        max_edges: crate::limits::MAX_GRAPH_EDGES,
+        max_workflow_bytes: crate::limits::MAX_WORKFLOW_BYTES,
+        max_payload_bytes: crate::limits::MAX_PAYLOAD_BYTES,
+        max_running_steps: crate::limits::MAX_RUNNING_STEPS,
+        max_log_records: crate::limits::MAX_LOG_RECORDS,
+        max_log_bytes: crate::limits::MAX_LOG_BYTES,
+        max_snapshot_records: crate::limits::MAX_SNAPSHOT_RECORDS,
+        max_snapshot_bytes: crate::limits::MAX_SNAPSHOT_BYTES,
+        max_executions: crate::limits::MAX_EXECUTIONS,
+        max_nested_run_depth: crate::limits::MAX_NESTED_RUN_DEPTH,
+    }
+}
+
 fn check_capacity(graph: &Graph, added_nodes: usize, added_edges: usize) -> Result<(), ErrorKind> {
-    let limits = Limits::default();
+    let limits = hard_limits();
     let total_nodes = graph
         .nodes
         .len()
@@ -229,7 +248,41 @@ fn withdrawn_edges(active: &[&Edge], region_set: &BTreeSet<NodeId>) -> Vec<EdgeI
     ids
 }
 
-fn clone_node(source: &Node, old: NodeId, start: NodeId, _new_id: NodeId, copy: usize) -> Node {
+fn fed_only_by_region(active: &[&Edge], region_set: &BTreeSet<NodeId>, target: NodeId) -> bool {
+    active
+        .iter()
+        .filter(|edge| edge.to == target)
+        .all(|edge| region_set.contains(&edge.from))
+}
+
+fn empty_piece(
+    active: &[&Edge],
+    region: &[NodeId],
+    region_set: &BTreeSet<NodeId>,
+    region_edges: &[&Edge],
+) -> Piece {
+    let exits: BTreeSet<NodeId> = region_edges
+        .iter()
+        .map(|edge| edge.to)
+        .filter(|to| !region_set.contains(to))
+        .filter(|to| fed_only_by_region(active, region_set, *to))
+        .collect();
+    let growth = Growth {
+        nodes: Vec::new(),
+        edges: Vec::new(),
+        scopes: Vec::new(),
+        withdraw_nodes: region.iter().copied().collect(),
+        withdraw_edges: withdrawn_edges(active, region_set),
+    };
+    Piece {
+        growth,
+        templates: Vec::new(),
+        members: Vec::new(),
+        exits: exits.into_iter().collect(),
+    }
+}
+
+fn clone_node(source: &Node, old: NodeId, start: NodeId, name: String) -> Node {
     let keep_fanout = old != start;
     let fanout = if keep_fanout {
         source.fanout.as_ref().map(|fanout| fanout.to_owned())
@@ -237,7 +290,7 @@ fn clone_node(source: &Node, old: NodeId, start: NodeId, _new_id: NodeId, copy: 
         None
     };
     let node = Node {
-        name: format!("{}#{}", source.name, copy),
+        name,
         scope: source.scope,
         kind: source.kind.to_owned(),
         config: Rc::clone(&source.config),
@@ -245,6 +298,8 @@ fn clone_node(source: &Node, old: NodeId, start: NodeId, _new_id: NodeId, copy: 
         condition: source.condition.as_ref().map(String::from),
         max_firings: source.max_firings,
         timeout_ms: source.timeout_ms,
+        stall_ms: source.stall_ms,
+        run_stall_ms: source.run_stall_ms,
         retry: source.retry.to_owned(),
         groups: Vec::new(),
         fanout,
@@ -259,7 +314,9 @@ fn clone_node(source: &Node, old: NodeId, start: NodeId, _new_id: NodeId, copy: 
     assert_eq!(node.budget_explicit, source.budget_explicit);
     assert_eq!(node.max_firings, source.max_firings);
     assert_eq!(node.groups.len(), 0);
-    assert!(old == start || node.fanout.is_some() || source.fanout.is_none());
+    if old != start && node.fanout.is_none() {
+        assert!(source.fanout.is_none());
+    }
     node
 }
 
@@ -279,7 +336,15 @@ fn copy_nodes(
         assert!(graph.scopes.get(source.scope.as_usize()).is_some());
         let offset = u32::try_from(growth.nodes.len()).map_err(|_| ErrorKind::Limit)?;
         let new_id = NodeId::new(plan.node_base.checked_add(offset).ok_or(ErrorKind::Limit)?);
-        let node = clone_node(source, old, plan.start, new_id, copy);
+        let base = format!("{}#{}", source.name, copy);
+        let name = if graph.nodes.iter().any(|node| node.name == base)
+            || growth.nodes.iter().any(|node| node.name == base)
+        {
+            format!("{}#{}", base, new_id.get())
+        } else {
+            base
+        };
+        let node = clone_node(source, old, plan.start, name);
         assert!(graph.nodes.get(new_id.as_usize()).is_none());
         map.insert(old, new_id);
         member.push(new_id);
@@ -326,19 +391,23 @@ fn copy_edges(
         assert!(map.contains_key(&edge.from));
         assert!(graph.nodes.get(edge.from.as_usize()).is_some());
         assert!(graph.nodes.get(edge.to.as_usize()).is_some());
-        let from = map.get(&edge.from).copied().unwrap_or(edge.from);
-        let to = map.get(&edge.to).copied().unwrap_or(edge.to);
+        let from = match map.get(&edge.from) {
+            Some(mapped) => *mapped,
+            None => edge.from,
+        };
+        let to = match map.get(&edge.to) {
+            Some(mapped) => *mapped,
+            None => edge.to,
+        };
         let offset = u32::try_from(growth.edges.len()).map_err(|_| ErrorKind::Limit)?;
         let id = EdgeId::new(plan.edge_base.checked_add(offset).ok_or(ErrorKind::Limit)?);
         let next = clone_edge(edge, id, from, to);
-        assert!(
-            graph.nodes.get(next.from.as_usize()).is_some()
-                || map.values().any(|mapped| *mapped == next.from)
-        );
-        assert!(
-            graph.nodes.get(next.to.as_usize()).is_some()
-                || map.values().any(|mapped| *mapped == next.to)
-        );
+        if graph.nodes.get(next.from.as_usize()).is_none() {
+            assert!(map.values().any(|mapped| *mapped == next.from));
+        }
+        if graph.nodes.get(next.to.as_usize()).is_none() {
+            assert!(map.values().any(|mapped| *mapped == next.to));
+        }
         edge_maps.insert(edge.id, id);
         growth.edges.push(next);
     }
@@ -360,7 +429,9 @@ fn remap_fanout(node: &mut Node, map: &BTreeMap<NodeId, NodeId>) {
         fan.until = Some(mapped);
         remapped = true;
     }
-    assert!(!remapped || node.fanout.is_some());
+    if remapped {
+        assert!(node.fanout.is_some());
+    }
 }
 
 fn attach_groups(
@@ -399,10 +470,15 @@ fn attach_groups(
                 .as_ref()
                 .and_then(|fan| fan.until)
                 .is_none_or(|exit| {
-                    node.fanout.as_ref().and_then(|fan| fan.until)
-                        == Some(map.get(&exit).copied().unwrap_or(exit))
+                    let mapped = match map.get(&exit) {
+                        Some(value) => *value,
+                        None => exit,
+                    };
+                    node.fanout.as_ref().and_then(|fan| fan.until) == Some(mapped)
                 });
-        assert!(old == plan.start || fanout_preserved);
+        if old != plan.start {
+            assert!(fanout_preserved);
+        }
         assert!(graph.nodes.get(new_id.as_usize()).is_none());
     }
     Ok(())
@@ -443,7 +519,7 @@ fn expand(
 }
 
 pub(super) fn piece(state: &State, start: NodeId, count: usize) -> Result<Piece, ErrorKind> {
-    let limits = Limits::default();
+    let limits = hard_limits();
     assert!(limits.max_nodes >= 1);
     assert!(limits.max_edges >= 1);
     if count > limits.max_nodes {
@@ -482,13 +558,45 @@ pub(super) fn piece(state: &State, start: NodeId, count: usize) -> Result<Piece,
         .checked_mul(count)
         .ok_or(ErrorKind::Limit)?;
     check_capacity(graph, added_nodes, added_edges)?;
+    let input = PieceInput {
+        start,
+        region,
+        region_set,
+        active_edges,
+        region_edges,
+    };
+    expand_piece(graph, count, added_nodes, added_edges, input)
+}
+
+struct PieceInput<'a> {
+    start: NodeId,
+    region: Vec<NodeId>,
+    region_set: BTreeSet<NodeId>,
+    active_edges: Vec<&'a Edge>,
+    region_edges: Vec<&'a Edge>,
+}
+
+fn expand_piece(
+    graph: &Graph,
+    count: usize,
+    added_nodes: usize,
+    added_edges: usize,
+    input: PieceInput<'_>,
+) -> Result<Piece, ErrorKind> {
+    let PieceInput {
+        start,
+        region,
+        region_set,
+        active_edges,
+        region_edges,
+    } = input;
     if count == 0 {
-        let empty = Piece::default();
-        assert!(empty.growth.nodes.is_empty());
-        assert!(empty.growth.edges.is_empty());
-        assert!(empty.templates.is_empty());
-        assert!(empty.members.is_empty());
-        return Ok(empty);
+        return Ok(empty_piece(
+            &active_edges,
+            &region,
+            &region_set,
+            &region_edges,
+        ));
     }
     let node_base = u32::try_from(graph.nodes.len()).map_err(|_| ErrorKind::Limit)?;
     let edge_base = u32::try_from(graph.edges.len()).map_err(|_| ErrorKind::Limit)?;
@@ -502,7 +610,13 @@ pub(super) fn piece(state: &State, start: NodeId, count: usize) -> Result<Piece,
         edge_base,
         region: &region,
     };
-    let mut growth = Growth::default();
+    let mut growth = Growth {
+        nodes: Vec::new(),
+        edges: Vec::new(),
+        scopes: Vec::new(),
+        withdraw_nodes: Vec::new(),
+        withdraw_edges: Vec::new(),
+    };
     growth.withdraw_nodes.extend(region.iter().copied());
     growth.withdraw_edges.extend(withdrawn);
     let members = expand(graph, &plan, count, &mut growth)?;
@@ -513,5 +627,6 @@ pub(super) fn piece(state: &State, start: NodeId, count: usize) -> Result<Piece,
         growth,
         templates: region,
         members,
+        exits: Vec::new(),
     })
 }

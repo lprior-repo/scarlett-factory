@@ -1,6 +1,0 @@
-mastra-playground:/cms/agents/:agentId/edit | pending | cms | packages/playground/src/App.tsx:352 | - | - | -
-mastra-playground:/cms/agents/create | pending | cms | packages/playground/src/App.tsx:347 | - | - | -
-mastra-playground:/cms/prompts/:promptBlockId/edit | pending | cms | packages/playground/src/App.tsx:370 | - | - | -
-mastra-playground:/cms/prompts/create | pending | cms | packages/playground/src/App.tsx:366 | - | - | -
-mastra-playground:/cms/scorers/:scorerId/edit | pending | cms | packages/playground/src/App.tsx:361 | - | - | -
-mastra-playground:/cms/scorers/create | pending | cms | packages/playground/src/App.tsx:357 | - | - | -

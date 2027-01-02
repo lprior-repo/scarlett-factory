@@ -115,6 +115,7 @@ impl ReservedTurn {
 
 #[derive(Clone, Debug)]
 struct OwnedRequest {
+    project_id: String,
     reservation_id: String,
     work_id: String,
     owner_id: String,
@@ -132,6 +133,7 @@ struct OwnedRequest {
 impl OwnedRequest {
     fn from_request(request: &ReserveRequest<'_>) -> Self {
         Self {
+            project_id: request.project_id.to_owned(),
             reservation_id: request.reservation_id.to_owned(),
             work_id: request.work_id.to_owned(),
             owner_id: work_scoped_owner_id(request.owner_id, request.work_id),
@@ -149,6 +151,7 @@ impl OwnedRequest {
 
     fn borrowed(&self) -> ReserveRequest<'_> {
         ReserveRequest {
+            project_id: &self.project_id,
             reservation_id: &self.reservation_id,
             work_id: &self.work_id,
             owner_id: &self.owner_id,
@@ -256,7 +259,7 @@ where
     let provider_run_id = provider_run_id.to_owned();
     let (sender, receiver) = oneshot::channel();
     let (cancel_sender, cancel_receiver) = oneshot::channel();
-    tokio::spawn(async move {
+    crate::background::spawn(async move {
         let result = run_supervised(
             &pool,
             &schema,
@@ -444,7 +447,7 @@ where
     };
 
     let (cancel_sender, cancel_receiver) = watch::channel(false);
-    let mut provider_task = tokio::spawn(async move { provider(guard, cancel_receiver).await });
+    let mut provider_task = crate::background::spawn(async move { provider(guard, cancel_receiver).await });
     let lease_ms = request
         .lease_ms
         .clamp(fleet::MIN_LEASE_MS, fleet::MAX_LEASE_MS) as u64;

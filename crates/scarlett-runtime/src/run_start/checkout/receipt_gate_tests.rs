@@ -111,6 +111,11 @@ impl Fixture {
             Change::Add => fs::write(cwd.join("tests/new.rs"), b"new test\n")?,
             Change::Rename => fs::rename(cwd.join("tests/example.rs"), cwd.join("outside.rs"))?,
             Change::Delete => fs::remove_file(cwd.join("tests/example.rs"))?,
+            Change::Core(path) => {
+                let target = cwd.join(path);
+                fs::create_dir_all(target.parent().ok_or("core parent")?)?;
+                fs::write(target, b"proposed change\n")?;
+            }
         }
         git.local(&["add", "--all"])?;
         let tree = git.local(&["write-tree"])?;
@@ -126,7 +131,7 @@ impl Fixture {
         let lease = self.checkout.publication_lease().ok_or("lease")?;
         Ok(json!({
             "task_id": lease.task_id, "worker_id": lease.worker_id, "author_id": lease.worker_id,
-            "reviewer_id": "fixture-verifier", "generation": lease.generation,
+            "reviewer_id": format!("ed25519:{}", blake3::hash(self.key.public_key().as_ref()).to_hex()), "generation": lease.generation,
             "tree": tree, "base": self.base, "branch": BRANCH, "approved": true, "formatted": true,
             "repository": self.checkout.remote_url(), "package": "fixture", "policy": "scarlett-cargo-v1",
             "toolchain": TOOLCHAIN, "artifact_id": artifact, "passed": 1, "failed": 0, "ignored": 0,
@@ -209,6 +214,7 @@ enum Change {
     Add,
     Rename,
     Delete,
+    Core(&'static str),
 }
 
 #[tokio::test]
@@ -269,7 +275,19 @@ async fn release_without_receipt_files_records_reason() -> TestResult {
 #[tokio::test]
 #[ignore = "requires disposable PostgreSQL"]
 async fn protected_policy_edit_requires_independent_review_before_seal() -> TestResult {
-    for change in [Change::Add, Change::Rename, Change::Delete] {
+    for change in [
+        Change::Add,
+        Change::Rename,
+        Change::Delete,
+        Change::Core("goals/product.yaml"),
+        Change::Core("budgets/daily.yaml"),
+        Change::Core("ledger/period.json"),
+        Change::Core("gates/config.yaml"),
+        Change::Core("holdouts/private.rs"),
+        Change::Core("event-log/events.json"),
+        Change::Core("merge-rules/policy.yaml"),
+        Change::Core("authority/owners.yaml"),
+    ] {
         let mut fixture = Fixture::new().await?;
         let protected = fixture.receipt_for(change)?;
         fixture

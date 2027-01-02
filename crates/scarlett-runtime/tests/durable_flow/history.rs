@@ -46,6 +46,32 @@ fn records() -> Vec<Record> {
 }
 
 #[tokio::test]
+#[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
+async fn project_histories_remain_ordered_after_lease_turnover() -> Result<(), sqlx::Error> {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    let a = crate::seed_run(pool, "history-a", "shared", "{}", 1, "{}", None).await?;
+    let b = crate::seed_run(pool, "history-b", "shared", "{}", 1, "{}", None).await?;
+    assert_ne!(a, b);
+    let first = records();
+    let second = vec![Record { origin: "host".into(), body: "{\"project\":\"b\"}".into() }];
+    set_turns(pool, a, &[(0, first)], 2).await?;
+    set_turns(pool, b, &[(0, second)], 1).await?;
+    let old = super::lease(pool, a, "history-old").await?;
+    let other = super::lease(pool, b, "history-old").await?;
+    assert_eq!(history::load(pool, &old).await?.1, records());
+    assert_eq!(history::load(pool, &other).await?.1[0].body, "{\"project\":\"b\"}");
+    super::expire(pool, old.shard).await?;
+    let new = super::lease(pool, a, "history-new").await?;
+    assert!(history::load(pool, &old).await.is_err());
+    assert_eq!(history::load(pool, &new).await?.1, records());
+    let new_other = super::lease(pool, b, "history-new").await?;
+    assert_eq!(history::tail(pool, &new_other, 0).await?.len(), 1);
+    assert_eq!(history::tail(pool, &new, 1).await?, vec![records().remove(1)]);
+    Ok(())
+}
+
+#[tokio::test]
 #[ignore]
 async fn load_roundtrips_source_and_binary_turn_records() -> Result<(), sqlx::Error> {
     let db = super::fixture().await?;

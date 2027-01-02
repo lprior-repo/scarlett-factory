@@ -123,6 +123,7 @@ fn validate_manifest(
     requested: &[String],
 ) -> Result<(), RejectionCode> {
     let policy = TrustedPolicy::parse(contents, package)?;
+    validate_required_tests(requested)?;
     if policy
         .required_tests
         .iter()
@@ -731,7 +732,7 @@ async fn run_cargo(
     temp: &Path,
     request: JobRequest,
     cancel: &tokio::sync::watch::Receiver<bool>,
-    label: &str,
+    label: Option<&str>,
 ) -> Result<JobOutcome> {
     let outcome = supervisor::run(
         JobSpec {
@@ -757,7 +758,9 @@ async fn run_cargo(
     if outcome.status == JobStatus::Cancelled {
         return Err("verification was cancelled".into());
     }
-    if outcome.status != JobStatus::Succeeded || outcome.exit_code != Some(0) {
+    if let Some(label) = label
+        && (outcome.status != JobStatus::Succeeded || outcome.exit_code != Some(0))
+    {
         eprintln!("{label} ended with {:?}", outcome.status);
         log_tail(&outcome.stderr);
     }
@@ -768,6 +771,7 @@ async fn cargo_test(
     v: &Verification,
     temp: &Path,
     cancel: &tokio::sync::watch::Receiver<bool>,
+    label: Option<&str>,
 ) -> Result<JobOutcome> {
     run_cargo(
         v,
@@ -777,7 +781,7 @@ async fn cargo_test(
             filter: None,
         },
         cancel,
-        "Sandboxed tests",
+        label,
     )
     .await
 }
@@ -792,7 +796,7 @@ async fn cargo_format(
         temp,
         JobRequest::CargoFmt,
         cancel,
-        "Sandboxed formatting check",
+        Some("Sandboxed formatting check"),
     )
     .await
 }
@@ -807,12 +811,8 @@ async fn check_holdouts(
     temp: &Path,
     cancel: &tokio::sync::watch::Receiver<bool>,
 ) -> Result<()> {
-    if holdouts.is_empty() || holdouts_pass(v, package, holdouts, visible, temp, cancel).await? {
-        return Ok(());
-    }
     for holdout in holdouts {
-        let alone = std::slice::from_ref(holdout);
-        if holdouts.len() == 1 || !holdouts_pass(v, package, alone, visible, temp, cancel).await? {
+        if !holdouts_pass(v, package, std::slice::from_ref(holdout), visible, temp, cancel).await? {
             return Err(report_detailed_rejection(
                 &v.store,
                 RejectionCode::HoldoutFailed,
@@ -820,8 +820,10 @@ async fn check_holdouts(
             ));
         }
     }
-    eprintln!("The hidden tests fail together, but each clause passes alone");
-    reject(&v.store, RejectionCode::VerificationFailed)
+    if holdouts.len() > 1 && !holdouts_pass(v, package, holdouts, visible, temp, cancel).await? {
+        return reject(&v.store, RejectionCode::VerificationFailed);
+    }
+    Ok(())
 }
 
 async fn holdouts_pass(
@@ -840,7 +842,7 @@ async fn holdouts_pass(
         fs::File::create_new(&path)?.write_all(&holdout.source)?;
         files.push(path);
     }
-    let outcome = cargo_test(v, temp, cancel).await?;
+    let outcome = cargo_test(v, temp, cancel, None).await?;
     for file in files {
         fs::remove_file(file)?;
     }
@@ -959,7 +961,7 @@ async fn verify_patch(
     }
     // The evidence cache is written only after today's independent run passes;
     // it never skips verification or decides whether verified output is emitted.
-    let outcome = cargo_test(&v, temp, &cancel).await?;
+    let outcome = cargo_test(&v, temp, &cancel, Some("Sandboxed tests")).await?;
     if outcome.status != JobStatus::Succeeded || outcome.exit_code != Some(0) {
         return reject(&v.store, RejectionCode::VerificationFailed);
     }
@@ -986,7 +988,10 @@ async fn verify_patch(
     )
     .await?;
     let mut evidence = json!({"tree":v.tree, "base":v.base, "toolchain":toolchain, "policy":"scarlett-cargo-v1",
-        "artifact_id":artifact, "package":v.package, "failed":0, "ignored":0, "formatted":true});
+        "artifact_id":artifact, "package":v.package, "failed":0, "ignored":0, "formatted":true,
+        "clause_evidence": candidate.holdouts.iter().map(|holdout| {
+            (&holdout.clause, scarlett_types::EvidenceLevel::Tested)
+        }).collect::<std::collections::BTreeMap<_, _>>()});
     if !v.require_tests.is_empty() {
         evidence["required_tests"] = required_tests_json;
     }
@@ -1129,6 +1134,20 @@ mod tests {
         assert_eq!(records[0].category().as_str(), "verification");
         assert!(!records[0].message().contains("secret-test"));
         Ok(())
+    }
+
+    #[test]
+    fn required_policy_survives_reordering_and_rejects_missing_or_duplicate_checks() {
+        let contents = r#"{"policy":"scarlett-cargo-v1","package":"fixture","required_tests":["first","second"]}"#;
+        assert!(validate_manifest(contents, "fixture", &["second".into(), "first".into()]).is_ok());
+        assert_eq!(
+            validate_manifest(contents, "fixture", &["second".into()]),
+            Err(RejectionCode::RequiredTestMissing)
+        );
+        assert_eq!(
+            validate_manifest(contents, "fixture", &["first".into(), "first".into(), "second".into()]),
+            Err(RejectionCode::RequiredTestDuplicate)
+        );
     }
 
     #[test]

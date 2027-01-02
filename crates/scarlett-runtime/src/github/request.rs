@@ -44,30 +44,18 @@ fn rejection(status: u16, error: &str, message: &str) -> Rejection {
     }
 }
 
-fn decode_hex(hex: &str) -> Option<Vec<u8>> {
-    if !hex.len().is_multiple_of(2) {
-        return None;
-    }
-    hex.as_bytes()
-        .chunks(2)
-        .map(|pair| {
-            let high = char::from(pair[0]).to_digit(16)?;
-            let low = char::from(pair[1]).to_digit(16)?;
-            u8::try_from(high * 16 + low).ok()
-        })
-        .collect()
-}
-
 fn verify_signature(raw_body: &[u8], signature: &str, secret: &str) -> bool {
     let Some(signature_hex) = signature.strip_prefix("sha256=") else {
         return false;
     };
-    if signature_hex.len() != 64 || !signature_hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+    verify_digest(raw_body, signature_hex, secret)
+}
+
+pub(crate) fn verify_digest(raw_body: &[u8], signature_hex: &str, secret: &str) -> bool {
+    let mut received = [0u8; 32];
+    if hex::decode_to_slice(signature_hex, &mut received).is_err() {
         return false;
     }
-    let Some(received) = decode_hex(signature_hex) else {
-        return false;
-    };
     let Ok(mut mac) = Hmac::<Sha256>::new_from_slice(secret.as_bytes()) else {
         return false;
     };
@@ -102,9 +90,10 @@ pub fn parse(
         ));
     }
 
-    let json_body = raw_body
-        .strip_prefix(&[0xef, 0xbb, 0xbf])
-        .unwrap_or(raw_body);
+    let json_body = match raw_body.strip_prefix(&[0xef, 0xbb, 0xbf]) {
+        Some(body) => body,
+        None => raw_body,
+    };
     let Ok(body_text) = std::str::from_utf8(json_body) else {
         return Err(rejection(400, "bad_request", "Malformed JSON payload"));
     };

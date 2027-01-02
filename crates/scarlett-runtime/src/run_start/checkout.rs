@@ -8,6 +8,7 @@ use crate::artifacts::access::{ArtifactAccessScope, AuthorizedAccess, TrustedCal
 use crate::artifacts::rejection::{
     RejectionCode, RejectionContext, TrustedTestPolicy, VerificationRejection,
 };
+use crate::flow::store::effect_receipt::Effect;
 use crate::pg::factory_attempt_archive::MovedParentBoundary;
 use crate::run_start::session::RunBinding;
 use crate::sandbox::{AllowedRoots, FetchCancellation, Toolchain};
@@ -16,11 +17,13 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use serde::Deserialize;
 use serde_json::Value;
-use sqlx::PgPool;
+use sqlx::{PgExecutor, PgPool};
 use tempfile::TempDir;
 
 pub mod candidate;
+pub mod commit_message;
 pub mod exchange;
+pub mod lookup;
 pub mod patch_format;
 mod publication;
 mod source_overlay;
@@ -116,6 +119,14 @@ pub struct PublicationLease {
     pub pool: PgPool,
 }
 
+pub struct SealedPublication {
+    pub effect: Effect,
+    pub tree: String,
+    pub parent: String,
+    pub protected_effect_id: Option<String>,
+    pub objects: Vec<u8>,
+}
+
 pub struct Checkout {
     pub roots: AllowedRoots,
     workspace: TempDir,
@@ -174,6 +185,10 @@ impl ProtectedIntegrationAuthorization {
     pub fn approver_id(&self) -> &str {
         &self.approver_id
     }
+
+    pub fn effect_id(&self) -> &str {
+        &self.effect_id
+    }
 }
 
 pub fn require_unchanged_verification_policy(
@@ -198,6 +213,14 @@ pub fn require_unchanged_verification_policy(
             ":(glob)**/Cargo.toml",
             ":(glob)**/Cargo.lock",
             ":(glob)**/.scarlett-verification-policy.json",
+            ":(glob)**/goals/**",
+            ":(glob)**/budgets/**",
+            ":(glob)**/ledger/**",
+            ":(glob)**/gates/**",
+            ":(glob)**/holdouts/**",
+            ":(glob)**/event-log/**",
+            ":(glob)**/merge-rules/**",
+            ":(glob)**/authority/**",
         ])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -864,7 +887,23 @@ impl Checkout {
             );
         }
         match self.inspect_receipt_with(tree, branch, package, passed, key, toolchain_policy)? {
-            Ok((evidence, toolchain)) => {
+            Ok((evidence, toolchain, public_key)) => {
+                let reviewer = crate::pg::worker_keys::active_worker_for_key(
+                    &lease.pool,
+                    &self.mapping.factory_project_id,
+                    &public_key,
+                )
+                .await
+                .map_err(|error| format!("worker identity registry unavailable: {error}"))?;
+                if reviewer.as_deref().is_none_or(|id| id == lease.worker_id) {
+                    return Err(Self::record_receipt_rejection(
+                        lease,
+                        tree,
+                        RejectionCode::Authority,
+                        "Verifier key is not an active registered identity independent of the worker",
+                    )
+                    .await);
+                }
                 let store = self
                     .artifact_store
                     .as_ref()
@@ -924,7 +963,7 @@ impl Checkout {
         passed: u64,
         key: impl FnOnce() -> Option<PathBuf>,
         toolchain_policy: impl FnOnce() -> Option<String>,
-    ) -> Result<Result<(Vec<u8>, String), (RejectionCode, &'static str)>, String> {
+    ) -> Result<Result<(Vec<u8>, String, Vec<u8>), (RejectionCode, &'static str)>, String> {
         let lease = self
             .publication_lease
             .as_ref()
@@ -988,7 +1027,7 @@ impl Checkout {
                 now: chrono::Utc::now().timestamp(),
             },
         ) {
-            Ok(()) => Ok(Ok((receipt_bytes, toolchain))),
+            Ok(()) => Ok(Ok((receipt_bytes, toolchain, public_key))),
             Err(rejection) => {
                 let code = RejectionCode::parse(rejection.code())
                     .ok_or_else(|| "Receipt rejection code is not registered".to_owned())?;
@@ -1299,7 +1338,7 @@ impl Checkout {
         }
     }
 
-    pub async fn publish<F, Fut>(
+    pub async fn publish<F, Fut, S, Sealed>(
         &self,
         tree: &str,
         branch: &str,
@@ -1309,10 +1348,13 @@ impl Checkout {
         authorized_repository: &str,
         authorization: Option<&ProtectedIntegrationAuthorization>,
         active: F,
+        seal: S,
     ) -> Result<String, publication::PublishError>
     where
         F: FnMut() -> Fut,
         Fut: Future<Output = bool>,
+        S: FnOnce(SealedPublication) -> Sealed,
+        Sealed: Future<Output = Result<bool, publication::PublishError>>,
     {
         let mut active = active;
         let expected_tree = self
@@ -1376,6 +1418,16 @@ impl Checkout {
                 "staged tree changed after verification".into(),
             ));
         }
+        publication::run_bounded(
+            git.command(None)
+                .map_err(publication::PublishError::GitStart)?,
+            &[
+                "diff", "--shortstat", "--no-ext-diff", "--no-textconv",
+                "--no-renames", &self.observed_parent, tree, "--",
+            ],
+            &mut active,
+        )
+        .await?;
         let remote = Some((&self.mapping, remote_url));
         let mut remote_parent = self.observed_parent.clone();
         if protected_authorization.is_none() {
@@ -1395,66 +1447,127 @@ impl Checkout {
             })?;
             remote_parent = self.publishable_parent(&refs, &target)?;
         }
-        let (effect_id, commit) = if let Some(authorization) = protected_authorization {
-            let (effect_id, timestamp, previously_published, recorded_commit) = self
-                .prepare_protected_effect(
-                    authorization,
-                    message,
-                    tree,
-                    &authorization.expected_head,
+        let (effect_id, commit, previously_published) =
+            if let Some(authorization) = protected_authorization {
+                let (effect_id, timestamp, previously_published, recorded_commit) = self
+                    .prepare_protected_effect(
+                        authorization,
+                        message,
+                        tree,
+                        &authorization.expected_head,
+                    )
+                    .await?;
+                let mut commit_command = git
+                    .command(None)
+                    .map_err(publication::PublishError::GitStart)?;
+                commit_command
+                    .env("GIT_AUTHOR_DATE", format!("@{timestamp} +0000"))
+                    .env("GIT_COMMITTER_DATE", format!("@{timestamp} +0000"));
+                let commit = publication::run_bounded(
+                    commit_command,
+                    &[
+                        "-c",
+                        "user.name=Scarlett",
+                        "-c",
+                        "user.email=scarlett@localhost",
+                        "commit-tree",
+                        tree,
+                        "-p",
+                        &authorization.expected_head,
+                        "-m",
+                        message,
+                    ],
+                    &mut active,
                 )
                 .await?;
-            let mut commit_command = git
-                .command(None)
-                .map_err(publication::PublishError::GitStart)?;
-            commit_command
-                .env("GIT_AUTHOR_DATE", format!("@{timestamp} +0000"))
-                .env("GIT_COMMITTER_DATE", format!("@{timestamp} +0000"));
-            let commit = publication::run_bounded(
-                commit_command,
-                &[
-                    "-c",
-                    "user.name=Scarlett",
-                    "-c",
-                    "user.email=scarlett@localhost",
-                    "commit-tree",
-                    tree,
-                    "-p",
-                    &authorization.expected_head,
-                    "-m",
-                    message,
-                ],
-                &mut active,
-            )
-            .await?;
-            let commit = commit.trim().to_owned();
-            if recorded_commit
-                .as_ref()
-                .is_some_and(|recorded| recorded != &commit)
-            {
-                return Err(publication::PublishError::EffectIdentityConflict);
-            }
-            if !active().await {
-                return Err(publication::PublishError::InactiveBinding);
-            }
-            if !previously_published {
-                self.record_protected_effect_commit(&effect_id, &commit)
-                    .await?;
-            }
-            self.require_delivery_integrity(
-                &git,
-                tree,
-                &authorization.candidate_branch,
-                package,
-                passed,
-                &mut active,
-                || std::env::var_os("SCARLETT_VERIFIER_PUBLIC_KEY").map(PathBuf::from),
-                || self.toolchain_version(),
-            )
-            .await?;
-            if !active().await {
-                return Err(publication::PublishError::InactiveBinding);
-            }
+                let commit = commit.trim().to_owned();
+                if recorded_commit
+                    .as_ref()
+                    .is_some_and(|recorded| recorded != &commit)
+                {
+                    return Err(publication::PublishError::EffectIdentityConflict);
+                }
+                if !active().await {
+                    return Err(publication::PublishError::InactiveBinding);
+                }
+                if !previously_published {
+                    self.record_protected_effect_commit(&effect_id, &commit)
+                        .await?;
+                }
+                (effect_id, commit, previously_published)
+            } else {
+                let commit_command = git
+                    .command(None)
+                    .map_err(publication::PublishError::GitStart)?;
+                if !active().await {
+                    return Err(publication::PublishError::InactiveBinding);
+                }
+                let commit = publication::run_bounded(
+                    commit_command,
+                    &[
+                        "-c",
+                        "user.name=Scarlett",
+                        "-c",
+                        "user.email=scarlett@localhost",
+                        "commit-tree",
+                        tree,
+                        "-p",
+                        &self.mapping.revision,
+                        "-m",
+                        message,
+                    ],
+                    &mut active,
+                )
+                .await?;
+                (String::new(), commit.trim().to_owned(), false)
+            };
+        let receipt_branch = protected_authorization
+            .map_or(branch, |authorization| authorization.candidate_branch.as_str());
+        self.require_delivery_integrity(
+            &git,
+            tree,
+            receipt_branch,
+            package,
+            passed,
+            &mut active,
+            || std::env::var_os("SCARLETT_VERIFIER_PUBLIC_KEY").map(PathBuf::from),
+            || self.toolchain_version(),
+        )
+        .await?;
+        if !active().await {
+            return Err(publication::PublishError::InactiveBinding);
+        }
+        let effect = Effect {
+            org_id: self.mapping.org_id.clone(),
+            project_id: self.mapping.factory_project_id.clone(),
+            repository_id: self.mapping.project_repository_id.clone(),
+            remote: remote_url.to_owned(),
+            target: target.clone(),
+            revision: commit.clone(),
+        };
+        let parent = protected_authorization.map_or(&self.mapping.revision, |authorization| {
+            &authorization.expected_head
+        });
+        let objects = publication::sealed_objects(
+            git.command(None)
+                .map_err(publication::PublishError::GitStart)?,
+            &commit,
+            parent,
+            &mut active,
+        )
+        .await?;
+        if !seal(SealedPublication {
+            effect,
+            tree: tree.to_owned(),
+            parent: parent.clone(),
+            protected_effect_id: protected_authorization.map(|_| effect_id.clone()),
+            objects,
+        })
+        .await?
+        {
+            return Err(publication::PublishError::InactiveBinding);
+        }
+        if let Some(authorization) = protected_authorization {
             publication::deliver_protected_effect(
                 git.command(remote)
                     .map_err(publication::PublishError::GitStart)?,
@@ -1467,95 +1580,48 @@ impl Checkout {
                 &authorization.expected_head,
                 &commit,
                 previously_published,
-                &mut active,
+                active,
             )
             .await?;
             if !previously_published {
                 self.mark_protected_effect_published(&effect_id, &commit)
                     .await?;
             }
-            return Ok(commit);
         } else {
-            let commit_command = git
-                .command(None)
-                .map_err(publication::PublishError::GitStart)?;
-            if !active().await {
-                return Err(publication::PublishError::InactiveBinding);
-            }
-            let commit = publication::run_bounded(
-                commit_command,
-                &[
-                    "-c",
-                    "user.name=Scarlett",
-                    "-c",
-                    "user.email=scarlett@localhost",
-                    "commit-tree",
-                    tree,
-                    "-p",
-                    &self.mapping.revision,
-                    "-m",
-                    message,
-                ],
-                &mut active,
+            publication::push_verified(
+                git.command(remote)
+                    .map_err(publication::PublishError::GitStart)?,
+                git.command(remote)
+                    .map_err(publication::PublishError::GitStart)?,
+                remote_url,
+                &commit,
+                &target,
+                &remote_parent,
+                None,
+                None,
+                active,
             )
-            .await?;
-            (String::new(), commit.trim().to_owned())
-        };
-        self.require_delivery_integrity(
-            &git,
-            tree,
-            branch,
-            package,
-            passed,
-            &mut active,
-            || std::env::var_os("SCARLETT_VERIFIER_PUBLIC_KEY").map(PathBuf::from),
-            || self.toolchain_version(),
-        )
-        .await?;
-        if !active().await {
-            return Err(publication::PublishError::InactiveBinding);
+            .await
+            .map_err(|error| match error {
+                publication::PublishError::MovedParentAtDelivery { .. }
+                    if candidate && self.mapping.base_branch.is_some() =>
+                {
+                    publication::PublishError::PushFailed
+                }
+                error => error,
+            })?;
         }
-        let push = git
-            .command(remote)
-            .map_err(publication::PublishError::GitStart)?;
-        let probe = git
-            .command(remote)
-            .map_err(publication::PublishError::GitStart)?;
-        publication::push_verified(
-            push,
-            probe,
-            remote_url,
-            &commit,
-            &target,
-            &remote_parent,
-            protected_authorization.map(|authorization| authorization.expected_head.as_str()),
-            protected_authorization.map(|_| commit.as_str()),
-            active,
-        )
-        .await
-        .map_err(|error| match error {
-            publication::PublishError::MovedParentAtDelivery { .. }
-                if candidate && self.mapping.base_branch.is_some() =>
-            {
-                publication::PublishError::PushFailed
-            }
-            error => error,
-        })?;
-        if protected_authorization.is_some() {
-            self.mark_protected_effect_published(&effect_id, &commit)
-                .await?;
-        }
-        Ok(commit.to_owned())
+        Ok(commit)
     }
 }
 
-async fn mark_protected_effect_published_pg(
-    pool: &PgPool,
+pub async fn acknowledge_protected_effect<'e>(
+    executor: impl PgExecutor<'e>,
     task_id: &str,
-    generation: u64,
+    generation: i64,
     effect_id: &str,
     commit: &str,
-) -> Result<(), publication::PublishError> {
+) -> Result<bool, sqlx::Error> {
     let updated = sqlx::query(
         "UPDATE scarlett_protected_publication_effects
          SET outcome = 'published', candidate_commit = $2,
@@ -1567,17 +1633,29 @@ async fn mark_protected_effect_published_pg(
     .bind(effect_id)
     .bind(commit)
     .bind(task_id)
-    .bind(
-        i64::try_from(generation)
-            .map_err(|_| publication::PublishError::EffectRecordUnavailable)?,
-    )
-    .execute(pool)
-    .await
-    .map_err(|_| publication::PublishError::EffectRecordUnavailable)?;
-    if updated.rows_affected() != 1 {
-        return Err(publication::PublishError::EffectRecordUnavailable);
+    .bind(generation)
+    .execute(executor)
+    .await?;
+    Ok(updated.rows_affected() == 1)
+}
+
+async fn mark_protected_effect_published_pg(
+    pool: &PgPool,
+    task_id: &str,
+    generation: u64,
+    effect_id: &str,
+    commit: &str,
+) -> Result<(), publication::PublishError> {
+    let generation = i64::try_from(generation)
+        .map_err(|_| publication::PublishError::EffectRecordUnavailable)?;
+    if acknowledge_protected_effect(pool, task_id, generation, effect_id, commit)
+        .await
+        .map_err(|_| publication::PublishError::EffectRecordUnavailable)?
+    {
+        Ok(())
+    } else {
+        Err(publication::PublishError::EffectRecordUnavailable)
     }
-    Ok(())
 }
 
 /// Checks out the mapped repository at `pinned_parent`, the parent this start
@@ -1625,7 +1703,7 @@ pub async fn provision(
         let linked = sqlx::query_scalar::<_, bool>(
             "SELECT EXISTS (SELECT 1 FROM factory_project_repositories r \
              JOIN factory_project_source_control_connections c ON c.id::text = r.connection_id \
-             JOIN factory_projects p ON p.id::text = c.factory_project_id \
+             JOIN projects p ON p.id::text = c.factory_project_id \
              WHERE r.id::text = $1 AND c.factory_project_id = $2 \
                AND p.org_id = $3)",
         )
@@ -2143,7 +2221,7 @@ fn provision_workspace(
 
 /// Names the artifact scope of one project repository. The independent
 /// verifier derives the same name from its own operator policy.
-fn artifact_resource(project: &str, repository: Option<&str>) -> String {
+pub(crate) fn artifact_resource(project: &str, repository: Option<&str>) -> String {
     format!(
         "project:{project}:repository:{}",
         repository.unwrap_or("unlinked")
@@ -2247,6 +2325,9 @@ pub(super) fn paths_overlap(a: &Path, b: &Path) -> bool {
 #[cfg(test)]
 #[path = "checkout/receipt_gate_tests.rs"]
 mod receipt_gate_tests;
+
+#[cfg(test)]
+mod effect_receipt_tests;
 
 #[cfg(test)]
 mod followed_branch_tests;

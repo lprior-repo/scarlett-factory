@@ -1,0 +1,1 @@
+agent-api-playground:/prompts | pending | prompts | packages/playground/src/App.tsx:364 | - | - | built, needs test: Assert navigation opens the /prompts equivalent and renders its data and controls.

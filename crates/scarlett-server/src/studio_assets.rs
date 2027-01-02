@@ -28,6 +28,10 @@ fn has_index(dir: &Path) -> bool {
 }
 
 #[cfg(all(test, unix))]
+#[path = "studio_install_tests.rs"]
+mod install_tests;
+
+#[cfg(all(test, unix))]
 mod tests {
     use super::installed_dioxus_dist_at;
     use std::fs;

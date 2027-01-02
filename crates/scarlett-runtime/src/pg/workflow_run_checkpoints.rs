@@ -21,6 +21,7 @@ pub struct WorkflowRunCheckpointRequest<'a> {
     pub workflow_name: &'a str,
     pub run_id: &'a str,
     pub resource_id: Option<&'a str>,
+    pub project_id: Option<&'a str>,
     pub thread_id: Option<&'a str>,
     pub header: &'a Value,
     pub steps: &'a Map<String, Value>,
@@ -45,6 +46,8 @@ pub enum WorkflowRunCheckpointError {
     Fence(#[from] WorkflowWriteFenceError),
     #[error("workflow checkpoint base version is malformed")]
     InvalidBase,
+    #[error("workflow checkpoint requires a non-empty project scope")]
+    InvalidProject,
     #[error("engine-pinned workflow runs require a valid fence and cannot be canceled")]
     PinnedRunRequiresFence,
     #[error("workflow checkpoint base version {seq} is not stored in {workflow_name}/{run_id}")]
@@ -171,31 +174,33 @@ async fn upsert_run(
     };
     sqlx::query(
         "INSERT INTO public.scarlett_workflow_runs AS r \
-         (workflow_name, run_id, \"resourceId\", \"threadId\", status, header, \"lastSeq\", \
+         (workflow_name, run_id, \"resourceId\", \"project_id\", \"threadId\", status, header, \"lastSeq\", \
           \"startStateSeq\", \"stateShared\", \"stateSeq\", \"statePatchCount\", \"statePatchBytes\", \
           \"stateBytes\", \"runToken\", \"createdAt\", \"updatedAt\", \"createdAtZ\", \"updatedAtZ\") \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $7, false, \
-          CASE WHEN $8::boolean IS NULL THEN 0 ELSE $7 END, $10, $11, \
-          CASE WHEN $8::boolean THEN $9 ELSE NULL END, gen_random_uuid()::text, \
-          statement_timestamp(), statement_timestamp(), statement_timestamp(), statement_timestamp()) \
-         ON CONFLICT (workflow_name, run_id) DO UPDATE SET \
-          \"resourceId\" = COALESCE(EXCLUDED.\"resourceId\", r.\"resourceId\"), \
-          \"threadId\" = EXCLUDED.\"threadId\", status = EXCLUDED.status, header = EXCLUDED.header, \
-          \"lastSeq\" = r.\"lastSeq\" + EXCLUDED.\"lastSeq\", \
-          \"startStateSeq\" = r.\"lastSeq\" + EXCLUDED.\"lastSeq\", \
-          \"stateSeq\" = CASE WHEN $8::boolean IS NULL THEN r.\"stateSeq\" ELSE r.\"lastSeq\" + EXCLUDED.\"lastSeq\" END, \
-          \"statePatchCount\" = CASE WHEN $8::boolean THEN 0 ELSE r.\"statePatchCount\" END + $10, \
-          \"statePatchBytes\" = CASE WHEN $8::boolean THEN 0 ELSE r.\"statePatchBytes\" END + $11, \
-          \"stateBytes\" = CASE WHEN $8::boolean THEN $9 ELSE r.\"stateBytes\" END, \
-          \"updatedAt\" = EXCLUDED.\"updatedAt\", \"updatedAtZ\" = EXCLUDED.\"updatedAtZ\" \
-         WHERE ($12::text[] IS NULL OR r.status = ANY($12)) \
-           AND (r.header ->> 'scarlettEngine' IS DISTINCT FROM 'scarlett-v1' \
-                OR ($13::boolean AND r.status <> 'canceled')) \
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8, false, \
+         CASE WHEN $9::boolean IS NULL THEN 0 ELSE $8 END, $11, $12, \
+         CASE WHEN $9::boolean THEN $10 ELSE NULL END, gen_random_uuid()::text, \
+         statement_timestamp(), statement_timestamp(), statement_timestamp(), statement_timestamp()) \
+        ON CONFLICT (workflow_name, run_id) DO UPDATE SET \
+         \"resourceId\" = COALESCE(EXCLUDED.\"resourceId\", r.\"resourceId\"), \
+         \"threadId\" = EXCLUDED.\"threadId\", status = EXCLUDED.status, header = EXCLUDED.header, \
+         \"lastSeq\" = r.\"lastSeq\" + EXCLUDED.\"lastSeq\", \
+         \"startStateSeq\" = r.\"lastSeq\" + EXCLUDED.\"lastSeq\", \
+         \"stateSeq\" = CASE WHEN $9::boolean IS NULL THEN r.\"stateSeq\" ELSE r.\"lastSeq\" + EXCLUDED.\"lastSeq\" END, \
+         \"statePatchCount\" = CASE WHEN $9::boolean THEN 0 ELSE r.\"statePatchCount\" END + $11, \
+         \"statePatchBytes\" = CASE WHEN $9::boolean THEN 0 ELSE r.\"statePatchBytes\" END + $12, \
+         \"stateBytes\" = CASE WHEN $9::boolean THEN $10 ELSE r.\"stateBytes\" END, \
+         \"updatedAt\" = EXCLUDED.\"updatedAt\", \"updatedAtZ\" = EXCLUDED.\"updatedAtZ\" \
+        WHERE r.project_id IS NOT NULL AND r.project_id = EXCLUDED.project_id \
+          AND ($13::text[] IS NULL OR r.status = ANY($13)) \
+          AND (r.header ->> 'scarlettEngine' IS DISTINCT FROM 'scarlett-v1' \
+               OR ($14::boolean AND r.status <> 'canceled')) \
          RETURNING \"lastSeq\", \"stateShared\", \"runToken\"",
     )
     .bind(request.workflow_name)
     .bind(request.run_id)
     .bind(request.resource_id)
+    .bind(request.project_id)
     .bind(request.thread_id)
     .bind(request.header.get("status").and_then(Value::as_str))
     .bind(sqlx::types::Json(request.header))
@@ -320,6 +325,12 @@ async fn write_checkpoint(
     tx: &mut Transaction<'_, Postgres>,
     request: WorkflowRunCheckpointRequest<'_>,
 ) -> Result<Option<WorkflowRunCheckpointResult>, WorkflowRunCheckpointError> {
+    if request
+        .project_id
+        .is_none_or(|project_id| project_id.is_empty())
+    {
+        return Err(WorkflowRunCheckpointError::InvalidProject);
+    }
     let no_step_patches = Map::new();
     let entries = journal_entries(
         request.steps,

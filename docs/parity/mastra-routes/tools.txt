@@ -1,5 +1,0 @@
-mastra-routes:GET /agents/:agentId/tools/:toolId | pending | tools | packages/server/src/server/handlers/tools.ts:313 | - | - | -
-mastra-routes:GET /tools | pending | tools | packages/server/src/server/handlers/tools.ts:144 | - | - | -
-mastra-routes:GET /tools/:toolId | pending | tools | packages/server/src/server/handlers/tools.ts:215 | - | - | -
-mastra-routes:POST /agents/:agentId/tools/:toolId/execute | pending | tools | packages/server/src/server/handlers/tools.ts:345 | - | - | -
-mastra-routes:POST /tools/:toolId/execute | pending | tools | packages/server/src/server/handlers/tools.ts:245 | - | - | -

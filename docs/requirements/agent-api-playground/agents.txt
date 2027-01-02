@@ -1,0 +1,14 @@
+agent-api-playground:/agents | pending | agents | packages/playground/src/App.tsx:345 | - | - | built, needs test: Assert navigation opens the /agents equivalent and renders its data and controls.
+agent-api-playground:/agents/:agentId | pending | agents | packages/playground/src/App.tsx:374 | - | - | built, needs test: Assert navigation opens the /agents/:agentId equivalent and renders its data and controls.
+agent-api-playground:/agents/:agentId/session | pending | agents | packages/playground/src/App.tsx:283 | - | - | not built (quick look): Add a dedicated /agents/:agentId/session screen or route under the existing Scarlett shell.
+agent-api-playground:/agents/:agentId/session/:threadId | pending | agents | packages/playground/src/App.tsx:284 | - | - | not built (quick look): Add a dedicated /agents/:agentId/session/:threadId screen or route under the existing Scarlett shell.
+agent-api-playground:channels | pending | agents | packages/playground/src/App.tsx:396 | - | - | not built (quick look): Add a dedicated channels screen or route under the existing Scarlett shell.
+agent-api-playground:chat | pending | agents | packages/playground/src/App.tsx:385 | - | - | not built (quick look): Add a dedicated chat screen or route under the existing Scarlett shell.
+agent-api-playground:chat/:threadId | pending | agents | packages/playground/src/App.tsx:386 | - | - | not built (quick look): Add a dedicated chat/:threadId screen or route under the existing Scarlett shell.
+agent-api-playground:editor | pending | agents | packages/playground/src/App.tsx:391 | - | - | built, needs test: Assert navigation opens the editor equivalent and renders its data and controls.
+agent-api-playground:index#8 | pending | agents | packages/playground/src/App.tsx:382 | - | - | not built (quick look): Add a dedicated index#8 screen or route under the existing Scarlett shell.
+agent-api-playground:overview | pending | agents | packages/playground/src/App.tsx:389 | - | - | not built (quick look): Add a dedicated overview screen or route under the existing Scarlett shell.
+agent-api-playground:settings | pending | agents | packages/playground/src/App.tsx:390 | - | - | not built (quick look): Add a dedicated settings screen or route under the existing Scarlett shell.
+agent-api-playground:threads | pending | agents | packages/playground/src/App.tsx:387 | - | - | not built (quick look): Add a dedicated threads screen or route under the existing Scarlett shell.
+agent-api-playground:threads/:threadId | pending | agents | packages/playground/src/App.tsx:388 | - | - | built, needs test: Assert navigation opens the threads/:threadId equivalent and renders its data and controls.
+agent-api-playground:traces | pending | agents | packages/playground/src/App.tsx:392 | - | - | not built (quick look): Add a dedicated traces screen or route under the existing Scarlett shell.

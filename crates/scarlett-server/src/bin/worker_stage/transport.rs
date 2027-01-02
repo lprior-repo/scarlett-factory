@@ -256,7 +256,7 @@ struct ConnectionTaskGuard(JoinHandle<Result<(), hyper::Error>>);
 
 impl ConnectionTaskGuard {
     fn spawn(connection: ConnectionTask) -> Self {
-        Self(tokio::spawn(connection))
+        Self(scarlett_runtime::background::spawn(connection))
     }
 
     fn abort(&self) {

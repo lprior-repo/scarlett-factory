@@ -1,7 +1,9 @@
 pub mod admission;
 pub mod board_engine;
 pub mod catalog;
+pub mod contract_clauses;
 pub mod contracts;
+pub mod controller_action;
 pub mod daily;
 pub mod decisions;
 pub mod domain;
@@ -14,5 +16,6 @@ pub mod lease;
 pub mod operations;
 pub mod reconcile;
 pub mod request_context;
+pub mod review_rubric;
 pub mod verification;
 pub mod workflows;

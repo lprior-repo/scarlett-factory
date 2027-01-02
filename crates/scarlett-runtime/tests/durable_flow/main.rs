@@ -20,44 +20,72 @@ mod cancel;
 mod child_halt;
 mod claim_reuse;
 mod claims;
+#[cfg(target_os = "linux")]
+mod cli_parallel_limit;
 #[cfg(unix)]
 mod cli_service;
 mod cli_structured;
 mod cold_page;
 mod cold_resume;
 mod collision;
+mod commit_failure;
 mod contended;
 mod controls;
 mod crash_every_record;
+mod crash_points;
+mod store_conformance;
 mod cutover;
-mod fabro_child;
-mod fabro_gate;
+mod deep_output;
+mod decision_model;
+#[path = "run_api_child.rs"]
+mod run_api_child;
+#[path = "run_api_gate.rs"]
+mod run_api_gate;
 mod fencing;
 mod grace_queue;
 mod group;
 mod group_faults;
 mod history;
+mod holds;
 mod inbox;
 mod lease_busy;
 mod limits;
+mod legacy_lowering;
 mod lineage;
 mod lock_deadlines;
 mod machine_arbitration;
 mod machines;
 mod metrics;
-mod mastra_support;
-mod mastra_abort;
-mod mastra_restart;
-mod mastra_restart_shapes;
+mod model_signals;
+#[path = "agent_api_support.rs"]
+mod agent_api_support;
+mod execution_admission;
+#[path = "agent_api_abort.rs"]
+mod agent_api_abort;
+#[path = "agent_api_restart.rs"]
+mod agent_api_restart;
+#[path = "agent_api_restart_shapes.rs"]
+mod agent_api_restart_shapes;
 mod owner_api_errors;
-mod mastra_fenced;
-mod mastra_fenced_restart;
-mod mastra_fenced_resume;
-mod mastra_rejections;
-mod mastra_parity;
-mod mastra_suspend;
-mod mastra_suspend_scale;
+mod step_diagnostics;
+#[path = "agent_api_fenced.rs"]
+mod agent_api_fenced;
+#[path = "agent_api_fenced_restart.rs"]
+mod agent_api_fenced_restart;
+#[path = "agent_api_fenced_resume.rs"]
+mod agent_api_fenced_resume;
+#[path = "agent_api_rejections.rs"]
+mod agent_api_rejections;
+#[path = "agent_api_parity.rs"]
+mod agent_api_parity;
+#[path = "agent_api_suspend.rs"]
+mod agent_api_suspend;
+#[path = "agent_api_suspend_scale.rs"]
+mod agent_api_suspend_scale;
+mod listed_behaviours_c;
 mod native_acceptance;
+mod yaml_iteration_recovery;
+mod listed_behaviours_b;
 mod mixed_budget;
 mod mixed_queues;
 mod mixed_shard;
@@ -98,6 +126,8 @@ mod owner_scope_successor;
 mod owner_shadow;
 mod owner_snapshot;
 mod owner_timing;
+mod owner_inactivity_wait;
+mod owner_timer_queue;
 mod owner_unstarted;
 mod owner_versions;
 mod owner_wait_id;
@@ -108,9 +138,11 @@ mod projects;
 mod queue_depth;
 mod reconcile;
 mod recovery;
+mod recovery_evidence;
 mod remote_ack;
 mod renew_fences;
 mod repeat;
+mod run_stream;
 mod reserve_handoff;
 mod recovery_scenarios;
 mod residual_timer;
@@ -125,13 +157,16 @@ mod start_wake;
 mod storage_faults;
 mod stress;
 mod takeover;
+mod takeover_completion;
 mod throughput;
 mod timeout_race;
 mod timers;
+mod watchdog;
 mod typed_inputs;
 mod unapplied_gap;
 mod verified_change;
 mod version_release;
+mod version_resume;
 mod wait_race;
 mod waits;
 mod wide_effects;

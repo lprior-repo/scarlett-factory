@@ -43,7 +43,10 @@ pub fn to_number(text: &str) -> f64 {
         _ => {}
     }
     if is_decimal_literal(text) {
-        text.parse::<f64>().unwrap_or(f64::NAN)
+        match text.parse::<f64>() {
+            Ok(value) => value,
+            Err(_) => f64::NAN,
+        }
     } else {
         f64::NAN
     }
@@ -53,13 +56,13 @@ fn parse_radix(digits: &str, radix: u32) -> f64 {
     if digits.is_empty() {
         return f64::NAN;
     }
-    digits
-        .chars()
-        .try_fold(0.0_f64, |acc, ch| {
-            ch.to_digit(radix)
-                .map(|digit| acc * f64::from(radix) + f64::from(digit))
-        })
-        .unwrap_or(f64::NAN)
+    match digits.chars().try_fold(0.0_f64, |acc, ch| {
+        ch.to_digit(radix)
+            .map(|digit| acc * f64::from(radix) + f64::from(digit))
+    }) {
+        Some(value) => value,
+        None => f64::NAN,
+    }
 }
 
 fn is_decimal_literal(text: &str) -> bool {
@@ -69,13 +72,19 @@ fn is_decimal_literal(text: &str) -> bool {
         index += 1;
     }
     let mut mantissa_digits = 0;
-    while bytes.get(index).is_some_and(u8::is_ascii_digit) {
+    for _ in 0..bytes.len() {
+        if !bytes.get(index).is_some_and(u8::is_ascii_digit) {
+            break;
+        }
         index += 1;
         mantissa_digits += 1;
     }
     if bytes.get(index) == Some(&b'.') {
         index += 1;
-        while bytes.get(index).is_some_and(u8::is_ascii_digit) {
+        for _ in index..bytes.len() {
+            if !bytes.get(index).is_some_and(u8::is_ascii_digit) {
+                break;
+            }
             index += 1;
             mantissa_digits += 1;
         }
@@ -89,7 +98,10 @@ fn is_decimal_literal(text: &str) -> bool {
             index += 1;
         }
         let exponent_start = index;
-        while bytes.get(index).is_some_and(u8::is_ascii_digit) {
+        for _ in index..bytes.len() {
+            if !bytes.get(index).is_some_and(u8::is_ascii_digit) {
+                break;
+            }
             index += 1;
         }
         if index == exponent_start {

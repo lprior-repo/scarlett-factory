@@ -338,6 +338,20 @@ fn compile(source: &str) -> Result<CheckedGraph, Error> {
         return Err(at.error("", "workflow must be a mapping"));
     };
     if root.contains_key("steps") { dag::lower(&mut at, &mut root)?; }
+    if let Some(goal) = root.remove("goal")
+        && goal.as_str().is_none_or(|text| text.trim().is_empty())
+    {
+        return Err(at.error("/goal", "goal must be a nonblank string"));
+    }
+    let stall = root.remove("stall_timeout")
+        .map(|value| node::duration(&value, "stall_timeout"))
+        .transpose().map_err(|error| at.error("/stall_timeout", error))?;
+    let retry = root.remove("retry")
+        .map(|value| node::parse_retry(&value))
+        .transpose().map_err(|error| at.error("/retry", error))?;
+    if retry.as_ref().is_some_and(|policy| policy.attempts > 100) {
+        return Err(at.error("/retry", "retry.attempts exceeds the supported maximum of 100"));
+    }
     validate_root_keys(&at, &root)?;
     validate_name(&at, &root)?;
     let mut nodes = extract_nodes(&at, &mut root)?;
@@ -349,6 +363,15 @@ fn compile(source: &str) -> Result<CheckedGraph, Error> {
     let scopes = parse_scopes(root.get("scopes"), &mut graph.scopes, &at)?;
     let ids = build_ids(&at, &nodes)?;
     build_nodes(&at, &mut nodes, &ids, &scopes, &mut graph)?;
+    for node in &mut graph.nodes {
+        node.run_stall_ms = stall;
+        if let Some(policy) = &retry
+            && nodes.get(&node.name).and_then(Value::as_object)
+                .is_some_and(|fields| !fields.contains_key("retry"))
+        {
+            node.retry = policy.clone();
+        }
+    }
     validate_fresh_workspaces(&at, &graph, &nodes)?;
     graph.finish = build_finish(&at, &ids, finish)?;
     build_entries(&at, &ids, &mut graph, entries, &redirects)?;

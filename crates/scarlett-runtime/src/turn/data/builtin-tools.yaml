@@ -94,18 +94,30 @@
             default:
               description: What the plan does unless the owner answers otherwise. At most 500 characters.
               type: string
-            impact:
-              description: consequential when it changes observable behavior, a public API or a budget, or is costly to reverse; otherwise harmless.
-              enum:
-              - harmless
-              - consequential
-              type: string
+            consequences:
+              description: Any true field requires owner approval.
+              type: object
+              additionalProperties: false
+              properties:
+                observableBehavior:
+                  type: boolean
+                publicApi:
+                  type: boolean
+                budget:
+                  type: boolean
+                costlyToReverse:
+                  type: boolean
+              required:
+              - observableBehavior
+              - publicApi
+              - budget
+              - costlyToReverse
           required:
           - id
           - kind
           - question
           - default
-          - impact
+          - consequences
           type: object
     required:
     - path

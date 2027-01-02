@@ -22,7 +22,7 @@ pub async fn lookup(
          JOIN factory_project_source_control_connections c ON c.id::text = pr.connection_id \
          JOIN source_control_installations i ON i.id::text = c.installation_id \
          WHERE pr.id = $2::uuid AND i.org_id = $1 AND i.integration_id = c.integration_id \
-           AND EXISTS (SELECT 1 FROM factory_projects p \
+           AND EXISTS (SELECT 1 FROM projects p \
                        WHERE p.id::text = c.factory_project_id AND p.org_id = $1) \
          ORDER BY c.integration_id LIMIT 2",
     )
@@ -60,7 +60,7 @@ pub async fn update(
          WHERE pr.id = $2::uuid AND c.id::text = pr.connection_id \
            AND i.id::text = c.installation_id AND i.org_id = $1 \
            AND i.integration_id = c.integration_id \
-           AND EXISTS (SELECT 1 FROM factory_projects p \
+           AND EXISTS (SELECT 1 FROM projects p \
                        WHERE p.id::text = c.factory_project_id AND p.org_id = $1) \
          RETURNING pr.setup_command, pr.teardown_command",
     )

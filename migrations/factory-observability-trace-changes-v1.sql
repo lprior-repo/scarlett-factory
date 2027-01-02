@@ -1,7 +1,7 @@
 -- scarlett_span_changes: transactional root-change outbox on public.scarlett_ai_spans.
 -- Versioned, idempotent migration. Execute inside one transaction that already
 -- holds ACCESS EXCLUSIVE on public.scarlett_ai_spans (see
--- factory-observability-trace-changes.rs install). Seeds current roots once;
+-- observability/observability-trace-changes.rs install). Seeds current roots once;
 -- reruns never re-seed because the version marker gates the backfill.
 
 CREATE TABLE IF NOT EXISTS public.scarlett_span_changes_schema (

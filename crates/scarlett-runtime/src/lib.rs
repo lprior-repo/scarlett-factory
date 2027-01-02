@@ -1,7 +1,31 @@
+pub mod api_runs;
+pub mod background;
+pub mod api_vault;
 pub mod environment;
 pub mod provider_registry_sync;
+pub mod safe_git;
 pub mod session_runtime;
 pub mod workflow;
+
+pub mod uri {
+    use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, PercentEncode, utf8_percent_encode};
+
+    pub(crate) const PATH_SEGMENT: &AsciiSet = &NON_ALPHANUMERIC
+        .remove(b'-')
+        .remove(b'_')
+        .remove(b'.')
+        .remove(b'~');
+    const JS_COMPONENT: &AsciiSet = &PATH_SEGMENT
+        .remove(b'!')
+        .remove(b'*')
+        .remove(b'\'')
+        .remove(b'(')
+        .remove(b')');
+
+    pub fn encode_uri_component(text: &str) -> PercentEncode<'_> {
+        utf8_percent_encode(text, JS_COMPONENT)
+    }
+}
 
 pub mod adapters;
 pub mod agents;
@@ -17,6 +41,8 @@ pub mod daily;
 pub mod dispatcher;
 pub mod embed;
 pub mod events;
+#[path = "run_api/mod.rs"]
+pub mod run_api;
 pub mod feed;
 pub mod fleet_config;
 pub mod fleet_identity;
@@ -33,6 +59,9 @@ pub mod goals;
 pub mod health;
 pub mod integration_core;
 pub mod js_date;
+pub mod knowledge_context;
+pub mod knowledge;
+pub mod knowledge_access;
 pub mod linear;
 pub mod live_sessions;
 pub mod mcp;

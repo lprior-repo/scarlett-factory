@@ -8,6 +8,21 @@ use sqlx::PgPool;
 
 const T: i64 = 1_797_120_000_000;
 
+#[path = "goals/assessment.rs"]
+mod assessment;
+#[path = "goals/direction.rs"]
+mod direction;
+#[path = "goals/outcome_samples.rs"]
+mod outcome_samples;
+#[path = "goals/improvement.rs"]
+mod improvement;
+#[path = "goals/candidates.rs"]
+mod candidates;
+#[path = "goals/rust_quality.rs"]
+mod rust_quality;
+#[path = "goals/variants.rs"]
+mod variants;
+
 async fn schema(pool: &PgPool) {
     for sql in [
         include_str!("fixtures/schema.sql"),
@@ -248,6 +263,7 @@ async fn a_goal_reports_its_value_and_follows_edits_to_the_file(pool: PgPool) {
     let write = |target: u32| {
         let body = json!({"objectives": [{
             "id": "o1", "factory_project_id": "p1", "title": "Publish",
+            "domain": "incubation",
             "since": DateTime::from_timestamp_millis(T).unwrap(),
             "key_results": [{"id": "k1", "metric": "cards_published_unaided", "target_percent": target}]
         }]});
@@ -259,6 +275,10 @@ async fn a_goal_reports_its_value_and_follows_edits_to_the_file(pool: PgPool) {
     ));
     write(80);
     let first = report(&pool, &path, "org", "p1").await.unwrap();
+    let goal = &first.goals[0];
+    assert_eq!(goal.domain, scarlett_core::goals::Domain::Incubation);
+    assert_eq!(goal.planning.cycle, scarlett_core::goals::PlanningCycle::Weekly);
+    assert_eq!((goal.planning.planned_share_min_percent, goal.planning.planned_share_max_percent), (40, 60));
     assert_eq!(first.goals[0].key_results[0].current_percent, None);
     assert!(
         report(&pool, &path, "org", "p2")
@@ -276,11 +296,51 @@ async fn a_goal_reports_its_value_and_follows_edits_to_the_file(pool: PgPool) {
     let result = &report(&pool, &path, "org", "p1").await.unwrap().goals[0].key_results[0];
     assert_eq!(
         (result.current_percent, result.target_percent),
-        (Some(50.0), 50.0)
+        (Some(50.0), Some(50.0))
     );
     write(0);
     assert!(matches!(
         report(&pool, &path, "org", "p1").await,
         Err(GoalReadError::Goals(_))
     ));
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "needs DATABASE_URL"]
+async fn leading_indicator_reports_scoped_run_evidence_alongside_delivery(pool: PgPool) {
+    schema(&pool).await;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("goals.json");
+    let config = json!({"objectives": [{
+        "id": "delivery", "factory_project_id": "p1", "title": "Delivery",
+        "since": DateTime::from_timestamp_millis(T).unwrap(), "domain": "core",
+        "key_results": [
+            {"id": "publish", "metric": "cards_published_unaided", "target_percent": 80},
+            {"id": "runs", "metric": "run_success", "target_percent": 90, "leads_to": "publish"}
+        ]
+    }]});
+    std::fs::write(&path, config.to_string()).unwrap();
+    start(&pool, "r1", "c1", T).await;
+    start(&pool, "r2", "c1", T + 1).await;
+    start(&pool, "r3", "c2", T + 1).await;
+    end(&pool, "r1", "c1", T + 2, "error").await;
+    end(&pool, "r2", "c1", T + 3, "complete").await;
+    end(&pool, "before", "old", T - 1, "complete").await;
+    sqlx::query(
+        "INSERT INTO scarlett.event (idem_key, kind, at, org_id, factory_project_id, work_item_id, run_id, role, attempt, outcome) \
+         VALUES ('end:foreign-project', 'run_end', to_timestamp($1::bigint / 1000.0), 'org', 'p2', 'c1', 'foreign-project', 'work', 1, 'complete'), \
+                ('end:foreign-org', 'run_end', to_timestamp($1::bigint / 1000.0), 'another', 'p1', 'c1', 'foreign-org', 'work', 1, 'complete')",
+    )
+    .bind(T + 3)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let body = serde_json::to_value(report(&pool, &path, "org", "p1").await.unwrap()).unwrap();
+    let results = &body["goals"][0]["keyResults"];
+    assert_eq!(results[0]["cards"], json!({"started": 2, "published": 0, "unaided": 0}));
+    assert_eq!(results[0]["currentPercent"], 0.0);
+    assert_eq!(results[1]["leadsTo"], "publish");
+    assert_eq!(results[1]["runs"], json!({"finished": 2, "successful": 1}));
+    assert_eq!(results[1]["currentPercent"], 50.0);
+    assert!(results[1].get("cards").is_none());
 }

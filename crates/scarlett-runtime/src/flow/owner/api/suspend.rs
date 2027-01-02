@@ -1,10 +1,8 @@
-
 use super::{
-    ENGINE_VERSION, PgPool, Postgres, StepKey, Transaction, Value, Uuid, codec, invalid, steps,
+    ENGINE_VERSION, PgPool, Postgres, StepKey, Transaction, Uuid, Value, codec, invalid, steps,
     store, valid_name,
 };
 use sqlx::Row;
-
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Suspension {
@@ -33,7 +31,8 @@ pub struct Listing {
 }
 
 fn decode_job(bytes: &[u8]) -> Result<steps::Job, sqlx::Error> {
-    serde_json::from_str::<steps::Job>(&codec::unpack(bytes)?).map_err(|_| invalid("invalid wait step"))
+    serde_json::from_str::<steps::Job>(&codec::unpack(bytes)?)
+        .map_err(|_| invalid("invalid wait step"))
 }
 
 const PAGE: i64 = 256;
@@ -51,7 +50,7 @@ async fn wait_page(
          JOIN flow.run r ON r.run_id = s.run_id AND r.execution = s.execution
                         AND r.shard = s.shard
          WHERE r.project_id = $1 AND r.run_id = $2 AND r.engine_version = $3
-           AND r.status = 'running' AND s.queue = 'wait' AND s.state = 'queued'
+           AND r.status IN ('running','waiting-budget') AND s.queue = 'wait' AND s.state = 'queued'
            AND s.signal IS NULL AND (s.firing, s.attempt) > ($5, $6)
            AND NOT EXISTS (SELECT 1 FROM flow.step n WHERE n.run_id = s.run_id
                            AND n.execution = s.execution AND n.firing = s.firing
@@ -109,16 +108,25 @@ pub async fn suspension_listing(
         items.extend(asks(run, &rows)?);
         let Some(last) = rows.last() else {
             tx.commit().await?;
-            return Ok(Listing { items, complete: true });
+            return Ok(Listing {
+                items,
+                complete: true,
+            });
         };
         after = (last.try_get("firing")?, last.try_get("attempt")?);
         if i64::try_from(rows.len()).map_or(false, |count| count < PAGE) {
             tx.commit().await?;
-            return Ok(Listing { items, complete: true });
+            return Ok(Listing {
+                items,
+                complete: true,
+            });
         }
     }
     tx.commit().await?;
-    Ok(Listing { items, complete: false })
+    Ok(Listing {
+        items,
+        complete: false,
+    })
 }
 
 pub async fn suspensions(
@@ -178,12 +186,14 @@ pub async fn resume(
     let verdict = decide(&mut tx, key, status, &body).await?;
     match verdict {
         Decision::Queue => {
-            let accepted = store::waits::answer_locked(tx, project, key, &body).await?;
-            Ok(if accepted {
-                Resumed::Accepted
+            let accepted = store::waits::answer_locked(&mut tx, project, key, &body).await?;
+            if accepted {
+                tx.commit().await?;
+                Ok(Resumed::Accepted)
             } else {
-                Resumed::NotSuspended
-            })
+                tx.rollback().await?;
+                Ok(Resumed::NotSuspended)
+            }
         }
         Decision::Final(result) => {
             tx.rollback().await?;
@@ -231,7 +241,7 @@ async fn decide(
     if state != "queued" {
         return Ok(Decision::Final(Resumed::NotSuspended));
     }
-    if status != "running" {
+    if !matches!(status.as_str(), "running" | "waiting-budget") {
         return Ok(Decision::Final(Resumed::Ended(status)));
     }
     let cancelled: bool = sqlx::query_scalar(
@@ -252,13 +262,12 @@ async fn settled(
     key: StepKey,
     body: &str,
 ) -> Result<Resumed, sqlx::Error> {
-    let stored: Option<Vec<u8>> = sqlx::query_scalar(
-        "SELECT body FROM flow.inbox WHERE run_id = $1 AND dedupe_key = $2",
-    )
-    .bind(key.run_id)
-    .bind(answer_key(key))
-    .fetch_optional(&mut **tx)
-    .await?;
+    let stored: Option<Vec<u8>> =
+        sqlx::query_scalar("SELECT body FROM flow.inbox WHERE run_id = $1 AND dedupe_key = $2")
+            .bind(key.run_id)
+            .bind(answer_key(key))
+            .fetch_optional(&mut **tx)
+            .await?;
     Ok(match stored {
         Some(bytes) if bytes == codec::pack(body)? => Resumed::Duplicate,
         Some(_) => Resumed::Conflict,
@@ -293,7 +302,7 @@ async fn absent(pool: &PgPool, project: &str, run: Uuid) -> Result<Resumed, sqlx
     .await?;
     Ok(match known {
         None => Resumed::Missing,
-        Some(status) if status != "running" => Resumed::Ended(status),
+        Some(status) if !matches!(status.as_str(), "running" | "waiting-budget") => Resumed::Ended(status),
         Some(_) => Resumed::NotSuspended,
     })
 }

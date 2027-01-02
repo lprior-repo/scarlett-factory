@@ -17,17 +17,12 @@ fn validate_keys(lease: &Lease, keys: &[StepKey]) -> Result<(), sqlx::Error> {
             "too many step keys".to_owned().into(),
         ));
     }
-    let mut index = 0;
-    while index < count {
-        let Some(key) = keys.get(index) else {
-            return Err(sqlx::Error::Protocol("step key vanished".to_owned().into()));
-        };
+    for key in keys {
         if key.run_id != lease.run_id || key.execution != lease.execution {
             return Err(sqlx::Error::Protocol(
                 "step key does not belong to lease".to_owned().into(),
             ));
         }
-        index += 1;
     }
     Ok(())
 }
@@ -73,7 +68,7 @@ fn check_live(lease: &Lease, run: &sqlx::postgres::PgRow) -> Result<bool, sqlx::
     if next_seq < 0 || engine_version < 0 || graph_digest.len() != 32 {
         return Err(sqlx::Error::Protocol("invalid run bounds".to_owned()));
     }
-    Ok(status == "running"
+    Ok(matches!(status.as_str(), "running" | "waiting-budget")
         && next_seq == lease.next_seq
         && engine_version == lease.version
         && graph_digest == lease.digest)
@@ -103,20 +98,17 @@ async fn fetch_missing(
     .bind(lease.execution)
     .fetch_all(&mut **tx)
     .await?;
-    let mut missing = Vec::new();
-    let mut index = 0;
-    while index < rows.len() {
-        let Some(row) = rows.get(index) else { break };
-        let firing: i64 = row.try_get("firing")?;
-        let attempt: i32 = row.try_get("attempt")?;
-        missing.push(StepKey {
-            run_id: lease.run_id,
-            execution: lease.execution,
-            firing,
-            attempt,
-        });
-        index += 1;
-    }
+    let missing = rows
+        .into_iter()
+        .map(|row| {
+            Ok(StepKey {
+                run_id: lease.run_id,
+                execution: lease.execution,
+                firing: row.try_get("firing")?,
+                attempt: row.try_get("attempt")?,
+            })
+        })
+        .collect::<Result<Vec<_>, sqlx::Error>>()?;
     if missing.len() > firings.len() {
         return Err(sqlx::Error::Protocol(
             "invalid missing step count".to_owned(),

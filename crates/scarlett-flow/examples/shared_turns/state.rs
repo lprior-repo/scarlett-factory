@@ -357,13 +357,16 @@ fn error_name(error: ErrorKind) -> &'static str {
         ErrorKind::RoutingBlocked => "RoutingBlocked",
         ErrorKind::Fallthrough => "NoArmMatched",
         ErrorKind::ScopeFailed => "ScopeFailed",
+        ErrorKind::WorkspaceCheckpoint => "WorkspaceCheckpoint",
         ErrorKind::Expansion => "ItemsNotArray",
         ErrorKind::Limit => "Limit",
         ErrorKind::RestartLimit => "RestartLimit",
+        ErrorKind::QuorumUnreachable { .. } => "QuorumUnreachable",
+        ErrorKind::UnsupportedRules => "UnsupportedRules",
     }
 }
 fn expected_error_kind(value: &Value) -> Res<&str> {
-    const KINDS: [&str; 20] = [
+    const KINDS: [&str; 21] = [
         "UnknownFiring",
         "UnknownEntryNode",
         "UnknownNode",
@@ -384,6 +387,7 @@ fn expected_error_kind(value: &Value) -> Res<&str> {
         "Limit",
         "RestartLimit",
         "NoArmMatched",
+        "UnsupportedRules",
     ];
     let name = if let Some(name) = value.as_str() {
         name

@@ -56,6 +56,8 @@ pub(super) fn use_project_feed(id: &str) -> ProjectFeed {
 
 pub(super) fn use_events(path: &str, setup: impl FnOnce(&mut Feed) -> Result<(), JsValue>) {
     use_hook(|| {
+        #[cfg(test)]
+        if !cfg!(target_arch = "wasm32") { return None; }
         Feed::open(path, setup)
             .map_err(|error| tracing::warn!(?error, "Couldn't listen to Factory changes"))
             .ok()

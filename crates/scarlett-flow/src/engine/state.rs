@@ -2,7 +2,7 @@
 
 use super::protocol::{ErrorKind, Record, RunStatus};
 use crate::check::CheckedGraph;
-use crate::graph::{LiveGraph, NodeId, ScopeId};
+use crate::graph::{EdgeId, LiveGraph, NodeId, ScopeId};
 use crate::ids::FiringId;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -22,6 +22,28 @@ pub(super) enum Phase {
     Admitting,
     Live,
     Finished,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StageSnapshot {
+    Admitting,
+    Running,
+    Waiting,
+    Routing,
+    Done,
+}
+
+#[derive(Clone, Debug)]
+pub struct FiringSnapshot {
+    pub id: FiringId,
+    pub node: NodeId,
+    pub generation: u32,
+    pub attempt: u32,
+    pub stage: StageSnapshot,
+    pub cancelled: bool,
+    pub killed: bool,
+    pub started: bool,
+    pub outcome: Option<super::protocol::Outcome>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -158,6 +180,7 @@ pub struct State {
     pub(super) entry: Option<NodeId>,
     pub(super) execution: u32,
     pub(super) max_executions: u32,
+    pub(super) rules: super::rules::Rules,
     pub(super) phase: Phase,
     pub(super) status: RunStatus,
     pub(super) root_cancel: bool,
@@ -202,6 +225,8 @@ pub(super) struct StoredState {
     entry: Option<NodeId>,
     execution: u32,
     max_executions: u32,
+    #[serde(default = "super::rules::Rules::original")]
+    rules: super::rules::Rules,
     phase: Phase,
     status: RunStatus,
     root_cancel: bool,
@@ -271,6 +296,7 @@ pub fn start(graph: CheckedGraph) -> State {
         entry: None,
         execution: 0,
         max_executions: 32,
+        rules: super::rules::Rules::original(),
         phase: Phase::New,
         status: RunStatus::Success,
         root_cancel: false,
@@ -376,7 +402,20 @@ impl State {
         self.status
     }
 
+    pub(super) fn is_run_entry_token(&self, node: NodeId, token: &super::protocol::Token) -> bool {
+        token.from.get() == 0
+            && token.edge.get() == u32::MAX.saturating_sub(node.get())
+            && self
+                .slots
+                .get(node.as_usize())
+                .is_some_and(|slot| slot.band.is_none() && slot.added_by.is_none())
+    }
+
     #[must_use]
+    pub fn rules(&self) -> super::rules::Rules {
+        self.rules
+    }
+
     pub fn finished(&self) -> bool {
         self.phase == Phase::Finished
     }
@@ -389,6 +428,44 @@ impl State {
     #[must_use]
     pub fn kv(&self) -> &BTreeMap<String, Value> {
         &self.kv
+    }
+
+    #[must_use]
+    pub fn firing_snapshots(&self) -> impl Iterator<Item = FiringSnapshot> + '_ {
+        self.firings.iter().map(|firing| FiringSnapshot {
+            id: firing.id,
+            node: firing.node,
+            generation: firing.generation,
+            attempt: firing.attempt,
+            stage: match firing.stage {
+                Stage::Admitting => StageSnapshot::Admitting,
+                Stage::Running => StageSnapshot::Running,
+                Stage::Waiting => StageSnapshot::Waiting,
+                Stage::Routing => StageSnapshot::Routing,
+                Stage::Done => StageSnapshot::Done,
+            },
+            cancelled: firing.cancelled,
+            killed: firing.killed,
+            started: firing.started,
+            outcome: firing.outcome.clone(),
+        })
+    }
+
+    pub fn firing_visit(&self, id: FiringId) -> Option<u32> {
+        let node = self.firing(id)?.node;
+        let index = usize::try_from(id.get().checked_sub(1)?).ok()?;
+        u32::try_from(self.firings.get(..=index)?.iter().filter(|firing| firing.node == node).count()).ok()
+    }
+
+    pub fn firing_node(&self, id: FiringId) -> Option<NodeId> {
+        self.firing(id).map(|firing| firing.node)
+    }
+
+    pub fn firing_input_sources(&self, id: FiringId) -> impl Iterator<Item = (FiringId, EdgeId)> + '_ {
+        self.firing(id)
+            .into_iter()
+            .flat_map(|firing| firing.inputs.iter())
+            .map(|token| (token.from, token.edge))
     }
 
     pub(super) fn firing(&self, id: FiringId) -> Option<&Firing> {

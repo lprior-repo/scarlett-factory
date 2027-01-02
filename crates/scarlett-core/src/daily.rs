@@ -2,6 +2,10 @@ pub use chrono::NaiveDate;
 use chrono::{DateTime, Days, NaiveTime, TimeZone, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+
+pub mod merge_flow;
+pub mod reviews;
+
 pub const SAMPLES: usize = 20;
 const LIMIT_FACTOR: f64 = 2.66;
 const REPORT_TIME: NaiveTime = match NaiveTime::from_hms_opt(8, 0, 0) {
@@ -23,8 +27,10 @@ pub fn latest<Z: TimeZone>(now: DateTime<Utc>, zone: &Z) -> NaiveDate {
     }
 }
 pub fn before(date: NaiveDate, days: u64) -> NaiveDate {
-    date.checked_sub_days(Days::new(days))
-        .unwrap_or(NaiveDate::MIN)
+    match date.checked_sub_days(Days::new(days)) {
+        Some(date) => date,
+        None => NaiveDate::MIN,
+    }
 }
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case", tag = "kind")]
@@ -69,6 +75,13 @@ impl Measure {
         measure
     }
 }
+fn len_as_f64(len: usize) -> f64 {
+    match u32::try_from(len) {
+        Ok(len) => f64::from(len),
+        Err(_) => 0.0,
+    }
+}
+
 fn signal(value: f64, earlier: &[Option<f64>]) -> Signal {
     let mut samples: Vec<f64> = earlier
         .iter()
@@ -82,12 +95,12 @@ fn signal(value: f64, earlier: &[Option<f64>]) -> Signal {
         };
     }
     samples.reverse();
-    let mean = samples.iter().sum::<f64>() / samples.len() as f64;
+    let mean = samples.iter().sum::<f64>() / len_as_f64(samples.len());
     let moves = samples.windows(2).filter_map(|pair| match pair {
         [a, b] => Some((b - a).abs()),
         _ => None,
     });
-    let reach = LIMIT_FACTOR * moves.sum::<f64>() / (samples.len() - 1) as f64;
+    let reach = LIMIT_FACTOR * moves.sum::<f64>() / len_as_f64(samples.len().saturating_sub(1));
     let (low, high) = ((mean - reach).max(0.0), mean + reach);
     if value < low || value > high {
         Signal::Unusual { low, high }
@@ -100,6 +113,12 @@ fn signal(value: f64, earlier: &[Option<f64>]) -> Signal {
 pub struct DailyGoal {
     pub id: String,
     pub title: String,
+    pub key_results: Vec<DailyKeyResult>,
+}
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DailyKeyResult {
+    pub id: String,
     pub target_percent: f64,
     pub current_percent: Option<f64>,
     pub previous_percent: Option<f64>,
@@ -120,6 +139,14 @@ pub struct DailyBoard {
     pub load: Vec<Station>,
     pub biggest_wait: Option<String>,
 }
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NearMissReview {
+    pub clause: String,
+    pub count: u64,
+    pub implementation_fix_required: bool,
+}
+
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DailyReport {
@@ -129,6 +156,16 @@ pub struct DailyReport {
     pub earlier: Option<NaiveDate>,
     pub later: Option<NaiveDate>,
     pub goals: Vec<DailyGoal>,
+    #[serde(default)]
+    pub planning_budgets: Vec<DailyPlanningBudget>,
+    #[serde(default)]
+    pub work_mixes: Vec<DailyWorkMix>,
+    #[serde(default)]
+    pub lane_defect_alerts: Vec<LaneDefectAlert>,
+    #[serde(default)]
+    pub weekly_near_misses: Vec<NearMissReview>,
+    #[serde(default)]
+    pub debt_capacity: Vec<DebtCapacityReview>,
     pub published: Measure,
     pub runs_started: Measure,
     pub run_success_percent: Measure,
@@ -137,12 +174,79 @@ pub struct DailyReport {
     pub runs_with_tokens: u32,
     pub cost_usd: Measure,
     pub runs_with_cost: u32,
+    #[serde(default)]
+    pub card_costs: Vec<CardCost>,
     pub failures: Vec<Failure>,
+    #[serde(default)]
+    pub station_failures: Vec<StationFailure>,
     pub boards: Vec<DailyBoard>,
     #[serde(default)]
     pub weeks: Vec<Week>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weekly_constraint: Option<reviews::ConstraintReview>,
+    #[serde(default)]
+    pub weekly_feedback: Vec<reviews::WeeklyFeedback>,
+    #[serde(default)]
+    pub weekly_improvements: Vec<reviews::WeeklyImprovement>,
+    #[serde(default)]
+    pub weekly_bet_scorecards: Vec<reviews::GoalBetScorecard>,
+    #[serde(default)]
+    pub weekly_routing: Vec<reviews::TierRoutingReview>,
+    #[serde(default)]
+    pub routing_proposals: Vec<reviews::RoutingProposal>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub monthly_goals: Option<reviews::MonthlyGoals>,
+    #[serde(default)]
+    pub monthly_distributions: Vec<reviews::MonthlyDistribution>,
     #[serde(default)]
     pub review_replay: ReviewReplay,
+}
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DailyPlanningBudget {
+    pub objective_id: String,
+    pub title: String,
+    pub budget: crate::goals::PlanningBudget,
+}
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DailyWorkMix {
+    pub objective_id: String,
+    pub title: String,
+    pub from: DateTime<Utc>,
+    pub to: DateTime<Utc>,
+    pub targets: crate::goals::PlanningTargets,
+    pub counts: BTreeMap<String, i64>,
+}
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LaneDefectAlert {
+    pub lane: String,
+    pub recent_features: i64,
+    pub previous_features: i64,
+    pub defects: i64,
+}
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DebtCapacityReview {
+    pub objective_id: String,
+    pub title: String,
+    pub from: DateTime<Utc>,
+    pub to: DateTime<Utc>,
+    pub debt_cycles: [i64; 2],
+    pub earlier_features: i64,
+    pub later_features: i64,
+    pub capacity_increased: Option<bool>,
+}
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CardCost {
+    pub work_item_id: String,
+    pub recorded_usd: Option<f64>,
+    pub unpriced_runs: i64,
+    pub lifetime_usd: Option<f64>,
+    #[serde(default)]
+    pub lifetime_unpriced_runs: i64,
 }
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -169,9 +273,18 @@ pub struct Week {
     pub failures: Vec<Failure>,
 }
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StationFailure {
+    pub station: String,
+    pub class: String,
+    pub runs: i64,
+}
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct Failure {
     pub class: Option<String>,
     pub runs: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub example_run_ids: Vec<String>,
 }
 #[cfg(test)]
 mod tests {

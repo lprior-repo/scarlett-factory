@@ -70,6 +70,7 @@ fn claim_with_owner<'a>(
     lease_ms: i64,
 ) -> ReserveRequest<'a> {
     ReserveRequest {
+        project_id: "fixture-project",
         reservation_id,
         work_id,
         owner_id,

@@ -180,7 +180,7 @@ async fn every_started_run_is_loaded_with_the_best_known_end(pool: PgPool) {
 
 async fn phase(pool: &PgPool, project: &str, board: &str, key: &str, position: i32, kind: &str) {
     sqlx::query(
-        "INSERT INTO factory_board_phases (id, org_id, factory_project_id, board_key, phase_key, \"position\", name, kind) \
+        "INSERT INTO board_phases (id, org_id, factory_project_id, board_key, phase_key, \"position\", name, kind) \
          VALUES (gen_random_uuid(), 'org', $1, $2, $3, $4, $3, $5)",
     )
     .bind(project).bind(board).bind(key).bind(position).bind(kind)

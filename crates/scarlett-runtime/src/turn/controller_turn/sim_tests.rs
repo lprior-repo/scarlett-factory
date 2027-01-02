@@ -44,6 +44,8 @@ enum ToolKind {
     OffRole,
     /// `pick`: an interactive tool that suspends for the user's answer.
     Pick,
+    Deferred,
+    Workspace,
 }
 
 impl ToolKind {
@@ -57,6 +59,8 @@ impl ToolKind {
             Self::Gone => "gone",
             Self::OffRole => "offrole",
             Self::Pick => "pick",
+            Self::Deferred => "deferred",
+            Self::Workspace => "workspace_probe",
         }
     }
 
@@ -101,6 +105,8 @@ enum Round {
     Refusal,
     /// A usage-only tail chunk, then text.
     UsageThenText,
+    /// A usage report followed by another round's chunks.
+    Usage(Value, Box<Round>),
     /// `chunks` text chunks of `size` bytes each.
     Bulk {
         chunks: usize,
@@ -234,6 +240,11 @@ fn round_chunks(round: &Round) -> Vec<Result<Value, FactoryError>> {
             Ok(text_chunk("after usage")),
             Ok(json!({"choices":[],"usage":{"total_tokens":4}})),
         ],
+        Round::Usage(usage, round) => {
+            let mut chunks = vec![Ok(json!({"choices":[],"usage":usage}))];
+            chunks.extend(round_chunks(round));
+            chunks
+        }
         Round::Bulk { chunks, size } => {
             let piece = "x".repeat(*size);
             let mut out: Vec<_> = (0..*chunks).map(|_| Ok(text_chunk(&piece))).collect();
@@ -330,6 +341,34 @@ impl AsyncToolRunner for SimTools {
             }
             ToolKind::permission(name)
         })
+    }
+
+    fn execute_in_round<'a>(
+        &'a mut self,
+        name: &'a str,
+        args: &'a Value,
+        remaining_rounds: usize,
+    ) -> TurnFuture<'a, Result<InteractiveTool, FactoryError>> {
+        Box::pin(async move {
+            if name == "deferred" {
+                Ok(InteractiveTool::Suspend(json!({"question":"which?"})))
+            } else {
+                self.run_in_round(name, args, remaining_rounds).await.map(InteractiveTool::Result)
+            }
+        })
+    }
+
+    fn execute_with_context<'a>(
+        &'a mut self,
+        name: &'a str,
+        args: &'a Value,
+        remaining_rounds: usize,
+        context: ToolInvocationContext<'a>,
+    ) -> TurnFuture<'a, Result<InteractiveTool, FactoryError>> {
+        if name == "workspace_probe" {
+            return Box::pin(async move { Ok(InteractiveTool::Result(json!({"workspace":context.workspace}))) });
+        }
+        self.execute_in_round(name, args, remaining_rounds)
     }
 
     fn take_failed_repair(&mut self) -> Option<FailedRepairEvidence> {
@@ -684,7 +723,7 @@ fn run_scenario(scenario: &Scenario) -> Outcome {
         let state: TurnCheckpoint = serde_json::from_value(state).expect("checkpoint decodes");
         let kind: WaitKind = serde_json::from_value(kind).expect("wait kind decodes");
         let answer = match (&kind, answer) {
-            (WaitKind::Interactive(_), _) => WaitAnswer::Interactive(json!("resumed choice")),
+            (WaitKind::Interactive(_) | WaitKind::InteractiveSchema { .. }, _) => WaitAnswer::Interactive(json!("resumed choice")),
             (WaitKind::Approval, Answer::Approve) => WaitAnswer::Approved,
             (WaitKind::Approval, Answer::Detach) => WaitAnswer::AlwaysApproved,
             (WaitKind::Approval, _) => WaitAnswer::Denied("declined later".to_owned()),
@@ -1011,8 +1050,8 @@ proptest! {
         cases: std::env::var("SCARLETT_SIM_CASES")
             .ok()
             .and_then(|cases| cases.parse().ok())
-            .unwrap_or(2048),
-        failure_persistence: None,
+            .unwrap_or(2048)
+            .max(1_000),
         .. ProptestConfig::default()
     })]
 
@@ -1537,6 +1576,105 @@ fn usage_chunks_are_reported_and_the_reply_continues() {
     );
 }
 
+fn assistant_message_ends(log: &Log) -> Vec<Value> {
+    let ids: Vec<_> = log
+        .events
+        .iter()
+        .filter(|event| event["type"] == "message_start" && event["message"]["role"] == "assistant")
+        .filter_map(|event| event["message"]["id"].as_str().map(str::to_owned))
+        .collect();
+    log.events
+        .iter()
+        .filter(|event| {
+            event["type"] == "message_end"
+                && event["id"]
+                    .as_str()
+                    .is_some_and(|id| ids.iter().any(|message| message == id))
+        })
+        .cloned()
+        .collect()
+}
+
+#[test]
+fn each_completion_message_end_carries_only_its_own_usage() {
+    let config = sim_config(2, false);
+    let run = quick(
+        &config,
+        vec![
+            Round::Usage(
+                json!({"input":3,"output":0}),
+                Box::new(one_call(ToolKind::Echo)),
+            ),
+            Round::Usage(json!({"input":5,"output":2}), Box::new(text("done"))),
+        ],
+        &mut DefaultGate,
+        Entry::Plain,
+        None,
+        None,
+    );
+    assert_eq!(terminal(&run.result), Some(&TurnTerminalReason::Complete));
+    let ends = assistant_message_ends(&run.log);
+    assert_eq!(ends.len(), 2);
+    assert_eq!(ends[0]["usage"], json!({"input":3,"output":0}));
+    assert_eq!(ends[1]["usage"], json!({"input":5,"output":2}));
+}
+
+#[test]
+fn missing_usage_stays_missing_on_the_message_end() {
+    let config = sim_config(1, false);
+    let run = quick(
+        &config,
+        vec![text("done")],
+        &mut DefaultGate,
+        Entry::Plain,
+        None,
+        None,
+    );
+    let ends = assistant_message_ends(&run.log);
+    assert_eq!(ends.len(), 1);
+    assert!(ends[0].get("usage").is_none());
+}
+
+#[test]
+fn aborted_completion_message_end_carries_usage_once() {
+    let config = sim_config(2, false);
+    let run = quick(
+        &config,
+        vec![Round::Usage(
+            json!({"input":7,"output":1}),
+            Box::new(text("partial")),
+        )],
+        &mut DefaultGate,
+        Entry::Plain,
+        Some("message_update"),
+        None,
+    );
+    assert_eq!(terminal(&run.result), Some(&TurnTerminalReason::Aborted));
+    let ends = assistant_message_ends(&run.log);
+    assert_eq!(ends.len(), 1);
+    assert_eq!(ends[0]["usage"], json!({"input":7,"output":1}));
+}
+
+#[test]
+fn failed_completion_message_end_carries_usage_once() {
+    let config = sim_config(1, false);
+    let run = quick(
+        &config,
+        vec![Round::Usage(
+            json!({"input":11,"output":4}),
+            Box::new(Round::StreamError { after: 1 }),
+        )],
+        &mut DefaultGate,
+        Entry::Plain,
+        None,
+        None,
+    );
+    assert!(run.result.is_err());
+    let ends = assistant_message_ends(&run.log);
+    assert_eq!(ends.len(), 1);
+    assert_eq!(ends[0]["usage"], json!({"input":11,"output":4}));
+}
+
 /// A turn started from a signal keeps the signal's own id and time, and its
 /// row comes first.
 #[test]
@@ -1933,6 +2071,25 @@ fn resumed_approval_respects_a_permission_revoked_meanwhile() {
     assert_eq!(terminal(&run.result), Some(&TurnTerminalReason::Complete));
     assert!(run.log.runs.is_empty(), "a revoked tool never runs");
     assert_eq!(tool_end(&run.log, "call-1")["denied"], true);
+}
+
+#[test]
+fn tool_without_workspace_receives_no_workspace() {
+    let config = sim_config(3, false);
+    let mut gate = DefaultGate;
+    let run = quick(&config, vec![one_call(ToolKind::Workspace), text("done")], &mut gate, Entry::Plain, None, None);
+    assert_eq!(tool_end(&run.log, "call-1")["result"]["workspace"], Value::Null);
+}
+
+#[test]
+fn execution_suspension_survives_checkpoint_and_resumes() {
+    let config = sim_config(3, false);
+    let (state, kind) = park(&config, one_call(ToolKind::Deferred));
+    assert!(matches!(kind, WaitKind::Interactive(_)));
+    let run = resume(state, kind, WaitAnswer::Interactive(json!("blue")), vec![text("done")], None, false);
+    assert_eq!(terminal(&run.result), Some(&TurnTerminalReason::Complete));
+    assert_eq!(run.log.runs.len(), 1);
+    assert_eq!(tool_end(&run.log, "call-1")["result"]["picked"], "blue");
 }
 
 #[test]

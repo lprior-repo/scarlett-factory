@@ -184,6 +184,19 @@ mod tests {
     }
 
     #[test]
+    fn operator_filter_controls_event_levels_and_preserves_run_fields() {
+        let emit = || {
+            tracing::info!(run_id = 342, "worker accepted");
+            tracing::warn!(run_id = 815, "worker delayed");
+        };
+        let warnings = logged(Some("warn"), emit);
+        assert!(!warnings.contains("worker accepted"));
+        assert!(warnings.contains("worker delayed") && warnings.contains("run_id=815"));
+        let details = logged(Some("info"), emit);
+        assert!(details.contains("worker accepted") && details.contains("run_id=342"));
+    }
+
+    #[test]
     fn unset_or_blank_uses_the_default_filter() {
         assert_eq!(filter(None), (DEFAULT_FILTER, None));
         assert_eq!(filter(Some(OsStr::new("   "))), (DEFAULT_FILTER, None));

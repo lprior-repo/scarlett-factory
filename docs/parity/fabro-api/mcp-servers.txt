@@ -1,5 +1,0 @@
-fabro-api:DELETE /api/v1/mcp-servers/{id} | pending | mcp-servers | docs/public/api-reference/fabro-api.yaml:4862 | deleteMcpServer | - | -
-fabro-api:GET /api/v1/mcp-servers | pending | mcp-servers | docs/public/api-reference/fabro-api.yaml:4660 | listMcpServers | - | -
-fabro-api:GET /api/v1/mcp-servers/{id} | pending | mcp-servers | docs/public/api-reference/fabro-api.yaml:4740 | retrieveMcpServer | - | -
-fabro-api:POST /api/v1/mcp-servers | pending | mcp-servers | docs/public/api-reference/fabro-api.yaml:4681 | createMcpServer | - | -
-fabro-api:PUT /api/v1/mcp-servers/{id} | pending | mcp-servers | docs/public/api-reference/fabro-api.yaml:4784 | replaceMcpServer | - | -

@@ -1,7 +1,0 @@
-mastra-routes:GET /agents/:agentId/speakers | pending | voice | packages/_internals/voice/src/routes/index.ts:187 | - | - | -
-mastra-routes:GET /agents/:agentId/voice/listener | pending | voice | packages/_internals/voice/src/routes/index.ts:329 | - | - | -
-mastra-routes:GET /agents/:agentId/voice/speakers | pending | voice | packages/_internals/voice/src/routes/index.ts:152 | - | - | -
-mastra-routes:POST /agents/:agentId/listen | pending | voice | packages/_internals/voice/src/routes/index.ts:313 | - | - | -
-mastra-routes:POST /agents/:agentId/speak | pending | voice | packages/_internals/voice/src/routes/index.ts:257 | - | - | -
-mastra-routes:POST /agents/:agentId/voice/listen | pending | voice | packages/_internals/voice/src/routes/index.ts:273 | - | - | -
-mastra-routes:POST /agents/:agentId/voice/speak | pending | voice | packages/_internals/voice/src/routes/index.ts:201 | - | - | -

@@ -4,7 +4,7 @@ pub(super) fn eligible(retry: &Retry, outcome: &Outcome) -> bool {
     let failed = outcome.status.failed();
     let lossy = matches!(
         outcome.class.as_deref(),
-        Some("uncertain" | "worker_lost" | "workspace_lost")
+        Some("uncertain" | "worker_lost" | "workspace_lost" | "checkpoint")
     );
     if !failed || lossy {
         return false;
@@ -34,9 +34,7 @@ pub(super) fn eligible(retry: &Retry, outcome: &Outcome) -> bool {
     if status_match {
         assert!(outcome.status.failed());
     }
-    let decision = status_match || class_match;
-    assert!(decision == status_match || decision == class_match);
-    decision
+    status_match || class_match
 }
 
 pub(super) fn delay(retry: &Retry, outcome: &Outcome, attempt: u32) -> Option<u64> {
@@ -75,7 +73,10 @@ fn bounded_delay(initial: u64, factor: u64, exponent: u64, cap: u64) -> u64 {
     let mut power = exponent;
     let mut rounds = 0_u32;
     let mut result = seeded;
-    while power != 0 && result < cap {
+    for _ in 0..64 {
+        if power == 0 || result >= cap {
+            break;
+        }
         assert!(rounds < 64, "exponent loop exceeds 64 halvings of power");
         rounds += 1;
         if power & 1 != 0 {
@@ -87,14 +88,18 @@ fn bounded_delay(initial: u64, factor: u64, exponent: u64, cap: u64) -> u64 {
         }
         assert!(result <= cap);
     }
-    assert!(power == 0 || result >= cap);
+    if power != 0 {
+        assert!(result >= cap);
+    }
     assert!(result <= cap);
     result
 }
 
 fn bounded_mul(left: u64, right: u64, cap: u64) -> u64 {
-    if left == 0 || right == 0 {
-        assert!(left == 0 || right == 0);
+    if left == 0 {
+        return 0;
+    }
+    if right == 0 {
         return 0;
     }
     assert!(left >= 1);
@@ -105,7 +110,9 @@ fn bounded_mul(left: u64, right: u64, cap: u64) -> u64 {
         None => cap,
     };
     assert!(value <= cap);
-    assert!(left <= value || value == cap);
+    if value != cap {
+        assert!(left <= value);
+    }
     value
 }
 
@@ -320,10 +327,8 @@ mod kani_proofs {
         let cap = u64::from(narrow_cap);
         let wide_exponent = u32::from(narrow_exponent);
         let mut power = 1_u128;
-        let mut step = 0_u32;
-        while step < wide_exponent {
+        for _ in 0..wide_exponent {
             power *= u128::from(factor);
-            step += 1;
         }
         let wide_expected = (u128::from(initial) * power).min(u128::from(cap));
         let expected = match u64::try_from(wide_expected) {
@@ -354,10 +359,8 @@ mod kani_proofs {
         let factor = u64::from(narrow_factor);
         let wide_exponent = u32::from(narrow_exponent);
         let mut power = 1_u128;
-        let mut step = 0_u32;
-        while step < wide_exponent {
+        for _ in 0..wide_exponent {
             power *= u128::from(factor);
-            step += 1;
         }
         let wide_expected = (u128::from(initial) * power).min(u128::from(cap));
         let expected = match u64::try_from(wide_expected) {

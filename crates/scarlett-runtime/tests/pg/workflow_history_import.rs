@@ -28,6 +28,7 @@ CREATE TABLE legacy.scarlett_workflow_snapshot (
     workflow_name text NOT NULL,
     run_id text NOT NULL,
     "resourceId" text,
+    project_id text,
     snapshot jsonb NOT NULL,
     "createdAt" timestamp NOT NULL,
     "updatedAt" timestamp NOT NULL,
@@ -38,6 +39,37 @@ CREATE TABLE legacy.scarlett_workflow_snapshot (
 async fn setup(pool: &PgPool) -> Result<(), Box<dyn Error>> {
     initialize_public_workflow_schema(pool).await?;
     sqlx::raw_sql(OLDER_SCHEMA).execute(pool).await?;
+    sqlx::raw_sql(
+        "CREATE TABLE public.projects (id text PRIMARY KEY, org_id text NOT NULL); \
+         CREATE TABLE public.factory_run_bindings (\
+             id text PRIMARY KEY, org_id text NOT NULL, factory_project_id text NOT NULL, \
+             thread_id text NOT NULL, resource_id text NOT NULL); \
+         INSERT INTO public.projects VALUES ('project-a', 'org'); \
+         ALTER TABLE public.scarlett_workflow_runs ALTER COLUMN project_id SET DEFAULT 'project-a'; \
+         ALTER TABLE public.scarlett_workflow_snapshot ALTER COLUMN project_id SET DEFAULT 'project-a'; \
+         ALTER TABLE legacy.scarlett_workflow_snapshot ALTER COLUMN project_id SET DEFAULT 'project-a'",
+    )
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+async fn bind_project(
+    pool: &PgPool,
+    id: &str,
+    thread_id: &str,
+    resource_id: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO public.factory_run_bindings \
+         (id, org_id, factory_project_id, thread_id, resource_id) \
+         VALUES ($1, 'org', 'project-a', $2, $3)",
+    )
+    .bind(id)
+    .bind(thread_id)
+    .bind(resource_id)
+    .execute(pool)
+    .await?;
     Ok(())
 }
 
@@ -50,13 +82,21 @@ async fn insert_older(
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
         r#"INSERT INTO legacy.scarlett_workflow_snapshot
-           (workflow_name, run_id, "resourceId", snapshot, "createdAt", "updatedAt")
-           VALUES ($1, $2, 'resource-v1', $3, $4::timestamp, $4::timestamp)"#,
+           (workflow_name, run_id, "resourceId", project_id, snapshot, "createdAt", "updatedAt")
+           VALUES ($1, $2, 'resource-v1', 'project-a', $3, $4::timestamp, $4::timestamp)"#,
     )
     .bind(workflow)
     .bind(run)
     .bind(sqlx::types::Json(snapshot))
     .bind(created_at)
+    .execute(pool)
+    .await?;
+    sqlx::query(
+        "INSERT INTO public.factory_run_bindings \
+         (id, org_id, factory_project_id, thread_id, resource_id) \
+         VALUES ($1, 'org', 'project-a', '', 'resource-v1')",
+    )
+    .bind(format!("{workflow}:{run}"))
     .execute(pool)
     .await?;
     Ok(())
@@ -71,13 +111,21 @@ async fn insert_public_older(
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
         r#"INSERT INTO public.scarlett_workflow_snapshot
-           (workflow_name, run_id, "resourceId", snapshot, "createdAt", "updatedAt")
-           VALUES ($1, $2, 'resource-v1', $3, $4::timestamp, $4::timestamp)"#,
+           (workflow_name, run_id, "resourceId", project_id, snapshot, "createdAt", "updatedAt")
+           VALUES ($1, $2, 'resource-v1', 'project-a', $3, $4::timestamp, $4::timestamp)"#,
     )
     .bind(workflow)
     .bind(run)
     .bind(sqlx::types::Json(snapshot))
     .bind(created_at)
+    .execute(pool)
+    .await?;
+    sqlx::query(
+        "INSERT INTO public.factory_run_bindings \
+         (id, org_id, factory_project_id, thread_id, resource_id) \
+         VALUES ($1, 'org', 'project-a', '', 'resource-v1')",
+    )
+    .bind(format!("{workflow}:{run}"))
     .execute(pool)
     .await?;
     Ok(())
@@ -149,8 +197,16 @@ async fn run_expired_owner_lock_order_case(
     .await?;
 
     let import_pool = pool.clone();
-    let importer = tokio::spawn(async move {
-        import_workflow_history_v1(&import_pool, "legacy", workflow, run_id).await
+    let workflow_owned = workflow.to_owned();
+    let run_id_owned = run_id.to_owned();
+    let runtime = tokio::runtime::Handle::current();
+    let importer = tokio::task::spawn_blocking(move || {
+        runtime.block_on(import_workflow_history_v1(
+            &import_pool,
+            "legacy",
+            &workflow_owned,
+            &run_id_owned,
+        ))
     });
     wait_for_locking_queries(
         pool,
@@ -170,6 +226,7 @@ async fn run_expired_owner_lock_order_case(
                         workflow_name: workflow,
                         run_id,
                         resource_id: None,
+                        project_id: Some("project-a"),
                         thread_id: None,
                         header: &json!({"status":"writer"}),
                         steps: &steps,
@@ -224,10 +281,147 @@ async fn run_expired_owner_lock_order_case(
 
 #[tokio::test]
 #[ignore = "requires disposable local PostgreSQL via SCARLETT_PG_WORKFLOW_TEST_URL"]
+async fn replace_native_adopts_proven_project_and_skips_conflicts() -> Result<(), Box<dyn Error>> {
+    support::with_scratch_database("", |pool| async move {
+        setup(&pool).await?;
+        for (label, source_project, native_project) in [
+            ("both-null", None, None),
+            ("null-source", None, Some("project-a")),
+            ("null-native", Some("project-a"), None),
+            ("stored-fallback", Some("project-a"), None),
+            ("foreign", Some("project-b"), Some("project-a")),
+        ] {
+            let workflow = format!("replace-{label}");
+            if label == "null-native" {
+                bind_project(&pool, "replace-null-native", "", "resource-v1").await?;
+            }
+            sqlx::query(
+                "INSERT INTO legacy.scarlett_workflow_snapshot \
+                 (workflow_name, run_id, \"resourceId\", project_id, snapshot, \"createdAt\", \"updatedAt\") \
+                 VALUES ($1, 'run', 'resource-v1', $2, '{\"status\":\"legacy\"}', \
+                         '2024-01-01', '2024-01-01')",
+            )
+            .bind(&workflow)
+            .bind(source_project)
+            .execute(&pool)
+            .await?;
+            sqlx::query(
+                "INSERT INTO public.scarlett_workflow_runs \
+                 (workflow_name, run_id, project_id, status, header, \"lastSeq\", \"startStateSeq\", \
+                  \"stateShared\", \"stateSeq\", \"statePatchCount\", \"statePatchBytes\", \
+                  \"runToken\", \"createdAt\", \"updatedAt\") \
+                 VALUES ($1, 'run', $2, 'native', '{\"marker\":\"original\"}', 1, 0, false, 0, 0, 0, \
+                         'native-token', '2023-01-01', '2023-01-01')",
+            )
+            .bind(&workflow)
+            .bind(native_project)
+            .execute(&pool)
+            .await?;
+            let outcome = import_workflow_history_v1(&pool, "legacy", &workflow, "run").await?;
+            let expected = match label {
+                "foreign" => WorkflowHistoryImportOutcome::ProjectUnresolved,
+                _ => WorkflowHistoryImportOutcome::Imported { entries: 0 },
+            };
+            assert_eq!(outcome, expected, "{label}");
+            let unchanged: (Option<String>, Value, String) = sqlx::query_as(
+                "SELECT project_id, header, \"runToken\" FROM public.scarlett_workflow_runs \
+                 WHERE workflow_name = $1 AND run_id = 'run'",
+            )
+            .bind(&workflow)
+            .fetch_one(&pool)
+            .await?;
+            if label == "foreign" {
+                assert_eq!(unchanged.0.as_deref(), native_project);
+                assert_eq!(unchanged.1, json!({"marker":"original"}));
+                assert_eq!(unchanged.2, "native-token");
+            } else {
+                assert_eq!(unchanged.0.as_deref(), Some("project-a"));
+                assert_eq!(unchanged.1["status"], "legacy");
+                assert_ne!(unchanged.2, "native-token");
+            }
+        }
+
+        insert_older(
+            &pool,
+            "replace-matching",
+            "run",
+            json!({"status":"legacy"}),
+            "2024-01-01 00:00:00",
+        )
+        .await?;
+        sqlx::query(
+            "INSERT INTO public.scarlett_workflow_runs \
+             (workflow_name, run_id, project_id, status, header, \"lastSeq\", \"startStateSeq\", \
+              \"stateShared\", \"stateSeq\", \"statePatchCount\", \"statePatchBytes\", \
+              \"runToken\", \"createdAt\", \"updatedAt\") \
+             VALUES ('replace-matching', 'run', 'project-a', 'native', '{\"marker\":\"original\"}', \
+                     1, 0, false, 0, 0, 0, 'native-token', '2023-01-01', '2023-01-01')",
+        )
+        .execute(&pool)
+        .await?;
+        assert_eq!(
+            import_workflow_history_v1(&pool, "legacy", "replace-matching", "run").await?,
+            WorkflowHistoryImportOutcome::Imported { entries: 0 }
+        );
+        let replaced: (Option<String>, Value) = sqlx::query_as(
+            "SELECT project_id, header FROM public.scarlett_workflow_runs \
+             WHERE workflow_name = 'replace-matching' AND run_id = 'run'",
+        )
+        .fetch_one(&pool)
+        .await?;
+        assert_eq!(replaced.0.as_deref(), Some("project-a"));
+        assert_eq!(replaced.1["status"], "legacy");
+
+        sqlx::query(
+            "INSERT INTO public.projects VALUES ('project-b', 'org')",
+        )
+        .execute(&pool)
+        .await?;
+        insert_older(
+            &pool,
+            "contradictory-resource",
+            "run",
+            json!({"status":"legacy","threadId":"thread-match"}),
+            "2024-01-01 00:00:00",
+        )
+        .await?;
+        sqlx::query(
+            "UPDATE public.factory_run_bindings \
+             SET thread_id = 'thread-match', resource_id = 'other-resource' \
+             WHERE id = 'contradictory-resource:run'",
+        )
+        .execute(&pool)
+        .await?;
+        sqlx::query(
+            "INSERT INTO public.factory_run_bindings \
+             (id, org_id, factory_project_id, thread_id, resource_id) \
+             VALUES ('contradictory-resource-other', 'org', 'project-b', 'other-thread', 'resource-v1')",
+        )
+        .execute(&pool)
+        .await?;
+        assert_eq!(
+            import_workflow_history_v1(&pool, "legacy", "contradictory-resource", "run").await?,
+            WorkflowHistoryImportOutcome::ProjectUnresolved
+        );
+        let unresolved: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM public.scarlett_workflow_runs \
+             WHERE workflow_name = 'contradictory-resource'",
+        )
+        .fetch_one(&pool)
+        .await?;
+        assert_eq!(unresolved, 0);
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+#[ignore = "requires disposable local PostgreSQL via SCARLETT_PG_WORKFLOW_TEST_URL"]
 async fn imports_v1_history_once_without_changing_source_or_run_identity()
 -> Result<(), Box<dyn Error>> {
     support::with_scratch_database("", |pool| async move {
         setup(&pool).await?;
+        bind_project(&pool, "legacy-flow", "thread-imported", "resource-v1").await?;
         let snapshot = json!({
             "status": "suspended",
             "requestContext": {"kept": true},
@@ -635,16 +829,24 @@ async fn pages_atomically_retire_native_and_imported_histories_without_resurrect
 
 #[tokio::test]
 #[ignore = "requires disposable local PostgreSQL via SCARLETT_PG_WORKFLOW_TEST_URL"]
-async fn page_cutover_stops_and_retains_ambiguous_active_and_nonterminal_source()
+async fn page_cutover_skips_and_retains_ambiguous_active_and_nonterminal_source()
 -> Result<(), Box<dyn Error>> {
     support::with_scratch_database("", |pool| async move {
         setup(&pool).await?;
         insert_public_older(&pool, "active", "run", json!({"status":"success"}), "2024-01-01 00:00:00").await?;
         claim_run_ownership(&pool, "run", "active-page-owner", 60_000, false, None).await?;
-        assert!(matches!(
-            import_workflow_history_v1_page(&pool, NonZeroU32::new(1).ok_or("nonzero")?).await,
-            Err(WorkflowHistoryImportError::ActiveOwner { .. })
-        ));
+        assert_eq!(
+            import_workflow_history_v1_page(&pool, NonZeroU32::new(1).ok_or("nonzero")?).await?,
+            WorkflowHistoryImportPage::Skipped {
+                count: NonZeroU32::new(1).ok_or("nonzero")?
+            }
+        );
+        let reason: String = sqlx::query_scalar(
+            "SELECT skip_reason FROM public.scarlett_workflow_v1_retired WHERE workflow_name = 'active'",
+        )
+        .fetch_one(&pool)
+        .await?;
+        assert_eq!(reason, "active owner");
         let retained: i64 = sqlx::query_scalar("SELECT count(*) FROM public.scarlett_workflow_snapshot WHERE workflow_name = 'active'")
             .fetch_one(&pool)
             .await?;
@@ -657,10 +859,12 @@ async fn page_cutover_stops_and_retains_ambiguous_active_and_nonterminal_source(
             .await?;
 
         insert_public_older(&pool, "nonterminal-v1", "run", json!({"status":"running"}), "2024-01-01 00:00:00").await?;
-        assert!(matches!(
-            import_workflow_history_v1_page(&pool, NonZeroU32::new(1).ok_or("nonzero")?).await,
-            Err(WorkflowHistoryImportError::NonTerminalStatus { .. })
-        ));
+        assert_eq!(
+            import_workflow_history_v1_page(&pool, NonZeroU32::new(1).ok_or("nonzero")?).await?,
+            WorkflowHistoryImportPage::Skipped {
+                count: NonZeroU32::new(1).ok_or("nonzero")?
+            }
+        );
         let retained: i64 = sqlx::query_scalar("SELECT count(*) FROM public.scarlett_workflow_snapshot WHERE workflow_name = 'nonterminal-v1'")
             .fetch_one(&pool)
             .await?;
@@ -674,14 +878,147 @@ async fn page_cutover_stops_and_retains_ambiguous_active_and_nonterminal_source(
             .await?;
         insert_public_older(&pool, "ambiguous", "run", json!({"status":"success"}), "2024-01-01 00:00:00").await?;
         insert_public_older(&pool, "ambiguous", "run", json!({"status":"success"}), "2024-01-02 00:00:00").await?;
-        assert!(matches!(
-            import_workflow_history_v1_page(&pool, NonZeroU32::new(1).ok_or("nonzero")?).await,
-            Err(WorkflowHistoryImportError::AmbiguousRunKey { .. })
-        ));
+        assert_eq!(
+            import_workflow_history_v1_page(&pool, NonZeroU32::new(1).ok_or("nonzero")?).await?,
+            WorkflowHistoryImportPage::Skipped {
+                count: NonZeroU32::new(1).ok_or("nonzero")?
+            }
+        );
         let retained: i64 = sqlx::query_scalar("SELECT count(*) FROM public.scarlett_workflow_snapshot WHERE workflow_name = 'ambiguous'")
             .fetch_one(&pool)
             .await?;
         assert_eq!(retained, 2);
+        assert_eq!(
+            import_workflow_history_v1_page(&pool, NonZeroU32::new(1).ok_or("nonzero")?).await?,
+            WorkflowHistoryImportPage::Complete
+        );
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+#[ignore = "requires disposable local PostgreSQL via SCARLETT_PG_WORKFLOW_TEST_URL"]
+async fn page_skips_a_broken_row_and_imports_rows_on_both_sides() -> Result<(), Box<dyn Error>> {
+    support::with_scratch_database("", |pool| async move {
+        setup(&pool).await?;
+        for workflow in ["a-good", "m-broken", "z-good"] {
+            insert_public_older(
+                &pool,
+                workflow,
+                "run",
+                json!({"status":"success"}),
+                "2024-01-01 00:00:00",
+            )
+            .await?;
+        }
+        sqlx::raw_sql(
+            "CREATE FUNCTION public.reject_broken_import() RETURNS trigger LANGUAGE plpgsql AS $fn$ \
+             BEGIN RAISE EXCEPTION 'broken row' USING ERRCODE = 'P0001'; END $fn$; \
+             CREATE TRIGGER reject_broken_import BEFORE INSERT ON public.scarlett_workflow_runs \
+             FOR EACH ROW WHEN (NEW.run_id = 'run' AND NEW.workflow_name = 'm-broken') \
+             EXECUTE FUNCTION public.reject_broken_import()",
+        )
+        .execute(&pool)
+        .await?;
+        assert_eq!(
+            import_workflow_history_v1_page(&pool, NonZeroU32::new(3).ok_or("nonzero")?).await?,
+            WorkflowHistoryImportPage::Progress {
+                retired: NonZeroU32::new(2).ok_or("nonzero")?
+            }
+        );
+        let imported: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM public.scarlett_workflow_runs \
+             WHERE workflow_name IN ('a-good', 'z-good')",
+        )
+        .fetch_one(&pool)
+        .await?;
+        assert_eq!(imported, 2);
+        let broken_run: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM public.scarlett_workflow_runs WHERE workflow_name = 'm-broken'",
+        )
+        .fetch_one(&pool)
+        .await?;
+        assert_eq!(broken_run, 0);
+        let retained: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM public.scarlett_workflow_snapshot WHERE workflow_name = 'm-broken'",
+        )
+        .fetch_one(&pool)
+        .await?;
+        assert_eq!(retained, 1);
+        let skip: (String, String) = sqlx::query_as(
+            "SELECT run_id, skip_reason FROM public.scarlett_workflow_v1_retired \
+             WHERE workflow_name = 'm-broken'",
+        )
+        .fetch_one(&pool)
+        .await?;
+        assert_eq!(skip.0, "run");
+        assert_eq!(skip.1, "row database error P0001");
+        assert_eq!(
+            import_workflow_history_v1_page(&pool, NonZeroU32::new(3).ok_or("nonzero")?).await?,
+            WorkflowHistoryImportPage::Complete
+        );
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+#[ignore = "requires disposable local PostgreSQL via SCARLETT_PG_WORKFLOW_TEST_URL"]
+async fn unresolved_project_is_retained_until_a_later_boot_can_resolve_it()
+-> Result<(), Box<dyn Error>> {
+    support::with_scratch_database("", |pool| async move {
+        setup(&pool).await?;
+        sqlx::query(
+            "INSERT INTO public.scarlett_workflow_snapshot \
+             (workflow_name, run_id, \"resourceId\", project_id, snapshot, \"createdAt\", \"updatedAt\") \
+             VALUES ('unresolved', 'run', 'resource-v1', 'project-a', '{\"status\":\"success\"}', now(), now())",
+        )
+        .execute(&pool)
+        .await?;
+        sqlx::query(
+            "INSERT INTO public.projects VALUES ('project-b', 'org'); \
+             INSERT INTO public.factory_run_bindings \
+             (id, org_id, factory_project_id, thread_id, resource_id) \
+             VALUES ('unresolved-binding', 'org', 'project-b', '', 'resource-v1')",
+        )
+        .execute(&pool)
+        .await?;
+        assert_eq!(
+            import_workflow_history_v1_page(&pool, NonZeroU32::new(1).ok_or("nonzero")?).await?,
+            WorkflowHistoryImportPage::Skipped {
+                count: NonZeroU32::new(1).ok_or("nonzero")?
+            }
+        );
+        assert_eq!(
+            import_workflow_history_v1_page(&pool, NonZeroU32::new(1).ok_or("nonzero")?).await?,
+            WorkflowHistoryImportPage::Complete
+        );
+        let retained: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM public.scarlett_workflow_snapshot WHERE workflow_name = 'unresolved'",
+        )
+        .fetch_one(&pool)
+        .await?;
+        assert_eq!(retained, 1);
+        sqlx::query(
+            "UPDATE public.factory_run_bindings SET factory_project_id = 'project-a' \
+             WHERE id = 'unresolved-binding'",
+        )
+        .execute(&pool)
+        .await?;
+        scarlett_runtime::pg::workflow_history_import::retry_unresolved_imports(&pool).await?;
+        assert_eq!(
+            import_workflow_history_v1_page(&pool, NonZeroU32::new(1).ok_or("nonzero")?).await?,
+            WorkflowHistoryImportPage::Progress {
+                retired: NonZeroU32::new(1).ok_or("nonzero")?
+            }
+        );
+        let project: Option<String> = sqlx::query_scalar(
+            "SELECT project_id FROM public.scarlett_workflow_runs WHERE workflow_name = 'unresolved'",
+        )
+        .fetch_one(&pool)
+        .await?;
+        assert_eq!(project.as_deref(), Some("project-a"));
         Ok(())
     })
     .await
@@ -852,6 +1189,13 @@ async fn suspended_listing_excludes_threadless_rows_before_budget_and_keeps_scop
     support::with_scratch_database("", |pool| async move {
         setup(&pool).await?;
 
+        bind_project(
+            &pool,
+            "budget-valid",
+            "thread-budget-valid",
+            "resource-budget",
+        )
+        .await?;
         let valid_snapshot = json!({
             "status": "suspended",
             "context": {
@@ -879,6 +1223,13 @@ async fn suspended_listing_excludes_threadless_rows_before_budget_and_keeps_scop
             WorkflowHistoryImportOutcome::Imported { .. },
         ));
 
+        bind_project(
+            &pool,
+            "budget-threadless",
+            "",
+            "resource-budget",
+        )
+        .await?;
         let threadless_snapshot = json!({
             "status": "suspended",
             "context": {
@@ -922,6 +1273,7 @@ async fn suspended_listing_excludes_threadless_rows_before_budget_and_keeps_scop
         .await?;
         assert_eq!(bulk.rows_affected(), 500);
 
+        bind_project(&pool, "scoped-valid", "scoped-thread", "resource-scoped").await?;
         let scoped_valid = json!({
             "status": "suspended",
             "context": {
@@ -948,6 +1300,7 @@ async fn suspended_listing_excludes_threadless_rows_before_budget_and_keeps_scop
                 .await?,
             WorkflowHistoryImportOutcome::Imported { .. },
         ));
+        bind_project(&pool, "scoped-threadless", "", "resource-scoped").await?;
         let scoped_threadless = json!({
             "status": "suspended",
             "context": {

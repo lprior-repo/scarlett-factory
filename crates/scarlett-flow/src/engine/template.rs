@@ -10,7 +10,7 @@ pub(super) fn render(
     node: &crate::graph::Node,
     context: &env::Context<'_>,
 ) -> Result<Value, ErrorKind> {
-    let mut budget = Budget::default();
+    let mut budget = Budget { used: 0 };
     render_at(state, node, &node.config, context, 0, &mut budget)
 }
 
@@ -65,7 +65,10 @@ fn render_at(
         budget,
     };
     let mut steps = 0usize;
-    while let Some(work) = workspace.pending.pop() {
+    for _ in 0..=MAX_OUTPUT_BYTES {
+        let Some(work) = workspace.pending.pop() else {
+            break;
+        };
         steps = steps.checked_add(1).ok_or(ErrorKind::Evaluation)?;
         assert!(steps <= MAX_OUTPUT_BYTES);
         match work {
@@ -127,8 +130,7 @@ fn render_value<'a>(
             {
                 validate_result_depth(value, depth)?;
                 let secret_value = Value::String(secret_text.to_owned());
-                let result =
-                    Value::Object(Map::from_iter([("$secret".to_owned(), secret_value)]));
+                let result = Value::Object(Map::from_iter([("$secret".to_owned(), secret_value)]));
                 add_serialized(workspace.budget, &result)?;
                 push_result(workspace, result)?;
                 return Ok(());
@@ -155,25 +157,14 @@ fn schedule_array<'a>(
     let child_depth = depth.checked_add(1).ok_or(ErrorKind::Evaluation)?;
     assert!(child_depth <= MAX_TEMPLATE_DEPTH);
     workspace.budget.add(1)?;
-    let mut separator_remaining = if values.is_empty() {
-        0
-    } else {
-        values.len().checked_sub(1).ok_or(ErrorKind::Evaluation)?
-    };
-    while separator_remaining > 0 {
-        assert!(separator_remaining <= values.len());
+    let separator_count = values.len().saturating_sub(1);
+    for _ in 0..separator_count {
         workspace.budget.add(1)?;
-        separator_remaining = separator_remaining
-            .checked_sub(1)
-            .ok_or(ErrorKind::Evaluation)?;
     }
-    assert_eq!(separator_remaining, 0);
     workspace.budget.add(1)?;
     push_work(workspace, Work::FinishArray { len: values.len() })?;
-    let mut remaining = values.len();
     let mut items = values.iter().rev();
-    while remaining > 0 {
-        assert!(remaining <= values.len());
+    for _ in 0..values.len() {
         let item = items.next().ok_or(ErrorKind::Evaluation)?;
         push_work(
             workspace,
@@ -183,9 +174,7 @@ fn schedule_array<'a>(
                 literal: false,
             },
         )?;
-        remaining = remaining.checked_sub(1).ok_or(ErrorKind::Evaluation)?;
     }
-    assert_eq!(remaining, 0);
     assert!(items.next().is_none());
     let _ = render;
     Ok(())
@@ -203,48 +192,27 @@ fn schedule_object<'a>(
     assert!(child_depth <= MAX_TEMPLATE_DEPTH);
     let mut keys = Vec::with_capacity(values.len());
     let mut key_iter = values.keys();
-    let mut remaining = values.len();
-    while remaining > 0 {
-        assert!(remaining <= values.len());
+    for _ in 0..values.len() {
         let key = key_iter.next().ok_or(ErrorKind::Evaluation)?;
         keys.push(key.to_owned());
-        remaining = remaining.checked_sub(1).ok_or(ErrorKind::Evaluation)?;
     }
-    assert_eq!(remaining, 0);
     assert!(key_iter.next().is_none());
     workspace.budget.add(1)?;
-    let mut separator_remaining = if values.is_empty() {
-        0
-    } else {
-        values.len().checked_sub(1).ok_or(ErrorKind::Evaluation)?
-    };
-    while separator_remaining > 0 {
-        assert!(separator_remaining <= values.len());
+    let separator_count = values.len().saturating_sub(1);
+    for _ in 0..separator_count {
         workspace.budget.add(1)?;
-        separator_remaining = separator_remaining
-            .checked_sub(1)
-            .ok_or(ErrorKind::Evaluation)?;
     }
-    assert_eq!(separator_remaining, 0);
     let mut key_budget_iter = keys.iter();
-    let mut key_budget_remaining = keys.len();
-    while key_budget_remaining > 0 {
-        assert!(key_budget_remaining <= keys.len());
+    for _ in 0..keys.len() {
         let key = key_budget_iter.next().ok_or(ErrorKind::Evaluation)?;
         add_json_string(workspace.budget, key)?;
         workspace.budget.add(1)?;
-        key_budget_remaining = key_budget_remaining
-            .checked_sub(1)
-            .ok_or(ErrorKind::Evaluation)?;
     }
-    assert_eq!(key_budget_remaining, 0);
     assert!(key_budget_iter.next().is_none());
     workspace.budget.add(1)?;
     push_work(workspace, Work::FinishObject { keys })?;
-    let mut remaining = values.len();
     let mut items = values.iter().rev();
-    while remaining > 0 {
-        assert!(remaining <= values.len());
+    for _ in 0..values.len() {
         let (key, item) = items.next().ok_or(ErrorKind::Evaluation)?;
         let literal = depth == 0 && render.node.literal_setting(key);
         push_work(
@@ -255,9 +223,7 @@ fn schedule_object<'a>(
                 literal,
             },
         )?;
-        remaining = remaining.checked_sub(1).ok_or(ErrorKind::Evaluation)?;
     }
-    assert_eq!(remaining, 0);
     assert!(items.next().is_none());
     Ok(())
 }
@@ -288,15 +254,11 @@ fn finish_object(results: &mut Vec<Value>, keys: Vec<String>) -> Result<Value, E
     let mut rendered_map = Map::with_capacity(count);
     let mut key_iter = keys.into_iter();
     let mut value_iter = rendered.into_iter();
-    let mut remaining = count;
-    while remaining > 0 {
-        assert!(remaining <= count);
+    for _ in 0..count {
         let key = key_iter.next().ok_or(ErrorKind::Evaluation)?;
         let value = value_iter.next().ok_or(ErrorKind::Evaluation)?;
         rendered_map.insert(key, value);
-        remaining = remaining.checked_sub(1).ok_or(ErrorKind::Evaluation)?;
     }
-    assert_eq!(remaining, 0);
     assert!(key_iter.next().is_none());
     assert!(value_iter.next().is_none());
     Ok(Value::Object(rendered_map))
@@ -390,7 +352,10 @@ fn render_string(
     let mut output = RenderedString::new();
     let mut cursor = 0usize;
     let mut steps = 0usize;
-    while cursor < bytes.len() {
+    for _ in 0..bytes.len() {
+        if cursor >= bytes.len() {
+            break;
+        }
         steps = steps.checked_add(1).ok_or(ErrorKind::Evaluation)?;
         assert!(steps <= bytes.len());
         assert!(cursor < bytes.len());
@@ -426,24 +391,9 @@ fn render_string(
 }
 
 fn has_template_syntax(source: &str) -> bool {
-    let bytes = source.as_bytes();
-    let mut steps = 0usize;
-    while steps < bytes.len() {
-        assert!(steps < bytes.len());
-        let byte = bytes.get(steps).ok_or(ErrorKind::Evaluation).unwrap_or(&0);
-        if byte == &b'$' {
-            return true;
-        }
-        if byte == &b'}' {
-            return true;
-        }
-        if byte == &b'\\' {
-            return true;
-        }
-        steps = steps.saturating_add(1);
-    }
-    assert_eq!(steps, bytes.len());
-    false
+    source
+        .bytes()
+        .any(|byte| byte == b'$' || byte == b'}' || byte == b'\\')
 }
 
 fn bytes_match(bytes: &[u8], cursor: usize, expected: &[u8]) -> bool {
@@ -483,10 +433,15 @@ fn json_nesting(value: &Value) -> Result<usize, ErrorKind> {
     let mut pending = vec![(value, 0usize)];
     let mut deepest = 0usize;
     let mut steps = 0usize;
-    while let Some((current, depth)) = pending.pop() {
+    for _ in 0..=MAX_OUTPUT_BYTES {
+        let Some((current, depth)) = pending.pop() else {
+            break;
+        };
         steps = steps.checked_add(1).ok_or(ErrorKind::Evaluation)?;
         assert!(steps <= MAX_OUTPUT_BYTES);
-        assert!(depth <= MAX_JSON_DEPTH);
+        if depth > MAX_JSON_DEPTH {
+            return Err(ErrorKind::Evaluation);
+        }
         deepest = deepest.max(depth);
         match current {
             Value::Array(values) => self_extend(&mut pending, values.iter(), depth)?,
@@ -501,12 +456,18 @@ fn json_nesting(value: &Value) -> Result<usize, ErrorKind> {
     Ok(deepest)
 }
 
-fn self_extend<'a, I>(pending: &mut Vec<(&'a Value, usize)>, items: I, depth: usize) -> Result<(), ErrorKind>
+fn self_extend<'a, I>(
+    pending: &mut Vec<(&'a Value, usize)>,
+    items: I,
+    depth: usize,
+) -> Result<(), ErrorKind>
 where
     I: Iterator<Item = &'a Value>,
 {
     let child_depth = depth.checked_add(1).ok_or(ErrorKind::Evaluation)?;
-    assert!(child_depth <= MAX_JSON_DEPTH);
+    if child_depth > MAX_JSON_DEPTH {
+        return Err(ErrorKind::Evaluation);
+    }
     let items: Vec<&Value> = items.collect();
     reserve_pending(pending, items.len())?;
     pending.extend(items.into_iter().map(|item| (item, child_depth)));
@@ -548,7 +509,10 @@ fn expression_end(bytes: &[u8], mut cursor: usize) -> Option<usize> {
     let mut nested = 0usize;
     let mut quote = None;
     let mut steps = 0usize;
-    while cursor < bytes.len() {
+    for _ in 0..bytes.len() {
+        if cursor >= bytes.len() {
+            break;
+        }
         steps = steps.checked_add(1)?;
         assert!(steps <= bytes.len());
         assert!(cursor < bytes.len());
@@ -569,9 +533,7 @@ fn expression_end(bytes: &[u8], mut cursor: usize) -> Option<usize> {
         } else if byte == b'{' {
             nested = nested.checked_add(1)?;
             assert!(nested <= MAX_OUTPUT_BYTES);
-        } else if byte == b'}' && nested == 0
-            && bytes.get(cursor.checked_add(1)?) == Some(&b'}')
-        {
+        } else if byte == b'}' && nested == 0 && bytes.get(cursor.checked_add(1)?) == Some(&b'}') {
             let end = cursor.checked_add(2)?;
             assert!(end <= bytes.len());
             assert!(steps <= bytes.len());

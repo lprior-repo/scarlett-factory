@@ -6,6 +6,9 @@ use scarlett_runtime::events::{Publish, Run, record_publish, record_run_start};
 use serde_json::json;
 use sqlx::PgPool;
 
+mod review_periods;
+mod station_failures;
+
 fn at(text: &str) -> DateTime<Utc> {
     text.parse().unwrap()
 }
@@ -29,10 +32,50 @@ async fn schema(pool: &PgPool) {
     for sql in [
         include_str!("fixtures/schema.sql"),
         include_str!("../../src/events/schema.sql"),
+        include_str!("../../../../migrations/0513-goal-assessment-history.sql"),
+        include_str!("../../../../migrations/0515-improvement-decisions.sql"),
+        include_str!("../../../../migrations/0521-improvement-comparison.sql"),
+        include_str!("../../../../migrations/0517-goal-bet-verdicts.sql"),
+        include_str!("../../../../migrations/0518-accepted-outcomes.sql"),
+        "CREATE TABLE factory_pending_starts (id uuid PRIMARY KEY, org_id text, factory_project_id text)",
+        include_str!("../../../../migrations/verification-rejections.sql"),
+        include_str!("../../../../migrations/0512-verification-holdout-misses.sql"),
+        "CREATE TABLE factory_agent_calls (call_id uuid, org_id text, project_id uuid, run_id text, tier text, requested_at timestamptz, actual bigint, state text)",
+        "CREATE TABLE factory_routing_recommendations (id uuid, org_id text, project_id uuid, role text, from_model text, to_model text, reason text, status text, created_at timestamptz)",
         "CREATE TABLE audit_events (org_id text, factory_project_id text, actor_type text, targets jsonb, occurred_at timestamptz)",
     ] {
         sqlx::raw_sql(sql).execute(pool).await.unwrap();
     }
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "needs DATABASE_URL"]
+async fn weekly_near_misses_are_project_scoped_and_flag_repeated_clauses(pool: PgPool) {
+    schema(&pool).await;
+    let task = uuid::Uuid::new_v4();
+    let other = uuid::Uuid::new_v4();
+    sqlx::query("INSERT INTO factory_pending_starts VALUES ($1, 'org', 'p1'), ($2, 'org', 'p2')")
+        .bind(task).bind(other).execute(&pool).await.unwrap();
+    for (owner, generation, clause, timestamp) in [
+        (task, 1_i64, "bounds", "2026-12-21T12:00:00Z"),
+        (task, 2, "bounds", "2026-12-22T12:00:00Z"),
+        (task, 3, "identity", "2026-12-22T13:00:00Z"),
+        (other, 1, "bounds", "2026-12-22T12:00:00Z"),
+        (task, 4, "bounds", "2026-12-01T12:00:00Z"),
+    ] {
+        sqlx::query("INSERT INTO factory_verification_rejections (id, category, code, message, task_id, generation, tree, clause, created_at) VALUES ($1, 'verification', 'holdout_failed', 'check rejected candidate', $2, $3, 'tree', $4, $5)")
+            .bind(uuid::Uuid::new_v4()).bind(owner).bind(generation).bind(clause).bind(at(timestamp))
+            .execute(&pool).await.unwrap();
+    }
+    let zone = FixedOffset::east_opt(0).unwrap();
+    let result = report(&pool, None, "org", "p1", Some(day("2026-12-23")),
+        (at("2026-12-24T09:00:00Z"), &zone)).await.unwrap();
+    assert_eq!(result.weekly_near_misses.len(), 2);
+    assert_eq!(result.weekly_near_misses[0].clause, "bounds");
+    assert_eq!(result.weekly_near_misses[0].count, 2);
+    assert!(result.weekly_near_misses[0].implementation_fix_required);
+    assert_eq!(result.weekly_near_misses[1].clause, "identity");
+    assert!(!result.weekly_near_misses[1].implementation_fix_required);
 }
 
 async fn start(pool: &PgPool, project: &str, id: &str, card: &str, when: &str) {
@@ -80,6 +123,47 @@ async fn end(
     .execute(pool)
     .await
     .unwrap();
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "needs DATABASE_URL"]
+async fn daily_card_costs_separate_daily_and_lifetime_spend(pool: PgPool) {
+    schema(&pool).await;
+    sqlx::query(
+        "INSERT INTO scarlett.event (idem_key, kind, at, org_id, factory_project_id,
+                                     work_item_id, run_id, outcome, cost_usd)
+         SELECT id, 'run_end', at::timestamptz, org, project, card, id, 'complete', usd
+         FROM (VALUES
+            ('a1', '2026-12-22T14:00:00Z', 'org', 'p1', 'a', 0.25),
+            ('a2', '2026-12-22T15:00:00Z', 'org', 'p1', 'a', 0.50),
+            ('a3', '2026-12-22T16:00:00Z', 'org', 'p1', 'a', NULL),
+            ('b1', '2026-12-22T16:00:00Z', 'org', 'p1', 'b', 0),
+            ('c1', '2026-12-22T16:00:00Z', 'org', 'p1', 'c', NULL),
+            ('old1', '2026-12-21T16:00:00Z', 'org', 'p1', 'a', 1.25),
+            ('old2', '2026-12-21T16:00:00Z', 'org', 'p1', 'a', NULL),
+            ('a1', '2026-12-22T14:00:00Z', 'org', 'p1', 'a', 0.25),
+            ('a4', '2026-12-23T14:00:00Z', 'org', 'p1', 'a', 5),
+            ('a5', '2026-12-22T16:00:00Z', 'org', 'p2', 'a', 5),
+            ('a6', '2026-12-22T16:00:00Z', 'other', 'p1', 'a', 5)
+         ) AS events(id, at, org, project, card, usd) ON CONFLICT (idem_key) DO NOTHING",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let report = read(&pool, None, None).await.unwrap();
+    let response = serde_json::to_value(report).unwrap();
+    assert_eq!(
+        response["cardCosts"],
+        json!([
+            {"workItemId": "a", "recordedUsd": 0.75, "unpricedRuns": 1, "lifetimeUsd": 2.0, "lifetimeUnpricedRuns": 2},
+            {"workItemId": "b", "recordedUsd": 0.0, "unpricedRuns": 0, "lifetimeUsd": 0.0, "lifetimeUnpricedRuns": 0},
+            {"workItemId": "c", "recordedUsd": null, "unpricedRuns": 1, "lifetimeUsd": null, "lifetimeUnpricedRuns": 1}
+        ])
+    );
+    let earlier = read(&pool, None, Some("2026-12-22")).await.unwrap();
+    assert_eq!(earlier.card_costs.len(), 1);
+    assert_eq!(earlier.card_costs[0].lifetime_usd, Some(1.25));
+    assert_eq!(earlier.card_costs[0].lifetime_unpriced_runs, 1);
 }
 
 /// Six hours behind UTC, so a day runs from 14:00 to 14:00 UTC.
@@ -150,11 +234,13 @@ async fn a_day_counts_exactly_the_events_between_two_eight_o_clocks(pool: PgPool
     assert_eq!(week.to, report.to);
     assert!(week.partial);
     assert_eq!(week.failures[0].class.as_deref(), Some("env_failure"));
+    assert_eq!(week.failures[0].example_run_ids, ["b"]);
     assert_eq!(
         week.failures[1],
         Failure {
             class: None,
-            runs: 1
+            runs: 1,
+            example_run_ids: vec!["x".to_owned()],
         }
     );
     assert_eq!(report.from, at("2026-12-22T14:00:00Z"));
@@ -174,13 +260,14 @@ async fn a_day_counts_exactly_the_events_between_two_eight_o_clocks(pool: PgPool
         ),
         (4, 2, 2)
     );
-    let failure = |class: Option<&str>, runs| Failure {
+    let failure = |class: Option<&str>, runs, id: &str| Failure {
         class: class.map(str::to_owned),
         runs,
+        example_run_ids: vec![id.to_owned()],
     };
     assert_eq!(
         report.failures,
-        [failure(None, 1), failure(Some("env_failure"), 1)]
+        [failure(None, 1, "x"), failure(Some("env_failure"), 1, "b")]
     );
     assert_eq!(report.runs_started.signal, Signal::Learning { days: 1 });
 
@@ -202,14 +289,62 @@ async fn a_day_counts_exactly_the_events_between_two_eight_o_clocks(pool: PgPool
 
 #[sqlx::test(migrations = false)]
 #[ignore = "needs DATABASE_URL"]
+async fn daily_report_rolls_over_at_eight_local_time(pool: PgPool) {
+    schema(&pool).await;
+    start(&pool, "p1", "before", "c1", "2026-12-23T13:59:59Z").await;
+    start(&pool, "p1", "after", "c2", "2026-12-23T14:00:00Z").await;
+    let zone = FixedOffset::west_opt(6 * 3600).unwrap();
+    let before = report(
+        &pool,
+        None,
+        "org",
+        "p1",
+        None,
+        (at("2026-12-23T13:59:59Z"), &zone),
+    )
+    .await
+    .unwrap();
+    let after = report(
+        &pool,
+        None,
+        "org",
+        "p1",
+        None,
+        (at("2026-12-23T14:00:00Z"), &zone),
+    )
+    .await
+    .unwrap();
+    assert_eq!(before.date, day("2026-12-22"));
+    assert_eq!(before.from, at("2026-12-21T14:00:00Z"));
+    assert_eq!(before.to, at("2026-12-22T14:00:00Z"));
+    assert_eq!(before.runs_started.value, Some(0.0));
+    assert_eq!(after.date, day("2026-12-23"));
+    assert_eq!(after.from, at("2026-12-22T14:00:00Z"));
+    assert_eq!(after.to, at("2026-12-23T14:00:00Z"));
+    assert_eq!(after.runs_started.value, Some(1.0));
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "needs DATABASE_URL"]
 async fn goals_and_boards_show_the_end_of_the_day_not_the_present(pool: PgPool) {
     schema(&pool).await;
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("goals.json");
     let goals = json!({"objectives": [{
         "id": "o1", "factory_project_id": "p1", "title": "Publish",
+        "domain": "core",
         "since": "2026-12-21T14:00:00Z",
+        "planning_inputs": {"strategy": "Improve delivery", "budget": {
+            "agent_micro_usd": 100, "hosting_micro_usd": 200, "inference_micro_usd": 300
+        }},
         "key_results": [{"id": "k1", "metric": "cards_published_unaided", "target_percent": 80}]
+    }, {
+        "id": "other", "factory_project_id": "p2", "title": "Other project",
+        "domain": "core", "since": "2026-12-21T14:00:00Z",
+        "planning_inputs": {"strategy": "Other", "budget": {
+            "agent_micro_usd": 999, "hosting_micro_usd": 999, "inference_micro_usd": 999
+        }},
+        "key_results": [{"id": "other-result", "metric": "run_success", "target_percent": 80}]
     }]});
     std::fs::write(&path, goals.to_string()).unwrap();
     start(&pool, "p1", "r1", "c1", "2026-12-21T15:00:00Z").await;
@@ -242,9 +377,14 @@ async fn goals_and_boards_show_the_end_of_the_day_not_the_present(pool: PgPool) 
     .unwrap();
 
     let report = read(&pool, Some(&path), None).await.unwrap();
+    assert_eq!(serde_json::to_value(&report.planning_budgets).unwrap(), json!([{
+        "objectiveId": "o1", "title": "Publish", "budget": {
+            "agent_micro_usd": 100, "hosting_micro_usd": 200, "inference_micro_usd": 300
+        }
+    }]));
     let goal = report.goals.first().unwrap();
     assert_eq!(
-        (goal.current_percent, goal.previous_percent),
+        (goal.key_results[0].current_percent, goal.key_results[0].previous_percent),
         (Some(25.0), Some(0.0))
     );
     assert_eq!(report.weeks[0].waits[0].phase, "pr-review");

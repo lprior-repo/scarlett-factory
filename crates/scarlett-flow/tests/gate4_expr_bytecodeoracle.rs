@@ -107,7 +107,7 @@ fn predicates() -> impl Strategy<Value = Pred> {
 fn deterministic_expression_oracle_covers_numeric_exactness_and_boolean_jumps() {
     let mut runner = TestRunner::new_with_rng(
         Config {
-            cases: 160,
+            cases: Config::default().cases.max(1_000),
             ..Config::default()
         },
         TestRng::deterministic_rng(Config::default().rng_algorithm),

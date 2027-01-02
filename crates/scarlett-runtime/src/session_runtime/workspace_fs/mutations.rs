@@ -347,7 +347,7 @@ pub(super) fn write_plan_at(
     let leaf = raw
         .strip_prefix(".artifacts/plans/")
         .ok_or(FsError::Unsafe)?;
-    if !leaf.ends_with(".md")
+    if !(leaf.ends_with(".md") || leaf.ends_with(".contract.json"))
         || leaf.len() > 255
         || leaf.contains(['/', '\\', '\0'])
         || leaf.starts_with(".scarlett-write-")

@@ -1,5 +1,4 @@
 use super::*;
-use anyhow::Context as _;
 use tokio_util::sync::CancellationToken;
 
 const ASK: &str = include_str!(concat!(
@@ -9,7 +8,7 @@ const ASK: &str = include_str!(concat!(
 const ANSWER: &str = "Release 27 blue";
 
 async fn inspect_run(
-    browser: &Browser<'_>,
+    browser: &Support,
     base: &str,
     project: Uuid,
     run: Uuid,
@@ -78,25 +77,21 @@ fn assert_outcomes(value: &Value) -> anyhow::Result<()> {
     Ok(())
 }
 
-async fn completed(browser: &Browser<'_>) -> anyhow::Result<()> {
+async fn completed(browser: &Support) -> anyhow::Result<()> {
     browser
         .visible_text(&format!("{SECTION} dl dd:first-of-type"), "success")
         .await?;
     let output = format!("{SECTION} > section:first-of-type pre");
     browser.visible_text(&output, ANSWER).await?;
     let id = browser.find(&output).await?;
-    let text = browser
-        .command(Method::GET, &format!("/element/{id}/text"), Value::Null)
-        .await?;
+    let text = browser.text(&id).await?;
     assert_eq!(text, serde_json::to_string(ANSWER)?);
     let outcomes = format!("{SECTION} > section:last-of-type pre");
     browser.visible_text(&outcomes, ANSWER).await?;
     let id = browser.find(&outcomes).await?;
-    let text = browser
-        .command(Method::GET, &format!("/element/{id}/text"), Value::Null)
-        .await?;
+    let text = browser.text(&id).await?;
     assert_outcomes(&serde_json::from_str(
-        text.as_str().context("missing displayed outcomes")?,
+        &text,
     )?)?;
     absent(
         browser,
@@ -106,7 +101,7 @@ async fn completed(browser: &Browser<'_>) -> anyhow::Result<()> {
 }
 
 async fn journey(
-    browser: &Browser<'_>,
+    browser: &Support,
     base: &str,
     pool: &PgPool,
     project: Uuid,
@@ -157,19 +152,13 @@ async fn journey(
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "requires generated SCARLETT_DIOXUS_UI_DIST, chromedriver, sandboxed Chrome and PostgreSQL tools"]
 async fn native_question_ui_answer_and_reconnect() -> anyhow::Result<()> {
-    let dist =
-        std::path::PathBuf::from(std::env::var("SCARLETT_DIOXUS_UI_DIST")?).canonicalize()?;
-    anyhow::ensure!(
-        dist.join("index.html").is_file(),
-        "UI dist has no index.html"
-    );
-    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
-    let home = tempfile::tempdir()?;
-    let (server, client, base) = server(&db, &home, Some(&dist)).await?;
-    let pool = PgPool::connect(&db.url()).await?;
+    let browser = ui_support::Support::start().await?;
+    let base = browser.base().to_owned();
+    let db_url = browser.database_url().to_owned();
+    let pool = PgPool::connect(&db_url).await?;
     owner::install(&pool).await?;
     let project = Uuid::new_v4();
-    sqlx::query("INSERT INTO factory_projects (id, org_id, created_by, name, created_at, updated_at) VALUES ($1, 'local', 'local', 'Question browser fixture', now(), now())")
+    sqlx::query("INSERT INTO projects (id, org_id, created_by, name, created_at, updated_at) VALUES ($1, 'local', 'local', 'Question browser fixture', now(), now())")
         .bind(project).execute(&pool).await?;
     let run = owner::start_yaml(
         &pool,
@@ -179,10 +168,9 @@ async fn native_question_ui_answer_and_reconnect() -> anyhow::Result<()> {
         json!({}),
     )
     .await?;
-    let browser = Browser::open(&client).await?;
     let shutdown = CancellationToken::new();
     let mut driver = owner::Owner::new(
-        PgPool::connect(&db.url()).await?,
+        pool.clone(),
         String::from("question-browser-owner"),
         String::from("question-browser-machine"),
         owner::StandardPolicy::default(),
@@ -198,11 +186,9 @@ async fn native_question_ui_answer_and_reconnect() -> anyhow::Result<()> {
         result
     };
     let (served, checked) = tokio::join!(owner, checks);
-    let closed = browser.command(Method::DELETE, "", Value::Null).await;
-    drop(browser);
+    let closed = browser.finish(!matches!(checked, Ok(Ok(_)))).await;
     drop(driver);
     pool.close().await;
-    drop(server);
     checked.context("question UI journey exceeded deadline")??;
     served.context("production owner shutdown exceeded deadline")??;
     closed?;

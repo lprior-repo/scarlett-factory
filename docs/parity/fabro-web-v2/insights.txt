@@ -1,1 +1,0 @@
-fabro-web-v2:page:insights | pending | insights | apps/fabro-web-v2/src/shell/pages.ts:15 | insights | - | -

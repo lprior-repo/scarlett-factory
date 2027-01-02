@@ -2,11 +2,11 @@
 
 ## Contract and evidence boundary
 
-The target is near Fabro and Mastra **workflow capability parity**, expressed in
+The target is near **workflow capability parity** with both reference implementations, expressed in
 Scarlett YAML and executed by Scarlett's existing checked DAG and durable owner.
 It is not source-language compatibility, a second scheduler, or a claim of parity
 with either project's entire product. All new implementation, adapters, test
-harnesses and automation are Rust. Do not add DOT, TypeScript, shell-script
+harnesses and automation are Rust. Do not add TypeScript, shell-script
 workflow execution, or a second authoring language to meet the comparison.
 
 This document records source observations from the current, already modified
@@ -16,16 +16,14 @@ Only explicitly reported results count as execution evidence; other test names
 identify coverage intent. Proposed acceptance names are marked **new**. Changes
 in concurrent work must be checked again before reusing the evidence.
 
-The historical design's [§22.1–22.2](superpowers/specs/2026-12-24-scarlett-factory-design.md#221-port-fabro-workflows-through-petri)
-proposed embedded Petri, Fabro manifests and DOT. For this native-YAML target,
-retain its behavioral requirements (checked admission, pinned artifacts, one
+The design's [§22.1–22.2](superpowers/specs/2026-12-24-scarlett-factory-design.md#221-scarletts-durable-workflow-engine)
+describes this engine and its acceptance: checked admission, pinned artifacts, one
 transition authority, committed effects, recovery, independent verification and
-rollback), not its old implementation prescription. This document does not
-silently update that historical spec or authorize replacing active engines.
+rollback.
 
 Local reference evidence:
 
-- Cranky's `.fabro/workflows/verified-slice/workflow.fabro` and companion manifest
+- Cranky's `.run_api/workflows/verified-slice/workflow.run_api` and companion manifest
   exist in `/home/lewis/src/cranky-software-factory`; checkout HEAD observed was
   `e09074f154648344ff6ddc1a34ea6e62c125e2e3`. The inspected graph contains bounded
   visits/retries, preflight, specification gate/review/freeze, implementation and
@@ -33,13 +31,13 @@ Local reference evidence:
   into Scarlett's runtime. Pin graph, prompts and manifest contents together in
   any future comparison corpus; a checkout HEAD alone does not establish clean
   reference content.
-- No Fabro or Mastra source checkout was found in the inspected local source
-  directories. No network fetch was performed. Mastra-related Scarlett APIs and
-  replay fixtures establish Scarlett compatibility work, not upstream Mastra
+- Neither reference implementation’s source checkout was found in the inspected local source
+  directories. No network fetch was performed. Scarlett’s agent APIs and
+  replay fixtures establish Scarlett compatibility work, not the agent API reference implementation’s
   coverage. A revision-pinned upstream capability corpus remains required before
   any quantitative near-parity claim.
-- [native-yaml-parity.md](native-yaml-parity.md) inventories the adjacent Velvet
-  YAML reference. That is a separate comparison, not evidence of Fabro/Mastra
+- [workflow-yaml.md](workflow-yaml.md) inventories the adjacent Velvet
+  YAML reference. That is a separate comparison, not evidence of reference implementation
   parity. Its bounded structured-branching and pure-calculation admission
   contracts describe the implementation now present in this working tree.
 
@@ -51,7 +49,7 @@ Local reference evidence:
 | Deterministic decisions | `scarlett-flow/src/engine/`, `replay.rs`, `limits.rs`; `yaml_verified_change` tests | Pure replay is not proof of live owner, worker, budget, API and UI integration. |
 | Durable start and controls | `scarlett-runtime/src/flow/owner/api.rs`: `start_yaml`, `answer`, `answer_execution`, `recheck`, `decide`, `control`, `cancel_execution`; `owner/service.rs`, `store/` | These runtime APIs exist. Missing HTTP/UI reachability is not a missing engine primitive. Preserve definition checks and project/key scoping when exposing them. |
 | Command-line execution | `scarlett-runtime/src/bin/scarlett-flow/commands.rs`: validate, shadow, compare, start, show, answer, cancel, serve, worker, service | `service` supervises a restricted local owner/worker pair. Installation and process restart are operator responsibilities. |
-| Native HTTP/UI | `scarlett-server/src/api/factory-api-builder-routes.rs` registers preview, pure-calculation start, list, inspect, diagram, answer and cancel; `scarlett-web/src/workflow_runs/native/` supplies authoring, preview, start approval and question confirmation | Existing eligible asks can be answered (P0.3); starting asks or general effects through the UI remains prohibited. Existing `/api/workflows` JSON execution is a different path, not an automatic YAML bridge. |
+| Native HTTP/UI | `scarlett-server/src/api/http/api-builder-routes.rs` registers preview, pure-calculation start, list, inspect, diagram, answer and cancel; `scarlett-web/src/workflow_runs/native/` supplies authoring, preview, start approval and question confirmation | Existing eligible asks can be answered (P0.3); starting asks or general effects through the UI remains prohibited. Existing `/api/workflows` JSON execution is a different path, not an automatic YAML bridge. |
 | Live execution demonstration | `scarlett-server/src/workflow_smoke.rs` starts owner and worker explicitly against a disposable database and model router; the UI-admission browser test drives the production `Owner::run` loop | The supported calculation path requires an explicitly provisioned database/owner and separately operated owner service. The UI does not install or launch it. The smoke command is not normal server startup or evidence of a general effectful service lifecycle. |
 | Durable and browser tests | `scarlett-runtime/tests/durable_flow/`; `scarlett-server/tests/native_flow_reads/` | The coordinator reports 16 native integration tests and 20 selected durable tests passing (P0.1–P0.3). These are not full-suite or broad crash-recovery results. |
 | Trusted verification | `scarlett-runtime/src/flow/steps/sandbox/verdict/`, worker judge options; `yaml_verified_change.rs`, `native_verified_slice.rs` | Recorded inputs exercise checked graph decisions, not a live verifier. Full independent-review/tree-binding/certification journey must be demonstrated through the admitted YAML and native service. A model's statement or process exit is not certification. |
@@ -92,7 +90,7 @@ request-body limit is 1 MiB, including metadata and escaped YAML; parsing slots
 are bounded to two. The start JSON rejects unknown fields. Source authorization
 uses normal request authentication, not merely the native read-access resolver.
 See `native_flow/common.rs`, `preview.rs` and `start.rs` under
-`crates/scarlett-server/src/api/factory-api-builder-routes/`.
+`crates/scarlett-server/src/api/http/api-builder-routes/`.
 
 **Existing acceptance tests included in the reported native suite:**
 `start::native_start_is_approved_pinned_idempotent_and_scoped`,
@@ -132,7 +130,7 @@ separate suites, not additional browser cases or evidence of formal proofs.
 This earlier browser evidence covers the restricted calculation journey and
 inspected UI. Separate real CLI process evidence is recorded in P0.2 below.
 These checks do not establish automatic deployment, arbitrary effects, provider
-billing, crash recovery of the full UI journey or Fabro/Mastra parity.
+billing, crash recovery of the full UI journey or parity with either reference implementation.
 The exact node/edge, request-body and action restrictions above still apply.
 
 **Remaining:** retain pinned-definition/no-effect rejection assertions and improve

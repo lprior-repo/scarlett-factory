@@ -496,6 +496,8 @@ pub(super) fn load(case: &Value) -> Res<(Graph, Translator)> {
             condition: expression(&node.precondition, &exprs)?,
             max_firings: node.budget.max_firings,
             timeout_ms: Some(timeout_ms),
+            stall_ms: None,
+            run_stall_ms: None,
             retry: Retry {
                 attempts: node.retry.max_attempts,
                 initial_ms,

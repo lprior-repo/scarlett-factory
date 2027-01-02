@@ -1,9 +1,0 @@
-mastra-routes:DELETE /stored/agents/:storedAgentId | pending | stored-agents | packages/server/src/server/handlers/stored-agents.ts:1091 | - | - | -
-mastra-routes:GET /stored/agents | pending | stored-agents | packages/server/src/server/handlers/stored-agents.ts:269 | - | - | -
-mastra-routes:GET /stored/agents/:storedAgentId | pending | stored-agents | packages/server/src/server/handlers/stored-agents.ts:537 | - | - | -
-mastra-routes:GET /stored/agents/:storedAgentId/dependents | pending | stored-agents | packages/server/src/server/handlers/stored-agents.ts:1188 | - | - | -
-mastra-routes:PATCH /stored/agents/:storedAgentId | pending | stored-agents | packages/server/src/server/handlers/stored-agents.ts:823 | - | - | -
-mastra-routes:POST /stored/agents | pending | stored-agents | packages/server/src/server/handlers/stored-agents.ts:598 | - | - | -
-mastra-routes:POST /stored/agents/:storedAgentId/change-request | pending | stored-agents | packages/server/src/server/handlers/stored-agents.ts:475 | - | - | -
-mastra-routes:POST /stored/agents/:storedAgentId/export | pending | stored-agents | packages/server/src/server/handlers/stored-agents.ts:455 | - | - | -
-mastra-routes:POST /stored/agents/preview-instructions | pending | stored-agents | packages/server/src/server/handlers/stored-agents.ts:1284 | - | - | -

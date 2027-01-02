@@ -29,6 +29,28 @@ use tokio::{
 };
 use uuid::Uuid;
 
+mod prompt_files;
+mod skill_commands;
+
+#[tokio::test]
+async fn admission_rejects_unregistered_executors_without_creating_a_run() -> Test {
+    let db = crate::fixture().await?;
+    let pool = &db.pool;
+    owner::install(pool).await?;
+    let source = "nodes: {unsafe: {step: unknown_executor, config: {command: ignored}}}";
+    assert!(owner::start_yaml(pool, PROJECT, "unknown-executor", source, json!({})).await.is_err());
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM flow.run WHERE project_id = $1 AND start_key = $2")
+        .bind(PROJECT)
+        .bind("unknown-executor")
+        .fetch_one(pool)
+        .await?;
+    assert_eq!(count, 0);
+    let accepted = owner::start_yaml(pool, PROJECT, "registered-noop", "nodes: {done: {step: noop}}", json!({})).await?;
+    let report = owner::inspect(pool, PROJECT, accepted).await?;
+    assert_eq!(report["project"], PROJECT);
+    Ok(())
+}
+
 type Test<T = ()> = Result<T, Box<dyn std::error::Error>>;
 type Driver = Owner<StandardPolicy>;
 
@@ -85,6 +107,7 @@ impl FakeModel {
             model: Some(self.model(pool)?),
             judge: None,
             publish: None,
+            remote: None,
         })
     }
 }
@@ -133,7 +156,12 @@ async fn respond(stream: &mut tokio::net::TcpStream, posts: &AtomicUsize) -> Tes
         .ok_or("missing user prompt")?
         .to_owned();
     let number = posts.fetch_add(1, Ordering::SeqCst) + 1;
-    let reply = json!({"choices": [{"message": {"content": format!("echo: {prompt}")}}]}).to_string();
+    let content = if prompt == "structured response" {
+        json!({"items": [1, {"ok": true}]}).to_string()
+    } else {
+        format!("echo: {prompt}")
+    };
+    let reply = json!({"choices": [{"message": {"content": content}}]}).to_string();
     let response = format!(
         "HTTP/1.1 200 OK\r\nX-Request-Id: req-{number}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}",
         reply.len()
@@ -162,7 +190,7 @@ async fn driver(pool: &PgPool, run: Uuid, name: &str) -> Test<Driver> {
 
 async fn start_model(pool: &PgPool, name: &str) -> Test<(Uuid, Driver)> {
     owner::install(pool).await?;
-    sqlx::query("INSERT INTO flow.budget (project_id, ceiling) VALUES ($1, $2)")
+    sqlx::query("INSERT INTO flow.budget (project_id, ceiling) VALUES ($1, $2) ON CONFLICT (project_id) DO UPDATE SET ceiling = EXCLUDED.ceiling")
         .bind(PROJECT)
         .bind(PRICE)
         .execute(pool)
@@ -447,10 +475,11 @@ async fn native_supervised_owner_executes_admitted_yaml() -> Test {
         .collect();
     assert_eq!(nodes, [&json!("begin"), &json!("confirm"), &json!("finish")]);
     assert!(record_count(pool, run).await? > parked_records);
-    let budgets: i64 = sqlx::query_scalar("SELECT count(*) FROM flow.budget")
+    let balance: (i64, i64) = sqlx::query_as("SELECT reserved, spent FROM flow.budget WHERE project_id = $1")
+        .bind(PROJECT)
         .fetch_one(pool)
         .await?;
-    assert_eq!(budgets, 0);
+    assert_eq!(balance, (0, 0));
 
     let finished_records = record_count(pool, run).await?;
     super::expire(pool, shard_of(pool, run).await?).await?;
@@ -490,6 +519,165 @@ async fn native_lost_ack_does_not_duplicate_accepted_effect() -> Test {
     before_dispatch().await?;
     after_dispatch_before_ack().await?;
     after_commit_before_projection().await
+}
+
+#[tokio::test]
+async fn model_answer_reaches_the_following_native_node() -> Test {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    owner::install(pool).await?;
+    sqlx::query("INSERT INTO flow.budget (project_id, ceiling) VALUES ($1, $2)")
+        .bind(PROJECT)
+        .bind(PRICE)
+        .execute(pool)
+        .await?;
+    let provider = FakeModel::start().await?;
+    let graph = "nodes:\n  summarize: {step: model, config: {prompt: 'Summarize this input'}, next: consume}\n  consume: {step: noop, config: {answer: '${{ nodes.summarize.output }}'}}\n";
+    let run = owner::start_yaml(pool, PROJECT, "model-downstream", graph, json!({})).await?;
+    let mut owner = driver(pool, run, "model-downstream-owner").await?;
+    let worker = provider.worker(pool, "model-downstream-worker")?;
+    for _ in 0..16 {
+        owner.tick().await?;
+        worker.tick("model").await?;
+        if owner::inspect(pool, PROJECT, run).await?["status"] == "success" {
+            break;
+        }
+    }
+    let report = owner::inspect(pool, PROJECT, run).await?;
+    assert_eq!(report["status"], "success");
+    let consumed = report["outcomes"].as_array().ok_or("missing outcomes")?
+        .iter().find(|outcome| outcome["node"] == "consume")
+        .ok_or("following node did not execute")?;
+    assert_eq!(consumed["output"], json!({"answer": ANSWER}));
+    assert_eq!(provider.posts(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn vault_credential_and_home_skill_reach_model_during_workflow() -> Test {
+    use scarlett_runtime::api_vault::{SecretType, VaultScope, VaultStore};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    owner::install(pool).await?;
+    let mut tx = pool.begin().await?;
+    VaultStore::ensure_schema_in(&mut tx).await?;
+    tx.commit().await?;
+    let vault = VaultStore::new(pool.clone(), [42; 32])?;
+    let scope = VaultScope::new("org", PROJECT)?;
+    vault.set_secret(&scope, "ROUTER_TOKEN", "vault-only-token", SecretType::Token, None).await?;
+    let home = tempfile::tempdir()?;
+    let skill = home.path().join("skills").join("review");
+    tokio::fs::create_dir_all(&skill).await?;
+    tokio::fs::write(skill.join("SKILL.md"), "Inspect $ARGUMENTS carefully").await?;
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let endpoint = format!("http://{}", listener.local_addr()?);
+    let server = tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await?;
+        let mut request = Vec::new();
+        let mut chunk = [0; 4096];
+        loop {
+            let n = socket.read(&mut chunk).await?;
+            if n == 0 { break; }
+            request.extend_from_slice(&chunk[..n]);
+            if let Some(end) = request.windows(4).position(|part| part == b"\r\n\r\n") {
+                let head = String::from_utf8_lossy(&request[..end]);
+                let length = head.lines().find_map(|line| line.to_ascii_lowercase().strip_prefix("content-length: ").and_then(|n| n.parse::<usize>().ok())).unwrap_or(0);
+                if request.len() >= end + 4 + length { break; }
+            }
+        }
+        let body = r#"{"choices":[{"message":{"content":"reviewed"}}]}"#;
+        socket.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes()).await?;
+        Ok::<_, std::io::Error>(request)
+    });
+    let model = Model::from_vault(&endpoint, pool.clone(), &vault, &scope, "ROUTER_TOKEN", home.path().to_owned()).await?;
+    sqlx::query("INSERT INTO flow.budget (project_id, ceiling) VALUES ($1, $2)").bind(PROJECT).bind(PRICE).execute(pool).await?;
+    let graph = "nodes: {review: {step: model, config: {model: 'chosen-model', prompt: '/review changes'}}}";
+    let run = owner::start_yaml(pool, PROJECT, "vault-home", graph, json!({})).await?;
+    let mut owner = driver(pool, run, "vault-home-owner").await?;
+    let worker = Worker { pool: pool.clone(), machine: MACHINE.into(), owner: "vault-home-worker".into(), model: Some(model), judge: None, publish: None, remote: None };
+    for _ in 0..16 {
+        owner.tick().await?;
+        worker.tick("model").await?;
+        if owner::inspect(pool, PROJECT, run).await?["status"] == "success" { break; }
+    }
+    let report = owner::inspect(pool, PROJECT, run).await?;
+    assert_eq!(report["status"], "success");
+    let request = String::from_utf8(server.await??)?;
+    let (headers, body) = request.split_once("\r\n\r\n").ok_or("missing request body")?;
+    assert!(headers.to_ascii_lowercase().contains("authorization: bearer vault-only-token"));
+    let body: Value = serde_json::from_str(body)?;
+    assert_eq!(body["model"], "chosen-model");
+    assert_eq!(body["messages"][0]["content"], "Inspect changes carefully");
+    Ok(())
+}
+
+#[tokio::test]
+async fn structured_model_output_survives_owner_takeover() -> Test {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    owner::install(pool).await?;
+    sqlx::query("INSERT INTO flow.budget (project_id, ceiling) VALUES ($1, $2)")
+        .bind(PROJECT)
+        .bind(PRICE)
+        .execute(pool)
+        .await?;
+    let provider = FakeModel::start().await?;
+    let graph = "nodes:\n  produce: {step: model, config: {prompt: 'structured response', output_format: json}, next: confirm}\n  confirm: {step: ask, config: {question: 'Continue?'}}\n";
+    let run = owner::start_yaml(pool, PROJECT, "structured-model", graph, json!({})).await?;
+    let mut first = driver(pool, run, "structured-first").await?;
+    let worker = provider.worker(pool, "structured-worker")?;
+    for _ in 0..16 {
+        first.tick().await?;
+        worker.tick("model").await?;
+        let report = owner::inspect(pool, PROJECT, run).await?;
+        if report["outcomes"].as_array().is_some_and(|outcomes| !outcomes.is_empty()) {
+            break;
+        }
+    }
+    let before = owner::inspect(pool, PROJECT, run).await?;
+    assert_eq!(before["outcomes"][0]["output"], json!({"items": [1, {"ok": true}]}));
+    let mut second = takeover(pool, run, first, "structured-second").await?;
+    second.tick().await?;
+    let after = owner::inspect(pool, PROJECT, run).await?;
+    assert_eq!(after["outcomes"][0]["output"], before["outcomes"][0]["output"]);
+    assert_eq!(provider.posts(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn model_schema_mismatch_fails_each_attempt_and_replays_failure() -> Test {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    owner::install(pool).await?;
+    sqlx::query("INSERT INTO flow.budget (project_id, ceiling) VALUES ($1, $2)")
+        .bind(PROJECT).bind(PRICE * 4).execute(pool).await?;
+    let provider = FakeModel::start().await?;
+    let invalid = "nodes: {produce: {step: model, config: {prompt: go, output_schema: {type: nonsense}}}}";
+    assert!(owner::start_yaml(pool, PROJECT, "invalid-model-schema", invalid, json!({})).await.is_err());
+    let graph = "nodes: {produce: {step: model, config: {prompt: 'structured response', output_format: json, output_schema: {type: object, required: [missing]}}, retry: {attempts: 2, delay: 1ms, factor: 1}}}";
+    let run = owner::start_yaml(pool, PROJECT, "model-schema", graph, json!({})).await?;
+    let mut first = driver(pool, run, "model-schema-first").await?;
+    let worker = provider.worker(pool, "model-schema-worker")?;
+    for _ in 0..40 {
+        first.tick().await?;
+        worker.tick("model").await?;
+        sqlx::query("UPDATE flow.timer SET due_at=clock_timestamp()-interval '1 second' WHERE run_id=$1 AND kind='retry'")
+            .bind(run).execute(pool).await?;
+        if owner::inspect(pool, PROJECT, run).await?["status"] == "failed" { break; }
+    }
+    let before = owner::inspect(pool, PROJECT, run).await?;
+    assert_eq!(before["status"], "failed");
+    assert_eq!(provider.posts(), 2);
+    assert_eq!(before["outcomes"][0]["error"]["code"], "model_output_schema");
+    assert!(before["outcomes"][0]["output"].is_null());
+    let mut second = takeover(pool, run, first, "model-schema-second").await?;
+    second.tick().await?;
+    let after = owner::inspect(pool, PROJECT, run).await?;
+    assert_eq!(after["status"], "failed");
+    assert_eq!(after["outcomes"], before["outcomes"]);
+    assert_eq!(provider.posts(), 2);
+    Ok(())
 }
 
 async fn before_dispatch() -> Test {

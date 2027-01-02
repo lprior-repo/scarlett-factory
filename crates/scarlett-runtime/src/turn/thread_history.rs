@@ -467,10 +467,8 @@ pub struct ContextBudgetReport {
     pub anchored_input_tokens: Option<u64>,
 }
 
-fn fallback_tool_name(name: Option<&str>) -> ToolName {
-    name.and_then(|raw| ToolName::new(raw).ok())
-        .or_else(|| ToolName::new("tool").ok())
-        .expect("static non-empty fallback tool name")
+fn fallback_tool_name(name: Option<&str>) -> Option<ToolName> {
+    ToolName::new(name.filter(|raw| !raw.is_empty()).unwrap_or("tool")).ok()
 }
 
 /// Convert an OpenAI-format wire message `Value` into a `rig_core` `Message`
@@ -496,7 +494,9 @@ pub fn wire_message_to_rig(message: &Value) -> Message {
                 .get("tool_call_id")
                 .and_then(Value::as_str)
                 .unwrap_or_default();
-            let tool_name = fallback_tool_name(message.get("name").and_then(Value::as_str));
+            let Some(tool_name) = fallback_tool_name(message.get("name").and_then(Value::as_str)) else {
+                return Message::user(content_text());
+            };
             Message::tool_result(CallId::from_wire(call_id), tool_name, content_text())
         }
         Some("assistant") => {
@@ -513,9 +513,11 @@ pub fn wire_message_to_rig(message: &Value) -> Message {
                         .unwrap_or_default()
                         .to_owned();
                     let func = call.get("function");
-                    let name = fallback_tool_name(
+                    let Some(name) = fallback_tool_name(
                         func.and_then(|f| f.get("name")).and_then(Value::as_str),
-                    );
+                    ) else {
+                        continue;
+                    };
                     let arguments =
                         func.and_then(|f| f.get("arguments"))
                             .map(|raw| match raw {

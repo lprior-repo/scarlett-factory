@@ -16,10 +16,12 @@ struct FiringView {
 
 fn view(s: &State, id: FiringId) -> Option<FiringView> {
     let offset = id.get().checked_sub(1)?;
-    let index = usize::try_from(offset).ok()?;
+    let index = match usize::try_from(offset) {
+        Ok(index) => index,
+        Err(_) => return None,
+    };
     let firing = s.firings.get(index)?;
     if firing.id != id {
-        assert!(s.firings.get(index).is_some_and(|item| item.id != id));
         return None;
     }
     assert!(in_range(index, s.firings.len()));
@@ -47,15 +49,21 @@ fn expected_attempt(firing: &FiringView, attempt: u32) -> bool {
 
 fn node_known(s: &State, node: NodeId) -> bool {
     let known = s.live.graph().nodes.get(node.as_usize()).is_some();
-    assert!(known || !s.live.active(node));
+    if !known {
+        assert!(!s.live.active(node));
+    }
     known
 }
 
 fn invariants_hold(s: &State, node: NodeId) -> bool {
     let bounded = s.running <= s.open;
     let known = node_known(s, node);
-    assert!(bounded || s.running > s.open);
-    assert!(!known || s.live.graph().nodes.get(node.as_usize()).is_some());
+    if !bounded {
+        assert!(s.running > s.open);
+    }
+    if known {
+        assert!(s.live.graph().nodes.get(node.as_usize()).is_some());
+    }
     bounded && known
 }
 
@@ -143,6 +151,13 @@ pub(super) fn finished(s: &mut State, id: FiringId, attempt: u32, outcome: Outco
         complete(s, id, outcome, o);
         return;
     }
+    if outcome.status == Status::Failure
+        && matches!(outcome.class.as_deref(), Some("checkpoint" | "workspace_checkpoint_failed"))
+    {
+        stopped(s, id, outcome, &firing, o);
+        stop::checkpoint_failed(s, o);
+        return;
+    }
     resolved(s, id, outcome, &firing, o);
 }
 
@@ -198,8 +213,9 @@ fn scheduled(s: &mut State, id: FiringId, outcome: Outcome, firing: &FiringView,
     s.running = s.running.saturating_sub(1);
     assert!(
         s.firing(id)
-            .is_some_and(|item| item.stage == Stage::Waiting && item.attempt >= 1)
+            .is_some_and(|item| item.stage == Stage::Waiting)
     );
+    assert!(s.firing(id).is_some_and(|item| item.attempt >= 1));
     assert!(invariants_hold(s, firing.node));
     o.commands.push(Command::Retry {
         firing: id,
@@ -229,7 +245,9 @@ fn concluded(s: &mut State, id: FiringId, outcome: Outcome, firing: &FiringView,
         None::<Outcome>,
         Some(final_outcome.to_owned())
     ));
-    assert!(!exhausted || firing.attempt >= node.retry.attempts);
+    if exhausted {
+        assert!(firing.attempt >= node.retry.attempts);
+    }
     complete(s, id, final_outcome, o);
 }
 
@@ -256,7 +274,6 @@ pub(super) fn elapsed(s: &mut State, id: FiringId, attempt: u32, o: &mut Out) {
     };
     let due = timing.late_timer == Some(attempt) && timing.stage == Stage::Waiting;
     if !due {
-        assert!(timing.late_timer != Some(attempt) || timing.stage != Stage::Waiting);
         stale_timer(s, id, attempt, &timing, o);
         return;
     }
@@ -299,11 +316,17 @@ pub(super) fn elapsed(s: &mut State, id: FiringId, attempt: u32, o: &mut Out) {
         item.outcome = None;
         item.config = Rc::clone(&config);
     }
-    assert!(s.firing(id).is_some_and(|item| {
-        item.stage == Stage::Admitting && item.attempt == next && item.attempt >= 1 && !item.started
-    }));
+    assert!(
+        s.firing(id)
+            .is_some_and(|item| item.stage == Stage::Admitting)
+    );
+    assert!(s.firing(id).is_some_and(|item| item.attempt == next));
+    assert!(s.firing(id).is_some_and(|item| item.attempt >= 1));
+    assert!(s.firing(id).is_some_and(|item| !item.started));
     assert!(invariants_hold(s, firing.node));
-    assert!(in_range(next as usize, usize::MAX));
+    if let Ok(next_index) = usize::try_from(next) {
+        assert!(in_range(next_index, usize::MAX));
+    }
     o.commands.push(Command::Admit {
         firing: Some(id),
         attempt: next,
@@ -311,7 +334,9 @@ pub(super) fn elapsed(s: &mut State, id: FiringId, attempt: u32, o: &mut Out) {
 }
 
 fn stale_timer(s: &mut State, id: FiringId, attempt: u32, timing: &FiringView, o: &mut Out) {
-    assert!(timing.late_timer != Some(attempt) || timing.stage != Stage::Waiting);
+    if timing.late_timer == Some(attempt) {
+        assert!(timing.stage != Stage::Waiting);
+    }
     if timing.killed && timing.stage == Stage::Done {
         s.error(ErrorKind::UnknownFiring, o);
         assert!(s.firing(id).is_some_and(|item| item.stage == Stage::Done));
@@ -358,12 +383,13 @@ pub(super) fn complete(s: &mut State, id: FiringId, outcome: Outcome, o: &mut Ou
 }
 
 fn stopped(s: &mut State, id: FiringId, outcome: Outcome, firing: &FiringView, o: &mut Out) {
-    assert!(firing.killed || firing.restart);
-    if firing.killed && !s.live.active(firing.node) {
-        state::close(s, id);
-        assert!(s.firing(id).is_some_and(|item| item.stage == Stage::Done));
-        assert!(s.running <= s.open);
-        return;
+    if firing.killed {
+        if !s.live.active(firing.node) {
+            state::close(s, id);
+            assert!(s.firing(id).is_some_and(|item| item.stage == Stage::Done));
+            assert!(s.running <= s.open);
+            return;
+        }
     }
     if !node_known(s, firing.node) {
         s.error(ErrorKind::UnknownFiring, o);
@@ -392,6 +418,7 @@ fn routed(s: &mut State, id: FiringId, outcome: Outcome, firing: &FiringView, o:
         return;
     };
     let status = outcome.status;
+    let checkpoint_failed = outcome.class.as_deref() == Some("checkpoint");
     record_final(s, id, firing, &outcome);
     if status.failed() && !tolerates_failure {
         s.untolerated = true;
@@ -403,11 +430,15 @@ fn routed(s: &mut State, id: FiringId, outcome: Outcome, firing: &FiringView, o:
         s.running = s.running.saturating_sub(1);
     }
     let mut errors = Vec::new();
-    let proposals = match choose::propose(s, id, &mut errors) {
-        Ok(proposals) => proposals,
-        Err(kind) => {
-            s.error(kind, o);
-            Vec::new()
+    let proposals = if checkpoint_failed {
+        Vec::new()
+    } else {
+        match choose::propose(s, id, &mut errors) {
+            Ok(proposals) => proposals,
+            Err(kind) => {
+                s.error(kind, o);
+                Vec::new()
+            }
         }
     };
     for kind in errors {

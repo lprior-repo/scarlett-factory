@@ -140,6 +140,8 @@ async fn upload(router: &Router, id: usize) -> Result<()> {
     let request = Request::post("/v1/chat/completions")
         .header("x-ai-deals-root", format!("root-{}", id % 15))
         .header("x-ai-deals-session", format!("worker-{id}"))
+        .header("x-scarlett-approved-sellers", "seller-a,seller-b")
+        .header("x-scarlett-approved-gateway", "https://api.surplusintelligence.ai")
         .header(header::AUTHORIZATION, "Bearer test-key")
         .header(header::CONTENT_TYPE, "application/json")
         .header(header::TRANSFER_ENCODING, "chunked")
@@ -157,6 +159,8 @@ async fn upload(router: &Router, id: usize) -> Result<()> {
 
 async fn sessions_after(router: &Router, messages: Value, session: Option<&str>) -> Result<u64> {
     let mut request = Request::post("/v1/chat/completions")
+        .header("x-scarlett-approved-sellers", "seller-a,seller-b")
+        .header("x-scarlett-approved-gateway", "https://api.surplusintelligence.ai")
         .header(header::AUTHORIZATION, "Bearer test-key")
         .header(header::CONTENT_TYPE, "application/json");
     if let Some(session) = session {
@@ -236,6 +240,8 @@ async fn prompt_cache_key_session_affinity_and_header_forwarding() -> Result<()>
         beta: Option<&str>,
     ) -> Result<u64> {
         let mut req = Request::post("/v1/chat/completions")
+            .header("x-scarlett-approved-sellers", "seller-a,seller-b")
+            .header("x-scarlett-approved-gateway", "https://api.surplusintelligence.ai")
             .header(header::AUTHORIZATION, "Bearer test-key")
             .header(header::CONTENT_TYPE, "application/json");
         if let Some(session) = session_header {

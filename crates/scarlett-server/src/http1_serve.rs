@@ -1,7 +1,6 @@
 use std::convert::Infallible;
 use std::io;
 use std::pin::Pin;
-use std::sync::Arc;
 use std::task::{Context, Poll};
 use std::time::Duration;
 
@@ -18,6 +17,7 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
 use tokio::net::{TcpListener, TcpStream};
 use tower::{Service, ServiceExt};
 
+use crate::connection_metadata::ConnectionMetadata;
 use crate::http1_front::{self, HEADERS_TIMEOUT, Verdict};
 
 const H2_PREFACE: &[u8] = b"PRI * HTTP/2.0\r\n\r\n";
@@ -36,20 +36,27 @@ where
     S::Future: Send + 'static,
 {
     let (drain, _) = tokio::sync::watch::channel(());
-    let connections = Arc::new(tokio::sync::Semaphore::new(MAX_CONCURRENT_CONNECTIONS));
+    let mut connections = tokio::task::JoinSet::new();
     tokio::pin!(shutdown);
     loop {
         tokio::select! {
+            biased;
+            () = &mut shutdown => break,
+            Some(joined) = connections.join_next(), if !connections.is_empty() => {
+                if let Err(error) = joined {
+                    tracing::error!(%error, "HTTP connection task failed");
+                }
+            }
             accepted = listener.accept() => match accepted {
-                Ok((stream, _)) => {
+                Ok((stream, peer)) => {
+                    let local = stream.local_addr().ok();
                     if let Err(error) = stream.set_nodelay(true) {
                         eprintln!("Could not enable TCP_NODELAY on HTTP connection: {error}");
                     }
                     let mut watcher = drain.subscribe();
                     let service = service.clone();
-                    if let Ok(permit) = connections.clone().try_acquire_owned() {
-                        tokio::spawn(async move {
-                            let _permit = permit;
+                    if connections.len() < MAX_CONCURRENT_CONNECTIONS {
+                        connections.spawn(async move {
                             let mut stream = stream;
                         // Without a complete request there is nothing to finish on shutdown.
                         let head = tokio::select! {
@@ -61,7 +68,11 @@ where
                         };
                         let connection = http1::Builder::new().serve_connection(
                             TokioIo::new(PrefixedIo::new(head, stream)),
-                            TowerToHyperService::new(close_streams_on_shutdown(service, watcher.clone())),
+                            TowerToHyperService::new(close_streams_on_shutdown(
+                                service,
+                                watcher.clone(),
+                                local.map(|local| ConnectionMetadata::new(peer, local)),
+                            )),
                         ).with_upgrades();
                         tokio::pin!(connection);
                         tokio::select! {
@@ -79,12 +90,31 @@ where
                     tokio::time::sleep(Duration::from_secs(1)).await;
                 }
             },
-            () = &mut shutdown => break,
         }
     }
+    drop(listener);
     drain.send_replace(());
-    let _ = tokio::time::timeout(SHUTDOWN_DRAIN_TIMEOUT, drain.closed()).await;
-    Ok(())
+    drain_connections(connections).await
+}
+
+async fn drain_connections(mut tasks: tokio::task::JoinSet<()>) -> io::Result<()> {
+    let drain = async {
+        let mut failure = Ok(());
+        while let Some(result) = tasks.join_next().await {
+            if let Err(error) = result {
+                failure = Err(io::Error::other(error));
+            }
+        }
+        failure
+    };
+    match tokio::time::timeout(SHUTDOWN_DRAIN_TIMEOUT, drain).await {
+        Ok(result) => result,
+        Err(_) => {
+            tasks.abort_all();
+            let _ = tokio::time::timeout(DRAIN_TIMEOUT, tasks.shutdown()).await;
+            Err(io::Error::new(io::ErrorKind::TimedOut, "HTTP connections did not drain"))
+        }
+    }
 }
 
 async fn first_request_head(stream: &mut TcpStream) -> Option<Vec<u8>> {
@@ -218,6 +248,7 @@ impl AsyncWrite for PrefixedIo {
 fn close_streams_on_shutdown<S>(
     service: S,
     shutdown: tokio::sync::watch::Receiver<()>,
+    connection: Option<ConnectionMetadata>,
 ) -> impl Service<
     Request<Incoming>,
     Response = Response,
@@ -228,9 +259,12 @@ where
     S: Service<Request<Incoming>, Response = Response, Error = Infallible> + Clone + Send + 'static,
     S::Future: Send + 'static,
 {
-    tower::service_fn(move |request: Request<Incoming>| {
+    tower::service_fn(move |mut request: Request<Incoming>| {
         let service = service.clone();
         let shutdown = shutdown.clone();
+        if let Some(connection) = connection {
+            request.extensions_mut().insert(connection);
+        }
         let response: BoxFuture<'static, Result<Response, Infallible>> = Box::pin(async move {
             let response = service.oneshot(request).await?;
             if response
@@ -279,6 +313,16 @@ mod tests {
     use tokio::sync::{Notify, watch};
     use tower::service_fn;
 
+    #[tokio::test(start_paused = true)]
+    async fn shutdown_reaps_stalled_connection_and_reports_timeout() {
+        let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+        let mut connections = tokio::task::JoinSet::new();
+        connections.spawn(async move { drop(rx.await) });
+        let error = drain_connections(connections).await.unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+        assert!(tx.is_closed());
+    }
+
     fn app(
         work_started: std::sync::Arc<Notify>,
     ) -> impl Service<
@@ -310,6 +354,35 @@ mod tests {
             });
             response
         })
+    }
+
+    #[tokio::test]
+    async fn accepted_requests_carry_real_connection_addresses() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let observed = std::sync::Arc::new(tokio::sync::Mutex::new(None));
+        let service_observed = observed.clone();
+        let service = service_fn(move |request: Request<Incoming>| {
+            let observed = service_observed.clone();
+            async move {
+                *observed.lock().await = request.extensions().get::<ConnectionMetadata>().copied();
+                Ok::<_, Infallible>(Response::new(Body::empty()))
+            }
+        });
+        let serving = tokio::spawn(serve(listener, service, std::future::pending()));
+        let mut stream = TcpStream::connect(address).await.unwrap();
+        let peer = stream.local_addr().unwrap();
+        stream
+            .write_all(b"GET / HTTP/1.1\r\nhost: localhost\r\nconnection: close\r\n\r\n")
+            .await
+            .unwrap();
+        let mut response = Vec::new();
+        stream.read_to_end(&mut response).await.unwrap();
+        serving.abort();
+        let metadata = observed.lock().await.unwrap();
+        assert_eq!(metadata.peer(), peer);
+        assert_eq!(metadata.local(), address);
+        assert!(metadata.is_loopback());
     }
 
     #[tokio::test]

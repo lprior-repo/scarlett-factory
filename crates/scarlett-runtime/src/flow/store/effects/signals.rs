@@ -6,12 +6,12 @@ use super::super::types::{Lease, Save};
 
 const MAX_BATCH_SIGNALS: usize = super::MAX_BATCH * super::MAX_ACTIVE;
 
-struct Columns {
+struct Columns<'a> {
     runs: Vec<uuid::Uuid>,
     executions: Vec<i32>,
     firings: Vec<i64>,
     attempts: Vec<i32>,
-    signals: Vec<String>,
+    signals: Vec<&'a str>,
     closing: Vec<uuid::Uuid>,
     total: usize,
 }
@@ -26,7 +26,7 @@ fn is_valid_signal(signal: &str) -> bool {
     signal == "cancel" || signal == "kill"
 }
 
-fn collect_columns(batch: &[(&Lease, &Save)]) -> Result<Columns, sqlx::Error> {
+fn collect_columns<'a>(batch: &[(&Lease, &'a Save)]) -> Result<Columns<'a>, sqlx::Error> {
     if batch.len() > super::MAX_BATCH {
         return Err(invalid("signal batch limit exceeded"));
     }
@@ -58,7 +58,7 @@ fn collect_columns(batch: &[(&Lease, &Save)]) -> Result<Columns, sqlx::Error> {
             executions.push(lease.execution);
             firings.push(*firing);
             attempts.push(*attempt);
-            signals.push(signal.clone());
+            signals.push(signal.as_str());
             total = total
                 .checked_add(1)
                 .ok_or_else(|| invalid("signal count overflow"))?;
@@ -83,7 +83,7 @@ fn collect_columns(batch: &[(&Lease, &Save)]) -> Result<Columns, sqlx::Error> {
 
 async fn fetch_targets(
     tx: &mut Transaction<'_, Postgres>,
-    columns: &Columns,
+    columns: &Columns<'_>,
 ) -> Result<Vec<(uuid::Uuid, i32, i64, i32, Option<bool>)>, sqlx::Error> {
     assert!(columns.runs.len() == columns.executions.len());
     assert!(columns.runs.len() == columns.firings.len());
@@ -106,7 +106,8 @@ async fn fetch_targets(
          ), updated AS (
              UPDATE flow.step s
              SET signal = l.signal,
-                 state = CASE WHEN l.state = 'queued' THEN 'dropped' ELSE l.state END
+                 state = CASE WHEN l.state = 'queued' THEN 'dropped' ELSE l.state END,
+                 finished_at = CASE WHEN l.state = 'queued' THEN clock_timestamp() ELSE s.finished_at END
              FROM locked l
              WHERE s.run_id = l.run_id AND s.execution = l.execution
                AND s.firing = l.firing AND s.attempt = l.attempt
@@ -114,20 +115,21 @@ async fn fetch_targets(
                AND (l.state = 'queued' OR s.signal IS DISTINCT FROM l.signal)
              RETURNING s.run_id, s.execution, s.firing, s.attempt, s.state
          ), cleared AS (
-             DELETE FROM flow.timer t USING updated u
-             WHERE u.state = 'dropped'
-               AND t.run_id = u.run_id AND t.execution = u.execution
-               AND t.firing = u.firing AND t.attempt = u.attempt
+             DELETE FROM flow.timer t USING locked l
+             WHERE (l.state IN ('queued', 'dropped') OR t.stall_ms IS NOT NULL)
+               AND l.state <> 'done'
+               AND t.run_id = l.run_id AND t.execution = l.execution
+               AND t.firing = l.firing AND t.attempt = l.attempt
          )
          SELECT l.run_id, l.execution, l.firing, l.attempt,
                 CASE WHEN l.state = 'queued' AND l.run_id <> ALL($6::uuid[])
+                          AND NOT EXISTS (
+                              SELECT 1 FROM flow.inbox m
+                              WHERE m.run_id = l.run_id
+                                AND m.dedupe_key = concat('step:', l.execution, ':', l.firing, ':', l.attempt)
+                          )
                      THEN l.signal = 'kill' END
-         FROM locked l
-         WHERE l.state <> 'queued' OR NOT EXISTS (
-             SELECT 1 FROM flow.inbox m
-             WHERE m.run_id = l.run_id
-               AND m.dedupe_key = concat('step:', l.execution, ':', l.firing, ':', l.attempt)
-         )",
+         FROM locked l",
     )
     .bind(&columns.runs)
     .bind(&columns.executions)

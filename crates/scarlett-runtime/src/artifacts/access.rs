@@ -34,6 +34,10 @@ impl ArtifactAccessScope {
         update_component(&mut hasher, &self.resource);
         *hasher.finalize().as_bytes()
     }
+
+    pub(crate) fn directory(&self) -> String {
+        blake3::Hash::from_bytes(self.key()).to_hex().to_string()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -161,6 +165,24 @@ pub struct AuthorizedAccess {
 }
 
 impl AuthorizedAccess {
+    pub fn for_verified_project(
+        org_id: &str,
+        factory_project_id: &str,
+        project_repository_id: Option<&str>,
+    ) -> io::Result<Self> {
+        let scope = ArtifactAccessScope::new(
+            org_id,
+            crate::run_start::checkout::artifact_resource(
+                factory_project_id,
+                project_repository_id,
+            ),
+        )?;
+        Self::authorize(
+            &TrustedCallerScope::from_verified_database_scope(scope.clone()),
+            &scope,
+        )
+    }
+
     pub(crate) fn authorize(
         caller: &TrustedCallerScope,
         resource_scope: &ArtifactAccessScope,
@@ -252,12 +274,42 @@ impl super::ArtifactStore {
 
     pub fn put_scoped(&self, access: &AuthorizedAccess, bytes: &[u8]) -> io::Result<String> {
         let digest = self.put(bytes)?;
+        if let Some(remote) = &self.remote {
+            let remote = std::sync::Arc::clone(remote);
+            let scope = access.scope().clone();
+            let bytes = bytes.to_vec();
+            let mirrored =
+                super::s3::run_bounded(async move { remote.put_scoped(&scope, &bytes).await })?;
+            if mirrored != digest {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "remote artifact mirror digest did not match the local digest",
+                ));
+            }
+        }
         self.publish_scope_grant(access.scope(), &digest)?;
         Ok(digest)
     }
 
     pub fn get_scoped(&self, digest: &str, access: &AuthorizedAccess) -> io::Result<Vec<u8>> {
         self.pin_scoped(digest, access)?.finish()
+    }
+
+    pub fn put_evidence_excerpt(
+        &self,
+        access: &AuthorizedAccess,
+        evidence: &str,
+        excerpt_limit: usize,
+    ) -> io::Result<(String, String)> {
+        if excerpt_limit > 4096 {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "evidence excerpt limit exceeds 4096 bytes"));
+        }
+        let digest = self.put_scoped(access, evidence.as_bytes())?;
+        let end = evidence.char_indices().map(|(index, _)| index)
+            .take_while(|index| *index <= excerpt_limit)
+            .last().map_or(0, |index| index);
+        let end = if evidence.len() <= excerpt_limit { evidence.len() } else { end };
+        Ok((digest, evidence[..end].to_owned()))
     }
 
     pub fn pin_scoped(
@@ -275,129 +327,232 @@ impl super::ArtifactStore {
         exclusive: bool,
     ) -> io::Result<super::ArtifactPin> {
         super::validate_digest(digest)?;
-        let grant_path = self.grant_path(access.scope(), digest);
-        let expected = encode_grant(access.scope(), digest);
-        #[cfg(unix)]
-        let (grant_directory, grant_name) = {
-            let Some(parent) = grant_path.parent() else {
-                return Err(super::invalid_input("invalid access grant path"));
-            };
-            let Some(shard) = parent.file_name().and_then(|name| name.to_str()) else {
-                return Err(super::invalid_input("invalid access grant path"));
-            };
-            let Some(name) = grant_path.file_name().and_then(|name| name.to_str()) else {
-                return Err(super::invalid_input("invalid access grant path"));
-            };
-            // A missing access shard means no grant exists, not that the
-            // request exposed an internal store-layout error.
-            match self.open_shard_dir("access", shard, false) {
-                Ok(directory) => (directory, name.to_owned()),
-                Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                    return Err(io::Error::new(
-                        io::ErrorKind::PermissionDenied,
-                        "artifact is not authorized for this logical scope",
-                    ));
-                }
-                Err(error) if error.kind() == io::ErrorKind::InvalidData => {
-                    return Err(io::Error::new(
-                        io::ErrorKind::PermissionDenied,
-                        "artifact is not authorized for this logical scope",
-                    ));
-                }
-                Err(error) => return Err(error),
-            }
-        };
-        #[cfg(unix)]
-        let actual = match super::read_bounded_at(&grant_directory, &grant_name, expected.len()) {
-            Ok(actual) => actual,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                return Err(io::Error::new(
-                    io::ErrorKind::PermissionDenied,
-                    "artifact is not authorized for this logical scope",
-                ));
-            }
-            Err(error) if error.kind() == io::ErrorKind::InvalidData => {
-                return Err(io::Error::new(
-                    io::ErrorKind::PermissionDenied,
-                    "artifact is not authorized for this logical scope",
-                ));
-            }
-            Err(error) => return Err(error),
-        };
-        #[cfg(not(unix))]
-        let actual = match super::read_bounded(&grant_path, expected.len()) {
-            Ok(actual) => actual,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                return Err(io::Error::new(
-                    io::ErrorKind::PermissionDenied,
-                    "artifact is not authorized for this logical scope",
-                ));
-            }
-            Err(error) if error.kind() == io::ErrorKind::InvalidData => {
-                return Err(io::Error::new(
-                    io::ErrorKind::PermissionDenied,
-                    "artifact is not authorized for this logical scope",
-                ));
-            }
-            Err(error) => return Err(error),
-        };
-        if actual != expected {
+        if !self.holds_grant(access.scope(), digest)? {
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
                 "artifact is not authorized for this logical scope",
             ));
         }
-        if exclusive {
+        let pinned = if exclusive {
             self.pin_with_lock(digest, true, true)
         } else {
             self.pin(digest)
+        };
+        match pinned {
+            Ok(pinned) => Ok(pinned),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                let Some(remote) = &self.remote else {
+                    return Err(error);
+                };
+                self.fetch_remote(remote, digest, access)?;
+                if exclusive {
+                    self.pin_with_lock(digest, true, true)
+                } else {
+                    self.pin(digest)
+                }
+            }
+            Err(error) => Err(error),
         }
     }
 
-    fn publish_scope_grant(&self, scope: &ArtifactAccessScope, digest: &str) -> io::Result<()> {
-        super::validate_digest(digest)?;
-        #[cfg(not(unix))]
-        let grant_path = self.grant_path(scope, digest);
-        let grant = encode_grant(scope, digest);
-        #[cfg(unix)]
-        let published = {
-            let shard = blake3::Hash::from_bytes(scope.key()).to_hex().to_string();
-            let directory = self.open_shard_dir("access", &shard[..2], true)?;
-            super::publish_immutable_at(&directory, &format!("{shard}-{digest}.grant"), &grant)?
-        };
-        #[cfg(not(unix))]
-        let published = {
-            if let Some(parent) = grant_path.parent() {
-                std::fs::create_dir_all(parent)?;
-            }
-            super::publish_immutable(&grant_path, &grant)?
-        };
-        if !published {
-            #[cfg(unix)]
-            let existing = {
-                let shard = blake3::Hash::from_bytes(scope.key()).to_hex().to_string();
-                let directory = self.open_shard_dir("access", &shard[..2], false)?;
-                super::read_bounded_at(&directory, &format!("{shard}-{digest}.grant"), grant.len())?
-            };
-            #[cfg(not(unix))]
-            let existing = super::read_bounded(&grant_path, grant.len())?;
-            if existing != grant {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    "artifact access grant conflicts with its logical scope",
-                ));
-            }
+    fn fetch_remote(
+        &self,
+        remote: &std::sync::Arc<super::s3::S3Artifacts>,
+        digest: &str,
+        access: &AuthorizedAccess,
+    ) -> io::Result<()> {
+        let remote = std::sync::Arc::clone(remote);
+        let scope = access.scope().clone();
+        let requested = digest.to_owned();
+        let fetched =
+            super::s3::run_bounded(async move { remote.get_scoped(&scope, &requested).await })?;
+        let restored = self.put(&fetched)?;
+        if restored != digest {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "remote artifact bytes did not match their digest",
+            ));
         }
         Ok(())
     }
 
-    fn grant_path(&self, scope: &ArtifactAccessScope, digest: &str) -> std::path::PathBuf {
-        let scope_key = blake3::Hash::from_bytes(scope.key()).to_hex().to_string();
-        self.root
-            .join("access")
-            .join(&scope_key[..2])
-            .join(format!("{scope_key}-{digest}.grant"))
+    pub fn list_scoped(&self, access: &AuthorizedAccess) -> io::Result<Vec<ScopedArtifact>> {
+        let scope = access.scope();
+        let key = scope.directory();
+        let shard = self.root.join("access").join(&key[..2]);
+        let mut digests = std::collections::BTreeSet::new();
+        for (directory, prefix) in [(shard.join(&key), None), (shard, Some(format!("{key}-")))] {
+            let entries = match std::fs::read_dir(&directory) {
+                Ok(entries) => entries,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                Err(error) => return Err(error),
+            };
+            for entry in entries {
+                let name = entry?.file_name();
+                let digest = name.to_str().and_then(|name| match &prefix {
+                    Some(prefix) => name.strip_prefix(prefix.as_str()),
+                    None => Some(name),
+                });
+                let Some(digest) = digest.and_then(|name| name.strip_suffix(".grant")) else {
+                    continue;
+                };
+                if super::validate_digest(digest).is_ok() && self.holds_grant(scope, digest)? {
+                    digests.insert(digest.to_owned());
+                }
+            }
+        }
+        let mut remote_objects = match &self.remote {
+            Some(remote) => {
+                let remote = std::sync::Arc::clone(remote);
+                let scope = scope.clone();
+                match super::s3::run_bounded(async move { remote.list_scoped(&scope).await }) {
+                    Ok(objects) => objects,
+                    Err(error) => {
+                        tracing::warn!(%error, "remote artifact listing failed; using local grants only");
+                        Vec::new()
+                    }
+                }
+            }
+            None => Vec::new(),
+        };
+        remote_objects.retain(|object| {
+            let Some(digest) = object.key.rsplit('/').next() else {
+                return false;
+            };
+            super::validate_digest(digest).is_ok()
+                && self.holds_grant(scope, digest).unwrap_or(false)
+        });
+        let mut artifacts = Vec::with_capacity(digests.len() + remote_objects.len());
+        for digest in &digests {
+            if let Some(bytes) = self.stored_bytes(digest)? {
+                artifacts.push(ScopedArtifact {
+                    digest: digest.clone(),
+                    bytes,
+                });
+            }
+        }
+        for object in remote_objects {
+            let Some(digest) = object.key.rsplit('/').next() else {
+                continue;
+            };
+            if digests.contains(digest) {
+                continue;
+            }
+            artifacts.push(ScopedArtifact {
+                digest: digest.to_owned(),
+                bytes: object.bytes,
+            });
+        }
+        Ok(artifacts)
     }
+
+    pub fn scoped_bytes(&self, digest: &str, access: &AuthorizedAccess) -> io::Result<Option<u64>> {
+        super::validate_digest(digest)?;
+        if !self.holds_grant(access.scope(), digest)? {
+            return Ok(None);
+        }
+        match self.stored_bytes(digest)? {
+            Some(bytes) => Ok(Some(bytes)),
+            None => {
+                let Some(remote) = &self.remote else {
+                    return Ok(None);
+                };
+                let remote = std::sync::Arc::clone(remote);
+                let scope = access.scope().clone();
+                let digest = digest.to_owned();
+                Ok(super::s3::run_bounded(async move {
+                    remote.head_scoped(&scope, &digest).await
+                })?)
+            }
+        }
+    }
+
+    fn stored_bytes(&self, digest: &str) -> io::Result<Option<u64>> {
+        let path = self.root.join("objects").join(&digest[..2]).join(digest);
+        match std::fs::symlink_metadata(path) {
+            Ok(metadata) if metadata.is_file() => Ok(Some(metadata.len())),
+            Ok(_) => Ok(None),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    fn holds_grant(&self, scope: &ArtifactAccessScope, digest: &str) -> io::Result<bool> {
+        let expected = encode_grant(scope, digest);
+        for legacy in [false, true] {
+            match self.read_grant(&scope.directory(), digest, expected.len(), legacy) {
+                Ok(actual) => return Ok(actual == expected),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) if error.kind() == io::ErrorKind::InvalidData => return Ok(false),
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(false)
+    }
+
+    #[cfg(unix)]
+    fn read_grant(
+        &self,
+        key: &str,
+        digest: &str,
+        limit: usize,
+        legacy: bool,
+    ) -> io::Result<Vec<u8>> {
+        let shard = self.open_shard_dir("access", &key[..2], false)?;
+        if legacy {
+            return super::read_bounded_at(&shard, &format!("{key}-{digest}.grant"), limit);
+        }
+        let directory = super::open_directory_at(&shard, key, false)?;
+        super::read_bounded_at(&directory, &format!("{digest}.grant"), limit)
+    }
+
+    #[cfg(not(unix))]
+    fn read_grant(
+        &self,
+        key: &str,
+        digest: &str,
+        limit: usize,
+        legacy: bool,
+    ) -> io::Result<Vec<u8>> {
+        let shard = self.root.join("access").join(&key[..2]);
+        let path = if legacy {
+            shard.join(format!("{key}-{digest}.grant"))
+        } else {
+            shard.join(key).join(format!("{digest}.grant"))
+        };
+        super::read_bounded(&path, limit)
+    }
+
+    fn publish_scope_grant(&self, scope: &ArtifactAccessScope, digest: &str) -> io::Result<()> {
+        super::validate_digest(digest)?;
+        let key = scope.directory();
+        let grant = encode_grant(scope, digest);
+        #[cfg(unix)]
+        let published = {
+            let shard = self.open_shard_dir("access", &key[..2], true)?;
+            let directory = super::open_directory_at(&shard, &key, true)?;
+            super::publish_immutable_at(&directory, &format!("{digest}.grant"), &grant)?
+        };
+        #[cfg(not(unix))]
+        let published = {
+            let directory = self.root.join("access").join(&key[..2]).join(&key);
+            std::fs::create_dir_all(&directory)?;
+            super::publish_immutable(&directory.join(format!("{digest}.grant")), &grant)?
+        };
+        if !published && self.read_grant(&key, digest, grant.len(), false)? != grant {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "artifact access grant conflicts with its logical scope",
+            ));
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ScopedArtifact {
+    pub digest: String,
+    pub bytes: u64,
 }
 
 fn encode_grant(scope: &ArtifactAccessScope, digest: &str) -> Vec<u8> {
@@ -413,6 +568,22 @@ mod tests {
     use super::{ArtifactAccessScope, AuthorizedAccess, TrustedCallerScope};
     use ring::signature::KeyPair;
     use std::io;
+
+    #[test]
+    fn evidence_excerpt_preserves_full_content_and_scope() -> io::Result<()> {
+        let directory = tempfile::tempdir()?;
+        let store = super::super::ArtifactStore::initialize_with_trusted_caller_authority(
+            directory.path(), &public_key()?,
+        )?;
+        let owner = store.authorize_signed_binding(&scope_binding("tenant-a", "repository-1")?)?;
+        let other = store.authorize_signed_binding(&scope_binding("tenant-b", "repository-1")?)?;
+        let (reference, excerpt) = store.put_evidence_excerpt(&owner, "abé and evidence", 3)?;
+        assert_eq!(excerpt, "ab");
+        assert_eq!(store.get_scoped(&reference, &owner)?, "abé and evidence".as_bytes());
+        assert_eq!(store.get_scoped(&reference, &other).err().map(|e| e.kind()), Some(io::ErrorKind::PermissionDenied));
+        assert!(store.put_evidence_excerpt(&owner, "evidence", 4097).is_err());
+        Ok(())
+    }
 
     #[test]
     fn scoped_artifact_reads_require_prior_grant() -> io::Result<()> {
@@ -526,4 +697,77 @@ mod tests {
         assert_ne!(joined.key(), other_tenant.key());
         Ok(())
     }
+
+    #[test]
+    fn listing_returns_every_grant_of_the_scope_and_no_other() -> io::Result<()> {
+        let directory = tempfile::tempdir()?;
+        let store = super::super::ArtifactStore::open(directory.path())?;
+        let mine = AuthorizedAccess::for_verified_project("org-a", "p1", None)?;
+        let other = AuthorizedAccess::for_verified_project("org-a", "p2", None)?;
+        let foreign = AuthorizedAccess::for_verified_project("org-b", "p1", None)?;
+        let first = store.put_scoped(&mine, b"first")?;
+        let second = store.put_scoped(&mine, b"second one")?;
+        store.put_scoped(&other, b"elsewhere")?;
+        let mut expected = vec![
+            super::ScopedArtifact {
+                digest: first.clone(),
+                bytes: 5,
+            },
+            super::ScopedArtifact {
+                digest: second,
+                bytes: 10,
+            },
+        ];
+        expected.sort_by(|left, right| left.digest.cmp(&right.digest));
+        assert_eq!(store.list_scoped(&mine)?, expected);
+        assert_eq!(store.list_scoped(&other)?.len(), 1);
+        assert_eq!(store.list_scoped(&foreign)?, []);
+        assert_eq!(store.scoped_bytes(&first, &mine)?, Some(5));
+        assert_eq!(store.scoped_bytes(&first, &other)?, None);
+        Ok(())
+    }
+
+    #[test]
+    fn grants_written_before_scope_directories_still_authorize_and_list() -> io::Result<()> {
+        let directory = tempfile::tempdir()?;
+        let store = super::super::ArtifactStore::open(directory.path())?;
+        let access = AuthorizedAccess::for_verified_project("org-a", "p1", Some("repo"))?;
+        let other = AuthorizedAccess::for_verified_project("org-a", "p1", None)?;
+        let digest = store.put(b"older artifact")?;
+        let key = access.scope().directory();
+        let shard = directory.path().join("access").join(&key[..2]);
+        std::fs::create_dir_all(&shard)?;
+        std::fs::write(
+            shard.join(format!("{key}-{digest}.grant")),
+            super::encode_grant(access.scope(), &digest),
+        )?;
+        assert_eq!(store.get_scoped(&digest, &access)?, b"older artifact");
+        assert_eq!(
+            store.list_scoped(&access)?,
+            [super::ScopedArtifact { digest, bytes: 14 }]
+        );
+        assert_eq!(store.list_scoped(&other)?, []);
+        Ok(())
+    }
+
+    #[test]
+    fn a_grant_with_other_contents_neither_authorizes_nor_lists() -> io::Result<()> {
+        let directory = tempfile::tempdir()?;
+        let store = super::super::ArtifactStore::open(directory.path())?;
+        let access = AuthorizedAccess::for_verified_project("org-a", "p1", None)?;
+        store.put_scoped(&access, b"granted")?;
+        let digest = store.put(b"never granted")?;
+        let key = access.scope().directory();
+        let grants = directory.path().join("access").join(&key[..2]).join(&key);
+        std::fs::write(grants.join(format!("{digest}.grant")), b"forged")?;
+        assert_eq!(
+            store.get_scoped(&digest, &access).err().map(|e| e.kind()),
+            Some(io::ErrorKind::PermissionDenied)
+        );
+        assert_eq!(store.list_scoped(&access)?.len(), 1);
+        Ok(())
+    }
 }
+
+#[cfg(test)]
+mod remote_tests;

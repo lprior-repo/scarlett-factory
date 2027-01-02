@@ -92,7 +92,10 @@ impl Steps {
     }
 
     pub fn terminal(&self) -> &Step {
-        self.rest.last().unwrap_or(&self.head)
+        match self.rest.last() {
+            Some(step) => step,
+            None => &self.head,
+        }
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &Step> {
@@ -277,12 +280,12 @@ async fn advance(
     count: usize,
 ) -> Result<(Step, Option<Value>), Error> {
     if function_calls(&response).any(|item| {
+        let field = |key: &str| match item.get(key).and_then(Value::as_str) {
+            Some(value) => value,
+            None => "",
+        };
         matches!(
-            resolve.decision(
-                count,
-                item["call_id"].as_str().unwrap_or_default(),
-                item["name"].as_str().unwrap_or_default()
-            ),
+            resolve.decision(count, field("call_id"), field("name")),
             Decision::Suspend
         )
     }) {
@@ -319,6 +322,13 @@ async fn answer_calls(
     available: &[&str],
     round: usize,
 ) -> Result<Vec<ToolCall>, Error> {
+    for item in function_calls(response) {
+        for key in ["name", "id", "call_id", "arguments"] {
+            if item.get(key).and_then(Value::as_str).is_none() {
+                return Err(FactoryError::new(format!("function_call without {key}")).into());
+            }
+        }
+    }
     let mut calls = Vec::new();
     for item in function_calls(response) {
         let field = |key: &str| {
@@ -333,14 +343,19 @@ async fn answer_calls(
         let arguments = field("arguments")?;
         let result = match resolve.decision(round, &call_id, &name) {
             Decision::Deny(reason) => Err(reason.to_owned()),
-            Decision::Execute => resolve
-                .resolve_for_call(round, &call_id, &name, &arguments)
-                .await
-                .map_err(|error| Error::Resolve {
-                    error,
-                    completed: None,
-                })?
-                .unwrap_or_else(|| Err(unknown_tool_message(&name, available))),
+            Decision::Execute => {
+                let resolved = resolve
+                    .resolve_for_call(round, &call_id, &name, &arguments)
+                    .await
+                    .map_err(|error| Error::Resolve {
+                        error,
+                        completed: None,
+                    })?;
+                match resolved {
+                    Some(result) => result,
+                    None => Err(unknown_tool_message(&name, available)),
+                }
+            }
             Decision::Suspend => {
                 return Err(FactoryError::new("Tool decision changed during dispatch").into());
             }
@@ -536,6 +551,66 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn multiple_calls_send_success_and_error_results_before_completion() -> Result<(), FactoryError> {
+        let provider = Scripted {
+            replies: Mutex::new(VecDeque::from([ok(json!({"id":"done","output":[]}))])),
+            sent: Mutex::new(Vec::new()),
+        };
+        let first = json!({"id":"first","output":[
+            {"type":"function_call","id":"item1","call_id":"call1","name":"good","arguments":"{}"},
+            {"type":"function_call","id":"item2","call_id":"call2","name":"bad","arguments":"{}"}
+        ]});
+        let steps = run_classified(
+            |wire| provider.send(wire), &wire(), ok(first),
+            &|name: &str, _: &str| match name {
+                "good" => Ok(Some(Ok(json!({"value":42})))),
+                "bad" => Ok(Some(Err("tool failed".to_owned()))),
+                _ => Ok(None),
+            },
+            &["good", "bad"],
+        ).await?;
+        assert_eq!(steps.count(), 2);
+        assert_eq!(steps.terminal().response["id"], "done");
+        let sent = provider
+            .sent
+            .lock()
+            .map_err(|_| FactoryError::new("poisoned"))?;
+        let [request] = sent.as_slice() else {
+            return Err(FactoryError::new("expected one continuation request"));
+        };
+        let input = request["input"]
+            .as_array()
+            .ok_or_else(|| FactoryError::new("missing input"))?;
+        let outputs: Vec<&Value> = input.iter().filter(|item| item["type"] == "function_call_output").collect();
+        assert_eq!(outputs.len(), 2);
+        assert_eq!(outputs[0]["call_id"], "call1");
+        assert_eq!(outputs[0]["output"], json!({"value":42}).to_string());
+        assert_eq!(outputs[1]["call_id"], "call2");
+        assert_eq!(outputs[1]["output"], json!({"error":"tool failed"}).to_string());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn malformed_batch_does_not_execute_an_earlier_tool() {
+        let invoked = Mutex::new(Vec::new());
+        let first = json!({"output":[
+            {"type":"function_call","id":"item1","call_id":"call1","name":"good","arguments":"{}"},
+            {"type":"function_call","id":"item2","call_id":"call2","name":"bad"}
+        ]});
+        let result = run_classified(
+            |_| async { Ok((json!({"output":[]}), json!({}))) },
+            &wire(), ok(first),
+            &|name: &str, _: &str| {
+                invoked.lock().unwrap().push(name.to_owned());
+                Ok(Some(Ok(json!({"done":true}))))
+            },
+            &["good", "bad"],
+        ).await;
+        assert!(result.is_err());
+        assert!(invoked.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
     async fn registered_result_reaches_the_next_step() -> Result<(), FactoryError> {
         let provider = Scripted {
             replies: Mutex::new(VecDeque::from([ok(json!({"id":"r2","output":[]}))])),
@@ -708,6 +783,10 @@ mod tests {
     }
 
     proptest::proptest! {
+        #![proptest_config(proptest::test_runner::Config {
+            cases: proptest::test_runner::Config::default().cases.max(1_000),
+            ..proptest::test_runner::Config::default()
+        })]
         /// Whichever round the provider or a tool fails in, every earlier
         /// round comes back with the calls it ran, so their history is kept.
         #[test]

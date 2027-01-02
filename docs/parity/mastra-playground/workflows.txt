@@ -1,9 +1,0 @@
-mastra-playground:/workflows | pending | workflows | packages/playground/src/App.tsx:434 | - | - | -
-mastra-playground:/workflows/:workflowId | pending | workflows | packages/playground/src/App.tsx:444 | - | - | -
-mastra-playground:/workflows/schedules | pending | workflows | packages/playground/src/App.tsx:436 | - | - | -
-mastra-playground:/workflows/schedules/:scheduleId | pending | workflows | packages/playground/src/App.tsx:440 | - | - | -
-mastra-playground:graph | pending | workflows | packages/playground/src/App.tsx:455 | - | - | -
-mastra-playground:graph/:runId | pending | workflows | packages/playground/src/App.tsx:457 | - | - | -
-mastra-playground:index#9 | pending | workflows | packages/playground/src/App.tsx:452 | - | - | -
-mastra-playground:schedules | pending | workflows | packages/playground/src/App.tsx:461 | - | - | -
-mastra-playground:traces#2 | pending | workflows | packages/playground/src/App.tsx:460 | - | - | -

@@ -426,6 +426,7 @@ async fn control_cli_lists_and_settles_funding_tickets() -> TestResult {
 
 fn turn<'a>(id: &'a str, work: &'a str) -> ReserveRequest<'a> {
     ReserveRequest {
+        project_id: "fixture-project",
         reservation_id: id,
         work_id: work,
         owner_id: "owner",

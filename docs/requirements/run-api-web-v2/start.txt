@@ -1,0 +1,2 @@
+run-api-web-v2:hash:/^#\/start\/([^/?]+)/ | covered | start | apps/run-api-web-v2/src/app.tsx:67 | - | scarlett-web::scarlett-web$parity::s7::run_api::tests::start_selection_rejects_an_unknown_explicit_workflow_id | Unknown workflow IDs are rejected instead of starting a different workflow.
+run-api-web-v2:page:start | covered | start | apps/run-api-web-v2/src/shell/pages.ts:17 | start | scarlett-web::scarlett-web$parity::s7::run_api::tests::start_selection_uses_first_workflow_only_when_id_is_absent | Start defaults to the first workflow only when no selection is supplied.

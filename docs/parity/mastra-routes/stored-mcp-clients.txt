@@ -1,5 +1,0 @@
-mastra-routes:DELETE /stored/mcp-clients/:storedMCPClientId | pending | stored-mcp-clients | packages/server/src/server/handlers/stored-mcp-clients.ts:271 | - | - | -
-mastra-routes:GET /stored/mcp-clients | pending | stored-mcp-clients | packages/server/src/server/handlers/stored-mcp-clients.ts:28 | - | - | -
-mastra-routes:GET /stored/mcp-clients/:storedMCPClientId | pending | stored-mcp-clients | packages/server/src/server/handlers/stored-mcp-clients.ts:71 | - | - | -
-mastra-routes:PATCH /stored/mcp-clients/:storedMCPClientId | pending | stored-mcp-clients | packages/server/src/server/handlers/stored-mcp-clients.ts:179 | - | - | -
-mastra-routes:POST /stored/mcp-clients | pending | stored-mcp-clients | packages/server/src/server/handlers/stored-mcp-clients.ts:113 | - | - | -

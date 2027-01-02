@@ -71,15 +71,18 @@ CREATE TABLE IF NOT EXISTS flow.run (
     next_seq bigint NOT NULL DEFAULT 0 CHECK (next_seq >= 0),
     log_bytes bigint NOT NULL DEFAULT 0 CHECK (log_bytes >= 0 AND log_bytes <= 67108864),
     status text NOT NULL DEFAULT 'running'
-        CHECK (status IN ('running', 'success', 'failed', 'cancelled', 'halted')),
+        CHECK (status IN ('running', 'success', 'failed', 'cancelled', 'halted', 'waiting-budget')),
     result bytea,
     created_at timestamptz NOT NULL DEFAULT now(),
     finished_at timestamptz,
     UNIQUE (project_id, start_key),
-    CHECK ((status = 'running') = (finished_at IS NULL))
+    CHECK ((status IN ('running', 'waiting-budget')) = (finished_at IS NULL))
 ) WITH (fillfactor = 70);
 
-CREATE INDEX IF NOT EXISTS run_live ON flow.run (shard) WHERE status = 'running';
+ALTER TABLE flow.run
+    ADD COLUMN IF NOT EXISTS budget_needed_microusd bigint NOT NULL DEFAULT 0 CHECK (budget_needed_microusd >= 0);
+
+CREATE INDEX IF NOT EXISTS run_live ON flow.run (shard) WHERE status IN ('running', 'waiting-budget');
 CREATE UNIQUE INDEX IF NOT EXISTS run_id_shard ON flow.run (run_id, shard);
 CREATE INDEX IF NOT EXISTS run_project_created ON flow.run
     (project_id, created_at DESC, run_id DESC);
@@ -98,6 +101,9 @@ CREATE TABLE IF NOT EXISTS flow.record (
 
 ALTER TABLE flow.record
     ADD COLUMN IF NOT EXISTS reserved_microusd bigint NOT NULL DEFAULT 0 CHECK (reserved_microusd >= 0);
+
+ALTER TABLE flow.record
+    ADD COLUMN IF NOT EXISTS settled_microusd bigint CHECK (settled_microusd >= 0);
 
 CREATE INDEX IF NOT EXISTS record_cost ON flow.record (run_id) WHERE reserved_microusd > 0;
 
@@ -143,11 +149,19 @@ CREATE TABLE IF NOT EXISTS flow.step (
     claim_no bigint NOT NULL DEFAULT 0 CHECK (claim_no >= 0),
     claimed_by text,
     claim_until timestamptz,
+    started_at timestamptz,
+    finished_at timestamptz,
     created_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (run_id, execution, firing, attempt),
     CONSTRAINT step_run_shard_fk FOREIGN KEY (run_id, shard) REFERENCES flow.run (run_id, shard) ON DELETE CASCADE,
     CHECK (local_lease IS NULL OR claim_until IS NULL)
 ) WITH (fillfactor = 70);
+
+ALTER TABLE flow.step
+    ADD COLUMN IF NOT EXISTS reserved_microusd bigint NOT NULL DEFAULT 0 CHECK (reserved_microusd >= 0);
+
+ALTER TABLE flow.step
+    ADD COLUMN IF NOT EXISTS record_seq bigint;
 
 CREATE INDEX IF NOT EXISTS step_queued ON flow.step (queue, machine, created_at, run_id, execution, firing, attempt)
     WHERE state = 'queued';
@@ -206,6 +220,27 @@ CREATE TABLE IF NOT EXISTS flow.timer (
 
 CREATE INDEX IF NOT EXISTS timer_shard_due
     ON flow.timer (shard, due_at, run_id, execution, firing, attempt, kind);
+CREATE INDEX IF NOT EXISTS timer_step_due
+    ON flow.timer (run_id, execution, firing, attempt, kind, due_at);
+
+CREATE OR REPLACE FUNCTION flow.notify_timer() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF TG_OP = 'DELETE' THEN
+        PERFORM pg_notify('scarlett_flow', OLD.shard::text);
+        RETURN OLD;
+    END IF;
+    IF TG_OP = 'UPDATE' AND OLD.shard IS DISTINCT FROM NEW.shard THEN
+        PERFORM pg_notify('scarlett_flow', OLD.shard::text);
+    END IF;
+    PERFORM pg_notify('scarlett_flow', NEW.shard::text);
+    RETURN NEW;
+END
+$$;
+
+DROP TRIGGER IF EXISTS timer_wakeup ON flow.timer;
+CREATE TRIGGER timer_wakeup
+    AFTER INSERT OR UPDATE OR DELETE ON flow.timer
+    FOR EACH ROW EXECUTE FUNCTION flow.notify_timer();
 
 CREATE TABLE IF NOT EXISTS flow.machine (
     machine text PRIMARY KEY,
@@ -351,3 +386,13 @@ CREATE TABLE IF NOT EXISTS flow.rejection_overflow (
     run_id uuid PRIMARY KEY REFERENCES flow.run ON DELETE CASCADE,
     dropped bigint NOT NULL CHECK (dropped > 0)
 );
+
+CREATE TABLE IF NOT EXISTS flow.hold (
+    run_id uuid NOT NULL REFERENCES flow.run ON DELETE CASCADE,
+    reason text NOT NULL CHECK (reason IN ('submitted', 'approval', 'paused', 'ancestor')),
+    since timestamptz NOT NULL,
+    placed_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    PRIMARY KEY (run_id, reason)
+);
+
+CREATE INDEX IF NOT EXISTS run_parent ON flow.run (parent_run) WHERE parent_run IS NOT NULL;

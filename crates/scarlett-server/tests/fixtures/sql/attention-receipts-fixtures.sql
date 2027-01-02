@@ -2,7 +2,7 @@
 -- in the disposable Factory recording database. Rows are keyed by the fixture-attention prefix.
 BEGIN;
 SET LOCAL TIME ZONE 'UTC';
-DELETE FROM factory_attention_receipts
+DELETE FROM attention_receipts
   WHERE source_id LIKE 'd7000000-0000-4000-8000-%';
 DELETE FROM factory_deferred_decisions
   WHERE idempotency_key LIKE 'fixture-attention-%';
@@ -39,7 +39,7 @@ VALUES
 --   c7...02 other user, same source and occurrence, archived (must never change)
 --   c7...03 other org, same user, same source and occurrence, archived (must never change)
 --   c7...04 local user, archived proposed row on d2 occurrence 0 with a fixed archive stamp
-INSERT INTO factory_attention_receipts (
+INSERT INTO attention_receipts (
     id, org_id, factory_project_id, user_id, kind, source_id, occurrence,
     state, read_at, archived_at, created_at, updated_at
 )

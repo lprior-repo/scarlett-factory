@@ -1,69 +1,32 @@
-use std::fmt::Write as _;
-
 use super::Query;
-
-pub(super) fn encode_uri_component(text: &str) -> String {
-    percent_encode(text, |byte| {
-        byte.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&byte)
-    })
-}
-
-fn form_encode(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for byte in text.bytes() {
-        if byte == b' ' {
-            out.push('+');
-        } else if byte.is_ascii_alphanumeric() || b"*-._".contains(&byte) {
-            out.push(char::from(byte));
-        } else {
-            push_percent(&mut out, byte);
-        }
-    }
-    out
-}
-
-fn percent_encode(text: &str, keep: impl Fn(u8) -> bool) -> String {
-    let mut out = String::with_capacity(text.len());
-    for byte in text.bytes() {
-        if keep(byte) {
-            out.push(char::from(byte));
-        } else {
-            push_percent(&mut out, byte);
-        }
-    }
-    out
-}
-
-fn push_percent(out: &mut String, byte: u8) {
-    let _ = write!(out, "%{byte:02X}");
-}
+use crate::uri::encode_uri_component;
 
 pub(super) fn query_suffix(query: Query<'_>) -> String {
-    let pairs: Vec<String> = query
+    let mut pairs = query
         .iter()
-        .filter_map(|(key, value)| {
-            value
-                .as_ref()
-                .map(|value| format!("{}={}", form_encode(key), form_encode(value)))
-        })
-        .collect();
-    if pairs.is_empty() {
-        String::new()
-    } else {
-        format!("?{}", pairs.join("&"))
+        .filter_map(|(key, value)| value.as_deref().map(|value| (*key, value)))
+        .peekable();
+    if pairs.peek().is_none() {
+        return String::new();
     }
+    form_urlencoded::Serializer::for_suffix(String::from("?"), 1)
+        .extend_pairs(pairs)
+        .finish()
 }
 
 pub(super) fn project_path(project_id: &str) -> String {
-    let target = numeric_project_prefix(project_id).unwrap_or(project_id);
+    let target = match numeric_project_prefix(project_id) {
+        Some(target) => target,
+        None => project_id,
+    };
     format!("/api/v4/projects/{}", encode_uri_component(target))
 }
 
 fn numeric_project_prefix(project_id: &str) -> Option<&str> {
-    let digits_end = project_id
-        .bytes()
-        .position(|byte| !byte.is_ascii_digit())
-        .unwrap_or(project_id.len());
+    let digits_end = match project_id.bytes().position(|byte| !byte.is_ascii_digit()) {
+        Some(end) => end,
+        None => project_id.len(),
+    };
     if digits_end == 0 {
         return None;
     }
@@ -74,7 +37,7 @@ fn numeric_project_prefix(project_id: &str) -> Option<&str> {
     if rest.is_empty() || has_terminator {
         return None;
     }
-    Some(&project_id[..digits_end])
+    project_id.get(..digits_end)
 }
 
 #[cfg(test)]
@@ -83,13 +46,12 @@ mod tests {
 
     #[test]
     fn uri_component_keeps_js_unreserved_set() {
-        assert_eq!(encode_uri_component("a b!~*'()/:"), "a%20b!~*'()%2F%3A");
+        assert_eq!(project_path("a b!~*'()/:"), "/api/v4/projects/a%20b!~*'()%2F%3A");
     }
 
     #[test]
     fn form_encoding_differs_from_uri_component() {
-        assert_eq!(form_encode("iids[]"), "iids%5B%5D");
-        assert_eq!(form_encode("a b!"), "a+b%21");
+        assert_eq!(query_suffix(&[("iids[]", Some("a b!".into()))]), "?iids%5B%5D=a+b%21");
     }
 
     #[test]

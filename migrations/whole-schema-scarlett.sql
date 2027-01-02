@@ -117,7 +117,7 @@ CREATE INDEX IF NOT EXISTS factory_intake_decisions_project
     ON factory_intake_decisions (org_id, factory_project_id, outcome, decided_at);
 CREATE INDEX IF NOT EXISTS factory_intake_decisions_source
     ON factory_intake_decisions (org_id, factory_project_id, source_key);
-CREATE TABLE IF NOT EXISTS public.factory_attention_receipts (
+CREATE TABLE IF NOT EXISTS public.attention_receipts (
     id uuid NOT NULL,
     org_id text NOT NULL,
     factory_project_id text NOT NULL,
@@ -135,15 +135,15 @@ DO $$ BEGIN
     IF NOT EXISTS (
         SELECT 1 FROM pg_constraint WHERE conname = 'factory_attention_receipts_pkey'
     ) THEN
-        ALTER TABLE ONLY public.factory_attention_receipts ADD CONSTRAINT factory_attention_receipts_pkey PRIMARY KEY (id);
+        ALTER TABLE ONLY public.attention_receipts ADD CONSTRAINT factory_attention_receipts_pkey PRIMARY KEY (id);
     END IF;
 END $$;
 CREATE INDEX IF NOT EXISTS factory_attention_receipts_source_idx
-    ON public.factory_attention_receipts USING btree (org_id, factory_project_id, kind, source_id, occurrence);
+    ON public.attention_receipts USING btree (org_id, factory_project_id, kind, source_id, occurrence);
 CREATE UNIQUE INDEX IF NOT EXISTS factory_attention_receipts_user_source_unique
-    ON public.factory_attention_receipts USING btree (org_id, factory_project_id, user_id, kind, source_id, occurrence);
+    ON public.attention_receipts USING btree (org_id, factory_project_id, user_id, kind, source_id, occurrence);
 CREATE INDEX IF NOT EXISTS factory_attention_receipts_user_state_idx
-    ON public.factory_attention_receipts USING btree (org_id, factory_project_id, user_id, state);
+    ON public.attention_receipts USING btree (org_id, factory_project_id, user_id, state);
 CREATE TABLE IF NOT EXISTS public.factory_deferred_decisions (
     id uuid NOT NULL,
     org_id text NOT NULL,
@@ -366,6 +366,8 @@ CREATE TABLE IF NOT EXISTS public.scarlett_agent_versions (
     "skillsFormat" text,
     durable jsonb,
     browser jsonb,
+    knowledge jsonb,
+    scopes jsonb,
     "changedFields" jsonb,
     "changeMessage" text,
     "createdAt" timestamp without time zone NOT NULL,
@@ -667,7 +669,9 @@ CREATE TABLE IF NOT EXISTS public.scarlett_threads (
     "createdAt" timestamp without time zone NOT NULL,
     "updatedAt" timestamp without time zone NOT NULL,
     "createdAtZ" timestamp with time zone DEFAULT now(),
-    "updatedAtZ" timestamp with time zone DEFAULT now()
+    "updatedAtZ" timestamp with time zone DEFAULT now(),
+    org_id text,
+    project_id uuid
 );
 CREATE TABLE IF NOT EXISTS public.scarlett_messages (
     id text PRIMARY KEY NOT NULL,
@@ -677,7 +681,9 @@ CREATE TABLE IF NOT EXISTS public.scarlett_messages (
     type text NOT NULL,
     "createdAt" timestamp without time zone NOT NULL,
     "resourceId" text,
-    "createdAtZ" timestamp with time zone DEFAULT now()
+    "createdAtZ" timestamp with time zone DEFAULT now(),
+    org_id text,
+    project_id uuid
 );
 CREATE TABLE IF NOT EXISTS public.scarlett_resources (
     id text PRIMARY KEY NOT NULL,
@@ -686,7 +692,9 @@ CREATE TABLE IF NOT EXISTS public.scarlett_resources (
     "createdAt" timestamp without time zone NOT NULL,
     "updatedAt" timestamp without time zone NOT NULL,
     "createdAtZ" timestamp with time zone DEFAULT now(),
-    "updatedAtZ" timestamp with time zone DEFAULT now()
+    "updatedAtZ" timestamp with time zone DEFAULT now(),
+    org_id text,
+    project_id uuid
 );
 CREATE TABLE IF NOT EXISTS public.scarlett_observational_memory (
     id text PRIMARY KEY NOT NULL,
@@ -728,7 +736,9 @@ CREATE TABLE IF NOT EXISTS public.scarlett_observational_memory (
     "lastReflectionAtZ" timestamp with time zone DEFAULT now(),
     "lastBufferedAtTimeZ" timestamp with time zone DEFAULT now(),
     "createdAtZ" timestamp with time zone DEFAULT now(),
-    "updatedAtZ" timestamp with time zone DEFAULT now()
+    "updatedAtZ" timestamp with time zone DEFAULT now(),
+    org_id text,
+    project_id uuid
 );
 CREATE TABLE IF NOT EXISTS public.scarlett_memory_run_fences (
     "runId" text PRIMARY KEY NOT NULL,
@@ -901,6 +911,8 @@ CREATE TABLE IF NOT EXISTS public.scarlett_thread_state (
     "updatedAt" timestamp without time zone NOT NULL,
     "createdAtZ" timestamp with time zone DEFAULT now(),
     "updatedAtZ" timestamp with time zone DEFAULT now(),
+    org_id text,
+    project_id uuid,
     PRIMARY KEY ("threadId", type)
 );
 CREATE TABLE IF NOT EXISTS public.scarlett_tool_provider_connections (

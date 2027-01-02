@@ -55,6 +55,9 @@ struct Builder<'a> {
     outputs: BTreeMap<String, String>,
     hidden: BTreeSet<String>,
     tails: Vec<String>,
+    heads: Vec<String>,
+    head_first: bool,
+    guarded: BTreeSet<String>,
     fan_in: bool,
     ended: bool,
     order: Vec<String>,
@@ -81,6 +84,9 @@ fn build(steps: Vec<Value>, path: &mut String) -> Result<(Fields, String), &'sta
         hidden: BTreeSet::new(),
         order: Vec::new(),
         tails: Vec::new(),
+        heads: Vec::new(),
+        head_first: true,
+        guarded: BTreeSet::new(),
         fan_in: false,
         ended: false,
         depth: 0,
@@ -130,12 +136,31 @@ impl Builder<'_> {
                 .ok_or("invalid node")?
                 .insert("join".into(), Value::from("any"));
         }
+        if self.head_first {
+            self.heads.push(id.clone());
+            self.head_first = false;
+        }
+        let heads = std::mem::take(&mut self.heads);
         for tail in std::mem::take(&mut self.tails) {
-            self.nodes
+            let guarded = self.guarded.contains(&tail);
+            let parent = self
+                .nodes
                 .get_mut(&tail)
                 .and_then(Value::as_object_mut)
-                .ok_or("invalid predecessor")?
-                .insert("next".into(), Value::String(id.as_str().into()));
+                .ok_or("invalid predecessor")?;
+            let target = if heads.is_empty() {
+                id.as_str().into()
+            } else {
+                heads[0].as_str().into()
+            };
+            if guarded {
+                parent.insert(
+                    "parallel".into(),
+                    Value::from([super::policy::success_route(&target)]),
+                );
+            } else {
+                parent.insert("next".into(), Value::String(target));
+            }
         }
         self.tails.push(id.as_str().into());
         self.nodes.insert(id, fields);
@@ -172,6 +197,12 @@ impl Builder<'_> {
 
     fn step(&mut self, step: Value, following: Option<&str>) -> Result<(), &'static str> {
         let (id, mut fields) = unpack(step)?;
+        if ["retry", "timeout", "on_error"]
+            .iter()
+            .any(|key| fields.contains_key(*key))
+        {
+            return Err("retry, timeout and on_error are not supported in workflows that use choose");
+        }
         if let Some(choose) = fields.remove("choose") {
             if !fields.is_empty() {
                 return Err("choose must be a standalone action; needs is unsupported with choose");
@@ -214,7 +245,12 @@ impl Builder<'_> {
         let expression = self.expression(&value)?;
         let config = text(format_args!("${{{{ {expression} }}}}"))?;
         let producer: String = id.as_str().into();
-        self.insert(id, json!({"step":"noop", "config":config}))?;
+        let node = json!({"step":"noop", "config":config});
+        let fallible = node.as_object().is_some_and(super::policy::fallible);
+        self.insert(id, node)?;
+        if fallible {
+            self.guarded.insert(producer.as_str().into());
+        }
         self.hidden.remove(&output);
         self.bind(output, producer);
         Ok(())
@@ -279,6 +315,8 @@ impl Builder<'_> {
     fn run_branch(&mut self, steps: Vec<Value>, base: &str) -> Result<Exit, &'static str> {
         let mark = self.order.len();
         self.tails.clear();
+        self.heads.clear();
+        self.head_first = true;
         self.fan_in = false;
         self.ended = false;
         self.sequence(steps, base)?;
@@ -294,6 +332,8 @@ impl Builder<'_> {
             ended: self.ended,
             new,
         };
+        self.heads.clear();
+        self.head_first = true;
         self.ended = false;
         Ok(exit)
     }

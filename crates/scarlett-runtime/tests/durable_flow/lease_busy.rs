@@ -162,6 +162,7 @@ async fn lost_lease_is_dropped_and_owner_cannot_save() -> Result<(), Box<dyn std
             finish: None,
             restart: None,
             reserve: 0,
+            reservations: Vec::new(),
             snapshot: None,
             local: Vec::new(),
             completed: Vec::new(),

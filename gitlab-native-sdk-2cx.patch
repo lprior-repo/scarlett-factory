@@ -423,10 +423,10 @@ index 959e40670..0bc061a30 100644
  globset = "0.4"
  http-body-util = "0.1"
  hyper = { version = "1", default-features = false, features = ["client", "http1", "server"] }
-diff --git a/crates/scarlett-server/src/api/factory-controller-turn.rs b/crates/scarlett-server/src/api/factory-controller-turn.rs
+diff --git a/crates/scarlett-server/src/api/agents/controller-turn.rs b/crates/scarlett-server/src/api/agents/controller-turn.rs
 index 56e61076d..49e03e2be 100644
---- a/crates/scarlett-server/src/api/factory-controller-turn.rs
-+++ b/crates/scarlett-server/src/api/factory-controller-turn.rs
+--- a/crates/scarlett-server/src/api/agents/controller-turn.rs
++++ b/crates/scarlett-server/src/api/agents/controller-turn.rs
 @@ -2553,7 +2553,7 @@ impl TurnRuntime {
              review: review_tools,
          };
@@ -450,10 +450,10 @@ index 56e61076d..49e03e2be 100644
          metered(Some(&meter), |meter| {
              meter.model = Some(format!("{provider}/{model}"))
          });
-diff --git a/crates/scarlett-server/src/api/factory-gitlab-backlog-tests.rs b/crates/scarlett-server/src/api/factory-gitlab-backlog-tests.rs
+diff --git a/crates/scarlett-server/src/api/gitlab/gitlab-backlog-tests.rs b/crates/scarlett-server/src/api/gitlab/gitlab-backlog-tests.rs
 index 7eb8bf977..91ebdc710 100644
---- a/crates/scarlett-server/src/api/factory-gitlab-backlog-tests.rs
-+++ b/crates/scarlett-server/src/api/factory-gitlab-backlog-tests.rs
+--- a/crates/scarlett-server/src/api/gitlab/gitlab-backlog-tests.rs
++++ b/crates/scarlett-server/src/api/gitlab/gitlab-backlog-tests.rs
 @@ -106,6 +106,31 @@ fn note_routes(notes: &Arc<Mutex<Vec<String>>>) -> axum::Router<Listings> {
          )
  }
@@ -512,7 +512,7 @@ index 7eb8bf977..91ebdc710 100644
 -        .ok_or("project id missing")?
 -        .to_owned();
 +    let project = create_project(&storage, "GitLab polling").await?;
-     crate::units::factory_intake_init::ensure_schema(&pool)
+     crate::units::intake_init::ensure_schema(&pool)
          .await
          .map_err(|error| -> Box<dyn std::error::Error> { error })?;
 @@ -205,7 +210,10 @@ impl Lab {
@@ -540,7 +540,7 @@ index 7eb8bf977..91ebdc710 100644
 +    lab.serve(vec![merge_request(7, NEW)]);
 +    lab.card(7, json!({"pullRequestHeadSha": NEW, "authorTrusted":true}))
 +        .await?;
-+    sqlx::query("UPDATE factory_board_phases SET auto_start=true WHERE phase_key='pr-review'")
++    sqlx::query("UPDATE board_phases SET auto_start=true WHERE phase_key='pr-review'")
 +        .execute(pool)
 +        .await?;
 +    sqlx::query("UPDATE factory_board_items SET stages='[\"pr-review\"]'")
@@ -603,10 +603,10 @@ index 7eb8bf977..91ebdc710 100644
 +    );
 +    Ok(())
 +}
-diff --git a/crates/scarlett-server/src/api/factory-gitlab-backlog.rs b/crates/scarlett-server/src/api/factory-gitlab-backlog.rs
+diff --git a/crates/scarlett-server/src/api/gitlab/gitlab-backlog.rs b/crates/scarlett-server/src/api/gitlab/gitlab-backlog.rs
 index 915571810..a90e5e847 100644
---- a/crates/scarlett-server/src/api/factory-gitlab-backlog.rs
-+++ b/crates/scarlett-server/src/api/factory-gitlab-backlog.rs
+--- a/crates/scarlett-server/src/api/gitlab/gitlab-backlog.rs
++++ b/crates/scarlett-server/src/api/gitlab/gitlab-backlog.rs
 @@ -22,8 +22,12 @@ const NEXT: &str = r#"SELECT r.id::text, i.provider_metadata->>'host', r.externa
  const SUBSCRIBED: &str = "SELECT factory_project_id FROM intake_source_subscriptions
   WHERE org_id='local' AND integration_id='gitlab' AND source_id=$1 AND factory_project_id=ANY($2)";
@@ -800,10 +800,10 @@ index 915571810..a90e5e847 100644
      }
      accepted
  }
-diff --git a/crates/scarlett-server/src/api/factory-gitlab-notes-tests.rs b/crates/scarlett-server/src/api/factory-gitlab-notes-tests.rs
+diff --git a/crates/scarlett-server/src/api/gitlab/gitlab-notes-tests.rs b/crates/scarlett-server/src/api/gitlab/gitlab-notes-tests.rs
 index e11fc7d97..1c092724c 100644
---- a/crates/scarlett-server/src/api/factory-gitlab-notes-tests.rs
-+++ b/crates/scarlett-server/src/api/factory-gitlab-notes-tests.rs
+--- a/crates/scarlett-server/src/api/gitlab/gitlab-notes-tests.rs
++++ b/crates/scarlett-server/src/api/gitlab/gitlab-notes-tests.rs
 @@ -157,13 +157,13 @@ async fn closed_merge_request_head_is_none() -> TestResult {
  async fn creates_note_when_none_exists() -> TestResult {
      let server = serve(
@@ -978,10 +978,10 @@ index e11fc7d97..1c092724c 100644
          .await
          .expect_err("401 listing must fail");
      assert!(!error.contains("fixture-token"));
-diff --git a/crates/scarlett-server/src/api/factory-gitlab-notes.rs b/crates/scarlett-server/src/api/factory-gitlab-notes.rs
+diff --git a/crates/scarlett-server/src/api/gitlab/gitlab-notes.rs b/crates/scarlett-server/src/api/gitlab/gitlab-notes.rs
 index 28526b8f9..a91b2bc64 100644
---- a/crates/scarlett-server/src/api/factory-gitlab-notes.rs
-+++ b/crates/scarlett-server/src/api/factory-gitlab-notes.rs
+--- a/crates/scarlett-server/src/api/gitlab/gitlab-notes.rs
++++ b/crates/scarlett-server/src/api/gitlab/gitlab-notes.rs
 @@ -11,6 +11,15 @@ impl DirectGitLab {
          &self,
          project: &str,
@@ -1072,10 +1072,10 @@ index 28526b8f9..a91b2bc64 100644
      }
  
      /// Pages through the MR notes for a non-system note containing `marker`
-diff --git a/crates/scarlett-server/src/api/factory-gitlab-origin.rs b/crates/scarlett-server/src/api/factory-gitlab-origin.rs
+diff --git a/crates/scarlett-server/src/api/gitlab/gitlab-origin.rs b/crates/scarlett-server/src/api/gitlab/gitlab-origin.rs
 index 542fa4840..c10b320be 100644
---- a/crates/scarlett-server/src/api/factory-gitlab-origin.rs
-+++ b/crates/scarlett-server/src/api/factory-gitlab-origin.rs
+--- a/crates/scarlett-server/src/api/gitlab/gitlab-origin.rs
++++ b/crates/scarlett-server/src/api/gitlab/gitlab-origin.rs
 @@ -6,7 +6,7 @@ const REVIEW_PHASE: &str = "pr-review";
  
  /// The work card a merge request was filed as, locked for the update.
@@ -1275,7 +1275,7 @@ index 542fa4840..c10b320be 100644
 -        return Ok(());
 +        return Ok(false);
      }
-     let decisions = super::super::factory_work_item_transition_store::phase_decisions(
+     let decisions = super::super::work_item_transition_store::phase_decisions(
          &start.runner,
 @@ -238,13 +326,13 @@ async fn request_review(
              metadata: Some(card.metadata.clone()),
@@ -1291,7 +1291,7 @@ index 542fa4840..c10b320be 100644
 -        return Ok(());
 +        return Ok(false);
      };
-     super::super::factory_intake_route_again_file::queue_run(
+     super::super::intake_route_again_file::queue_run(
          &mut *tx,
 @@ -258,5 +346,5 @@ async fn request_review(
          now,
@@ -1300,10 +1300,10 @@ index 542fa4840..c10b320be 100644
 -    Ok(())
 +    Ok(true)
  }
-diff --git a/crates/scarlett-server/src/api/factory-gitlab-review-intake-tests.rs b/crates/scarlett-server/src/api/factory-gitlab-review-intake-tests.rs
+diff --git a/crates/scarlett-server/src/api/gitlab/gitlab-review-intake-tests.rs b/crates/scarlett-server/src/api/gitlab/gitlab-review-intake-tests.rs
 index bd67f7a29..b726b85b7 100644
---- a/crates/scarlett-server/src/api/factory-gitlab-review-intake-tests.rs
-+++ b/crates/scarlett-server/src/api/factory-gitlab-review-intake-tests.rs
+--- a/crates/scarlett-server/src/api/gitlab/gitlab-review-intake-tests.rs
++++ b/crates/scarlett-server/src/api/gitlab/gitlab-review-intake-tests.rs
 @@ -181,6 +181,20 @@ async fn a_draft_waits_for_a_person_until_a_push_after_it_is_ready() -> TestResu
      .await?;
      assert_eq!(reviews(&lab).await?, ["succeeded", "proposed"]);
@@ -1325,10 +1325,10 @@ index bd67f7a29..b726b85b7 100644
      deliver(
          &lab,
          Push {
-diff --git a/crates/scarlett-server/src/api/factory-review-comments-tests.rs b/crates/scarlett-server/src/api/factory-review-comments-tests.rs
+diff --git a/crates/scarlett-server/src/api/source_control/review-comments-tests.rs b/crates/scarlett-server/src/api/source_control/review-comments-tests.rs
 index 44c8294ee..737481a8c 100644
---- a/crates/scarlett-server/src/api/factory-review-comments-tests.rs
-+++ b/crates/scarlett-server/src/api/factory-review-comments-tests.rs
+--- a/crates/scarlett-server/src/api/source_control/review-comments-tests.rs
++++ b/crates/scarlett-server/src/api/source_control/review-comments-tests.rs
 @@ -23,6 +23,7 @@ const SECOND: &str = "2026-01-02T00:00:00.000Z";
  struct Forge {
      requests: HashMap<u64, (&'static str, &'static str)>,
@@ -1389,10 +1389,10 @@ index 44c8294ee..737481a8c 100644
 +    assert_eq!(lab.posted(&card).await?.as_deref(), Some(FIRST));
 +    Ok(())
 +}
-diff --git a/crates/scarlett-server/src/api/factory-review-comments.rs b/crates/scarlett-server/src/api/factory-review-comments.rs
+diff --git a/crates/scarlett-server/src/api/source_control/review-comments.rs b/crates/scarlett-server/src/api/source_control/review-comments.rs
 index 23d6ba581..aed9b7e80 100644
---- a/crates/scarlett-server/src/api/factory-review-comments.rs
-+++ b/crates/scarlett-server/src/api/factory-review-comments.rs
+--- a/crates/scarlett-server/src/api/source_control/review-comments.rs
++++ b/crates/scarlett-server/src/api/source_control/review-comments.rs
 @@ -23,6 +23,7 @@ const UNPOSTED: &str = "SELECT s.id::text AS source, b.id::text AS id, b.factory
   JOIN factory_work_item_sources s ON s.org_id=b.org_id AND s.factory_project_id=b.factory_project_id
     AND s.work_item_id=b.work_item_id AND s.source_type='pull-request'
@@ -1455,10 +1455,10 @@ index 23d6ba581..aed9b7e80 100644
          .execute(&mut *transaction)
          .await?
          .rows_affected()
-diff --git a/crates/scarlett-server/src/api/factory-scarlett-api-agent-controller.rs b/crates/scarlett-server/src/api/factory-scarlett-api-agent-controller.rs
+diff --git a/crates/scarlett-server/src/api/agents/agent-controller.rs b/crates/scarlett-server/src/api/agents/agent-controller.rs
 index 22a5fdb81..dde6dbca0 100644
---- a/crates/scarlett-server/src/api/factory-scarlett-api-agent-controller.rs
-+++ b/crates/scarlett-server/src/api/factory-scarlett-api-agent-controller.rs
+--- a/crates/scarlett-server/src/api/agents/agent-controller.rs
++++ b/crates/scarlett-server/src/api/agents/agent-controller.rs
 @@ -1314,6 +1314,7 @@ pub(crate) mod test_support {
              catalog_state: crate::catalog_environment::CatalogState::Unavailable,
              provider_check_client: Default::default(),
@@ -1467,17 +1467,17 @@ index 22a5fdb81..dde6dbca0 100644
              github_webhook_secret: String::new(),
              github_app: None,
              github_token: None,
-diff --git a/crates/scarlett-server/src/api/factory-turn-review.rs b/crates/scarlett-server/src/api/factory-turn-review.rs
+diff --git a/crates/scarlett-server/src/api/sessions/turn-review.rs b/crates/scarlett-server/src/api/sessions/turn-review.rs
 index 417a986f5..b39487567 100644
---- a/crates/scarlett-server/src/api/factory-turn-review.rs
-+++ b/crates/scarlett-server/src/api/factory-turn-review.rs
+--- a/crates/scarlett-server/src/api/sessions/turn-review.rs
++++ b/crates/scarlett-server/src/api/sessions/turn-review.rs
 @@ -25,6 +25,8 @@ pub(super) const SOURCE: &str = "factory_review_source";
  pub(super) const VERDICT: &str = "factory_record_review_verdict";
  const MUTATION: &str = "factory_review_mutation";
  
-+#[path = "factory-turn-review-pages.rs"]
++#[path = "sessions/turn-review-pages.rs"]
 +mod pages;
- #[path = "factory-turn-review-tests-only.rs"]
+ #[path = "sessions/turn-review-tests-only.rs"]
  mod test_changes;
  
 @@ -181,6 +183,7 @@ pub(super) struct ReviewTools {
@@ -1559,10 +1559,10 @@ index 417a986f5..b39487567 100644
              mutation_head: Mutex::new(None),
          }
      }
-diff --git a/crates/scarlett-server/src/api/factory-units.rs b/crates/scarlett-server/src/api/factory-units.rs
+diff --git a/crates/scarlett-server/src/api/http/units.rs b/crates/scarlett-server/src/api/http/units.rs
 index e73281f1d..1fa2285d9 100644
---- a/crates/scarlett-server/src/api/factory-units.rs
-+++ b/crates/scarlett-server/src/api/factory-units.rs
+--- a/crates/scarlett-server/src/api/http/units.rs
++++ b/crates/scarlett-server/src/api/http/units.rs
 @@ -765,6 +765,7 @@ pub struct ProjectReads {
      pub github_webhook_secret: String,
      pub(crate) github_app: Option<Arc<github_collaborator::GithubAppAuth>>,
@@ -1571,10 +1571,10 @@ index e73281f1d..1fa2285d9 100644
      pub gitlab_webhook_secret: String,
      pub(crate) integrations_readiness: Arc<IntegrationReadiness>,
      pub run_slots: SlotsLedger,
-diff --git a/crates/scarlett-server/src/api/factory-webhooks.rs b/crates/scarlett-server/src/api/factory-webhooks.rs
+diff --git a/crates/scarlett-server/src/api/intake/webhooks.rs b/crates/scarlett-server/src/api/intake/webhooks.rs
 index 2063b8c9e..c146e7cab 100644
---- a/crates/scarlett-server/src/api/factory-webhooks.rs
-+++ b/crates/scarlett-server/src/api/factory-webhooks.rs
+--- a/crates/scarlett-server/src/api/intake/webhooks.rs
++++ b/crates/scarlett-server/src/api/intake/webhooks.rs
 @@ -518,7 +518,7 @@ pub(super) async fn gitlab(
                  "[GitLab Webhook] {metadata} deliveryId={}",
                  event.delivery_id
@@ -1631,7 +1631,7 @@ index 2063b8c9e..c146e7cab 100644
 +        if polled_project.is_some_and(|id| org != "local" || project != id) {
 +            continue;
 +        }
-         super::factory_intake_registry::registry_snapshot(pool, &org, &project).await?;
+         super::intake_registry::registry_snapshot(pool, &org, &project).await?;
          let Some(config) = get_config(pool, &org, &["gitlab"], true).await? else {
              return Ok(true);
 @@ -1086,10 +1105,17 @@ async fn gitlab_intake_requires_original(
@@ -1721,11 +1721,11 @@ index 8fba7df68..904b16028 100644
      review_comments_result?;
      schedule_result?;
      experiment_scoring_result?;
-diff --git a/crates/scarlett-server/src/api/factory-turn-review-pages.rs b/crates/scarlett-server/src/api/factory-turn-review-pages.rs
+diff --git a/crates/scarlett-server/src/api/sessions/turn-review-pages.rs b/crates/scarlett-server/src/api/sessions/turn-review-pages.rs
 new file mode 100644
 index 000000000..64ddda875
 --- /dev/null
-+++ b/crates/scarlett-server/src/api/factory-turn-review-pages.rs
++++ b/crates/scarlett-server/src/api/sessions/turn-review-pages.rs
 @@ -0,0 +1,102 @@
 +use super::{ReviewTools, SOURCE};
 +use scarlett_runtime::turn::thread_history::WIRE_TOOL_RESULT_MAX_BYTES;
@@ -1789,7 +1789,7 @@ index 000000000..64ddda875
 +#[cfg(test)]
 +mod tests {
 +    use super::*;
-+    use crate::units::factory_turn_review::tests::review_tools;
++    use crate::units::turn_review::tests::review_tools;
 +    use scarlett_runtime::turn::thread_history::truncate_wire_tool_result;
 +
 +    #[tokio::test]

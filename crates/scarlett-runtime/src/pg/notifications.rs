@@ -7,30 +7,52 @@ pub struct Receipt {
     pub coalesced_count: i32,
 }
 
-pub async fn receive(
-    tx: &mut Transaction<'_, Postgres>,
-    thread: &str,
-    resource: &str,
-    agent: &str,
-    signal: &Value,
-) -> sqlx::Result<Receipt> {
+fn signal_field<'a>(signal: &'a Value, field: &str) -> &'a Value {
+    static NULL: Value = Value::Null;
+    match signal.get(field) {
+        Some(value) => value,
+        None => &NULL,
+    }
+}
+
+fn validate_signal(signal: &Value) -> sqlx::Result<()> {
     for field in ["source", "kind", "summary"] {
-        if !signal[field].is_string() {
+        if !signal_field(signal, field).is_string() {
             return Err(sqlx::Error::Protocol(format!(
                 "notification is missing string {field}"
             )));
         }
     }
-    if ["dedupeKey", "coalesceKey"]
-        .iter()
-        .any(|key| signal[*key].as_str().is_some_and(|s| !s.is_empty()))
-    {
-        let scope = json!([thread, resource, agent, signal["source"], signal["kind"]]);
-        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
-            .bind(scope.to_string())
-            .execute(&mut **tx)
-            .await?;
-        let existing = sqlx::query_as::<_, (String, i32)>(
+    Ok(())
+}
+
+fn has_coalesce_key(signal: &Value) -> bool {
+    ["dedupeKey", "coalesceKey"].iter().any(|key| {
+        signal_field(signal, key)
+            .as_str()
+            .is_some_and(|s| !s.is_empty())
+    })
+}
+
+async fn coalesce_existing(
+    tx: &mut Transaction<'_, Postgres>,
+    thread: &str,
+    resource: &str,
+    agent: &str,
+    signal: &Value,
+) -> sqlx::Result<Option<Receipt>> {
+    let scope = json!([
+        thread,
+        resource,
+        agent,
+        signal_field(signal, "source"),
+        signal_field(signal, "kind")
+    ]);
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+        .bind(scope.to_string())
+        .execute(&mut **tx)
+        .await?;
+    let existing = sqlx::query_as::<_, (String, i32)>(
             r#"UPDATE scarlett_notifications SET
                  summary = $4->>'summary', priority = COALESCE($4->>'priority','medium'),
                  payload = COALESCE(NULLIF($4->'payload','null'), payload),
@@ -52,13 +74,19 @@ pub async fn receive(
         )
         .bind(thread).bind(resource).bind(agent).bind(signal)
         .fetch_optional(&mut **tx).await?;
-        if let Some((id, coalesced_count)) = existing {
-            return Ok(Receipt {
-                id,
-                coalesced_count,
-            });
-        }
-    }
+    Ok(existing.map(|(id, coalesced_count)| Receipt {
+        id,
+        coalesced_count,
+    }))
+}
+
+async fn insert_notification(
+    tx: &mut Transaction<'_, Postgres>,
+    thread: &str,
+    resource: &str,
+    agent: &str,
+    signal: &Value,
+) -> sqlx::Result<Receipt> {
     let id = sqlx::query_scalar(
         r#"INSERT INTO scarlett_notifications (
              id, "threadId", "resourceId", "agentId", source, kind, priority, status, summary, payload,
@@ -80,4 +108,20 @@ pub async fn receive(
         id,
         coalesced_count: 1,
     })
+}
+
+pub async fn receive(
+    tx: &mut Transaction<'_, Postgres>,
+    thread: &str,
+    resource: &str,
+    agent: &str,
+    signal: &Value,
+) -> sqlx::Result<Receipt> {
+    validate_signal(signal)?;
+    if has_coalesce_key(signal) {
+        if let Some(receipt) = coalesce_existing(tx, thread, resource, agent, signal).await? {
+            return Ok(receipt);
+        }
+    }
+    insert_notification(tx, thread, resource, agent, signal).await
 }

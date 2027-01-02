@@ -1,3 +1,9 @@
+mod reviews;
+mod improvements;
+mod bets;
+mod routing;
+mod distributions;
+
 use dioxus::prelude::*;
 use scarlett_core::daily::{
     DailyBoard, DailyGoal, DailyReport, Measure, NaiveDate, SAMPLES, Signal,
@@ -38,13 +44,17 @@ impl Unit {
     }
 
     fn change(self, value: f64, previous: f64) -> String {
+        self.change_since(value, previous, "the day before")
+    }
+
+    fn change_since(self, value: f64, previous: f64, since: &str) -> String {
         let change = value - previous;
         let size = |change: f64| match self {
             Self::Percent => format!("{change:.1} points"),
             _ => self.show(change),
         };
         if change == 0.0 {
-            return "Same as the day before".to_owned();
+            return format!("Same as {since}");
         }
         let magnitude = size(change.abs());
         let magnitude = if magnitude == size(0.0) {
@@ -58,7 +68,7 @@ impl Unit {
             &magnitude
         };
         let sign = if change < 0.0 { "−" } else { "+" };
-        format!("{sign}{magnitude} since the day before")
+        format!("{sign}{magnitude} since {since}")
     }
 }
 
@@ -125,8 +135,8 @@ pub(super) fn DailyPanel(project_id: String) -> Element {
                     ErrorNotice { message: format!("Daily report unavailable: {error}") }
                     button { r#type: "button", onclick: move |_| report.restart(), "Retry daily report" }
                 },
-                Some(Ok(report)) => {
-                    let (earlier, later) = (report.earlier, report.later);
+                Some(Ok(snapshot)) => {
+                    let (earlier, later) = (snapshot.earlier, snapshot.later);
                     rsx! {
                         div { class: "flow-snapshot-controls",
                             button { r#type: "button", disabled: earlier.is_none(),
@@ -134,7 +144,7 @@ pub(super) fn DailyPanel(project_id: String) -> Element {
                             button { r#type: "button", disabled: later.is_none(),
                                 onclick: move |_| date.set(later), "Later day" }
                         }
-                        Report { report: report.clone() }
+                        Report { report: snapshot.clone(), project_id: project_id.clone(), refresh: move |_| report.restart() }
                     }
                 },
             }
@@ -142,8 +152,27 @@ pub(super) fn DailyPanel(project_id: String) -> Element {
     }
 }
 
+fn work_mix_share(mix: &scarlett_core::daily::DailyWorkMix, kind: &str) -> String {
+    let total: i64 = mix.counts.values().sum();
+    if total == 0 {
+        return "No delivered work".to_owned();
+    }
+    let count = mix.counts.get(kind).copied().unwrap_or(0);
+    format!("{count} ({:.1}%)", count as f64 * 100.0 / total as f64)
+}
+
+fn card_cost_amount(usd: Option<f64>, unpriced_runs: i64) -> String {
+    match usd {
+        None => "Not recorded".into(),
+        Some(usd) if unpriced_runs > 0 => {
+            format!("{} recorded ({unpriced_runs} unpriced runs)", Unit::Dollars.show(usd))
+        }
+        Some(usd) => Unit::Dollars.show(usd),
+    }
+}
+
 #[component]
-fn Report(report: DailyReport) -> Element {
+fn Report(report: DailyReport, project_id: String, refresh: EventHandler<()>) -> Element {
     let from = crate::dates::decision_time(&report.from.to_rfc3339());
     let to = crate::dates::decision_time(&report.to.to_rfc3339());
     let measures = [&report.published, &report.runs_started];
@@ -166,6 +195,75 @@ fn Report(report: DailyReport) -> Element {
         p { class: "muted metrics-sample",
             "{report.runs_ended} runs ended; {report.runs_with_tokens} recorded tokens and {report.runs_with_cost} recorded a cost. Daily changes and unusual ranges use fully recorded totals only."
         }
+        if !report.planning_budgets.is_empty() {
+            h3 { "Current objective budgets" }
+            ul {
+                for item in &report.planning_budgets {
+                    li { key: "{item.objective_id}",
+                        "{item.title}: agents {item.budget.agent_micro_usd}, hosting {item.budget.hosting_micro_usd}, inference {item.budget.inference_micro_usd} micro USD"
+                    }
+                }
+            }
+        }
+        if !report.debt_capacity.is_empty() {
+            h3 { "Debt and feature capacity" }
+            ul {
+                for review in &report.debt_capacity {
+                    li { key: "{review.objective_id}",
+                        "{review.title}: debt deliveries {review.debt_cycles[0]} and {review.debt_cycles[1]}; feature deliveries before {review.earlier_features}, after {review.later_features}. "
+                        match review.capacity_increased {
+                            Some(true) => "Feature throughput increased",
+                            Some(false) => "Feature throughput did not increase",
+                            None => "Insufficient debt delivery across both cycles",
+                        }
+                    }
+                }
+            }
+        }
+        if !report.lane_defect_alerts.is_empty() {
+            h3 { "Feature and defect alerts" }
+            ul {
+                for alert in &report.lane_defect_alerts {
+                    li { key: "{alert.lane}",
+                        "{alert.lane}: {alert.recent_features} feature deliveries, up from {alert.previous_features}; {alert.defects} defects followed within 72 hours"
+                    }
+                }
+            }
+        }
+        if !report.work_mixes.is_empty() {
+            h3 { "Work mix by objective" }
+            for mix in &report.work_mixes {
+                section { key: "{mix.objective_id}",
+                    h4 { "{mix.title}" }
+                    p { "{mix.from} to {mix.to}" }
+                    table {
+                        thead { tr { th { "Work type" } th { "Target" } th { "Delivered" } } }
+                        tbody {
+                            for (kind, target) in [("feature", mix.targets.feature_percent), ("defect", mix.targets.defect_percent), ("risk", mix.targets.risk_percent), ("debt", mix.targets.debt_percent)] {
+                                tr {
+                                    td { "{kind}" }
+                                    td { "{target}%" }
+                                    td { "{work_mix_share(mix, kind)}" }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if !report.card_costs.is_empty() {
+            details {
+                summary { "Cost by card (up to 100 cards with runs ending that day)" }
+                ul {
+                    for cost in &report.card_costs {
+                        li { key: "{cost.work_item_id}",
+                            "{cost.work_item_id} · That day: {card_cost_amount(cost.recorded_usd, cost.unpriced_runs)}"
+                            " · Through that day: {card_cost_amount(cost.lifetime_usd, cost.lifetime_unpriced_runs)}"
+                        }
+                    }
+                }
+            }
+        }
         if !report.failures.is_empty() {
             h3 { "Failed runs" }
             ul {
@@ -174,9 +272,38 @@ fn Report(report: DailyReport) -> Element {
                 }
             }
         }
+        if !report.station_failures.is_empty() {
+            h3 { "Failures by station" }
+            ol {
+                for failure in &report.station_failures {
+                    li { "{failure.station} · {failure_name(Some(&failure.class))} · {failure.runs}" }
+                }
+            }
+        }
+        if !report.weekly_routing.is_empty() || !report.routing_proposals.is_empty() {
+            {routing::review(&report.weekly_routing, &report.routing_proposals)}
+        }
+        if !report.weekly_bet_scorecards.is_empty() {
+            h3 { "Weekly bet scorecard" }
+            for scorecard in &report.weekly_bet_scorecards {
+                bets::Scorecard { key: "{scorecard.objective_id}", scorecard: scorecard.clone(), project_id: project_id.clone(), refresh, editable: report.later.is_none() }
+            }
+        }
+        if !report.weekly_improvements.is_empty() {
+            h3 { "Weekly improvement experiments" }
+            for item in &report.weekly_improvements {
+                improvements::Improvement { key: "{item.objective_id}", review: item.clone(), project_id: project_id.clone(), refresh, editable: report.later.is_none() }
+            }
+        }
+        if !report.weekly_feedback.is_empty() {
+            {reviews::weekly_feedback(&report.weekly_feedback)}
+        }
         if !report.weeks.is_empty() {
             h3 { "Weekly review" }
             p { class: "muted", "Weeks start Monday at 08:00 server time. Waiting excludes recorded run time." }
+            if let Some(constraint) = &report.weekly_constraint {
+                {reviews::constraint(constraint)}
+            }
             for week in &report.weeks {
                 article { class: "flow-board",
                     h4 {
@@ -205,12 +332,28 @@ fn Report(report: DailyReport) -> Element {
                         h4 { "Failed runs by cause" }
                         ol {
                             for failure in &week.failures {
-                                li { "{failure_name(failure.class.as_deref())} · {failure.runs}" }
+                                li {
+                                    "{failure_name(failure.class.as_deref())} · {failure.runs}"
+                                    if !failure.example_run_ids.is_empty() {
+                                        ul {
+                                            aria_label: "Example run IDs",
+                                            for run_id in &failure.example_run_ids {
+                                                li { code { "{run_id}" } }
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
                 }
             }
+        }
+        if !report.monthly_distributions.is_empty() {
+            {distributions::monthly(&report.monthly_distributions)}
+        }
+        if let Some(monthly) = &report.monthly_goals {
+            {reviews::monthly_goals(monthly)}
         }
         if report.review_replay.cards > 0 {
             h3 { "Replay: skip the first review?" }

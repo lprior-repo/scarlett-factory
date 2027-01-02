@@ -7,7 +7,7 @@ CREATE TABLE work_items (
 CREATE TABLE factory_work_item_split_state (
     id text PRIMARY KEY, legacy_updated_at timestamptz, legacy_id text, completed_at timestamptz NOT NULL
 );
-INSERT INTO factory_projects (id, org_id, created_by, name, created_at, updated_at)
+INSERT INTO projects (id, org_id, created_by, name, created_at, updated_at)
 VALUES ('bb193bc0-e112-4f28-88a0-bd904be90aa8', 'local', 'owner', 'Split queue', '2026-01-01', '2026-01-01');
 INSERT INTO work_items (id, org_id, factory_project_id, board, title, external_source, stages,
     stage_history, sessions, created_by, revision, created_at, updated_at)

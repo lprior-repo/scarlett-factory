@@ -6,7 +6,7 @@ use scarlett_runtime::flow::{
 };
 use serde_json::json;
 use sqlx::PgPool;
-use std::{fs::File, path::PathBuf};
+use std::{fs::File, path::PathBuf, process::Command};
 
 const MACHINE: &str = "release-machine";
 
@@ -69,6 +69,27 @@ async fn setup()
     Ok((db, worker, root, location))
 }
 
+#[tokio::test]
+#[ignore = "requires disposable PostgreSQL and workspace confinement"]
+async fn an_empty_workspace_starts_at_a_real_root_commit() -> Test {
+    let (_db, _worker, _root, location) = setup().await?;
+    let commit = Command::new("git")
+        .current_dir(&location)
+        .args(["rev-list", "--parents", "HEAD"])
+        .output()?;
+    assert!(commit.status.success());
+    let history = std::str::from_utf8(&commit.stdout)?;
+    assert_eq!(history.lines().count(), 1);
+    assert_eq!(history.split_whitespace().count(), 1);
+    let files = Command::new("git")
+        .current_dir(&location)
+        .args(["ls-tree", "-r", "--name-only", "HEAD"])
+        .output()?;
+    assert!(files.status.success());
+    assert!(files.stdout.is_empty());
+    Ok(())
+}
+
 async fn release_after_lock(lock_shared: bool) -> Test {
     let (_db, worker, _root, location) = setup().await?;
     let lock = File::open(&location)?;
@@ -81,6 +102,8 @@ async fn release_after_lock(lock_shared: bool) -> Test {
     assert!(location.is_dir());
     lock.unlock()?;
     assert!(worker.tick().await?);
+    assert!(!location.exists());
+    assert!(!worker.tick().await?);
     assert!(!location.exists());
     Ok(())
 }

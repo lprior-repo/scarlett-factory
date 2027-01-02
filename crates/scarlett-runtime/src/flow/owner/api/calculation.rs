@@ -39,7 +39,11 @@ impl PreparedCalculation {
         debug_assert!(!input.is_empty());
         debug_assert!(graph.len() <= scarlett_flow::limits::MAX_WORKFLOW_BYTES);
         debug_assert!(input.len() <= scarlett_flow::limits::MAX_PAYLOAD_BYTES);
-        Self { source, graph, input }
+        Self {
+            source,
+            graph,
+            input,
+        }
     }
 }
 
@@ -94,6 +98,8 @@ fn pure_node(node: &Node) -> bool {
         && node.scope.get() == 0
         && node.max_firings == 1
         && node.timeout_ms.is_none()
+        && node.stall_ms.is_none()
+        && node.run_stall_ms.is_none()
         && node.retry == Retry::default()
         && node.splice == Permission::Deny
         && node.fanout.is_none()
@@ -130,7 +136,8 @@ mod tests {
             let event: scarlett_flow::Event = serde_json::from_str(&prepared.input)?;
             assert!(matches!(
                 event,
-                scarlett_flow::Event::Started {
+                scarlett_flow::Event::StartedUnder {
+                    rules: scarlett_flow::engine::RulesVersion::NEWEST,
                     execution: 0,
                     entry: None,
                     ..
@@ -259,7 +266,8 @@ mod tests {
 
     #[test]
     fn diagnostic_messages_are_static_and_do_not_echo_input() {
-        let source = "nodes: {secret_node: {step: model, config: {model: auto, prompt: forbidden}}}\n";
+        let source =
+            "nodes: {secret_node: {step: model, config: {model: auto, prompt: forbidden}}}\n";
         let error = PreparedCalculation::prepare_with_diagnostics(String::from(source));
         let message = error.map(|_| ()).err().unwrap().browser_message();
         assert!(message.contains("noop"));

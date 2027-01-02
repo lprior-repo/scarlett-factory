@@ -132,11 +132,7 @@ fn stored_operation_failures_and_cancels_cannot_dispatch_the_suffix() {
 
 #[test]
 fn unsupported_capabilities_are_rejected() {
-    for graph in [
-        vec![json!({"type":"agent", "id":"agent", "agentId":"a"})],
-        vec![json!({"type":"tool", "id":"tool", "toolId":"t"})],
-        vec![json!({"type":"foreach", "id":"foreach", "steps":[]})],
-    ] {
+    for graph in [vec![json!({"type":"bogus", "id":"bogus"})]] {
         assert!(native::check(&graph).is_err());
         assert!(native::Machine::start(&graph).is_err());
     }

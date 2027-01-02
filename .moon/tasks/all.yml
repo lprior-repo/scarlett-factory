@@ -25,20 +25,52 @@ tasks:
       runInCI: true
   check:
     command: 'cargo check --locked --workspace --all-targets'
+    deps: ['~:fmt']
     inputs: &inputs ['@group(rust)', '@group(dependencies)']
     options:
       runInCI: true
   lint-src:
     command: 'cargo clippy --locked --workspace -- -D warnings -W clippy::all'
+    deps: ['~:check']
     inputs: *inputs
     options:
       runInCI: true
-  test:
-    command: 'cargo test --locked --workspace'
+  lint-library-panics:
+    command: 'cargo run --locked -p scarlett-requirements -- library-panics'
+    deps: ['~:check']
     inputs: *inputs
     options:
+      runInCI: true
+  lint-core-platform:
+    command: 'cargo run --locked -p scarlett-requirements -- pedantic'
+    deps: ['~:check']
+    inputs: *inputs
+    options:
+      runInCI: true
+  test-clauses:
+    command: 'cargo run --locked -p scarlett-requirements -- test-clauses'
+    deps: ['~:lint-src', '~:lint-core-platform', '~:lint-library-panics']
+    inputs: *inputs
+    options: &uncachedCi
       cache: false
       runInCI: true
+  test-remaining:
+    command: 'cargo run --locked -p scarlett-requirements -- test-remaining'
+    deps: ['~:test-clauses']
+    inputs: *inputs
+    options: *uncachedCi
+  test-docs:
+    command: 'cargo run --locked -p scarlett-requirements -- test-docs'
+    deps: ['~:test-remaining']
+    inputs: *inputs
+    options: *uncachedCi
+  test-properties:
+    command: 'cargo run --locked -p scarlett-requirements -- test-properties'
+    env:
+      PROPTEST_CASES: '1000'
+    deps: ['~:test-docs']
+    inputs: *inputs
+    options: *uncachedCi
   build:
     command: 'cargo build --locked --workspace'
     inputs: *inputs

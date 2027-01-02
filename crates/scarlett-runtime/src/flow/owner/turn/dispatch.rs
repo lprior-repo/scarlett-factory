@@ -1,3 +1,4 @@
+use std::rc::Rc;
 
 use uuid::Uuid;
 
@@ -59,6 +60,127 @@ fn jittered_delay(delay_ms: u64, draw: u64) -> u64 {
     assert!(result >= floor);
     assert!(result <= delay_ms);
     result
+}
+
+fn build_job(
+    step: &scarlett_flow::graph::Node,
+    config: &Rc<Value>,
+    inputs: Vec<Value>,
+    generation: u32,
+    scope: ScopeId,
+    workspace: Option<&str>,
+) -> Job {
+    Job {
+        kind: step.kind.to_owned(),
+        node: step.name.to_owned(),
+        config: config.as_ref().to_owned(),
+        inputs,
+        generation,
+        scope: scope.get(),
+        workspace: match workspace {
+            Some(path) => Some(path.to_owned()),
+            None => None,
+        },
+        stage_id: None,
+    }
+}
+
+struct PreparedStart {
+    firing: FiringId,
+    attempt: u32,
+    timeout: Option<u64>,
+    stall: Option<u64>,
+    run_stall: Option<u64>,
+    key: StepKey,
+    queue: String,
+    machine: String,
+    repeat: steps::Repeat,
+    local: bool,
+    job: Job,
+    body: String,
+    failure: Option<&'static str>,
+}
+
+fn prepare_start(active: &Active, command: Command) -> Result<PreparedStart, Error> {
+    let Command::Start {
+        firing,
+        node,
+        attempt,
+        generation,
+        scope,
+        inputs,
+        config,
+    } = command
+    else {
+        return Err(invalid("invalid pending command"));
+    };
+    let step = graph_node(&active.state, node)?;
+    assert!(i32::try_from(step.scope.get()).is_ok());
+    if active.state.attempt(firing) != Some((node, attempt)) || step.scope != scope {
+        return Err(invalid("step identity mismatch"));
+    }
+    let pin = active.spaces.get(&scope.get());
+    if steps::requires_workspace(&step.kind) && pin.is_none() {
+        return Err(invalid("missing workspace pin"));
+    }
+    let repeat = steps::repeat(&step.kind)?;
+    let queue = steps::queue(&step.kind);
+    let local = step.kind == "noop";
+    let machine = pin.map_or("", |(host, _)| host);
+    let key = StepKey {
+        run_id: active.lease.run_id,
+        execution: active.lease.execution,
+        firing: i64::from(firing.get()),
+        attempt: attempt_id(attempt)?,
+    };
+    let inputs = inputs
+        .into_iter()
+        .map(|token| token.payload.as_ref().to_owned())
+        .collect();
+    let workspace = match pin {
+        Some((_, path)) => Some(path.as_str()),
+        None => None,
+    };
+    let mut job = build_job(step, &config, inputs, generation, scope, workspace);
+    if job.kind == "ask" && active.context.get("auto_answer") == Some(&Value::Bool(true)) {
+        let settings = job.config.as_object_mut().ok_or_else(|| invalid("invalid question settings"))?;
+        let spec = scarlett_flow::question::QuestionSpec::from_settings(settings)
+            .map_err(|_| invalid("invalid question settings"))?;
+        if spec.default.is_some() {
+            settings.insert("auto_answer".into(), Value::Bool(true));
+        }
+    }
+    if workspace.is_some() {
+        let visit = active.state.firing_visit(firing).ok_or_else(|| invalid("missing stage visit"))?;
+        job.stage_id = Some(crate::api_runs::stages::stage_id(&step.name, visit));
+    }
+    let body = serde_json::to_string(&job).map_err(|_| invalid("invalid step job"))?;
+    let failure = payload_failure(&body, &job);
+    Ok(PreparedStart {
+        firing,
+        attempt,
+        timeout: step.timeout_ms,
+        stall: step.stall_ms,
+        run_stall: step.run_stall_ms,
+        key,
+        queue: queue.to_owned(),
+        machine: machine.to_owned(),
+        repeat,
+        local,
+        job,
+        body,
+        failure,
+    })
+}
+
+fn payload_failure(body: &str, job: &Job) -> Option<&'static str> {
+    if body.len() > limits::MAX_PAYLOAD_BYTES {
+        Some("input_limit")
+    } else if !steps::results::safe(&job.config) || !job.inputs.iter().all(steps::results::safe) {
+        Some("secret_input")
+    } else {
+        None
+    }
 }
 
 impl<P: Policy> Turn<'_, P> {
@@ -155,10 +277,7 @@ impl<P: Policy> Turn<'_, P> {
         assert!(i32::try_from(scope.get()).is_ok());
         let commands = owed(&active.state);
         let mut deferred = false;
-        let mut idx = 0usize;
-        while idx < commands.len() {
-            let command = commands[idx].clone();
-            idx += 1;
+        for command in commands {
             let Command::Admit {
                 firing: Some(id),
                 attempt,
@@ -238,85 +357,55 @@ impl<P: Policy> Turn<'_, P> {
     }
 
     fn dispatch_start(&mut self, active: &Active, command: Command) -> Result<(), Error> {
-        let Command::Start {
-            firing,
-            node,
-            attempt,
-            generation,
-            scope,
-            inputs,
-            config,
-        } = command
-        else {
-            return Err(invalid("invalid pending command"));
-        };
-        let step = graph_node(&active.state, node)?;
-        assert!(i32::try_from(step.scope.get()).is_ok());
-        if active.state.attempt(firing) != Some((node, attempt)) || step.scope != scope {
-            return Err(invalid("step identity mismatch"));
-        }
-        let pin = active.spaces.get(&scope.get());
-        if steps::requires_workspace(&step.kind) && pin.is_none() {
-            return Err(invalid("missing workspace pin"));
-        }
-        let repeat = steps::repeat(&step.kind)?;
-        let queue = steps::queue(&step.kind);
-        let local = step.kind == "noop";
-        let machine = pin.map_or("", |(host, _)| host);
-        let key = StepKey {
-            run_id: active.lease.run_id,
-            execution: active.lease.execution,
-            firing: i64::from(firing.get()),
-            attempt: attempt_id(attempt)?,
-        };
-        let job = Job {
-            kind: step.kind.to_owned(),
-            node: step.name.to_owned(),
-            config: config.as_ref().to_owned(),
-            inputs: inputs
-                .into_iter()
-                .map(|token| token.payload.as_ref().to_owned())
-                .collect(),
-            generation,
-            scope: scope.get(),
-            workspace: pin.map(|(_, path)| path.to_owned()),
-        };
-        let body = serde_json::to_string(&job).map_err(|_| invalid("invalid step job"))?;
-        let failure = if body.len() > limits::MAX_PAYLOAD_BYTES {
-            Some("input_limit")
-        } else if !steps::results::safe(&job.config) || !job.inputs.iter().all(steps::results::safe)
-        {
-            Some("secret_input")
-        } else {
-            None
-        };
-        if let Some(class) = failure {
+        let prepared = prepare_start(active, command)?;
+        if let Some(class) = prepared.failure {
             self.replies.push_back(Event::Finished {
-                firing,
-                attempt,
+                firing: prepared.firing,
+                attempt: prepared.attempt,
                 outcome: steps::failure(class),
             });
             return Ok(());
         }
-        if let Some(timeout) = step.timeout_ms {
-            self.save
-                .timers
-                .push(timer(firing, attempt, "timeout", timeout)?);
+        self.record_start(prepared)
+    }
+
+    fn record_start(&mut self, prepared: PreparedStart) -> Result<(), Error> {
+        if let Some(timeout) = prepared.timeout {
+            self.save.timers.push(timer(
+                prepared.firing,
+                prepared.attempt,
+                "timeout",
+                timeout,
+            )?);
+        }
+        let step_stall = if prepared.queue != "wait" || prepared.job.kind == "workflow" {
+            prepared.stall
+        } else {
+            None
+        };
+        for (kind, limit) in [("stall", step_stall), ("run_stall", prepared.run_stall)] {
+            if let Some(ms) = limit.filter(|ms| *ms != 0) {
+                self.save.timers.push(timer(prepared.firing, prepared.attempt, kind, ms)?);
+            }
         }
         self.save.steps.push(QueuedStep {
-            firing: key.firing,
-            attempt: key.attempt,
-            queue: queue.to_owned(),
-            body,
-            machine: machine.to_owned(),
-            repeat,
+            firing: prepared.key.firing,
+            attempt: prepared.key.attempt,
+            queue: prepared.queue,
+            body: prepared.body,
+            machine: prepared.machine,
+            repeat: prepared.repeat,
         });
-        if local {
-            self.save.local.push((key.firing, key.attempt));
-            self.local.push((key, job));
+        if prepared.local {
+            self.save
+                .local
+                .push((prepared.key.firing, prepared.key.attempt));
+            self.local.push((prepared.key, prepared.job));
         }
-        self.replies
-            .push_back(Event::StepStarted { firing, attempt });
+        self.replies.push_back(Event::StepStarted {
+            firing: prepared.firing,
+            attempt: prepared.attempt,
+        });
         Ok(())
     }
 
@@ -396,17 +485,15 @@ impl<P: Policy> Turn<'_, P> {
     }
 
     fn control_pending(&mut self, firing: FiringId, attempt: u32) -> Result<bool, Error> {
-        let mut idx = 0usize;
-        while idx < self.pending.len() {
-            let command = &self.pending[idx];
-            idx += 1;
-            if matches!(command, Command::Start { firing: id, .. } if *id == firing) {
-                self.pending.remove(idx - 1);
-                self.cancelled(firing, attempt);
-                return Ok(true);
-            }
-        }
-        Ok(false)
+        let index = self.pending.iter().position(
+            |command| matches!(command, Command::Start { firing: id, .. } if *id == firing),
+        );
+        let Some(index) = index else {
+            return Ok(false);
+        };
+        self.pending.remove(index);
+        self.cancelled(firing, attempt);
+        Ok(true)
     }
 
     fn control_queued(&mut self, firing: FiringId, attempt: u32) -> Result<bool, Error> {

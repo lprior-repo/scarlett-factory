@@ -1,2 +1,0 @@
-mastra-routes:GET /system/api-schema | pending | system | packages/server/src/server/handlers/system.ts:128 | - | - | -
-mastra-routes:GET /system/packages | pending | system | packages/server/src/server/handlers/system.ts:146 | - | - | -

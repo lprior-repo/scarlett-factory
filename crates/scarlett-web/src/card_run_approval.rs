@@ -192,9 +192,10 @@ pub(super) fn CardRunApproval(
 pub(super) fn RunViewApproval(project_id: String, work_item_id: String, role: String) -> Element {
     let feed::ProjectFeed { revision, .. } = use_context();
     let project = project_id.clone();
-    let card = use_resource(use_reactive!(|(project, work_item_id)| {
+    let item = work_item_id.clone();
+    let card = use_resource(use_reactive!(|(project, item)| {
         revision();
-        async move { api::card_for_route(&project, &work_item_id).await }
+        async move { api::card_for_route(&project, &item).await }
     }));
     let loaded = card.read();
     let Some(Ok(card)) = loaded.as_ref() else {
@@ -207,13 +208,20 @@ pub(super) fn RunViewApproval(project_id: String, work_item_id: String, role: St
     else {
         return rsx! {};
     };
+    let session_id = session.session_id.clone();
+    let thread_id = session.thread_id.clone();
+    let key = format!("{project_id}/{work_item_id}/{role}/{session_id}/{thread_id}");
+    let session_id_c = session_id.clone();
+    let thread_id_c = thread_id.clone();
     rsx! {
-        CardRunApproval {
-            key: "{session.session_id}/{session.thread_id}",
-            project_id,
-            session_id: session.session_id.clone(),
-            thread_id: session.thread_id.clone(),
-        }
+                for key in [key] {
+                    CardRunApproval {
+                        key: "{key}",
+                        project_id: project_id.clone(),
+                        session_id: session_id_c.clone(),
+                        thread_id: thread_id_c.clone(),
+                    }
+                }
     }
 }
 

@@ -1,5 +1,0 @@
-mastra-routes:DELETE /stored/workspaces/:storedWorkspaceId | pending | stored-workspaces | packages/server/src/server/handlers/stored-workspaces.ts:343 | - | - | -
-mastra-routes:GET /stored/workspaces | pending | stored-workspaces | packages/server/src/server/handlers/stored-workspaces.ts:32 | - | - | -
-mastra-routes:GET /stored/workspaces/:storedWorkspaceId | pending | stored-workspaces | packages/server/src/server/handlers/stored-workspaces.ts:97 | - | - | -
-mastra-routes:PATCH /stored/workspaces/:storedWorkspaceId | pending | stored-workspaces | packages/server/src/server/handlers/stored-workspaces.ts:238 | - | - | -
-mastra-routes:POST /stored/workspaces | pending | stored-workspaces | packages/server/src/server/handlers/stored-workspaces.ts:146 | - | - | -

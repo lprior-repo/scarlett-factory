@@ -3,6 +3,7 @@
 //! The server asks; `dev verify serve` answers. Nothing in this directory
 //! grants publication: `Checkout::require_receipt` still checks the signature.
 use std::collections::BTreeSet;
+use std::ffi::OsStr;
 use std::fs;
 use std::future::Future;
 use std::io::{self, Read, Write};
@@ -90,7 +91,10 @@ impl VerificationRequest {
         {
             return Err(RejectionCode::InvalidManifest);
         }
-        let latest = now.saturating_add(i64::try_from(MAX_WAIT_SECONDS).unwrap_or(0) + 60);
+        let latest = now.saturating_add(match i64::try_from(MAX_WAIT_SECONDS) {
+            Ok(seconds) => seconds + 60,
+            Err(_) => 60,
+        });
         if self.expires <= now || self.expires > latest {
             return Err(RejectionCode::Expiry);
         }
@@ -260,13 +264,140 @@ fn wait_limit(configured: Option<&str>) -> Result<u64, String> {
     let Some(value) = configured else {
         return Ok(DEFAULT_WAIT_SECONDS);
     };
-    value
-        .parse()
-        .ok()
-        .filter(|seconds| (1..=MAX_WAIT_SECONDS).contains(seconds))
-        .ok_or_else(|| {
-            format!("{WAIT_ENV} must be a whole number of seconds from 1 to {MAX_WAIT_SECONDS}")
-        })
+    match value.parse() {
+        Ok(seconds) if (1..=MAX_WAIT_SECONDS).contains(&seconds) => Ok(seconds),
+        _ => Err(format!(
+            "{WAIT_ENV} must be a whole number of seconds from 1 to {MAX_WAIT_SECONDS}"
+        )),
+    }
+}
+
+fn verification_request(
+    checkout: &Checkout,
+    tree: &str,
+    branch: &str,
+    package: &str,
+    passed: u64,
+    seconds: u64,
+) -> Result<VerificationRequest, String> {
+    let lease = checkout
+        .publication_lease
+        .as_ref()
+        .ok_or("Automated publication requires a durable worker lease")?;
+    let now = chrono::Utc::now().timestamp();
+    let request = VerificationRequest {
+        request_id: Uuid::new_v4().simple().to_string(),
+        tree: tree.to_owned(),
+        base: checkout.mapping.revision.clone(),
+        package: package.to_owned(),
+        passed,
+        artifact_id: checkout
+            .applied_artifact
+            .clone()
+            .ok_or("Applied patch artifact is unavailable")?,
+        task_id: lease.task_id.clone(),
+        generation: lease.generation,
+        worker_id: lease.worker_id.clone(),
+        repository: checkout
+            .remote_url()
+            .ok_or("Missing configured repository URL")?
+            .to_owned(),
+        branch: branch.to_owned(),
+        expires: now.saturating_add(match i64::try_from(seconds) {
+            Ok(seconds) => seconds,
+            Err(_) => 0,
+        }),
+    };
+    request
+        .validate(now)
+        .map_err(|_| "This candidate cannot be described to the independent verifier")?;
+    Ok(request)
+}
+
+fn wait_expired(seconds: u64, limit: u64) -> String {
+    let advice = if seconds < limit {
+        "This turn has no time left to wait longer".to_owned()
+    } else {
+        format!("Check that scarlett-native-verifier.service is running, or raise {WAIT_ENV}")
+    };
+    format!("No answer from the independent verifier within {seconds} seconds. {advice}")
+}
+
+mod near_miss;
+
+#[derive(Debug, thiserror::Error)]
+pub enum VerificationFailure {
+    #[error("holdout_failed: The independent verifier rejected this candidate: {0}")]
+    Holdout(String),
+    #[error("{0}")]
+    Other(String),
+}
+
+impl From<String> for VerificationFailure {
+    fn from(message: String) -> Self {
+        Self::Other(message)
+    }
+}
+
+impl From<&str> for VerificationFailure {
+    fn from(message: &str) -> Self {
+        Self::Other(message.to_owned())
+    }
+}
+
+fn rejected_answer(code: RejectionCode, detail: &str) -> VerificationFailure {
+    let detail: String = detail
+        .chars()
+        .filter(|character| !character.is_control())
+        .take(MAX_DETAIL_CHARS)
+        .collect();
+    let action = match code.controller_action() {
+        Some(scarlett_core::controller_action::ControllerAction::RepairClause) => " Controller action: repair_clause.",
+        _ => "",
+    };
+    format!(
+        "{}: {}. The independent verifier rejected this candidate: {detail}{action}",
+        code.as_str(),
+        code.safe_message()
+    )
+    .into()
+}
+
+fn verification_wait(
+    checkout: &Checkout,
+    requests: &OsStr,
+    turn_ends: tokio::time::Instant,
+) -> Result<(u64, u64, PathBuf), String> {
+    let configured_wait = match std::env::var(WAIT_ENV) {
+        Ok(value) => Some(value),
+        Err(std::env::VarError::NotPresent) => None,
+        Err(std::env::VarError::NotUnicode(_)) => Some(String::new()),
+    };
+    let limit = wait_limit(configured_wait.as_deref())?;
+    let remaining = turn_ends
+        .saturating_duration_since(tokio::time::Instant::now())
+        .saturating_sub(PUBLISH_RESERVE)
+        .as_secs();
+    if remaining == 0 {
+        return Err("Too little time is left in this turn for independent verification".into());
+    }
+    let root = private_directory(Path::new(requests), REQUESTS_ENV)?;
+    let receipts = checkout.receipt_directory()?;
+    if paths_overlap(&root, &checkout.roots.worktree)
+        || paths_overlap(&root, checkout.workspace.path())
+        || paths_overlap(&root, &checkout.roots.temp)
+        || paths_overlap(&root, &receipts)
+    {
+        return Err(
+            "Verification requests must live outside checkout, temporary roots, and receipts"
+                .into(),
+        );
+    }
+    checkout.verifier_public_key(&receipts)?;
+    checkout
+        .toolchain_version()
+        .ok_or("Missing SCARLETT_VERIFIED_TOOLCHAIN policy")?;
+    Ok((limit, limit.min(remaining), root))
 }
 
 impl Checkout {
@@ -284,7 +415,7 @@ impl Checkout {
         passed: u64,
         turn_ends: tokio::time::Instant,
         mut active: F,
-    ) -> Result<(), String>
+    ) -> Result<(), VerificationFailure>
     where
         F: FnMut() -> Fut,
         Fut: Future<Output = bool>,
@@ -294,67 +425,11 @@ impl Checkout {
         else {
             return Ok(());
         };
-        let configured_wait = match std::env::var(WAIT_ENV) {
-            Ok(value) => Some(value),
-            Err(std::env::VarError::NotPresent) => None,
-            Err(std::env::VarError::NotUnicode(_)) => Some(String::new()),
-        };
-        let limit = wait_limit(configured_wait.as_deref())?;
-        let remaining = turn_ends
-            .saturating_duration_since(tokio::time::Instant::now())
-            .saturating_sub(PUBLISH_RESERVE)
-            .as_secs();
-        if remaining == 0 {
-            return Err("Too little time is left in this turn for independent verification".into());
-        }
-        let seconds = limit.min(remaining);
-        let root = private_directory(Path::new(&requests), REQUESTS_ENV)?;
-        let receipts = self.receipt_directory()?;
-        if paths_overlap(&root, &self.roots.worktree)
-            || paths_overlap(&root, self.workspace.path())
-            || paths_overlap(&root, &self.roots.temp)
-            || paths_overlap(&root, &receipts)
-        {
-            return Err(
-                "Verification requests must live outside checkout, temporary roots, and receipts"
-                    .into(),
-            );
-        }
-        // A receipt that could never be accepted is not worth waiting for.
-        self.verifier_public_key(&receipts)?;
-        self.toolchain_version()
-            .ok_or("Missing SCARLETT_VERIFIED_TOOLCHAIN policy")?;
-        let lease = self
-            .publication_lease
-            .as_ref()
-            .ok_or("Automated publication requires a durable worker lease")?;
-        let now = chrono::Utc::now().timestamp();
-        let request = VerificationRequest {
-            request_id: Uuid::new_v4().simple().to_string(),
-            tree: tree.to_owned(),
-            base: self.mapping.revision.clone(),
-            package: package.to_owned(),
-            passed,
-            artifact_id: self
-                .applied_artifact
-                .clone()
-                .ok_or("Applied patch artifact is unavailable")?,
-            task_id: lease.task_id.clone(),
-            generation: lease.generation,
-            worker_id: lease.worker_id.clone(),
-            repository: self
-                .remote_url()
-                .ok_or("Missing configured repository URL")?
-                .to_owned(),
-            branch: branch.to_owned(),
-            expires: now.saturating_add(i64::try_from(seconds).unwrap_or(0)),
-        };
-        request
-            .validate(now)
-            .map_err(|_| "This candidate cannot be described to the independent verifier")?;
+        let (limit, seconds, root) = verification_wait(self, &requests, turn_ends)?;
+        let request = verification_request(self, tree, branch, package, passed, seconds)?;
         let deadline = tokio::time::Instant::now() + Duration::from_secs(seconds);
         let mut submission = None;
-        loop {
+        for _ in 0..=seconds {
             if matches!(
                 self.inspect_receipt(tree, branch, package, passed),
                 Ok(Ok(()))
@@ -372,17 +447,15 @@ impl Checkout {
             match read_answer(&root, &request.request_id) {
                 Ok(None) => {}
                 Ok(Some(VerificationAnswer::Issued)) => return Ok(()),
+                Ok(Some(VerificationAnswer::Rejected {
+                    code: RejectionCode::HoldoutFailed,
+                    detail,
+                })) => {
+                    near_miss::record(self, &request, &detail, deadline).await?;
+                    return Err(VerificationFailure::Holdout(detail));
+                }
                 Ok(Some(VerificationAnswer::Rejected { code, detail })) => {
-                    let detail: String = detail
-                        .chars()
-                        .filter(|character| !character.is_control())
-                        .take(MAX_DETAIL_CHARS)
-                        .collect();
-                    return Err(format!(
-                        "{}: {}. The independent verifier rejected this candidate: {detail}",
-                        code.as_str(),
-                        code.safe_message()
-                    ));
+                    return Err(rejected_answer(code, &detail));
                 }
                 Err(_) => {
                     return Err("The independent verifier returned an unreadable answer".into());
@@ -394,19 +467,11 @@ impl Checkout {
                 );
             }
             if tokio::time::Instant::now() >= deadline {
-                let advice = if seconds < limit {
-                    "This turn has no time left to wait longer".to_owned()
-                } else {
-                    format!(
-                        "Check that scarlett-native-verifier.service is running, or raise {WAIT_ENV}"
-                    )
-                };
-                return Err(format!(
-                    "No answer from the independent verifier within {seconds} seconds. {advice}"
-                ));
+                return Err(wait_expired(seconds, limit).into());
             }
             tokio::time::sleep_until(deadline.min(tokio::time::Instant::now() + POLL)).await;
         }
+        Err(wait_expired(seconds, limit).into())
     }
 }
 
@@ -448,6 +513,8 @@ pub struct VerifiedPackage {
     /// Tests the agent never sees. A failure tells it only the clause.
     #[serde(default)]
     holdouts: Vec<HoldoutFile>,
+    #[serde(default)]
+    replay: Vec<HoldoutFile>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -465,19 +532,20 @@ pub struct Holdout {
 
 impl VerifiedPackage {
     pub fn holdout_files(&self) -> impl Iterator<Item = &Path> {
-        self.holdouts.iter().map(|holdout| holdout.file.as_path())
+        self.holdouts.iter().chain(&self.replay).map(|holdout| holdout.file.as_path())
     }
 
     /// Only the verifier may call this: the server must not hold the contents.
     pub fn read_holdouts(&self) -> Result<Vec<Holdout>, String> {
         self.holdouts
             .iter()
+            .chain(&self.replay)
             .map(|HoldoutFile { clause, file }| {
                 let (source, metadata) = read_regular(file, MAX_HOLDOUT_BYTES)
                     .map_err(|error| format!("holdout test {clause} is unavailable: {error}"))?;
-                if metadata.permissions().mode() & 0o022 != 0 {
+                if metadata.permissions().mode() & 0o077 != 0 {
                     return Err(format!(
-                        "holdout test {clause} must not be writable by group or others"
+                        "holdout test {clause} must be private to the verifier account"
                     ));
                 }
                 Ok(Holdout {
@@ -490,14 +558,9 @@ impl VerifiedPackage {
 
     fn validate_holdouts(&self) -> Result<(), String> {
         let mut clauses = BTreeSet::new();
-        let valid = self.holdouts.len() <= MAX_HOLDOUTS
-            && self.holdouts.iter().all(|HoldoutFile { clause, file }| {
-                (1..=64).contains(&clause.len())
-                    && clause
-                        .bytes()
-                        .all(|byte| byte.is_ascii_alphanumeric() || b"-_.".contains(&byte))
-                    && file.is_absolute()
-                    && clauses.insert(clause)
+        let valid = self.holdouts.len().saturating_add(self.replay.len()) <= MAX_HOLDOUTS
+            && self.holdouts.iter().chain(&self.replay).all(|HoldoutFile { clause, file }| {
+                near_miss::valid_clause(clause) && file.is_absolute() && clauses.insert(clause)
             });
         valid.then_some(()).ok_or_else(|| {
             format!(
@@ -509,7 +572,10 @@ impl VerifiedPackage {
 
     /// Empty means the default.
     pub fn editable(&self) -> &[String] {
-        self.editable.as_deref().unwrap_or_default()
+        match self.editable.as_deref() {
+            Some(editable) => editable,
+            None => &[],
+        }
     }
 }
 
@@ -651,6 +717,14 @@ mod tests {
             branch: "scarlett/topic".into(),
             expires: 1_100,
         }
+    }
+
+    #[test]
+    fn failed_required_clause_reports_repair_action() {
+        let failure = rejected_answer(RejectionCode::RequiredTestFailed, "contract check failed");
+        assert!(failure.to_string().contains("repair_clause"));
+        let failure = rejected_answer(RejectionCode::InvalidSignature, "invalid receipt");
+        assert!(!failure.to_string().contains("repair_clause"));
     }
 
     #[test]

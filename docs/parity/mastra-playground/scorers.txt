@@ -1,2 +1,0 @@
-mastra-playground:/scorers | pending | scorers | packages/playground/src/App.tsx:306 | - | - | -
-mastra-playground:/scorers/:scorerId | pending | scorers | packages/playground/src/App.tsx:308 | - | - | -

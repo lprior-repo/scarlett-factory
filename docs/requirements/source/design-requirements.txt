@@ -1,0 +1,803 @@
+1.1 | 12 | Outcome, not output, is the unit of value.
+1.2 | 14 | Factory produces outcomes, not code; code is intermediate.
+1.3 | 16 | Design is not deployment evidence; the factory is not yet proven.
+2.1 | 31 | Core claim: bottleneck moves from output to outcome connection.
+2.2 | 37 | Output metrics are vanity unless tied to an outcome.
+2.3 | 38 | Outcome management keeps humans accountable for intent and budgets.
+2.4 | 39 | Agents amplify whichever system they sit in.
+2.5 | 45 | Model 1 Product Operating Model: long-lived value streams, not projects.
+2.6 | 46 | Model 2 Outcome Loop: inputs to outputs to outcomes fed back.
+2.7 | 47 | Model 3 Outcome Tree: cascading hierarchy of loops.
+2.8 | 48 | Model 4 Dedicated Leadership: clear owner of each loop.
+2.9 | 49 | Model 5 Flow Metrics: measure flow and outcomes, not vanity outputs.
+2.10 | 50 | Model 6 Unified Cadence: one nested rhythm (annual/quarterly/monthly/weekly).
+2.11 | 51 | Model 7 Independent Action: high cohesion, low coupling, few dependencies.
+2.12 | 52 | Model 8 Outcome Ownership: one owner per objective.
+2.13 | 53 | Model 9 Outcome Domains: different loop settings for core/platform/incubation/transformation.
+2.14 | 54 | Model 10 Outcome Architecture: leaders configure people plus agents; human control over autonomous streams.
+2.15 | 56 | Scarlett is "an Outcome Loop of one": one owner (Lewis), many agents.
+3.1 | 68 | Inputs are strategy and budget (including agent, hosting, inference costs).
+3.2 | 69 | Outputs are activities (agent runs: contract, implement, review, retry) and artifacts.
+3.3 | 70 | Outcomes are customer and employee, rolling up to business outcomes.
+3.4 | 71 | Loop has planning loop, delivery loop, feedback step (sections 4-6).
+3.5 | 72 | Loop is continuous and event-driven; each ship starts measuring its KR.
+3.6 | 73 | Loop connects individual flow, team delivery, business outcomes; each measured.
+3.7 | 74 | Optimizing outcomes raises effectiveness; effectiveness becomes the main constraint.
+3.8 | 75 | Every loop part has metrics: input budget numbers, output counts, outcome measures.
+3.9 | 79 | Rule: the loop must be closed — no missing link (outcome telemetry, flow history, work linked to plan).
+3.10 | 80 | Rule: faster feedback; tune loop for agent speed, not only human speed.
+3.11 | 81 | Rule: never optimize an output metric on its own; output is only a leading indicator.
+3.12 | 87 | Strategy input = Lewis's specs and goals per Rust product.
+3.13 | 88 | Budget input = GPU-hours per lane plus mid/smart-tier model spend.
+3.14 | 89 | Activities = agent runs: contract, implement, review, retry.
+3.15 | 90 | Artifacts = commits, PRs, merged code on main.
+3.16 | 91 | Customer outcome = goal checks passing (tests, benchmarks, scenarios) against real software.
+3.17 | 92 | Employee outcome = Lewis's load: how often Scarlett needs a human and how calm.
+3.18 | 93 | Feedback = after each merge, rerun affected goal checks and record change.
+3.19 | 95 | Loop closes when measurements change next decision and a trial verifies the decision helped.
+4.1 | 103 | Each strategy input becomes objectives with key results; a KR is always a number, never an activity.
+4.2 | 104 | Key results are not KPIs; KRs exist only because an objective aims to move them; KRs are a subset of KPIs.
+4.3 | 105 | Lagging outcomes broken into faster leading indicators.
+4.4 | 106 | Outcome Roadmap: each roadmap item supports exactly one objective and states its hypothesis.
+4.5 | 107 | Linking rule: backlog items float unlinked; the moment one is scheduled it must link to an objective.
+4.6 | 108 | Roadmap makes sequencing and dependencies explicit, including risks.
+4.7 | 109 | Capacity feedback: compare roadmap against historical flow capacity; move KRs or add capacity.
+4.8 | 110 | Autonomy: stream may reorder/swap roadmap items if it better serves the outcome, visibly.
+4.9 | 111 | Limits: at most five objectives per loop and five KRs per objective; never more objectives than roadmap capacity.
+4.10 | 113 | Dysfunction to avoid: the order taker.
+4.11 | 117 | A `goals` file holds objectives, KRs (baseline, target, executable check), owner, domain, budget.
+4.12 | 118 | Smart tier writes a roadmap of beads per failing KR, each with linked KR, hypothesis, Flow Item type and size.
+4.13 | 119 | Feeder refuses to dispatch any bead without an objective link and a hypothesis.
+4.14 | 120 | Planning reruns when a KR changes state, a bet fails, or a cycle starts.
+4.15 | 121 | Lewis approves objectives and budgets; agents propose roadmaps within them.
+5.1 | 129 | Scheduled roadmap items create backlog work done by people and agents through a delivery pipeline.
+5.2 | 130 | Delivery loop never pauses for planning; a new plan only reprioritizes flowing work.
+5.3 | 131 | Study data on waste (8% value creation, 40% capacity lost) — context only.
+5.4 | 137 | Flow time: from work start (analysis and design included) to delivered; main time-to-value number.
+5.5 | 138 | Flow velocity: items finished per period; must correlate with an outcome metric.
+5.6 | 139 | Flow load: items currently active or waiting; each stream has an ideal load.
+5.7 | 140 | Flow efficiency: active time / total elapsed time; wait states are the main waste.
+5.8 | 144 | Lead time (request to delivered) tracked but not optimized.
+5.9 | 145 | Cycle time (time at one station) matters only between specialized stations.
+5.10 | 149 | Rule: once flow time is no longer the constraint, focus on velocity.
+5.11 | 150 | Rule: never use flow metrics to judge an individual; measure the stream.
+5.12 | 151 | Rule: don't run at 100% load; keep slack.
+5.13 | 152 | Rule: add agents only if it moves the outcome within budget.
+5.14 | 156 | Every bead records a timestamp at each station: planned, contract written, implementation started, gate passed, review passed, merged, outcome checked.
+5.15 | 157 | Flow time runs contract written to merged; efficiency = agent/gate active time / total; queue time counts as waiting.
+5.16 | 158 | Flow load = beads per lane between contract written and merged; replaces fixed GPU-slot limits.
+5.17 | 159 | Per-agent and per-model metrics are for routing only, never a scoreboard.
+6.1 | 163 | Feedback loop measures whether shipped work moved its KR, traceable to that specific work.
+6.2 | 168 | Attribution is required: outcome improvement traced to what shipped, or the loop is broken.
+6.3 | 169 | Granularity is required: each stream needs its own outcome numbers, not just aggregates.
+6.4 | 170 | Simulate when real feedback is slow: agents as users or environments (digital twins).
+6.5 | 171 | Study data on feedback mechanisms (52%, <10%) — context only.
+6.6 | 175 | Rule: a loop with no outcome telemetry is not a loop; fix that first.
+6.7 | 176 | Rule: track the outcome effect of each delivered item, not just totals.
+6.8 | 177 | Rule: a good metric moving is not proof; check the work actually caused it.
+6.9 | 181 | Every KR has an executable check: test suite, benchmark threshold, fuzzing run, performance budget.
+6.10 | 182 | Run checks right after each merge at the exact merged commit; store before/after values on the bead.
+6.11 | 183 | When several beads merge close together, run the check at each merge commit in order.
+6.12 | 184 | Executable specs are the default user: property tests, reference implementation, recorded inputs, benchmarks.
+6.13 | 185 | Record Lewis's judgments ("feels right") as their own KR type so they count but don't block faster loops.
+7.1 | 193 | Outputs relate to outcomes by correlation, so the loop is hypothesis-testing.
+7.2 | 194 | Cycle: hypothesize, plan, build, ship, test; missed means diagnose (design, discoverability, performance, competitor, shifted wants).
+7.3 | 195 | Parallel hypothesis testing: build many variants at once; feedback picks the winner.
+7.4 | 196 | Modularity makes variant swapping possible; adds scale in time and capacity.
+7.5 | 197 | Cognition example: overproduce, weekly review loop, discard failures, humans decide what ships.
+7.6 | 201 | Rule: write the hypothesis before work starts, so a miss is learning.
+7.7 | 202 | Rule: a missed KR triggers a diagnosis, not just a retry.
+7.8 | 203 | Rule: when uncertain and modular, run variants in parallel.
+7.9 | 207 | Every bead carries `hypothesis`: "If X merges, KR K moves from A toward B by about D".
+7.10 | 208 | After the post-merge check, each bet gets a verdict: confirmed / partial / refuted / inconclusive.
+7.11 | 213 | A refuted bet goes back to the smart tier with the diagnosis question: code wrong, contract wrong, or hypothesis wrong.
+7.12 | 214 | Variant mode for uncertain goals: N sibling beads, same contract, different approach notes, own branches, best merges, rest closed as canceled-by-design (not waste).
+7.13 | 215 | Default N is 2-3; variant mode limited by the goal's budget so it can't burn GPUs without limit.
+8.1 | 219 | Dual tagging: flow_item (feature/defect/risk/debt) and plan_type (planned/unplanned/canceled/aged) on every piece of work.
+8.2 | 225 | Flow Item Feature: pulled by customers; new capabilities, stories, requirements.
+8.3 | 226 | Flow Item Defect: pulled by customers; bug fixes, incident fixes.
+8.4 | 227 | Flow Item Risk: pulled by the business (security, compliance); vulnerabilities, privacy.
+8.5 | 228 | Flow Item Debt: pulled by the business (engineers); refactors, API additions, automation, agent-readiness.
+8.6 | 230 | The four flow-item types must cover all work with no overlap.
+8.7 | 236 | Plan type Planned: on the roadmap and linked to an objective.
+8.8 | 237 | Plan type Unplanned: found necessary during work (defects, urgent requests, enabling refactors).
+8.9 | 238 | Plan type Canceled: planned, then dropped or made irrelevant.
+8.10 | 239 | Plan type Aged: planned earlier, never started, never removed.
+8.11 | 243 | Make all work visible first; your own numbers matter more than study averages.
+8.12 | 244 | Maximize planned, manage unplanned, minimize canceled and aged; don't push canceled to zero.
+8.13 | 245 | Goodhart's law applies to every one of these metrics.
+8.14 | 246 | Flow distribution is zero-sum; over-planning features causes the tech-debt death spiral.
+8.15 | 247 | No fixed tech-debt percentage; set each stream's mix on purpose.
+8.16 | 248 | Compare plan against actual in both planning and delivery loops.
+8.17 | 249 | Check that debt work pays off: several cycles of debt reduction should raise later feature capacity.
+8.18 | 250 | Kersten's approach: agents handle debt reduction, humans handle architecture and features.
+8.19 | 252 | Dysfunction to avoid: the feature factory.
+8.20 | 256 | Every bead gets both tags flow_item and plan_type; beads found during work are created as unplanned, linked to the bead that found them.
+8.21 | 257 | Each goal sets a target mix (e.g. 50/25/10/15); the daily report shows planned mix vs actual mix.
+8.22 | 258 | Alert: feature merges rising followed by defect beads within 72 hours flags the lane.
+8.23 | 259 | Aged sweep: any bead not started after 2 cycles is re-linked to a live objective or closed as aged.
+8.24 | 260 | Debt is a good fit for cheap lanes: refactors with locked behavior tests suit cheap-tier models.
+9.1 | 278 | Next-cycle capacity equals planned-work velocity over a history window at least as long as the cycle.
+9.2 | 279 | Add capacity only when evidence exists, such as a new lane that has merged work.
+9.3 | 280 | If the roadmap exceeds capacity, cut it or defer key results rather than overloading lanes.
+9.4 | 284 | Feeder dispatch limit per lane derives from trailing merged planned beads, scaled by bead size, replacing hand-set `LANE_MAX_CARDS`.
+9.5 | 285 | New lanes/models start with a small probation allowance until 10 merged beads, then follow actuals.
+9.6 | 286 | When plan exceeds capacity, move key results or ask Lewis for budget; never silently queue beyond capacity.
+9.7 | 287 | Track cheap, mid, and smart capacity separately with independent daily limits.
+10.1 | 317 | Do not optimize until all loop links, telemetry, history, roadmap links, and outcome tracing are intact.
+10.2 | 318 | Work on one main constraint at a time: measure, fix, and measure again.
+10.3 | 319 | Expect review and integration to become constraints at agent scale.
+10.4 | 323 | Fix broken links first: outcome checks and event log.
+10.5 | 324 | Treat contract quality as a likely constraint when cheap models receive vague beads.
+10.6 | 325 | Treat review capacity as a likely constraint.
+10.7 | 326 | Treat merge/integration as a likely constraint, including serial merges, CI cost, and lane conflicts.
+10.8 | 327 | Treat smart-tier budget as a likely constraint for planning and escalations.
+10.9 | 328 | Treat Lewis’s attention and GPU hardware as external constraints.
+10.10 | 330 | Weekly, compute wait per station across all beads; name the station with most total waiting as the week’s constraint and target it with improvement.
+11.1 | 351 | Tag, plan, measure, and review improvement work like other work.
+11.2 | 352 | Every improvement objective names its loop metric and a counterweight that must not worsen.
+11.3 | 353 | Reserve improvement capacity up front rather than from leftovers.
+11.4 | 357 | Add `flow_item=improvement` outside the four customer types for contract, skill, gate, routing, CI, sizing, and instruction improvements.
+11.5 | 358 | Permanently reserve 15–20% of capacity for improvement and review the allocation monthly.
+11.6 | 363 | Improvement objective: raise first-pass gate yield 40%→70%, with escaping defects not rising.
+11.7 | 364 | Improvement objective: reduce review wait share 50%→20%, with rejection rate within 5 points.
+11.8 | 365 | Improvement objective: reduce smart-tier calls per merged bead by 30%, without reducing outcome change per bead.
+11.9 | 366 | Improvement objective: raise planned share 50%→70%, with canceled share ≤15%.
+11.10 | 368 | Assign every failure exactly one of the ten specified cause codes.
+11.11 | 369 | Weekly, turn the top 1–2 failure causes into improvement beads targeted at that week’s constraint.
+11.12 | 370 | Daily mid-tier loop auditor reads events, flags overloaded lanes, aged beads, broken links, and hot lanes, and proposes cuts.
+11.13 | 371 | Evolve skills tied to common failure causes using `factory-skills/` evals and GEPA material judged against recorded failures.
+12.1 | 392 | Every tree node has one human owner, objectives, key results, and a budget.
+12.2 | 393 | Budget is an explicit input with enforceable limits.
+12.3 | 394 | When an agent hits a limit, the owner decides; the agent never increases spend alone.
+12.4 | 398 | Tree is Lewis→products→goals/objectives with KRs→beads executed by lanes.
+12.5 | 399 | Lanes are shared resources, not tree nodes; spend/outcomes attach to each bead’s goal.
+12.6 | 404 | Cheap-tier budget: GPU-hours/day, example 40 per product.
+12.7 | 405 | Mid-tier budget: calls/day, example 300 per product.
+12.8 | 406 | Smart-tier budget: calls/day, example 30 per product.
+12.9 | 407 | Variant-mode budget: at most 10 extra sibling beads/week per goal.
+12.10 | 409 | Overspending escalation pauses that goal, moves it to needs-owner, and sends Lewis one cost/blocked/why summary.
+12.11 | 410 | Roll up goal spend vs budget and KR change, then product and root totals.
+12.12 | 411 | Red main, budget overrun, or sharp outcome drop alerts Lewis directly, bypassing daily rollup.
+13.1 | 437 | Use one nested cadence with no parallel rituals.
+13.2 | 438 | Every recurring review explicitly names its decisions.
+13.3 | 439 | Show every review number with its change since the previous review.
+13.4 | 445 | Continuous per-bead review covers gate results, review verdicts, and post-merge outcome checks; decisions are retry/escalate/merge/re-plan.
+13.5 | 446 | Hourly automatic auditor reviews red main, budget burn, and stalled lanes; decides stop-line, goal pause, or Lewis alert.
+13.6 | 447 | Daily automatic scoreboard plus Lewis review shows per-goal inputs/outputs/outcomes with daily change; approves over-budget escalations and drops aged beads.
+13.7 | 448 | Weekly Lewis+smart review covers constraint, failure Pareto, and experiments; decides constraint and keep/rollback.
+13.8 | 449 | Monthly Lewis review covers KR progress, mix vs target, and capacity history; resets objectives/KRs, budgets, and improvement share.
+13.9 | 450 | Quarterly Lewis review checks product strategy against historical capacity and adds/retires/re-scopes products and goals.
+13.10 | 452 | Incubation goals may plan weekly; core goals plan monthly.
+14.8 | 479 | Domain preset examples classify prototypes, release features, shipped crates/services, and shared CI/tooling/Scarlett.
+14.1 | 480 | Domain preset: planning cycle Weekly/Monthly/Monthly/Monthly for Incubation/Transformation/Core/Platform.
+14.2 | 481 | Domain preset: planned-share targets 40–60 / 60–75 / 70–85 / 70–85 percent.
+14.3 | 482 | Domain preset: feature/defect/risk/debt mixes 80/10/0/10, 60/20/5/15, 45/25/10/20, 30/20/15/35.
+14.4 | 483 | Domain preset: gate strictness progresses from contract tests+build to full CI, outcome non-regression, and API compatibility checks.
+14.5 | 484 | Domain preset: variant mode default on / when uncertain / rarely / rarely.
+14.6 | 485 | Domain preset: mid review sampled/every bead, with smart review for risky diffs or interface changes.
+14.7 | 486 | Domain preset: starting route Cheap / Cheap-or-mid / Cheap-with-escalation / Mid.
+14.9 | 488 | Every goal names its domain in the goals file and inherits loop settings from it.
+15.1 | 496 | Plan station: smart tier turns a failing KR into a bead with a hypothesis.
+15.2 | 497 | Contract station: smart tier writes locked acceptance tests, types, and invariants.
+15.3 | 498 | Implement station: cheap tier writes code against the locked contract.
+15.4 | 499 | Gate station: machines run compile, lint, contract tests, and full `moon ci`, cheapest first.
+15.5 | 500 | Review station: mid tier checks diff against contract and hypothesis.
+15.6 | 501 | Merge station: serialize onto latest main and re-run gate.
+15.7 | 502 | Outcome station: rerun goal checks at merge commit and record the change.
+15.8 | 508 | Small batches: cheap model finishes a bead in one session; planner splits larger work; limit about 300 lines or one module.
+15.9 | 509 | One-piece flow: one bead at a time per lane slot, never batched build/review.
+15.10 | 510 | Pull, not push: implementation starts only when review queue has room; planning fills only to capacity.
+15.11 | 511 | WIP limits cap work in progress at each station, not only GPU slots.
+15.12 | 512 | Stop the line: red main pauses every lane touching the affected area until fixed.
+15.13 | 513 | Mistake-proofing: worker cannot edit locked contract tests; typed interfaces; fast gate order rejects bad output.
+15.14 | 514 | Standard work: every station runs a versioned `factory-skills/` skill; station improvement means skill improvement.
+15.15 | 515 | Level loading: feeder mixes Flow Item types to domain targets instead of taking all features first.
+15.16 | 516 | Find the constraint: improve the slowest station first via weekly constraint pick.
+15.17 | 517 | Kaizen: small, continuous, measured improvements through the improvement loop.
+16.1 | 535 | Smart tier (Sol/Astro) turns goals into objectives/KRs, writes contracts/difficulty, plans beads, diagnoses refuted bets, handles final escalation and weekly analysis; never routine implementation.
+16.2 | 536 | Mid tier (Luna) triages failures, reviews diffs against contracts, writes retry feedback, and runs daily audit; never writes/loosens contracts.
+16.3 | 537 | Cheap local GPU lanes implement locked contracts, retry from logs, and do debt/refactor behind behavior tests; never edit acceptance tests or merge.
+16.4 | 538 | Machines (compiler/linters/tests/`moon ci`/outcome checks) compute every computable verdict and never judge intent.
+16.5 | 542 | Routine difficulty routes to Cheap.
+16.6 | 543 | Moderate difficulty routes to Cheap with early escalation or Mid.
+16.7 | 544 | Hard difficulty routes to Smart implementation or Smart design pass then Cheap implementation.
+16.8 | 548 | Cheap gets at most K tries (default 3), with diagnostics/reviewer notes; stop early without new evidence; private holdouts reveal only failed clause ID.
+16.9 | 549 | Continued failure gets mid-tier triage: code→cheap retry/mid write; contract→smart; environment/flaky→improvement bead and requeue original.
+16.10 | 553 | Still-stuck work goes to Smart to rewrite contract, split bead, or implement directly.
+16.11 | 554 | Every escalation spends goal budget; empty budget moves goal to needs-owner.
+16.12 | 558 | Acceptance tests are in worker-uneditable protected paths or hash changes fail the gate.
+16.13 | 559 | Mid reviewer explicitly checks that no test was weakened, skipped, or special-cased.
+16.14 | 560 | Contracts are versioned; only Smart/Lewis issues versions and each new version records `contract_wrong`.
+16.15 | 564 | Record landing tier, tries, and cost for every bead.
+16.16 | 565 | Monthly refit difficulty→starting-tier mapping per task type and repo area from landing records.
+16.17 | 566 | Optimize cost per unit of outcome change, not cost per bead.
+16.18 | 568 | Runtime boundary: workflows request capability, independence, deadline, and cost limit; router picks eligible model without workflow rewrites/provider-driven contract reopening; escalation carries clause, fixes, budget, evidence.
+17.0 | 572 | Outcome is the spec met, machine-proven, within a performance budget, with least code; lines, commits and PRs are only outputs.
+17.L1 | 578 | Strategy input: spec as numbered clauses.
+17.L2 | 579 | Budget input: GPU-hours and model calls per product plus a performance budget.
+17.L3 | 580 | Activities: contracts, types, tests, implementations, reviews.
+17.L4 | 581 | Artifacts: Rust diffs, tests, benchmarks, proofs.
+17.L5 | 582 | Outcome: clauses proven, performance in budget, verification strength, code economy.
+17.L6 | 583 | Feedback: after each merge rerun spec suite, mutation tests and benchmarks; record the change per bead.
+17.1.0 | 587 | A machine checks clause by clause that agent input and output line up.
+17.1.1 | 589 | Lewis writes or approves the spec as short numbered clauses, each one testable behavior or limit.
+17.1.2 | 590 | Each clause becomes a contract before any code.
+17.1.2a | 591 | Contract types make illegal states unrepresentable.
+17.1.2b | 592 | At least one example test and one property test per clause, named `spec_NNN_*`.
+17.1.2c | 593 | A clause with a limit gets a benchmark budget, allocation limit or proof harness.
+17.1.3a | 594 | Generate a traceability matrix from test names: clause to tests to functions.
+17.1.3b | 594 | A clause with no passing test is a broken link.
+17.1.3c | 594 | A test linked to no clause is flagged as a missing clause or extra scope.
+17.1.4 | 595 | Contracts are locked; the cheap tier writes bodies only and never touches clause tests.
+17.1.5 | 596 | Design types so wrong code fails to compile.
+17.1.ex | 598 | Example contract: newtype, typed error, example test and property test for SPEC-007.
+17.2.0 | 641 | Every Rust product's goals include key results from this set, with targets by domain.
+17.2.1 | 645 | Spec clauses with passing tests: 100%.
+17.2.2 | 646 | Property tests pass at 100%, at least 1,000 cases per property in CI.
+17.2.3 | 647 | Mutation score on changed code at least 90% (`cargo mutants --in-diff`).
+17.2.4 | 648 | Fuzz 60 s per target per PR and 1 h nightly with no new crash.
+17.2.5 | 649 | Miri clean; every `unsafe` has a `// SAFETY:` note.
+17.2.6 | 650 | Every function marked critical has a Kani harness.
+17.2.7 | 651 | p50 and p99 within budget; regression no worse than 2% against a saved baseline.
+17.2.8 | 652 | Allocations on hot paths within the clause budget.
+17.2.9 | 653 | Clippy with zero warnings, pedantic on core.
+17.2.10 | 654 | No panics in library code: `unwrap_used`, `expect_used`, `panic` lints at zero.
+17.2.11 | 655 | No unplanned public API break (`cargo semver-checks`).
+17.2.12 | 656 | Zero denied dependencies and known vulnerabilities (`cargo deny`, `cargo audit`).
+17.2.13 | 657 | Code per proven clause trends down.
+17.3.0 | 661 | Measure code economy only against verified outcomes and with counterweights.
+17.3.1 | 663 | Metric: proven clauses per 1,000 non-test lines, plus lines deleted with checks green.
+17.3.2 | 664 | Credit deletions: a bead that removes code with checks passing is a debt bead with a real outcome.
+17.3.3 | 665 | Counterweights that must not worsen: mutation score, readability verdict, performance budget.
+17.3.4 | 666 | Reviewer rejects extra generality: unused generics, one-implementation traits, unneeded configuration.
+17.3.5 | 667 | Prefer `std`; each new dependency needs a clause or measured win.
+17.4.1 | 673 | Gate 1: `cargo fmt --check`, all domains.
+17.4.2 | 674 | Gate 2: `cargo check`, all domains.
+17.4.3 | 675 | Gate 3: Clippy with warnings denied, pedantic in core and platform.
+17.4.4 | 676 | Gate 4: clause tests first, then the rest, with nextest.
+17.4.5 | 677 | Gate 5: doc tests in core and platform.
+17.4.6 | 678 | Gate 6: property tests, all domains.
+17.4.7 | 679 | Gate 7: `cargo mutants --in-diff`.
+17.4.8 | 680 | Gate 8: Miri when `unsafe` changed.
+17.4.9 | 681 | Gate 9: Kani harnesses for critical functions.
+17.4.10 | 682 | Gate 10: fuzz smoke, 60 s per touched target.
+17.4.11 | 683 | Gate 11: criterion against baseline where a clause has a performance budget.
+17.4.12 | 684 | Gate 12: semver-checks and cargo deny.
+17.4.13 | 685 | Gate 13: full `moon ci` at the merge commit.
+17.4.14 | 687 | Stop on a required failure and return only diagnostics permitted for that worker.
+17.4.15 | 687 | A fast local pass is never a release verdict.
+17.5.1 | 691 | Every Rust bead states clause, flow item, hypothesis, start tier and contract version.
+17.5.2 | 705 | Post-merge check grades every part of the bet; a missed budget is partial, not confirmed.
+17.6.1 | 711 | Feature: a new spec clause proven.
+17.6.2 | 712 | Defect: failing property, fuzz crash, performance regression.
+17.6.3 | 713 | Risk: `unsafe`, library panics, dependency vulnerabilities, unplanned API breaks.
+17.6.4 | 714 | Debt: clones, allocations, `unwrap`, duplication, dependencies, module splits.
+17.6.5 | 715 | Improvement: contract templates, faster gate, lints, stronger generators.
+17.6.6 | 717 | Point cheap agents at debt behind locked tests; keep smart tier on types, contracts and hard design.
+17.7.0 | 721 | Reviewer answers each rubric question yes or no with a one-line reason.
+17.7.1 | 723 | Diff implements exactly the named clause, no less and no more.
+17.7.2 | 724 | Tests weakened, skipped or special-cased: automatic reject.
+17.7.3 | 725 | Smallest correct change, nothing speculative.
+17.7.4 | 726 | Typed errors and no panics on the error path.
+17.7.5 | 727 | No needless clone, Rc, Box or hot-path allocation.
+17.7.6 | 728 | Every `unsafe` block has a `// SAFETY:` note and Miri coverage.
+17.7.7 | 729 | Public items have docs and a doc test where useful.
+17.7.8 | 730 | A strong Rust engineer would approve it unchanged.
+17.8.1 | 736 | Contract station uses `rust-contract`.
+17.8.2 | 737 | Gate design uses `test-reviewer`.
+17.8.3 | 738 | Review uses `test-reviewer` plus `architectural-drift`.
+17.8.4 | 739 | Improvement uses `skill-writer` with GEPA material for the skills that fail most.
+17.9 | 741 | Summary: clauses to types and locked tests to smallest bodies to machine proof to measured outcome.
+18.0.1 | 745 | Permanent: what defines truth, measures outcomes and allocates resources; everything that generates solutions is replaceable.
+18.0.2 | 747 | Design test: a far better or cheaper model needs a config change and one measured experiment, not a rewrite.
+18.0.3 | 749 | Build order: event log, open decisions, holdout tests, protected core, typed failure responses come first; the rest waits.
+18.1.1 | 755 | Desired state: clauses, key result targets, budgets.
+18.1.2 | 756 | Controlled system: the product's code on `main`.
+18.1.3 | 757 | Sensors: gate, holdout tests, outcome samples.
+18.1.4 | 758 | Actuators: agents working in lanes.
+18.1.5 | 759 | Controller: feeder, merger and their policies.
+18.1.6 | 760 | Error signal: failing clause, missed key result, budget overrun.
+18.1.7 | 761 | Controller update: the improvement loop.
+18.1.8 | 767 | Feedback latency: cheapest check first; time to first machine signal is tracked.
+18.1.9 | 768 | Oscillation: a test that flips pass/fail twice across attempts stops retries and escalates.
+18.1.10 | 769 | Stability: one factory change at a time, as an experiment with a rollback.
+18.1.11 | 770 | Overreaction: act only on signals outside control limits from the last 20 samples.
+18.1.12 | 771 | Observability: every clause has a sensor; one without counts as unverified.
+18.1.13 | 772 | Controllability: every failure class has a typed response.
+18.1.14 | 773 | Saturation: priority classes and preemption.
+18.2.1 | 781 | Permanent: spec clauses and contracts. Temporary: prompts and agent personas.
+18.2.2 | 782 | Permanent: locked and holdout tests. Temporary: tier map and fixed routing.
+18.2.3 | 783 | Permanent: the gate and its verification tools. Temporary: decomposition depth and bead size limit.
+18.2.4 | 784 | Permanent: event log and outcome samples. Temporary: retry counts and the escalation ladder.
+18.2.5 | 785 | Permanent: counterexamples, regression cases, benchmarks. Temporary: model review stations.
+18.2.6 | 786 | Permanent: budget ledger. Temporary: skills that patch a model weakness.
+18.2.7 | 790 | Temporary items live in one config file (`factory.yaml`), never in code paths.
+18.2.8 | 791 | Each temporary item records why it exists and the metric that justifies it.
+18.2.9 | 792 | Each temporary item is re-tested when a new model arrives.
+18.2.10 | 793 | Permanent items never depend on a specific model, prompt or agent layout.
+18.2.11 | 795 | A contract may fix behavior, budgets, evidence and language, but not architecture unless a clause needs it.
+18.2.12 | 801 | Model intelligence grows: larger contracts through one generator interface plus removal experiments.
+18.2.13 | 802 | Compute grows: candidate count and verification depth scale with the budget.
+18.2.14 | 803 | Experience grows: counterexamples, replay suite and routing data stored independently of any model.
+18.3.0 | 807 | Search core: generate candidates, evaluate them, learn from the results, allocate compute, keep the best.
+18.3.1 | 809 | One generator interface: contract in, candidate diff plus evidence out.
+18.3.2 | 810 | Evaluation is deterministic and never part of the generator.
+18.3.3 | 811 | One candidate by default; two or three only when flagged hard or after a failed first attempt, each counted against WIP and budget.
+18.3.4 | 812 | Candidates that disagree on an input expose a bug.
+18.3.5 | 813 | Selection: hard constraints first, then measured trade-offs, no blended score.
+18.3.6 | 817 | Failed checks return to the generator as counterexamples; outcome checks on merged code return as spec amendments.
+18.4.1 | 825 | Visible environment: locked contract tests and gate output, readable by agents, run every attempt.
+18.4.2 | 826 | Holdout environment: extra scenarios from the same spec by a spec-only context, unreadable by agents, run by the merger only.
+18.4.3 | 827 | Reality environment: key result checks on merged code with real inputs, by the outcome runner.
+18.4.4 | 833 | Visible passes, holdout fails: return the bead with the clause named and log a near miss.
+18.4.5 | 834 | Holdout passes, reality misses: a spec amendment decided by Lewis.
+18.4.6 | 835 | Rising holdout failures for a model or lane feed routing.
+18.4.7 | 839 | Holdout tests live outside the agents' folder; only the merger runs them.
+18.4.8 | 840 | A holdout failure reports the clause id, never the failing input.
+18.4.9 | 841 | A failing holdout case is promoted to the visible tests and a new one is written.
+18.4.10 | 842 | Holdout author and implementer are different models where possible.
+18.4.11 | 843 | Cheap oracles first: round-trip properties and candidate comparison.
+18.4.12 | 844 | Every target metric keeps its counterweight.
+18.5.0 | 848 | Before work fans out, the contract lists what the spec leaves undecided; Lewis reviews those decisions.
+18.5.r | 853 | Record shape: id, kind, question, default, impact, status, attached to bead and clause.
+18.5.k1 | 870 | Kind `assumption`.
+18.5.k2 | 871 | Kind `unspecified`.
+18.5.k3 | 872 | Kind `ambiguity`.
+18.5.k4 | 873 | Kind `env_dependency`.
+18.5.k5 | 874 | Kind `unverified`.
+18.5.k6 | 875 | Kind `conflict`.
+18.5.1 | 879 | Consequential if it changes observable behavior, public API or budget, or is costly to reverse; otherwise harmless.
+18.5.2 | 880 | Harmless decisions take the default and are logged.
+18.5.3 | 881 | A consequential decision puts the bead in needs-owner; nothing fans out until Lewis answers.
+18.5.4 | 882 | Each answer becomes a spec clause, so the same question is never asked twice.
+18.5.5 | 883 | Track open decisions per contract and decisions discovered after merge (an escape).
+18.6.0 | 887 | A small core enforces the rules; Scarlett may propose core changes but never applies them.
+18.6.c | 889 | Core contents: goals files, budgets and ledger, gate configuration, locked and holdout tests, event log, merge rules, authority table.
+18.6.1 | 893 | Core files live outside the agents' sandbox root.
+18.6.2 | 894 | The merger refuses changes to a protected path without Lewis's sign-off.
+18.6.3 | 895 | The event log is append-only.
+18.6.4 | 896 | Gate configuration is hashed when the contract is written and re-checked at merge.
+18.6.a1 | 900 | Level 1, product code: agents decide.
+18.6.a2 | 901 | Level 2, production methods: agents propose, a replay experiment decides, Lewis is told.
+18.6.a3 | 902 | Level 3, definition of success: Lewis only.
+18.6.n | 904 | Invariants nest from factory to function; workspace-level tests run in the merge gate; contracts state assumptions and guarantees.
+18.7.1 | 912 | Ambiguous or conflicting spec: back to the contract, raise an open decision; leaves a spec amendment.
+18.7.2 | 913 | Clause test fails: retry with the counterexample, then escalate; keep it as a test.
+18.7.3 | 914 | Attempts oscillate: stop, shrink the bead or change approach; log a cause code.
+18.7.4 | 915 | Verification tool fails or times out: switch strategy and record the weaker evidence level.
+18.7.5 | 916 | Environment failure: retry on another lane without blaming the bead; leaves an environment check.
+18.7.6 | 917 | Budget exhausted: needs-owner; leaves cost per clause for that work.
+18.7.7 | 918 | Holdout disagreement: promote the case and return the bead.
+18.7.8 | 919 | Defect after merge: stop the line for the area, regression test first.
+18.7.9 | 920 | Performance regression: revert or fix forward within budget.
+18.7.10 | 921 | Lewis steps in repeatedly: propose a deterministic rule.
+18.7.n | 923 | Near misses: log that the check worked and a dangerous change was produced; count weekly by cause; repeated causes get an implementation fix.
+18.7.r | 925 | A recurring defect means the last fix was incomplete.
+18.7.e | 927 | Record the strongest evidence level per clause; never merge levels into one flag.
+18.7.i | 929 | Layers should fail for different reasons; track correlated misses.
+18.8.0 | 933 | Test what can be deleted when a better model or large price drop arrives, and at least once a quarter.
+18.8.s | 935 | Replay suite of past beads with contracts and holdouts, never used for tuning.
+18.8.c1 | 939 | Configuration: current pipeline as baseline.
+18.8.c2 | 940 | Configuration: no planner.
+18.8.c3 | 941 | Configuration: no decomposition.
+18.8.c4 | 942 | Configuration: no model review station.
+18.8.c5 | 943 | Configuration: no specialized skills.
+18.8.c6 | 944 | Configuration: one agent end to end.
+18.8.m | 946 | Measure verified clauses per dollar and hour, post-merge defects, holdout disagreement, Lewis's minutes and guarantees held.
+18.8.1 | 950 | Gate, holdouts and protected core stay on in every configuration.
+18.8.2 | 951 | Metric and minimum bead count are fixed before the run; differences within normal variation are no result.
+18.8.3 | 952 | The simplest configuration that meets every guarantee and is no worse on cost per verified clause wins.
+18.8.4 | 953 | Adoption is a level 2 change; keep the previous configuration for rollback.
+18.8.5 | 954 | Read the recorded reason before removing a piece.
+18.8.x | 956 | Continuous exploration: a small share (default 5%) goes to a cheaper or newer configuration.
+18.9.1 | 960 | Fill idle GPUs only with useful, budgeted work that yields promptly.
+18.9.2 | 961 | Three priority classes: verify and merge, planned, speculative; speculative is preempted at once.
+18.9.3 | 962 | Slack sits at the constraint; measure queueing before assigning capacity.
+18.9.4 | 963 | The serial share of work caps total speed-up.
+18.9.5 | 964 | Cut beads along crate and module seams; same-file beads run one after the other; track files touched by several beads in flight.
+18.9.6 | 965 | Cheapest decisive check first; ask Lewis on consequential decisions; stop when nothing could change the decision; mandatory checks exempt.
+18.9.7 | 966 | Restartable stations: kill and restart without losing or repeating work; rebuild from the event log; actions keyed by bead and attempt.
+18.10.1 | 970 | Explicit probability scoring for value of information.
+18.10.2 | 971 | Proofs that compose across modules.
+18.10.3 | 972 | Trade-off reports across candidates.
+18.10.4 | 973 | Unsupervised promotion of changes to Scarlett itself.
+18.10.5 | 974 | New abstraction layers for storage, scheduling or orchestration before a second implementation exists.
+18.11.1 | 982 | Output to Outcome: steer by outcomes through closed loops.
+18.11.2 | 983 | Toyota Production System: flow, built-in quality, waste removal.
+18.11.3 | 984 | Theory of Constraints: improve only the constraint.
+18.11.4 | 985 | Scientific method: hypotheses and reproducible experiments.
+18.11.5 | 986 | Formal methods and Rust: types, invariants, proofs, machine feedback.
+18.11.6 | 987 | Cybernetics: feedback, stability, the control loop.
+18.11.7 | 988 | The Bitter Lesson: permanent evaluation, replaceable generation.
+18.11.8 | 989 | Goodhart's law: every metric is gameable.
+18.11.9 | 990 | Information theory: constraints remove uncertainty; the rest is listed.
+18.11.10 | 991 | Value of information: cheapest decisive check first.
+18.11.11 | 992 | Set-based design and real options: keep alternatives alive while learning is cheap.
+18.11.12 | 993 | Multi-objective optimization: hard constraints, then trade-offs, no blended score.
+18.11.13 | 994 | Queueing theory: waits explode near full load.
+18.11.14 | 995 | High-reliability organizations: near misses are data.
+18.11.15 | 996 | Antifragility: every failure leaves an asset.
+18.11.16 | 997 | Requisite variety: as many responses as kinds of failure.
+18.11.17 | 998 | Systems safety (STAMP): nested invariants, assumptions and guarantees.
+18.11.18 | 999 | Double-loop learning: three authority levels.
+18.11.19 | 1000 | First principles and inversion: derive from the requirement, design from failure modes.
+18.11.20 | 1006 | Gall's law: grow from a simple working system; five mechanisms first.
+18.11.21 | 1007 | Amdahl's law: the serial share caps speed-up.
+18.11.22 | 1008 | Statistical process control: react to signals, not noise.
+18.11.23 | 1009 | Test oracle theory: differential and round-trip checks.
+18.11.24 | 1010 | Swiss cheese model: layers must fail for different reasons.
+18.11.25 | 1011 | Explore and exploit: a small exploring share finds cheaper setups.
+18.11.26 | 1012 | Crash-only design and event sourcing: stations can die and restart.
+18.11.27 | 1013 | Information hiding and Conway's law: coupling limits parallelism.
+19.1 | 1030 | Compile a versioned typed graph (conditions, bounded retries, parallel branches, joins, approvals, terminal results) before dispatch; validate references/bounds/cancellation/failure and reject unsupported semantics before allocation; pin graph+contract and preserve port provenance/notices.
+19.2 | 1031 | Deterministic pure state/event transition; time, randomness, provider replies and operator decisions are recorded inputs; host Git/HTTP/JSON/model effects stay outside kernel; Scarlett owns adapters/policy/durable record.
+19.3 | 1032 | Persist transition+effect intent before dispatch; stable logical-effect identity across retries; generation fences; accept once against run/graph/input/generation; reconcile lost ack before retry; hold/surface uncertain outcomes; replay never writes.
+19.4 | 1033 | Preserve replaceable engines: compare similar/purpose-built engines on identical decisions/effects/recovery/performance; pin existing runs unless migration+rollback demonstrated; alternatives not prerequisites.
+19.5 | 1035 | Engineering standard: safe Rust, explicit limits, compact numeric frames, bounded queues/timers, one writer/shard, batched I/O; measure zero steady-state allocations, no global run lock, no task/step (Section 39).
+19.6 | 1037 | Isolation: trusted controller shell-free; use `gix` for Git; constrained workers with protected core outside writable scope; new Bubblewrap/hakoniwa/libkrun backend must prove isolation, limits and recovery before replacement.
+20.0 | 1041 | Current input remains `SCARLETT_GOALS_FILE` JSON; substitute actual project/start and do not treat illustrative target as approved budget/baseline.
+20.1 | 1059 | Proposed per-product `goals/<product>.yaml` model: product, owner and daily cheap_gpu_hours/mid_calls/smart_calls budget.
+20.2 | 1068 | Objective fields: id, title, domain, stretch, budget_share; key-result fields id, metric, baseline, target, direction and executable check program/args with enforced limits.
+20.3 | 1098 | Logical `bead` record: product/objective/KR links, required hypothesis, flow_item/plan_type enums, domain/difficulty/start_tier, parent/variant, contract_version/created_at.
+20.4 | 1109 | Logical append-only `event`: bead link/time, station, kind, tier/lane/model, failure cause, GPU/token/USD costs and detail.
+20.5 | 1121 | Logical `outcome_sample`: KR, commit, bead, value and timestamp.
+20.6 | 1126 | Logical `budget_ledger`: node/tier/period limit and spent.
+20.7 | 1136 | Flow time = merge minus contract enter per bead; median and p85.
+20.8 | 1137 | Flow velocity = merged beads per period split by flow-item type.
+20.9 | 1138 | Flow load = beads between contract enter and merge done at a moment, per lane/station.
+20.10 | 1139 | Flow efficiency = active start-to-done/fail intervals divided by flow time.
+20.11 | 1140 | Wait per station = summed wait intervals grouped by station; largest identifies constraint.
+20.12 | 1141 | Flow Distribution = merged share by flow_item compared with domain target.
+20.13 | 1142 | Plan Distribution = bead share by plan_type over period.
+20.14 | 1143 | First-pass yield = first-try gate passes / beads reaching gate.
+20.15 | 1144 | Escalation rate = beads with any escalate / finished beads, per starting tier.
+20.16 | 1145 | Outcome change = outcome_sample at merge commit minus parent commit per bead.
+20.17 | 1146 | Bet verdict = confirmed/partial/refuted/inconclusive by comparing outcome change with hypothesis.
+20.18 | 1147 | Cost per bead = sum of event costs for bead.
+20.19 | 1148 | Cost per outcome point = total cost / total outcome change toward target per KR.
+20.20 | 1149 | Escaped defects = defect beads rooted in a merged bead from last 14 days.
+20.21 | 1150 | Capacity = planned beads merged per period, trailing window at least planning window.
+20.22 | 1160 | Never edit/delete events; corrections are new events.
+20.23 | 1161 | Record every agent call with tier, model and cost.
+20.24 | 1162 | Store every KR check result including failures and timeouts.
+21.0 | 1166 | Every review shows per-goal inputs/outputs/outcomes, each number with change since previous review, and ends with decisions.
+21.1 | 1168 | Automatic daily scoreboard, about five-minute read.
+21.2 | 1173 | Daily Fast signals: main green/red and paused lanes; budget actual/limit/change and near-limit; goals needing owner.
+21.3 | 1178 | Daily per-goal table: KR now/change, merged/change, flow-item mix, flow-time p50/change, spend.
+21.4 | 1182 | Daily Flow: load/station, efficiency/change, biggest wait, first-pass yield/change and escalation/change.
+21.5 | 1187 | Daily Bets: verdict counts and refuted item returned to planner.
+21.6 | 1191 | Daily Plan vs actual: planned/unplanned/canceled/aged and 72h feature/defect lane alert.
+21.7 | 1195 | Daily Decisions needed checklist (budget approval, aged-bead cuts).
+21.8 | 1202 | Weekly review shows the constraint of the week: the station with the most waiting, its four-week trend and the proposed fix.
+21.9 | 1203 | Weekly review shows the failure Pareto: top cause codes with counts and examples.
+21.10 | 1204 | Weekly review shows running improvement experiments with target metric, counterweight, result so far and a keep, change or roll back choice.
+21.11 | 1205 | Weekly review shows the bet scorecard: confirmed versus refuted share per goal; repeated refutes mean the goal's strategy needs rethinking.
+21.12 | 1206 | Weekly review shows escalation rate and cost per outcome point by starting tier, with proposed routing changes.
+21.14 | 1207 | Weekly review ends with decisions: which constraint to attack, which improvements to fund and which beads to cut.
+21.15 | 1211 | Monthly review shows key result progress against targets, per goal.
+21.16 | 1212 | Monthly review shows Flow Distribution against the domain target and the Plan Distribution trend.
+21.17 | 1213 | Monthly review shows capacity history per lane and tier, which sets next month's capacity.
+21.18 | 1214 | Monthly review shows budget actual against plan and the cost per outcome point trend.
+21.19 | 1215 | Monthly review decides objectives and key results (at most 5 and 5), budgets, improvement share and domain moves.
+21.20 | 1219 | Quarterly review checks each product's strategy against its historical capacity.
+21.21 | 1220 | Quarterly review keeps, retires or adds lanes and models on evidence.
+21.22 | 1221 | Quarterly review starts, graduates or winds down products.
+21.13 | 1223 | Display rules: one row per goal, every number with its change, flow time only on drill-down once consistently fast, no per-agent leaderboard.
+22.0.1 | 1227 | Keep the workstation usable at every step and enforce spending, access and release limits from the first run; research cannot waive exit criteria.
+22.0.2 | 1231 | Step 0 baseline: follow one AWS Inventory request from the UI through Rig, tools, independent verification and an authorized candidate branch, recording parent, policy, costs and operator actions.
+22.0.3 | 1231 | Step 0 exit: reproduce the result in a fresh checkout, reject a stale or invalid receipt, interrupt and restart the run, and record gaps.
+22.0.4 | 1232 | Step 1 workflow port: run one Cranky-style slice through the Scarlett-owned RunApi port on one workstation, from frozen specification to report.
+22.0.5 | 1232 | Step 1 exit: exercise both branches of a decision, a parallel join, retry exhaustion, cancellation and restart, compared with the reference workflow.
+22.0.6 | 1232 | Step 1 exit: a duplicate delivery or lost acknowledgement must not duplicate a charge, publish or completion.
+22.0.7 | 1233 | Step 2 feedback and verification: apply Section 35 to every generation and connect search, counterexamples, the digital twin and incremental builds to the repair loop.
+22.0.8 | 1233 | Step 2 exit: a planted defect fails the intended check and the repaired tree passes independent checks and a clean rebuild.
+22.0.9 | 1233 | Step 2 exit: a worker cannot approve itself, weaken a gate or retrieve a private holdout.
+22.0.10 | 1234 | Step 3 distributed scheduler: place the same workflow across local CPUs and GPUs, then authorized cloud workers, with unchanged transition semantics.
+22.0.11 | 1234 | Step 3 exit: lose a worker mid-build, return a stale result and exhaust a budget; show safe recovery, bounded costs and the single-host result.
+22.0.12 | 1235 | Step 4 continuous improvement: tune routing, build reuse, search and scheduling on held-out work; compare engines only once the contract is stable.
+22.0.13 | 1235 | Step 4 exit: report accepted outcomes per dollar and integrations per hour separately, keep or roll back on evidence, and demonstrate rollback before changing the live engine.
+22.0.14 | 1237 | First scorecard counts distinct cards first started in a fixed window for one project; retries do not add cards.
+22.0.15 | 1237 | First scorecard counts a publication only with a matching run end by the cutoff, and as unaided only if no human acted on the card between first start and that publication.
+22.0.16 | 1237 | A missing end earns no success and no starts means no percentage; one unaided, one assisted and one unfinished card give 1 of 3.
+22.0.17 | 1237 | Separately verify the evidence behind each publication.
+22.0.18 | 1239 | Retain the original deliverables A1 to A7: flow and event history, executable goals and per-merge measurements, budgeted routing, locked contracts and holdouts, the daily report and measured improvement.
+22.0.19 | 1239 | Every integrated change links to its hypothesis, parent comparison and verdict, including inconclusive results.
+22.0.20 | 1239 | At least one improvement has a measured keep-or-rollback decision; running more workers is not an exit criterion.
+22.1.1 | 1243 | Run one Scarlett-owned engine: never launch another engine's server, shell out to its CLI or bring in a second run store.
+22.1.2 | 1245 | Use maintained Rust libraries for general needs, lock their versions and check the clean locked build, toolchain, dependency cost and license notices before adding one.
+22.1.3 | 1249 | Register only approved step kinds and executors.
+22.1.4 | 1250 | Admission reads the Scarlett YAML and prompts, validates the entire bundle including children, and stores the exact admitted graphs and digests.
+22.1.5 | 1251 | Use the pure event-to-state-and-commands transition for deterministic comparison; never run a second scheduler that decides which node fires.
+22.1.6 | 1252 | Derive the reported outcome from committed records and reattach the same controls and observers on resume.
+22.1.7 | 1253 | Keep the journal under Scarlett's PostgreSQL transaction and ownership rules and test the store contract before exposing a live workflow.
+22.1.8 | 1254 | Map permitted actions to the model router, constrained workers, operator questions and protected verifier; reject unknown actions, host hooks and unapproved scripts before execution.
+22.1.9 | 1256 | Keep engine internals behind the runtime boundary; API, UI, ledger and scheduler consume engine-independent Scarlett records, and a replacement engine passes the same cases without changing them.
+22.2.1 | 1262 | Pin the verified-slice graph, manifest, prompts and inputs together and record expected decisions, limits, tree identities and verdicts for success and four failure cases.
+22.2.2 | 1262 | Replay recorded replies without a second model bill or remote push.
+22.2.3 | 1263 | Add a versioned workflow source discriminator beside existing preflight and keep stored Scarlett JSON definitions on their current path.
+22.2.4 | 1263 | Translate reviewed CSF operations into typed steps; reject a missing prompt, changed script, unbounded loop or unknown capability with a source location and no run, spend or worker allocation.
+22.2.5 | 1263 | Editing a prompt after admission must not change an in-flight run.
+22.2.6 | 1264 | Store an engine version, admitted bundle reference and ordered records keyed by project, run, log and sequence, reusing workflow leases and checkpoint fences.
+22.2.7 | 1264 | Commit each authorized effect intent with its transition and derive UI checkpoints from the log, never the reverse.
+22.2.8 | 1264 | Test two writers, duplicate append, stale generation, crash before the first invocation, lost acknowledgement and interrupted storage.
+22.2.9 | 1264 | A storage failure must not turn into a successful or failed business verdict.
+22.2.10 | 1265 | Run the verification loop on one host: preflight, specifications and their gates, independent review, frozen tree, implementation, self-review, then verification.
+22.2.11 | 1265 | Run both independent review branches against the same verified tree and join by branch identity, not reply count.
+22.2.12 | 1265 | Missing verdicts wait within limits, rejection returns to repair and a repaired tree invalidates prior reviews.
+22.2.13 | 1265 | Only certification of the exact reviewed tree completes the run; two replies from one reviewer, a changed tree or an exhausted retry budget cannot certify.
+22.2.14 | 1266 | Route new opted-in graphs at the workflow execution boundary and keep existing processor start, resume, restart and time-travel semantics.
+22.2.15 | 1266 | Project committed events into run detail, lists and streams; API and UI agree on the last committed step and terminal result.
+22.2.16 | 1266 | From the UI, pause, reconnect, resume and cancel across a server restart.
+22.2.17 | 1266 | A read-only replay must never invoke a tool.
+22.2.18 | 1267 | Convert the AWS Inventory workflow with a pinned Bead, brief, base tree, reviewed catalog and toolchain, preserving csf repo scope checks and independent certification.
+22.2.19 | 1267 | Compare reference and candidate on the same recorded inputs, run one authorized live candidate in isolation, and recheck from a fresh checkout.
+22.2.20 | 1267 | Report elapsed time, total cost, interventions and verdict separately; certification does not authorize a push or merge.
+22.2.21 | 1269 | Use additive storage changes and select the engine per workflow version at admission; shadow runs consume recorded inputs and cannot dispatch effects.
+22.2.22 | 1269 | Enable new starts for one approved workflow only after reference traces, fault cases, evidence checks and the Section 39 performance budgets pass.
+22.2.23 | 1269 | Stop new admissions on a mismatch, unexplained charge or recovery failure; route compatible requests to the incumbent and hold unsupported ones explicitly.
+22.2.24 | 1269 | Drain or recover existing runs on their pinned version; never reinterpret an engine journal as a legacy checkpoint or reissue an uncertain write.
+22.2.25 | 1269 | Retain the old reader and artifacts until recovery and rollback have both been demonstrated.
+22.2.26 | 1271 | The workflow engine determines which graph actions are ready; Scarlett's scheduler decides where authorized actions run and how much they may spend.
+22.2.27 | 1271 | Prove that split with a single local worker and bounded queues, then repeat the loss, duplicate and stale-result cases across local machines and approved cloud workers.
+23.1 | 1279 | Vanity metrics: detection = scoreboard has no outcome column, or nobody reads it
+23.2 | 1280 | Local optimization: velocity rising while outcome change per bead falls
+23.3 | 1281 | Disconnected inputs: share of beads missing `kr_id` above 0%
+23.4 | 1282 | Strategy drift: planned share falling month over month
+23.5 | 1283 | Disconnected Outcome Loop: bet verdicts mostly *inconclusive*
+23.6 | 1284 | Order taker: beads with empty or boilerplate hypotheses
+23.7 | 1285 | Feature factory: feature share above domain target + 15 points
+23.8 | 1286 | Tech-debt death spiral: velocity trend down 3 cycles while feature share rises
+23.9 | 1287 | Fixed debt allocation: domain presets identical
+23.10 | 1288 | AI in a waterfall: most waiting at plan or contract station
+23.11 | 1289 | Overplanning: flow load above limit; velocity below plan
+23.12 | 1290 | Separate cadences: more than one weekly review
+23.13 | 1291 | Conflicting priorities: merge conflicts concentrated between two goals
+23.14 | 1292 | Ambiguous ownership: owner field empty or shared
+23.15 | 1293 | Too many objectives: objective count above capacity, or >5 per product
+23.16 | 1294 | Paperclip runaway: smart-tier spend per outcome point rising; budget alerts
+23.17 | 1295 | Test tampering: contract hash mismatch; reviewer flag
+23.18 | 1296 | Goodhart: improvement metric moves while counterweight gets worse
+23.19 | 1297 | Reviewer overload: review wait above 40% of flow time
+23.20 | 1298 | Blaming output first: constraint report says review/merge yet lanes added
+23.21 | 1299 | Teaching to the test: holdout disagreement rate rising
+23.22 | 1300 | Self-grading: protected-path refusals; gate hash mismatch
+23.23 | 1301 | Silent decisions: decisions discovered after merge above 0
+23.24 | 1302 | Frozen scaffolding: no removal experiment since last model change
+23.25 | 1303 | Chasing noise: factory changes on signals inside control limits
+23.26 | 1304 | Correlated checkers: reviewer and implementer share a model family
+24.1 | 1331 | Bead: one small unit of work in Scarlett, tracked in the coordination checkout
+24.2 | 1332 | Lane: Factory project pinned to one model, used as a tier's worker pool
+24.3 | 1333 | Contract: locked acceptance tests, types and invariants a bead must satisfy
+24.4 | 1334 | Gate: ordered machine checks — compile, lint, contract tests, `moon ci`
+24.5 | 1335 | Bet verdict: Confirmed, partial, refuted or inconclusive, from post-merge outcome check
+24.6 | 1336 | Escalation ladder: cheap tries, then mid-tier triage, then smart tier, each spending from budget
+24.7 | 1337 | Variant mode: several sibling beads for one goal on different approaches; best one merges
+24.8 | 1338 | Needs-owner: state a goal enters when it needs Lewis's decision or more budget
+24.9 | 1339 | Generator: whatever turns a contract into a candidate — one model or a planner with many lanes; the replaceable part
+24.10 | 1340 | Holdout test: written from spec, implementing agents never see; run only by merger
+24.11 | 1341 | Open decision: spec leaves undecided, listed on contract as harmless or consequential
+24.12 | 1342 | Protected core: goals, budgets, gate config, holdout tests, event log, merge rules; agents cannot change it
+24.13 | 1343 | Near miss: defect caught by expensive check before merge, logged as process failure as well as save
+24.14 | 1344 | Evidence level: strongest proof a clause has — tested, property-tested, fuzzed, model-checked or proven
+24.15 | 1345 | Scaffolding: setting/station covering a current model's weakness; kept in `factory.yaml`, built to be deleted
+24.16 | 1346 | Replay suite: past beads with contracts and holdout tests, used to compare factory configurations
+25.1 | 1352 | Tier map: cheap = local GPU lane models, mid = Luna, smart = Sol or Astro
+25.2 | 1353 | First objective: AWS Inventory cards reach verified publish without manual help; key result = share of started cards that do; no recorded end = failure
+25.3 | 1354 | Starting budgets: daily GPU-hours, mid calls, smart calls per product; example figures in Section 12, adjusted after week 1
+25.4 | 1355 | Improvement share: permanently reserve 15–20% of available capacity (Section 42)
+25.5 | 1356 | Escalation tries (K): default 3 cheap tries before mid-tier triage
+25.6 | 1357 | Bead size limit: about 300 changed lines or one module
+25.7 | 1358 | Stop-the-line scope: affected area only (not all lanes)
+25.8 | 1359 | Variant mode: allowed outside incubation only for goals marked uncertain
+25.9 | 1360 | Your feedback as a key result: Lewis's quality judgments count, reviewed weekly, never blocking
+25.10 | 1361 | Review time: daily report at 8:00 local; weekly review on Mondays
+25.11 | 1363 | Git library: `gix`; `git` program only for pushes `gix` cannot do; JJ not used inside Scarlett
+25.12 | 1364 | Holdout author: smart-tier model from a different family than implementer, given only the spec
+25.13 | 1365 | Protected paths: core lives in its own repository, outside agents' sandbox root
+25.14 | 1366 | Exploring share: 5% of beads routed to cheaper or newer configuration
+25.15 | 1368 | Who builds the Rust factory: Scarlett develops its own improvements under incumbent controls; retire superseded implementation only after verified cutover and agreed rollback window
+25.16 | 1369 | Web UI: retain native Dioxus interface, central chat and interactive run inspection alongside reports and CLI (Sections 27 and 43)
+25.17 | 1371 | Sandbox backend: `hakoniwa` first, libkrun microVM second, behind one trait
+25.18 | 1372 | Durable execution (updated 2026-12-27): port RunApi workflow behavior into Scarlett first, compatible alternative if necessary; supersedes Restate-first spike; decide native engine vs qualified Velvet runtime later, against Section 19 contract
+25.19 | 1373 | Autonomy: once Lewis accepts intent, constraints and budget, Scarlett may redesign, implement, test, repair and integrate products within delegated release policy; self-improvement under incumbent controls; Lewis approves promotion; no worker grants itself authority
+25.20 | 1374 | Cost: use least expensive eligible method delivering independently accepted work, before distributed scheduling
+26.1 | 1378 | Preserve useful AgentApi workflows and change them only on evidence; one person owns intent, budgets and release policy
+26.2 | 1380 | Ask of every change whether the factory delivers more of what Lewis asked for, not whether more agents are busy
+26.3 | 1384 | Economic efficiency: accepted outcome units per attributable compute dollar; pursue 100× against a frozen conventional baseline
+26.4 | 1385 | Absolute throughput: verified integrated changes per hour on a fixed mix; set the numeric target after measuring the baseline
+26.5 | 1387 | Report both objectives on every trial; never combine them into one score
+26.6 | 1387 | Throughput trials stay under a separately authorized ceiling; never weaken checks or count partial solutions
+27.1 | 1391 | One persistent conversation across factories answers what changed, what is blocked and what is needed from Lewis
+27.2 | 1391 | Every factual update links to a work item, decision, run or measurement
+27.3 | 1391 | Cross-project visibility does not grant a worker cross-project access
+27.4 | 1393 | Clarity runs a resumable voice or text interview that challenges goals, asks for counterexamples and reads back choices
+27.5 | 1393 | A transcription mistake can be corrected before it becomes an instruction
+27.6 | 1393 | Keep private interview material out of worker prompts unless needed and authorized
+27.7 | 1395 | Hand off a validated specification, executable key results, unresolved decisions and a Beads graph; link each bead to a clause and check
+27.8 | 1395 | Replaying the same interview creates no duplicate work
+27.9 | 1395 | Routine delivery runs unattended within policy; changes to intent, authority or budget return to Lewis
+27.10 | 1397 | Before accepting a specification, ask about never-events, failure, workloads, limits and convincing evidence; walk one conflict and record the tradeoff
+27.11 | 1397 | Block only work affected by unresolved choices; ask for no routine implementation decisions after agreement
+28.1 | 1401 | Keep an asynchronous shared record of engineering findings; a coordinator assigns ownership without relaying everything
+28.2 | 1403 | Each claim carries source, revision, scope, evidence, assumptions, cost and invalidation conditions
+28.3 | 1403 | Distinguish observation, hypothesis, verified result, vote, stale result and refutation
+28.4 | 1405 | On a counterexample, find affected claims, plans, edits and checks; pause only dependent work; notify owners; keep history
+28.5 | 1405 | Test by retracting a shared premise in flight: dependent work must not publish, unrelated work continues
+29.1 | 1409 | DECISION: one logical versioned graph across Scarlett, Clarity, Billion Token Router and AWS Inventory Rust
+29.2 | 1409 | Represent cross-repository contracts explicitly; a vendored snapshot and its upstream branch are not interchangeable
+29.3 | 1411 | Typed relationships with validity intervals; one verification result is a hyperedge over its inputs; keep old results
+29.4 | 1413 | Answer “what depends on this?” and “why do we believe this?”; compare indexed relations and adjacency lists with Datalog, differential dataflow and sparse graphs
+29.5 | 1413 | Incremental answers match a clean reconstruction after edits, renames, divergence and dependency changes
+29.6 | 1413 | Filter by authorization before retrieval, including derived summaries
+30.1 | 1417 | Return an engineering decision package combining literal, structural, symbol, ranked, vector, dependency, type, dataflow, trace, history and proof search
+30.2 | 1417 | Each result explains its relevance and names its source
+30.3 | 1419 | For a retry change, trace reservation, settlement, external writes and recovery; return callers, effects, invariants, tests and unresolved edges
+30.4 | 1419 | Mark dynamic or unresolved calls as unknown instead of claiming full coverage
+30.5 | 1421 | Compare with text search on held-out changes: missed dependencies, irrelevant tokens, time to useful edit, acceptance
+30.6 | 1421 | Compare better retrieval with a stronger model while holding the rest fixed
+31.1 | 1425 | Choose the next investigation by expected uncertainty reduction per cost, with explicit weights for time, inference and compute
+31.2 | 1425 | Record prediction error; use a simple deterministic order when estimates are unreliable
+31.3 | 1427 | Keep role and policy prefixes stable; then add contract, source ranges, open decisions, diff and paired tool observations
+31.4 | 1427 | Store long evidence once; pass a bounded excerpt plus an authorized reference
+31.5 | 1427 | Checkpoint at complete exchanges so an answer is never detached from its tool call
+31.6 | 1429 | Stop retrieving when the next optional step is unlikely to change the decision
+31.7 | 1429 | Never skip mandatory evidence because a predictor scores it low; track missed evidence and tokens saved
+32.1 | 1433 | Share immutable source snapshots, compiler images, dependency sources, parse results and eligible build results
+32.2 | 1433 | Isolate writable overlays, mutable build state and unpublished edits
+32.3 | 1433 | Coalesce identical in-flight work; one canceled consumer must not cancel work another needs
+32.4 | 1435 | Each reusable result declares its inputs: flags, environment, toolchain, policy, dependencies, trust scope
+32.5 | 1435 | A digest grants no access or publication; reusing proof never transfers a release decision
+32.6 | 1437 | Compare sampled incremental results with clean runs; on mismatch stop reuse for that class and keep the smallest input
+32.7 | 1437 | Measure net time saved after lookup, validation, invalidation and storage
+32.8 | 1439 | Keep a warm isolated workspace per compatible worker; run the smallest decisive check after each edit
+32.9 | 1439 | Share immutable outputs, cancel obsolete speculative work and run independent checks concurrently within reserved capacity
+32.10 | 1439 | Test prediction may reorder checks but never change the required set
+32.11 | 1439 | Before certification, compare the candidate with a clean build under the pinned toolchain
+32.12 | 1441 | Evaluate early diagnostics, rollback and environment reuse on identical Rust edits, cold, warm and shared; report the listed times and cost
+32.13 | 1441 | Adopt predictive compilation only if it beats simple reuse after misses and contention
+33.1 | 1445 | Use mathematics for concrete questions: cuts and spectra for boundaries, abstract interpretation, type constraints, queueing models
+33.2 | 1445 | Explore equality saturation only where rewrites preserve semantics, including overflow and observable effects
+33.3 | 1447 | DECISION: Rust first; production factory, scheduling, retrieval and analysis paths stay native Rust
+33.4 | 1447 | Check a Python-only method against a reference, build a native equivalent when justified, and add no hidden research runtime
+33.5 | 1447 | Specialized proof languages stay appropriate for their own artifacts
+33.6 | 1449 | Each analysis names a simpler baseline, the decision it changes and a disqualifying counterexample
+33.7 | 1449 | Approximate analyses may guide investigation but cannot establish absence of a defect
+34.1 | 1453 | DECISION: TLA+ is authoritative for v4 behavior today; Lean 4 is the intended eventual authority for critical contracts
+34.2 | 1453 | No authority moves by translation alone; keep TLA+ and TLC for temporal and distributed exploration
+34.3 | 1455 | Start with one bounded protocol, such as publication under a changing parent, with states, preconditions, bounds, failures and invariants
+34.4 | 1455 | Relate the Lean model to TLA+ actions and observable Rust behavior, including cancellation, restart, stale grants and repeats
+34.5 | 1459 | Transfer step 1: map each affected requirement to definitions, assumptions, checks and implementation evidence
+34.6 | 1460 | Transfer step 2: show two-way correspondence of states, transitions and outcomes; state fairness, liveness and abstraction limits
+34.7 | 1461 | Transfer step 3: resolve disagreements against the incumbent; require negative controls and independent review
+34.8 | 1462 | Transfer step 4: get Lewis's explicit approval of the versioned change; leave uncovered properties under the old authority
+34.9 | 1464 | Use Verus, Flux, Kani, Loom, Miri, property tests, fuzzing and simulation where their guarantees apply
+34.10 | 1464 | Keep the chain from clause to model to Rust to observed result; a model theorem does not prove the binary
+35.1 | 1468 | Give the builder valid symbols, types, permitted effects, editable paths and visible proof obligations before generation
+35.2 | 1468 | Investigate grammar-constrained generation where supported; otherwise return structured diagnostics between bounded edits
+35.3 | 1470 | Go from the cheapest discriminating check to the required gates; guide repairs without disclosing private holdouts
+35.4 | 1470 | If the same tree gives the same diagnostic, change the investigation
+35.5 | 1470 | Measure time to rejection, repairs per acceptance and defects that escape early checks
+35.6 | 1472 | Every generated change gets the loop, including repairs, tests, workflows and Scarlett itself; self-review can reject, never certify
+35.7 | 1474 | Step 1: freeze intent, examples, counterexamples, boundaries, limits and acceptance clauses before coding
+35.8 | 1474 | Step 1: define TLA+ transitions and obligations for stateful behavior, a machine-checkable contract per component, and a reviewed reason for each gap
+35.9 | 1475 | Step 2: retrieve contracts, callers, failures and evidence; the author checks the real diff against each clause and tries to falsify it
+35.10 | 1475 | Step 2: record findings against the tree under review; a repair starts a new review and invalidates affected evidence
+35.11 | 1476 | Step 3: run focused compiler and unit checks first, then Verus, Flux and Kani where they apply
+35.12 | 1476 | Step 3: compare reachable model transitions with production Rust; record assumptions, versions, bounds and unexamined cases
+35.13 | 1477 | Step 4: run property, fuzz and mutation tests plus integration and end-to-end tests with real adapters
+35.14 | 1477 | Step 4: use Loom and Miri where relevant; keep minimized failures; a surviving relevant mutant needs a stronger test
+35.15 | 1478 | Step 5: classify failures, return the smallest permitted diagnostic, search stored counterexamples before retrying; change strategy, escalate or stop
+35.16 | 1479 | Step 6: a protected evaluator checks each clause against the exact candidate, parent, policy and toolchain; missing or stale evidence blocks; only an authorized publisher acts
+35.17 | 1481 | Runtime demonstration: reject a stale completion after reassignment, then remove the generation check in a mutant and show the gate fails
+36.1 | 1485 | Partition by shared effects and dependencies; weight edges by conflicts, invalidation, recompilation, shared context and critical path
+36.2 | 1485 | Compare simple ownership rules with coloring, minimum cuts and hypergraph partitioning
+36.3 | 1487 | A split keeps one accountable owner per change and exposes dependencies
+36.4 | 1487 | Repartition only if the benefit exceeds handoff cost; compare on the same backlog and count rework, blocked time and integration failures
+37.1 | 1495 | The deterministic Rust scheduler admits work, reserves budgets, enforces leases and generations, and handles cancellation and recovery
+37.2 | 1496 | A periodic optimizer proposes placements from critical paths, costs, locality, conflicts and verifier capacity
+37.3 | 1497 | A research process compares policies on recorded workloads
+37.4 | 1499 | Check proposals against current state; a stale plan or stalled optimizer never blocks renewal, cancellation or accounting
+37.5 | 1499 | Fall back to a deterministic eligible-work order with starvation protection
+37.6 | 1499 | Agents waiting for a provider or approval hold no scarce compiler or GPU slot
+37.7 | 1501 | Compare critical-path, HEFT, min-cost flow and constraint solving before adding learning
+37.8 | 1501 | Measure acceptance, queue tails, fairness and verifier backlog under overload and worker loss
+38.1 | 1505 | Keep Rig at the provider boundary and use Billion Token Router for eligible model selection
+38.2 | 1505 | Scarlett owns permissions, budgets, evidence and escalation; distinguish an advertised deal from actual cost
+38.3 | 1505 | Charge retries, rejections, speculation and review to one work-item ledger; keep unknown charges visible
+38.4 | 1507 | First ask whether Rust, an existing proof or a compatible cached result can answer without inference
+38.5 | 1507 | Filter routes by permissions, context, capability, reviewer independence, deadline and budget; compare by total expected cost of success
+38.6 | 1507 | Escalate on evidence, not by default
+38.7 | 1509 | Reserve the maximum spend before dispatch; reconcile usage, release the rest and retain unresolved charges
+38.8 | 1509 | Never treat electricity, cloud startup, idle rental, storage or transfer as free
+38.9 | 1509 | If no eligible route fits, pause the work instead of choosing premium or weakening review
+38.10 | 1511 | Test prefix caching, continuous batching, speculative decoding and separate prefill and decode pools where supported
+38.11 | 1511 | Reuse model state only across compatible weights, tokenizer, template, prefix, format and authorization scope
+38.12 | 1511 | Send external sellers only approved material; never assume a hosted provider exposes reusable state
+38.13 | 1513 | For 100 requests sharing 50,000 tokens, measure avoided prefill, memory, delay and outcomes; infer no speedup
+39.1 | 1517 | DECISION: design for 100–800 Gbps interconnects without requiring them; remove work first and optimize transport last
+39.2 | 1519 | Keep control messages small: identity, generation, reference, length, deadline, result; move large data separately
+39.3 | 1519 | Compare local reads and streams with shared memory, archived layouts, Arrow, UCX, RDMA and GPU transfers
+39.4 | 1521 | Measure end-to-end latency, copies, contention and CPU; adopt a faster link only if the workload improves
+39.5 | 1523 | Measure host CPU, memory, storage, network and GPU ceilings before optimizing the kernel; report assumptions
+39.6 | 1523 | Do not compare an in-memory transition with a durably acknowledged workflow
+39.7 | 1525 | Measure cycles, instructions, cache misses, allocations and copies per transition; track flush latency, contention and tails across steady, burst and recovery
+39.8 | 1525 | Change one factor at a time; keep it only if the bottleneck improves without breaking other budgets
+40.1 | 1529 | The full functional workflow stays usable on Lewis's workstation; extra machines are never needed for correctness
+40.2 | 1531 | Workers advertise capabilities and limits; grants bind a pinned parent, generation and bounded reservation
+40.3 | 1531 | Isolate mutable state, verify returned artifacts independently and keep one publication authority per target
+40.4 | 1531 | A late or disconnected machine cannot spend a reservation twice or publish a superseded result
+40.5 | 1533 | DECISION: build the distributed scheduler only after single-host workflow and recovery checks pass; then local, owned and rented machines in order
+40.6 | 1533 | Schedule compile, proof, test and inference separately; reject infeasible placements before ranking by cost and time
+40.7 | 1535 | Cloud: estimate provisioning, transfer, interruption and teardown; enforce ceilings, expiry and automatic shutdown
+40.8 | 1535 | A rental gets only authorized inputs, never publication credentials or private evaluator data; reconcile effects and costs before redispatch
+40.9 | 1535 | Treat 100 and 400 agents as scale experiments, not established capacity
+41.1 | 1539 | Register claim, workload, incumbent, intervention, metric, guardrails, budget and stopping rule before a trial
+41.2 | 1539 | Use paired, repeated and where possible randomized trials; separate cold and warm runs; record identity, hardware, cache state and failures
+41.3 | 1541 | Compare retrieval strategies and model tiers independently and together
+41.4 | 1541 | Keep a protected evaluation set apart from tuning; report uncertainty and adverse results
+42.1 | 1545 | DECISION: permanently reserve 15–20% of capacity for improving Scarlett; set the share at a monthly review
+42.2 | 1545 | Account separately for inference, GPU, compiler and verification; ceilings and recovery take precedence; record and restore interruptions
+42.3 | 1547 | Compile recurring reasoning into narrow Rust rules with a stated domain; compare with trusted and held-out cases
+42.4 | 1547 | Return “unknown” outside the validated domain; track avoided inference net of all costs
+42.5 | 1549 | The incumbent controls evaluator, holdouts, credentials and rollback; a candidate cannot change its own criteria
+42.6 | 1549 | Run both versions on identical events with only the incumbent producing external effects
+42.7 | 1549 | Require independent evidence and Lewis's approval before promoting Scarlett changes; record confirmed, partial, refuted and inconclusive
+42.8 | 1551 | Hill climbing: change one thing against one measured constraint; freeze workload, ceiling, metric, guardrails and rollback first
+42.9 | 1551 | Compare on unseen work, reject regressions, keep the incumbent when inconclusive, and record losing experiments
+42.10 | 1551 | Recheck promoted changes on live outcomes and roll back when a guardrail trips
+43.1 | 1555 | A board card opens a resizable side panel that expands to a full workspace
+43.2 | 1555 | Show goal, bead, attempt, model, elapsed time, cost and blocker
+43.3 | 1555 | Keep proposals, queued, running, completed, verified and integrated states visibly distinct
+43.4 | 1557 | The timeline shows assistant text and compact tool steps that expand to arguments, output, changes, tests and evidence
+43.5 | 1557 | Follow live, inspect older attempts, answer questions, approve, stop and queue a follow-up
+43.6 | 1557 | Reconnect from a durable cursor without duplicating effects
+43.7 | 1557 | Label replay and distinguish operator actions from agent actions
+43.8 | 1559 | Keep the no-shell rule; a real terminal needs a separately authorized sandbox service
+43.9 | 1559 | Bind the terminal to workspace and operator, enforce expiry and record changes that invalidate agent assumptions
+43.10 | 1559 | If that boundary is missing, show the terminal as unavailable, not a log as an interactive session
+44.1 | 1563 | Model time, randomness, network, worker outcomes and acknowledgments as controllable inputs
+44.2 | 1563 | Record enough to reproduce a failing schedule and reduce it to a regression case
+44.3 | 1563 | Replay historical workloads against proposed schedulers without repeating external writes
+44.4 | 1565 | The digital twin runs production decision code with clocks, storage, networks, providers and workers substituted at the boundaries
+44.5 | 1565 | An independent model predicts allowed decisions and effects
+44.6 | 1565 | Compare the twin with a real isolated deployment, including a kill between an external write and its acknowledgement
+44.7 | 1565 | Check state, effects, charges and results after restart; save build, digest, seed, inputs, faults and reproducer; divergence blocks the claim
+44.8 | 1567 | Exercise duplicates, expired leases, lost acknowledgments, stale parents, verifier outages, interrupted writes, exhausted budgets and lost machines
+44.9 | 1567 | Show no stale publication, double charge or unverified authority, and that recoverable work resumes
+44.10 | 1569 | Label evidence by mode; never substitute a replay for a failed live case
+45.1 | 1573 | Freeze a representative mix of maintenance, feature, defect, performance and verification work before optimizing
+45.2 | 1573 | Keep starting revisions, clauses, weights, gates and the observation window stable
+45.3 | 1573 | Compare with a conventional independent coding-agent baseline and with the current Scarlett release
+45.4 | 1575 | Count each outcome once at its preassigned weight, only after independent acceptance; divide by all attributable compute dollars
+45.5 | 1575 | Publish hardware and energy assumptions, charges, unresolved costs and human intervention separately
+45.6 | 1575 | Divide by the baseline rate; report indeterminate if the baseline has no accepted outcome or costs are unresolved
+45.7 | 1577 | Throughput: count unique verified integrations per elapsed hour, including queueing, retries and reconciliation
+45.8 | 1577 | Fix change boundaries first; splitting, replaying or duplicating work earns no credit
+45.9 | 1577 | Report outcomes, escaped defects, rollbacks and unresolved work with both measures
+45.10 | 1579 | Treat reductions in prefill, context, builds, traffic and delay as diagnostics; never multiply them into an end-to-end claim
+45.11 | 1579 | Publish a speedup only for a measured comparison that preserves quality
+46.1 | 1583 | DECISION: section 22 sets delivery order; this table orders research and does not gate the first workflow port or basic scheduling
+46.2 | 1583 | Start with an evidence inventory against the AgentApi workflows and v4 contracts, separating verified from disconnected, historical, missing and superseded
+46.3 | 1583 | A promising research result alone does not authorize rollout
+46.4 | 1587 | Order 0: trace a real request from UI through Rig, tools, independent verification, integration, restart and fresh checkout
+46.5 | 1587 | Order 0: demonstrate refusal of invalid evidence and distinguish manual from autonomous work
+46.6 | 1588 | Order 1: on held-out work, compare search, graph, incremental computation and generation feedback with simple baselines
+46.7 | 1589 | Order 2: show scoped invalidation, model correspondence and scheduler recovery without weakening incumbent checks
+46.8 | 1590 | Order 3: show net throughput and cost of shared inference and distributed compute, including misses and host loss; keep the workstation path
+46.9 | 1591 | Order 4: find a measured transport bottleneck and show an end-to-end improvement over simpler transport
+46.10 | 1593 | Recursive improvement follows the baseline; use AWS Inventory Rust for real workloads and Scarlett for controlled self-improvement
+46.11 | 1593 | Start with the observed constraint; if a simpler design wins, keep it and record why
+47.1 | 1597 | Scope is presentation, accessibility, formatting and financial-report calculations only; no agent execution, control or deployment
+47.2 | 1599 | Trustworthy Rust with explicit domain contracts, accessible results and reproducible evidence; small pure functions; calculation apart from rendering and effects
+47.3 | 1605 | Evidence: reviewed domain contract stating inputs, outputs, boundaries and errors
+47.4 | 1606 | Evidence: TLA+ where a benign component has meaningful state
+47.5 | 1607 | Evidence: Rocq, Verus and Flux on the exact production calculation where applicable; assumptions explicit
+47.6 | 1608 | Evidence: Kani bounded checks on the relevant function; record bounds and gaps
+47.7 | 1609 | Evidence: Titania lint and ordinary Rust checks pass for the stated source
+47.8 | 1610 | Evidence: regression, property, fuzz and mutation tests that reject an incorrect implementation
+47.9 | 1611 | Evidence: deterministic fixtures and rendered UI checks, including accessibility and visible errors
+47.10 | 1612 | Evidence: independent review and measured memory, latency and CPU on equivalent workloads
+47.11 | 1614 | Keep a requirement-to-evidence record tied to the exact commit and tool versions, with statuses not assessed, blocked, failed or verified within scope
+47.12 | 1614 | A model is not coverage of an unverified path; missing data is never reported as zero
+47.13 | 1616 | Release needs contracts, checks and outputs to agree with no open discrepancy; it does not authorize the whole system

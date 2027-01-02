@@ -78,6 +78,7 @@ struct Gate {
 struct Suspension {
     owner: Owner,
     tool_name: String,
+    resume_schema: Option<Value>,
     claimed: bool,
 }
 
@@ -171,6 +172,23 @@ impl ApprovalRegistry {
         self.gates.len()
     }
 
+    pub fn approval_tool_name(
+        &self,
+        call: Option<&str>,
+        thread: Option<&str>,
+        run: Option<&str>,
+    ) -> Option<&str> {
+        let scope = GateScope {
+            call,
+            thread: named(thread),
+            run: named(run),
+        };
+        self.gates
+            .iter()
+            .find(|gate| gate.owner.matches(&scope))
+            .map(|gate| gate.tool.as_str())
+    }
+
     pub fn is_armed(&self, call: Option<&str>, thread: Option<&str>, run: Option<&str>) -> bool {
         self.is_armed_in(&GateScope {
             call,
@@ -233,7 +251,7 @@ impl ApprovalRegistry {
             .filter(|(_, g)| g.owner.matches(&scope))
             .map(|(i, _)| i)
             .collect();
-        let [index] = matched[..] else {
+        let [index] = matched.as_slice() else {
             let reason = if self.gates.is_empty() {
                 "not_pending"
             } else {
@@ -241,7 +259,7 @@ impl ApprovalRegistry {
             };
             return json!({ "accepted": false, "reason": reason });
         };
-        let gate = self.gates.remove(index);
+        let gate = self.gates.remove(*index);
         if response.decision == Some("always_allow_category") {
             self.always_allow
                 .push((gate.tool.clone(), gate.owner.thread.clone()));
@@ -320,6 +338,13 @@ impl ApprovalRegistry {
         &self.always_allow
     }
 
+    pub fn remove_grant(&mut self, tool: &str, thread: &str) -> bool {
+        let before = self.always_allow.len();
+        self.always_allow
+            .retain(|(name, scope)| name != tool || scope.as_deref() != Some(thread));
+        before != self.always_allow.len()
+    }
+
     pub fn register_suspension(&mut self, call: &str, thread: &str, run: &str) {
         self.register_suspension_named(call, thread, run, "");
     }
@@ -338,6 +363,7 @@ impl ApprovalRegistry {
         self.suspensions.push(Suspension {
             owner,
             tool_name: tool_name.to_owned(),
+            resume_schema: None,
             claimed: false,
         });
     }
@@ -378,7 +404,9 @@ impl ApprovalRegistry {
         let Some(index) = self.resolve_suspension(call, thread, run) else {
             return json!({ "accepted": false, "reason": "no_pending_suspension" });
         };
-        let suspension = &mut self.suspensions[index];
+        let Some(suspension) = self.suspensions.get_mut(index) else {
+            return json!({ "accepted": false, "reason": "not_pending" });
+        };
         if suspension.claimed {
             return json!({ "accepted": false, "reason": "not_pending" });
         }
@@ -402,9 +430,13 @@ impl ApprovalRegistry {
         }
         let index = self.resolve_suspension(call, thread, run)?;
         let suspension = self.suspensions.remove(index);
+        let run = match suspension.owner.run {
+            Some(run) => run,
+            None => String::new(),
+        };
         let resume = Resume {
             call: suspension.owner.call,
-            run: suspension.owner.run.unwrap_or_default(),
+            run,
             data,
         };
         self.resumes.push(resume.clone());
@@ -427,7 +459,12 @@ impl ApprovalRegistry {
         run: Option<&str>,
     ) -> Option<String> {
         let index = self.resolve_suspension(call, thread, run)?;
-        Some(self.suspensions[index].tool_name.clone())
+        Some(self.suspensions.get(index)?.tool_name.clone())
+    }
+
+    pub fn suspension_resume_schema(&self, call: Option<&str>, thread: Option<&str>, run: Option<&str>) -> Option<&Value> {
+        let index = self.resolve_suspension(call, thread, run)?;
+        self.suspensions.get(index)?.resume_schema.as_ref()
     }
 
     pub fn resumes(&self) -> &[Resume] {
@@ -716,6 +753,21 @@ async fn interactive_answer_is_single_use_and_cancelled_waiter_refuses_answers()
 }
 
 impl AsyncApprovalGate for ParkingApprovalGate {
+    fn arm_interactive_schema(&mut self, call: &str, name: &str, schema: Option<&Value>) -> Result<String, FactoryError> {
+        self.hub.with_state(|state| {
+            if !state.closed && !self.cancel.load(Ordering::Relaxed) {
+                state.register_suspension_named(call, &self.thread, &self.run, name);
+                if let Some(index) = state.resolve_suspension(Some(call), Some(&self.thread), Some(&self.run)) {
+                    if let Some(suspension) = state.suspensions.get_mut(index) {
+                        suspension.resume_schema = schema.cloned();
+                    }
+                }
+            }
+        })?;
+        self.interactive = Some(call.to_owned());
+        Ok(self.run.clone())
+    }
+
     fn arm_interactive(&mut self, call: &str, name: &str) -> Result<String, FactoryError> {
         self.hub.with_state(|state| {
             if !state.closed && !self.cancel.load(Ordering::Relaxed) {

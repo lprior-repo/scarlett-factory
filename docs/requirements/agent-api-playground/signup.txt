@@ -1,0 +1,1 @@
+agent-api-playground:/signup | pending | signup | packages/playground/src/App.tsx:191 | - | - | not built (quick look): Add a dedicated /signup screen or route under the existing Scarlett shell.

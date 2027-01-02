@@ -10,7 +10,7 @@ use std::time::Duration;
 use rig_reqwest::reqwest;
 use sqlx::{Connection as _, PgConnection};
 
-const ROUTES: &str = include_str!("../src/api/factory-route-registry.generated.rs");
+const ROUTES: &str = include_str!("../src/api/http/route-registry-api.generated.rs");
 const UUID: &str = "00000000-0000-4000-8000-000000000000";
 const PARAMS: &[&str] = &[
     "x",

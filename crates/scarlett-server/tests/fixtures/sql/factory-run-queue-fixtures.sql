@@ -100,9 +100,9 @@ DELETE FROM factory_deferred_decisions WHERE idempotency_key LIKE 'fixture-run-q
 DELETE FROM factory_board_items WHERE id IN ('72000000-0000-4000-8000-000000000801');
 DELETE FROM factory_work_item_sources WHERE factory_project_id = 'a1000000-0000-4000-8000-000000000008';
 DELETE FROM factory_work_items WHERE factory_project_id = 'a1000000-0000-4000-8000-000000000008';
-DELETE FROM factory_projects WHERE id = 'a1000000-0000-4000-8000-000000000008';
+DELETE FROM projects WHERE id = 'a1000000-0000-4000-8000-000000000008';
 
-INSERT INTO factory_projects (
+INSERT INTO projects (
   id, org_id, created_by, name, description, default_model_id, model_scope, default_thinking_level,
   model_packs, default_model_pack_id, sandbox_working_directory, sandbox_settings,
   workspace_setup_command, active_template_id, active_template_heads, last_build_id,

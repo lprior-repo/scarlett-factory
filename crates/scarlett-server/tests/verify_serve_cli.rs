@@ -37,6 +37,9 @@ use uuid::Uuid;
 
 type TestResult<T = ()> = Result<T, Box<dyn Error>>;
 
+#[path = "verify_serve_cli/acceptance_test_protection.rs"]
+mod acceptance_test_protection;
+
 const CHILD: &str = "SCARLETT_VERIFY_SERVE_CHILD";
 const REPOSITORY: &str = "https://example.invalid/fixture.git";
 const BRANCH: &str = "scarlett/fixture";
@@ -447,9 +450,10 @@ fn child_lab() -> Option<Lab> {
     })
 }
 
-/// Provisions the real checkout for a leased run and applies the good patch.
+/// Provisions the real checkout for a leased run and applies the requested patch.
 async fn leased_checkout(
     lab: &Lab,
+    source: &str,
 ) -> TestResult<(
     scarlett_runtime::run_start::checkout::Checkout,
     String,
@@ -478,16 +482,19 @@ async fn leased_checkout(
          CREATE TABLE source_control_sessions (session_id text, org_id text,
              factory_project_id text, project_repository_id text);
          CREATE TABLE factory_pending_starts (id uuid, claim_generation bigint,
-             lease_owner text, status text, lease_expires_at timestamptz);
+             lease_owner text, status text, lease_expires_at timestamptz,
+             org_id text, factory_project_id text);
          CREATE TABLE factory_verification_rejections (
              id uuid PRIMARY KEY, category text NOT NULL, code text NOT NULL,
              message text NOT NULL, task_id uuid, generation bigint,
-             worker_id text, tree text, created_at timestamptz NOT NULL);
+             worker_id text, tree text, clause text, created_at timestamptz NOT NULL);
+         CREATE UNIQUE INDEX holdout_misses ON factory_verification_rejections
+             (task_id, generation, tree, clause) WHERE code = 'holdout_failed';
          INSERT INTO factory_run_bindings VALUES
              ('{binding}', 'local', 'project', 'session', 'project', 'thread', 'active');
          INSERT INTO scarlett_threads VALUES ('thread', 'project', '{{}}');
          INSERT INTO factory_pending_starts VALUES
-             ('{task}', 3, 'worker:1', 'leased', now() + interval '10 minutes');"
+             ('{task}', 3, 'worker:1', 'leased', now() + interval '10 minutes', 'local', 'project');"
     ))
     .execute(&pool)
     .await?;
@@ -515,7 +522,7 @@ async fn leased_checkout(
     )
     .await?
     .ok_or("no checkout was provisioned")?;
-    let candidate = lab.candidate(&fixed())?;
+    let candidate = lab.candidate(source)?;
     let policy = VerifierPolicy::load(&lab.file("policy.json"))?;
     let access = policy
         .repository(REPOSITORY)
@@ -551,7 +558,7 @@ async fn publication_waits_for_a_receipt_that_the_real_gate_accepts() -> TestRes
         assert_eq!(fs::read_dir(lab.file("scratch"))?.count(), 0);
         return Ok(());
     };
-    let (checkout, tree, pool, schema) = leased_checkout(&lab).await?;
+    let (checkout, tree, pool, schema) = leased_checkout(&lab, &fixed()).await?;
     let missing = checkout.require_receipt(&tree, BRANCH, "fixture", 2).await;
     assert_eq!(
         missing,
@@ -574,7 +581,7 @@ async fn an_absent_verifier_or_cancelled_run_ends_the_wait() -> TestResult {
     let Some(lab) = child_lab() else {
         return Lab::new()?.as_server(NAME, "2");
     };
-    let (checkout, tree, pool, schema) = leased_checkout(&lab).await?;
+    let (checkout, tree, pool, schema) = leased_checkout(&lab, &fixed()).await?;
     let started = Instant::now();
     let error = checkout
         .await_independent_receipt(&tree, BRANCH, "fixture", 2, turn_end(600), || async {
@@ -582,7 +589,8 @@ async fn an_absent_verifier_or_cancelled_run_ends_the_wait() -> TestResult {
         })
         .await
         .err()
-        .ok_or("a missing verifier must not pass")?;
+        .ok_or("a missing verifier must not pass")?
+        .to_string();
     assert!(
         error.contains("within 2 seconds") && error.contains("scarlett-native-verifier"),
         "{error}"
@@ -596,7 +604,8 @@ async fn an_absent_verifier_or_cancelled_run_ends_the_wait() -> TestResult {
         })
         .await
         .err()
-        .ok_or("a cancelled run must not pass")?;
+        .ok_or("a cancelled run must not pass")?
+        .to_string();
     assert!(error.contains("no longer active"), "{error}");
     assert_eq!(fs::read_dir(lab.file("requests"))?.count(), 0);
 
@@ -608,7 +617,8 @@ async fn an_absent_verifier_or_cancelled_run_ends_the_wait() -> TestResult {
             })
             .await
             .err()
-            .ok_or("a turn without time must not pass")?;
+            .ok_or("a turn without time must not pass")?
+            .to_string();
         assert!(error.contains(expected), "{error}");
         assert_eq!(fs::read_dir(lab.file("requests"))?.count(), 0);
     }
@@ -1251,10 +1261,54 @@ fn result_lines_written_by_candidate_code_are_rejected() -> TestResult {
     Ok(())
 }
 
+#[test]
+fn each_hidden_clause_must_run_independently() -> TestResult {
+    let lab = Lab::new()?;
+    lab.hide_tests(&[
+        ("missing", "pub fn no_test() {}\n"),
+        ("multiple", "#[test] fn first() {}\n#[test] fn second() {}\n"),
+    ])?;
+    let request = lab.candidate(&fixed())?;
+    let server = lab.serve()?;
+    lab.submit(&request)?;
+    let answer = lab.answer(&request)?;
+    assert!(matches!(answer, VerificationAnswer::Rejected { .. }), "{answer:?}");
+    assert_eq!(lab.receipts()?, 0);
+    assert!(server.terminate()?.success());
+    Ok(())
+}
+
 const ADDS_LARGE: &str =
     "#[test]\nfn adds_large_numbers() {\n    assert_eq!(fixture::add(700, 41), 741);\n}\n";
 const ADDS_NEGATIVE: &str =
     "#[test]\nfn adds_negative_numbers() {\n    assert_eq!(fixture::add(-613, 5), -608);\n}\n";
+
+#[path = "verify_serve_cli/holdout_misses.rs"]
+mod holdout_misses;
+
+#[test]
+fn verifier_replays_private_counterexamples_for_each_candidate() -> TestResult {
+    let lab = Lab::new()?;
+    let replay = lab.file("replay.rs");
+    fs::write(&replay, ADDS_NEGATIVE)?;
+    fs::set_permissions(&replay, fs::Permissions::from_mode(0o600))?;
+    let mut package = Lab::package();
+    package["replay"] = json!([{ "clause": "negative-case", "file": replay }]);
+    lab.write_package_policy(&package)?;
+    let source = fixed().replace("a + b", "if a < 0 { 0 } else { a + b }");
+    let answer = judge(&lab, |checkout| {
+        Ok(fs::write(checkout.join("src/lib.rs"), source)?)
+    })?;
+    assert_eq!(answer, VerificationAnswer::Rejected {
+        code: RejectionCode::HoldoutFailed,
+        detail: "negative-case".into(),
+    });
+    let answer = judge(&lab, |checkout| {
+        Ok(fs::write(checkout.join("src/lib.rs"), fixed())?)
+    })?;
+    assert_eq!(answer, VerificationAnswer::Issued);
+    Ok(())
+}
 
 #[test]
 fn a_candidate_that_only_fits_the_visible_tests_learns_only_the_clause() -> TestResult {
@@ -1335,9 +1389,13 @@ fn unusable_hidden_tests_stop_the_verifier_at_start() -> TestResult {
     fs::write(&shared, ADDS_LARGE)?;
     fs::set_permissions(&shared, fs::Permissions::from_mode(0o600))?;
     let hidden = lab.file("holdouts/REQ-large.rs");
+    let public = lab.file("holdouts/public.rs");
+    fs::write(&public, ADDS_LARGE)?;
+    fs::set_permissions(&public, fs::Permissions::from_mode(0o644))?;
     for holdouts in [
         json!([{"clause": "REQ-gone", "file": lab.file("holdouts/gone.rs")}]),
         json!([{"clause": "REQ-shared", "file": shared}]),
+        json!([{"clause": "REQ-public", "file": lab.file("holdouts/public.rs")}]),
         json!([{"clause": "REQ-relative", "file": "holdouts/REQ-large.rs"}]),
         json!([{"clause": "two words", "file": hidden}]),
         json!([{"clause": "REQ-1", "file": hidden}, {"clause": "REQ-1", "file": hidden}]),

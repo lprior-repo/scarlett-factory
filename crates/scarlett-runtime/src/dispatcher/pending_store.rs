@@ -156,24 +156,22 @@ impl PendingStartStore for PgPendingStartStore {
         .fetch_optional(&self.pool)
         .await
         .map_err(storage_error)?;
-        let (title, started_by) = match card {
-            Some(card) => {
-                let Some(session) = card.sessions.get(&binding.role) else {
-                    return Ok(None);
-                };
-                if session.get("sessionId").and_then(serde_json::Value::as_str)
-                    != Some(binding.session_id.as_str())
-                {
-                    return Ok(None);
-                }
-                let started_by = session
-                    .get("startedBy")
-                    .and_then(serde_json::Value::as_str)
-                    .map(str::to_owned);
-                (card.title, started_by)
-            }
-            None => (None, None),
+        let Some(card) = card else {
+            return Ok(None);
         };
+        let Some(session) = card.sessions.get(&binding.role) else {
+            return Ok(None);
+        };
+        if session.get("sessionId").and_then(serde_json::Value::as_str)
+            != Some(binding.session_id.as_str())
+        {
+            return Ok(None);
+        }
+        let started_by = session
+            .get("startedBy")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_owned);
+        let title = card.title;
         Ok(Some(ActiveBinding {
             run: RunBinding {
                 id: binding.id,

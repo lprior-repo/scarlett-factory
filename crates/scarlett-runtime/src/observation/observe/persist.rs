@@ -1,6 +1,9 @@
 use std::fmt::Debug;
 
-use crate::pg::thread_store::{Thread, ThreadStoreError, patch_thread_scoped_at};
+use crate::pg::memory_api::MemoryScope;
+use crate::pg::thread_store::{
+    Thread, ThreadStoreError, patch_thread_scoped_at, patch_thread_tenant_scoped_at,
+};
 use serde_json::{Map, Value};
 use sqlx::PgPool;
 
@@ -76,7 +79,7 @@ pub fn plan_thread_patch(
             .unwrap_or_default(),
         last_observed_message_cursor: last_observed_message_cursor(input.messages)?,
     };
-    let metadata = set_thread_om_metadata(Some(&thread.metadata), &om_update);
+    let metadata = set_thread_om_metadata(Some(&thread.metadata), om_update);
     Ok(ThreadPatch {
         title: title.map(str::to_owned),
         metadata: match metadata {
@@ -84,6 +87,40 @@ pub fn plan_thread_patch(
             _ => Map::new(),
         },
     })
+}
+
+pub async fn persist_thread_tenant_scoped(
+    pool: &PgPool,
+    scope: &MemoryScope,
+    now_ms: i64,
+    thread_id: &str,
+    resource_id: &str,
+    input: &PersistInput<'_>,
+    abort: Option<&dyn AbortCheck>,
+) -> Result<Option<PersistedThread>, PersistError> {
+    let mut planned = None;
+    let updated =
+        patch_thread_tenant_scoped_at(pool, now_ms, thread_id, resource_id, scope, |thread| {
+            let patch = plan_thread_patch(thread, input)?;
+            if let Some(reason) = abort.and_then(AbortCheck::reason) {
+                return Err(PersistError::Aborted(reason));
+            }
+            let old_title = thread
+                .title
+                .as_deref()
+                .map(|title| js_trim(title).to_owned());
+            let fields = (patch.title.clone(), Some(patch.metadata.clone()));
+            planned = Some((old_title, patch));
+            Ok(fields)
+        })
+        .await?;
+    Ok(updated
+        .zip(planned)
+        .map(|(thread, (old_title, patch))| PersistedThread {
+            old_title,
+            patch,
+            thread,
+        }))
 }
 
 pub async fn persist_thread(

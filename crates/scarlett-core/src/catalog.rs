@@ -6,11 +6,13 @@ use serde_json::{Map, Value};
 
 pub fn providers() -> Option<&'static Map<String, Value>> {
     static REGISTRY: LazyLock<Option<Value>> = LazyLock::new(|| {
-        serde_json::from_str(include_str!(concat!(
+        match serde_json::from_str(include_str!(concat!(
             env!("OUT_DIR"),
             "/factory-provider-registry.json"
-        )))
-        .ok()
+        ))) {
+            Ok(value) => Some(value),
+            Err(_) => None,
+        }
     });
     REGISTRY.as_ref()?.get("providers")?.as_object()
 }

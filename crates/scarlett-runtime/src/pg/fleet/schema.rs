@@ -1,5 +1,5 @@
 use scarlett_core::fleet::FleetPolicy;
-use sqlx::{PgPool, Postgres, Transaction};
+use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 
 use super::FleetError;
 
@@ -34,7 +34,7 @@ pub(crate) fn fleet_table(schema: &str, table: &str) -> Result<String, FleetErro
         || !table
             .bytes()
             .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_')
-        || !table.as_bytes()[0].is_ascii_lowercase()
+        || !table.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
     {
         return Err(FleetError::InvalidSchema);
     }
@@ -48,25 +48,54 @@ pub async fn ensure_public_fleet_schema(
     ensure_fleet_schema_in(pool, "public", initial_policy).await
 }
 
+struct FleetTables {
+    state: String,
+    reservations: String,
+    observations: String,
+    observation_runs: String,
+    heartbeats: String,
+    waiting: String,
+    events: String,
+    rollups: String,
+}
+
+impl FleetTables {
+    fn in_schema(schema: &str) -> Result<Self, FleetError> {
+        Ok(Self {
+            state: fleet_table(schema, STATE)?,
+            reservations: fleet_table(schema, RESERVATIONS)?,
+            observations: fleet_table(schema, OBSERVATIONS)?,
+            observation_runs: fleet_table(schema, OBSERVATION_RUNS)?,
+            heartbeats: fleet_table(schema, HEARTBEATS)?,
+            waiting: fleet_table(schema, WAITING)?,
+            events: fleet_table(schema, EVENTS)?,
+            rollups: fleet_table(schema, ROLLUPS)?,
+        })
+    }
+}
+
 pub async fn ensure_fleet_schema_in(
     pool: &PgPool,
     schema: &str,
     initial_policy: FleetPolicy,
 ) -> Result<(), FleetError> {
     validate_schema(schema)?;
-    let state = fleet_table(schema, STATE)?;
-    let reservations = fleet_table(schema, RESERVATIONS)?;
-    let observations = fleet_table(schema, OBSERVATIONS)?;
-    let observation_runs = fleet_table(schema, OBSERVATION_RUNS)?;
-    let heartbeats = fleet_table(schema, HEARTBEATS)?;
-    let waiting = fleet_table(schema, WAITING)?;
-    let events = fleet_table(schema, EVENTS)?;
-    let rollups = fleet_table(schema, ROLLUPS)?;
+    let tables = FleetTables::in_schema(schema)?;
     let mut tx = pool.begin().await?;
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
         .bind(format!("scarlett:fleet:schema:{schema}"))
         .execute(&mut *tx)
         .await?;
+    create_state_table(&mut tx, &tables.state).await?;
+    create_reservation_tables(&mut tx, &tables.reservations).await?;
+    create_observation_tables(&mut tx, &tables).await?;
+    create_work_tables(&mut tx, &tables).await?;
+    verify_initial_policy(&mut tx, &tables.state, initial_policy).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+async fn create_state_table(tx: &mut PgConnection, state: &str) -> Result<(), FleetError> {
     sqlx::query(&format!("CREATE TABLE IF NOT EXISTS {state} (singleton_id BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK(singleton_id), global_cap SMALLINT NOT NULL, sol_low_auto_ratio SMALLINT NOT NULL, budget_builds INTEGER NOT NULL, budget_gpu_slots INTEGER NOT NULL, budget_memory_bytes NUMERIC(20,0) NOT NULL, budget_disk_bytes NUMERIC(20,0) NOT NULL, policy_generation BIGINT NOT NULL, updated_by TEXT NOT NULL, policy_change_reason TEXT NOT NULL, updated_at_ms BIGINT NOT NULL, intake_paused BOOLEAN NOT NULL DEFAULT FALSE, pause_actor TEXT, pause_reason TEXT, pause_updated_at_ms BIGINT NOT NULL DEFAULT 0, repo_cursor TEXT, role_cursor TEXT, observed_at_ms BIGINT NOT NULL DEFAULT 0, observation_id TEXT NOT NULL DEFAULT '', observation_complete BOOLEAN NOT NULL DEFAULT FALSE, heartbeat_observed_at_ms BIGINT NOT NULL DEFAULT 0)"))
         .execute(&mut *tx)
         .await?;
@@ -89,10 +118,17 @@ pub async fn ensure_fleet_schema_in(
     ] {
         sqlx::query(&migration).execute(&mut *tx).await?;
     }
+    Ok(())
+}
+
+async fn create_reservation_tables(
+    tx: &mut PgConnection,
+    reservations: &str,
+) -> Result<(), FleetError> {
     sqlx::query(&format!("CREATE TABLE IF NOT EXISTS {reservations} (reservation_id TEXT PRIMARY KEY, generation BIGINT NOT NULL, work_id TEXT NOT NULL, owner_id TEXT NOT NULL, repo_id TEXT NOT NULL, role TEXT NOT NULL, provider TEXT NOT NULL, model TEXT NOT NULL, effort TEXT, model_tier TEXT NOT NULL, resource_builds INTEGER NOT NULL, resource_gpu_slots INTEGER NOT NULL, resource_memory_bytes NUMERIC(20,0) NOT NULL, resource_disk_bytes NUMERIC(20,0) NOT NULL, reserved_slots SMALLINT NOT NULL, status TEXT NOT NULL, lease_expires_at_ms BIGINT NOT NULL, created_at_ms BIGINT NOT NULL, updated_at_ms BIGINT NOT NULL, started_at_ms BIGINT, ended_at_ms BIGINT, worker_id TEXT, provider_run_id TEXT, outcome TEXT, released_by TEXT, release_reason TEXT)"))
         .execute(&mut *tx)
         .await?;
-    sqlx::query(&format!("ALTER TABLE {reservations} ADD COLUMN IF NOT EXISTS released_by TEXT, ADD COLUMN IF NOT EXISTS release_reason TEXT"))
+    sqlx::query(&format!("ALTER TABLE {reservations} ADD COLUMN IF NOT EXISTS project_id TEXT, ADD COLUMN IF NOT EXISTS released_by TEXT, ADD COLUMN IF NOT EXISTS release_reason TEXT"))
         .execute(&mut *tx)
         .await?;
     sqlx::query(&format!("CREATE UNIQUE INDEX IF NOT EXISTS scarlett_fleet_active_work_idx ON {reservations}(work_id) WHERE status IN ('reserved','running')"))
@@ -104,6 +140,16 @@ pub async fn ensure_fleet_schema_in(
     sqlx::query(&format!("CREATE INDEX IF NOT EXISTS scarlett_fleet_status_expiry_idx ON {reservations}(status,lease_expires_at_ms)"))
         .execute(&mut *tx)
         .await?;
+    Ok(())
+}
+
+async fn create_observation_tables(
+    tx: &mut PgConnection,
+    tables: &FleetTables,
+) -> Result<(), FleetError> {
+    let observation_runs = &tables.observation_runs;
+    let observations = &tables.observations;
+    let heartbeats = &tables.heartbeats;
     sqlx::query(&format!("CREATE TABLE IF NOT EXISTS {observation_runs} (observation_id TEXT PRIMARY KEY, observed_at_ms BIGINT NOT NULL, complete BOOLEAN NOT NULL)"))
         .execute(&mut *tx)
         .await?;
@@ -119,7 +165,17 @@ pub async fn ensure_fleet_schema_in(
     sqlx::query(&format!("CREATE INDEX IF NOT EXISTS scarlett_fleet_heartbeat_expiry_idx ON {heartbeats}(lease_expires_at_ms)"))
         .execute(&mut *tx)
         .await?;
+    Ok(())
+}
+
+async fn create_work_tables(tx: &mut PgConnection, tables: &FleetTables) -> Result<(), FleetError> {
+    let waiting = &tables.waiting;
+    let events = &tables.events;
+    let rollups = &tables.rollups;
     sqlx::query(&format!("CREATE TABLE IF NOT EXISTS {waiting} (work_id TEXT PRIMARY KEY, reservation_id TEXT NOT NULL, owner_id TEXT NOT NULL, repo_id TEXT NOT NULL, role TEXT NOT NULL, provider TEXT NOT NULL, model TEXT NOT NULL, effort TEXT, model_tier TEXT NOT NULL, resource_builds INTEGER NOT NULL, resource_gpu_slots INTEGER NOT NULL, resource_memory_bytes NUMERIC(20,0) NOT NULL, resource_disk_bytes NUMERIC(20,0) NOT NULL, reserved_slots SMALLINT NOT NULL, first_seen_ms BIGINT NOT NULL, last_seen_ms BIGINT NOT NULL, expires_at_ms BIGINT NOT NULL, work_state TEXT NOT NULL DEFAULT 'ready')"))
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query(&format!("ALTER TABLE {waiting} ADD COLUMN IF NOT EXISTS project_id TEXT"))
         .execute(&mut *tx)
         .await?;
     sqlx::query(&format!("CREATE INDEX IF NOT EXISTS scarlett_fleet_waiting_order_idx ON {waiting}(first_seen_ms,role,repo_id,work_id)"))
@@ -136,6 +192,14 @@ pub async fn ensure_fleet_schema_in(
     sqlx::query(&format!("CREATE TABLE IF NOT EXISTS {rollups} (bucket_start_ms BIGINT NOT NULL, kind TEXT NOT NULL, outcome TEXT NOT NULL DEFAULT '', model_tier TEXT NOT NULL, event_count BIGINT NOT NULL, PRIMARY KEY(bucket_start_ms,kind,outcome,model_tier))"))
         .execute(&mut *tx)
         .await?;
+    Ok(())
+}
+
+async fn verify_initial_policy(
+    tx: &mut PgConnection,
+    state: &str,
+    initial_policy: FleetPolicy,
+) -> Result<(), FleetError> {
     let now_sql = NOW_MS;
     sqlx::query(&format!("INSERT INTO {state}(singleton_id,global_cap,sol_low_auto_ratio,budget_builds,budget_gpu_slots,budget_memory_bytes,budget_disk_bytes,policy_generation,updated_by,policy_change_reason,updated_at_ms,intake_paused,pause_updated_at_ms) VALUES(TRUE,$1,$2,$3,$4,$5::text::numeric,$6::text::numeric,0,'bootstrap','bootstrap',{now_sql},FALSE,{now_sql}) ON CONFLICT(singleton_id) DO NOTHING"))
         .bind(i16::try_from(initial_policy.global_cap).map_err(|_| FleetError::InvalidRequest)?)
@@ -163,7 +227,6 @@ pub async fn ensure_fleet_schema_in(
     if stored != initial_policy {
         return Err(FleetError::PolicyMismatch);
     }
-    tx.commit().await?;
     Ok(())
 }
 

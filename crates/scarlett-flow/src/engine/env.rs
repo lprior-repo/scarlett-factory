@@ -24,9 +24,9 @@ pub(super) fn prepare(
     attempt: u32,
 ) -> Result<Option<Rc<Value>>, ErrorKind> {
     prepare_firing(state, node, generation, tokens, attempt).map_err(|error| match error {
-            PrepareError::IfEval => ErrorKind::Evaluation,
-            PrepareError::Other(kind) => kind,
-        })
+        PrepareError::IfEval => ErrorKind::Evaluation,
+        PrepareError::Other(kind) => kind,
+    })
 }
 
 pub(super) fn prepare_firing(
@@ -38,32 +38,33 @@ pub(super) fn prepare_firing(
 ) -> Result<Option<Rc<Value>>, PrepareError> {
     let node_index = node.as_usize();
     assert!(state.slots.len() <= state.live.graph().nodes.len());
-        let Some(definition) = state.live.graph().nodes.get(node_index) else {
-            return Err(PrepareError::Other(ErrorKind::Evaluation));
-        };
-        let literal = match definition.config.as_ref() {
-            Value::Object(settings) => settings
-                .iter()
-                .take(settings.len())
-                .all(|(key, value)| definition.literal_setting(key) || !contains_expression(value)),
-            config_value => !contains_expression(config_value),
-        };
-        if definition.condition.is_none() && literal {
-            return Ok(Some(Rc::clone(&definition.config)));
+    let Some(definition) = state.live.graph().nodes.get(node_index) else {
+        return Err(PrepareError::Other(ErrorKind::Evaluation));
+    };
+    let literal = match definition.config.as_ref() {
+        Value::Object(settings) => settings
+            .iter()
+            .take(settings.len())
+            .all(|(key, value)| definition.literal_setting(key) || !contains_expression(value)),
+        config_value => !contains_expression(config_value),
+    };
+    if definition.condition.is_none() && literal {
+        return Ok(Some(Rc::clone(&definition.config)));
+    }
+    let context = inputs(state, node, generation, tokens, attempt);
+    let reevaluate = attempt == 1 || !state.rules.keeps_first_condition();
+    if let Some(condition) = definition.condition.as_deref().filter(|_| reevaluate) {
+        let evaluated = eval(state, condition, &context).map_err(|_| PrepareError::IfEval)?;
+        if !truthy(&evaluated) {
+            return Ok(None);
         }
-        let context = inputs(state, node, generation, tokens, attempt);
-        if let Some(condition) = definition.condition.as_deref() {
-            let evaluated = eval(state, condition, &context).map_err(|_| PrepareError::IfEval)?;
-            if !truthy(&evaluated) {
-                return Ok(None);
-            }
-        }
-        if literal {
-            return Ok(Some(Rc::clone(&definition.config)));
-        }
-        super::template::render(state, definition, &context)
-            .map(|value| Some(Rc::new(value)))
-            .map_err(PrepareError::Other)
+    }
+    if literal {
+        return Ok(Some(Rc::clone(&definition.config)));
+    }
+    super::template::render(state, definition, &context)
+        .map(|value| Some(Rc::new(value)))
+        .map_err(PrepareError::Other)
 }
 
 pub(super) fn inputs<'a>(
@@ -73,7 +74,10 @@ pub(super) fn inputs<'a>(
     tokens: &'a [Token],
     attempt: u32,
 ) -> Context<'a> {
-    assert!(tokens.iter().all(|token| token.from.get() != 0 || token.edge.get() == u32::MAX - node.get()));
+    assert!(tokens.iter().all(|token| match token.from.get() {
+        0 => token.sourceless_edge_for(node),
+        _ => true,
+    }));
     assert!(state.slots.len() <= state.live.graph().nodes.len());
     Context {
         state,
@@ -82,6 +86,23 @@ pub(super) fn inputs<'a>(
         attempt,
         tokens,
         outcome: None,
+    }
+}
+
+pub(super) fn settled<'a>(
+    state: &'a State,
+    node: NodeId,
+    generation: u32,
+    tokens: &'a [Token],
+    outcome: &'a Outcome,
+) -> Context<'a> {
+    Context {
+        state,
+        node,
+        generation,
+        attempt: 1,
+        tokens,
+        outcome: Some(outcome),
     }
 }
 
@@ -103,12 +124,10 @@ pub(super) fn after<'a>(state: &'a State, id: FiringId) -> Result<Context<'a>, E
             }),
         },
     };
-    assert!(
-        result.is_err()
-            || result
-                .as_ref()
-                .is_ok_and(|context| context.outcome.is_some())
-    );
+    match result.as_ref() {
+        Ok(context) => assert!(context.outcome.is_some()),
+        Err(_) => {}
+    }
     assert_eq!(state.firings.len(), firing_count);
     result
 }
@@ -117,21 +136,34 @@ pub(super) fn eval(state: &State, source: &str, context: &Context<'_>) -> Result
     let token_count = context.tokens.len();
     assert!(state.slots.len() <= state.live.graph().nodes.len());
     let program = state.live.programs().get(source);
-    assert!(program.is_none() || state.live.programs().contains_key(source));
+    if program.is_some() {
+        assert!(state.live.programs().contains_key(source));
+    }
     let result = program.map_or_else(
         || Err(ErrorKind::Evaluation),
         |loaded| {
             loaded
-                .evaluate_projected(
+                .evaluate_ordered(
                     |name| context.resolve(name),
                     |base, field| context.project(base, field),
+                    sort_order(state),
                 )
                 .map_err(|_| ErrorKind::Evaluation)
         },
     );
-    assert!(result.is_err() || program.is_some());
+    if result.is_ok() {
+        assert!(program.is_some());
+    }
     assert_eq!(context.tokens.len(), token_count);
     result
+}
+
+fn sort_order(state: &State) -> crate::expr::functions::SortOrder {
+    if state.rules.sorts_exactly() {
+        crate::expr::functions::SortOrder::Exact
+    } else {
+        crate::expr::functions::SortOrder::Legacy
+    }
 }
 
 pub(super) struct Context<'a> {
@@ -144,23 +176,26 @@ pub(super) struct Context<'a> {
 }
 
 impl Context<'_> {
+    fn falls_back(&self, token: &Token) -> bool {
+        token.payload.is_null()
+            && (!self.state.rules.keeps_null_input()
+                || self.state.is_run_entry_token(self.node, token))
+    }
+
     fn input(&self) -> Option<&Value> {
         let token_count = self.tokens.len();
         assert!(self.state.slots.len() <= self.state.slots.capacity());
         let input = self
             .tokens
             .first()
+            .filter(|token| !self.falls_back(token))
             .map(|token| token.payload.as_ref())
-            .filter(|payload| !payload.is_null())
             .or_else(|| self.state.context.get("input"))
             .or_else(|| self.outcome.map(|outcome| outcome.output.as_ref()));
         assert_eq!(self.tokens.len(), token_count);
-        assert!(
-            input.is_none()
-                || !self.tokens.is_empty()
-                || self.state.context.get("input").is_some()
-                || self.outcome.is_some()
-        );
+        if input.is_some() && self.tokens.is_empty() && self.state.context.get("input").is_none() {
+            assert!(self.outcome.is_some());
+        }
         input
     }
 
@@ -182,6 +217,7 @@ impl Context<'_> {
                 self.tokens
                     .iter()
                     .take(self.tokens.len())
+                    .filter(|token| !token.is_empty_fan())
                     .map(|token| token.payload.as_ref().to_owned())
                     .collect(),
             ),
@@ -206,7 +242,9 @@ impl Context<'_> {
             "nodes" => nodes_value(self.state),
             _ => Value::Null,
         };
-        assert!(self.state.slots.get(node_index).is_none() || node_index < slot_count);
+        if self.state.slots.get(node_index).is_some() {
+            assert!(node_index < slot_count);
+        }
         assert_eq!(self.tokens.len(), token_count);
         resolved
     }
@@ -248,10 +286,9 @@ impl Context<'_> {
             ),
             _ => None,
         };
-        assert!(
-            self.state.slots.get(self.node.as_usize()).is_none()
-                || self.node.as_usize() < slot_count
-        );
+        if self.state.slots.get(self.node.as_usize()).is_some() {
+            assert!(self.node.as_usize() < slot_count);
+        }
         assert_eq!(self.tokens.len(), token_count);
         projected
     }
@@ -272,7 +309,9 @@ fn slot_item(state: &State, node_index: usize) -> Value {
                 .and_then(|band| band.items.get(copy))
         })
         .map_or(Value::Null, |item| item.as_ref().to_owned());
-    assert!(state.slots.get(node_index).is_none() || node_index < slot_count);
+    if state.slots.get(node_index).is_some() {
+        assert!(node_index < slot_count);
+    }
     assert_eq!(state.slots.len(), slot_count);
     item
 }
@@ -285,7 +324,9 @@ fn slot_index(state: &State, node_index: usize) -> Value {
         .slots
         .get(node_index)
         .map_or(Value::from(0), |slot| Value::from(slot.copy));
-    assert!(state.slots.get(node_index).is_none() || node_index < slot_count);
+    if state.slots.get(node_index).is_some() {
+        assert!(node_index < slot_count);
+    }
     assert_eq!(state.slots.len(), slot_count);
     index
 }
@@ -300,7 +341,9 @@ fn node_result(state: &State, name: &str) -> Value {
         .copied()
         .and_then(|node| state.slots.get(node.as_usize()))
         .and_then(|slot| slot.result.as_ref());
-    assert!(result.is_none() || state.node_ids.contains_key(name));
+    if result.is_some() {
+        assert!(state.node_ids.contains_key(name));
+    }
     assert_eq!(state.slots.len(), slot_count);
     result.map_or(Value::Null, node_result_value)
 }
@@ -336,13 +379,9 @@ fn nodes_value(state: &State) -> Value {
 
 fn outcome_value(outcome: &Outcome) -> Value {
     assert!(!outcome.status.as_str().is_empty());
-    assert!(
-        outcome.original.is_none()
-            || outcome
-                .original
-                .as_ref()
-                .is_some_and(|original| !original.status.as_str().is_empty())
-    );
+    if let Some(original) = outcome.original.as_ref() {
+        assert!(!original.status.as_str().is_empty());
+    }
     serde_json::json!({"status": outcome.status.as_str(), "output": outcome.output, "class": outcome.class, "kv": outcome.kv, "original": outcome.original})
 }
 
@@ -364,7 +403,6 @@ fn scope_cancelled(state: &State, node: NodeId, tokens: &[Token]) -> bool {
         })
     });
     let cancelled = slot_cancelled || token_cancelled;
-    assert!(cancelled || !slot_cancelled || !token_cancelled);
     assert_eq!(tokens.len(), token_limit);
     cancelled
 }
@@ -404,22 +442,26 @@ fn pre_run_status(state: &State, tokens: &[Token]) -> Status {
         }
     };
     assert!(processed <= token_limit);
-    assert!(failure.is_some() || processed == token_limit);
-    assert!(failure.is_none() || processed > 0);
+    if failure.is_none() {
+        assert_eq!(processed, token_limit);
+    } else {
+        assert!(processed > 0);
+    }
     status
 }
 
 fn contains_expression(value: &Value) -> bool {
     let visit_limit = value.to_string().len().saturating_add(1);
     assert!(visit_limit > 0);
-    assert!(
-        value.is_null()
-            || value.is_boolean()
-            || value.is_number()
-            || value.is_string()
-            || value.is_array()
-            || value.is_object()
-    );
+    assert!(matches!(
+        value,
+        Value::Null
+            | Value::Bool(_)
+            | Value::Number(_)
+            | Value::String(_)
+            | Value::Array(_)
+            | Value::Object(_)
+    ));
     let mut stack = vec![value];
     let mut visited = 0usize;
     let mut found = false;
@@ -441,6 +483,8 @@ fn contains_expression(value: &Value) -> bool {
         }
     }
     assert!(visited <= visit_limit);
-    assert!(found || stack.is_empty());
+    if !found {
+        assert!(stack.is_empty());
+    }
     found
 }

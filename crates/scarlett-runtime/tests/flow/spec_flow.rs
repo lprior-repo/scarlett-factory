@@ -459,6 +459,10 @@ fn arb_cards() -> impl Strategy<Value = Vec<Card>> {
 }
 
 proptest! {
+    #![proptest_config(proptest::test_runner::Config {
+        cases: proptest::test_runner::Config::default().cases.max(1_000),
+        ..proptest::test_runner::Config::default()
+    })]
     #[test]
     fn spec_106_any_input_gives_a_sane_report(cards in arb_cards()) {
         let r = compute_flow(&[work()], &cards, &[], Window { since_ms: -2000 * S, until_ms: 2000 * S });

@@ -51,19 +51,33 @@ pub async fn list_items_at_version_on(
     limit: NonZeroUsize,
 ) -> Result<PinnedItemPage, sqlx::Error> {
     let page_size = limit.get().min(MAX_DATASET_ITEM_PAGE_SIZE);
-    let fetch_limit = page_size as i64 + 1;
-    let rows = sqlx::query_as::<
-        _,
-        (
-            String,
-            i32,
-            Value,
-            Option<Value>,
-            Option<Value>,
-            Option<Value>,
-            Option<Value>,
-        ),
-    >(
+    let fetch_limit = match i64::try_from(page_size) {
+        Ok(page_size) => page_size + 1,
+        Err(_) => i64::MAX,
+    };
+    let rows =
+        fetch_pinned_rows(connection, dataset_id, version, after_item_id, fetch_limit).await?;
+    Ok(build_pinned_page(rows, page_size))
+}
+
+type PinnedRow = (
+    String,
+    i32,
+    Value,
+    Option<Value>,
+    Option<Value>,
+    Option<Value>,
+    Option<Value>,
+);
+
+async fn fetch_pinned_rows(
+    connection: &mut PgConnection,
+    dataset_id: &str,
+    version: i32,
+    after_item_id: Option<&str>,
+    fetch_limit: i64,
+) -> Result<Vec<PinnedRow>, sqlx::Error> {
+    sqlx::query_as::<_, PinnedRow>(
         r#"           SELECT item_id, dataset_version, input, ground_truth, request_context, metadata, scorer_ids
            FROM (
                SELECT DISTINCT ON (i.id COLLATE "C")
@@ -100,8 +114,10 @@ pub async fn list_items_at_version_on(
     .bind(after_item_id)
     .bind(fetch_limit)
     .fetch_all(connection)
-    .await?;
+    .await
+}
 
+fn build_pinned_page(rows: Vec<PinnedRow>, page_size: usize) -> PinnedItemPage {
     let has_more = rows.len() > page_size;
     let mut items = Vec::with_capacity(rows.len().min(page_size));
     for (item_id, dataset_version, input, ground_truth, request_context, metadata, scorer_ids) in
@@ -122,6 +138,5 @@ pub async fn list_items_at_version_on(
     } else {
         None
     };
-
-    Ok(PinnedItemPage { items, next_cursor })
+    PinnedItemPage { items, next_cursor }
 }

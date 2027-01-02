@@ -6,6 +6,30 @@ use scarlett_runtime::flow::store::{
 use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
+#[tokio::test]
+#[ignore]
+async fn deletion_and_racing_record_write_leave_no_run_records() -> Result<(), Box<dyn std::error::Error>> {
+    use scarlett_runtime::flow::store::delete::{Removal, remove_run};
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    let run = crate::seed_run(pool, "race-project", "race", "{}", 1, "{}", None).await?;
+    let lease = super::lease(pool, run, "race-owner").await?;
+    let save = Save {
+        records: vec![Record { origin: "host".into(), body: "{\"value\":1}".into() }],
+        ..Save::default()
+    };
+    let (removed, written) = tokio::join!(
+        remove_run(pool, "race-project", run, true),
+        turn::save(pool, &lease, &save),
+    );
+    assert_eq!(removed?, Removal::Removed);
+    let _ = written?;
+    assert_eq!(count(pool, "record", run).await?, 0);
+    assert_eq!(count(pool, "inbox", run).await?, 0);
+    assert!(!inbox::send(pool, run, "after-removal", "{}").await?);
+    Ok(())
+}
+
 async fn count(pool: &PgPool, table: &str, run_id: Uuid) -> Result<i64, sqlx::Error> {
     let row = sqlx::query(&format!(
         "SELECT count(*) AS n FROM flow.{table} WHERE run_id = $1"
@@ -27,7 +51,7 @@ async fn failed_turn_leaves_records_and_effects_invisible() -> Result<(), sqlx::
             .await?
     );
     let lease = super::lease(pool, run_id, "atomic-failure").await?;
-    sqlx::query("INSERT INTO flow.budget (project_id, ceiling, reserved) VALUES ($1, 0, 0)")
+    sqlx::query("INSERT INTO flow.budget (project_id, ceiling, reserved) VALUES ($1, 0, 0) ON CONFLICT (project_id) DO UPDATE SET ceiling = EXCLUDED.ceiling")
         .bind("atomic")
         .execute(pool)
         .await?;
@@ -421,7 +445,7 @@ async fn restart_retires_work_and_preserves_the_sealed_execution() -> Result<(),
     }));
     restart.snapshot = Some(vec![3, 1, 4]);
     restart.reserve = 1;
-    sqlx::query("INSERT INTO flow.budget (project_id, ceiling) VALUES ('atomic', 0)")
+    sqlx::query("INSERT INTO flow.budget (project_id, ceiling) VALUES ('atomic', 0) ON CONFLICT (project_id) DO UPDATE SET ceiling = EXCLUDED.ceiling")
         .execute(pool)
         .await?;
     assert!(matches!(

@@ -388,7 +388,9 @@ impl LocalBge {
     }
 
     pub fn embed<S: AsRef<str>>(&self, texts: &[S]) -> Result<Vec<Vec<f64>>, Error> {
-        let mut out = Vec::with_capacity(texts.len());
+        let mut out = Vec::new();
+        out.try_reserve(texts.len())
+            .map_err(|_| Error::Config("embedding batch too large".to_owned()))?;
         for batch in texts.chunks(self.batch_size) {
             out.extend(self.embed_batch(batch)?);
         }

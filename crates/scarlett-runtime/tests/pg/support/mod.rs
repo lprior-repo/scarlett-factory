@@ -59,18 +59,23 @@ fn pg_test_url() -> Result<String, Box<dyn Error>> {
     lab_url("postgres")
 }
 
+pub fn require_disposable_lab(database_url: &str) -> Result<(), Box<dyn Error>> {
+    if std::env::var("SCARLETT_PG_WORKFLOW_DISPOSABLE_DB").as_deref() != Ok("yes")
+        || std::env::var("SCARLETT_PG_WORKFLOW_TEST_URL").as_deref() != Ok(database_url)
+    {
+        return Err(
+            io::Error::other("pg tests require the disposable PostgreSQL lab").into(),
+        );
+    }
+    Ok(())
+}
+
 static NEXT_SCRATCH: AtomicU64 = AtomicU64::new(0);
 
 #[allow(dead_code)]
 pub async fn pool() -> Result<PgPool, Box<dyn Error>> {
     let database_url = lab_url("scarlett_pg_workflow_test")?;
-    if std::env::var("SCARLETT_PG_WORKFLOW_DISPOSABLE_DB").as_deref() != Ok("yes")
-        || std::env::var("SCARLETT_PG_WORKFLOW_TEST_URL").as_deref() != Ok(database_url.as_str())
-    {
-        return Err(
-            io::Error::other("workflow tests require the disposable PostgreSQL lab").into(),
-        );
-    }
+    require_disposable_lab(&database_url)?;
     let pool = PgPoolOptions::new()
         .max_connections(4)
         .connect(&database_url)
@@ -85,7 +90,9 @@ where
     F: FnOnce(PgPool) -> Fut,
     Fut: Future<Output = Result<(), Box<dyn Error>>>,
 {
-    with_scratch_database_at(&pg_test_url()?, schema, body).await
+    let admin_url = pg_test_url()?;
+    require_disposable_lab(&admin_url)?;
+    with_scratch_database_at(&admin_url, schema, body).await
 }
 
 // Migrations that qualify tables with public cannot be isolated by search_path.

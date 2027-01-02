@@ -2,6 +2,7 @@ use crate::api::encode;
 use dioxus::prelude::*;
 use gloo_net::http::Request;
 use serde::{Deserialize, Serialize};
+use wasm_bindgen::{JsCast, closure::Closure};
 
 use crate::{
     api::{self, ApiError},
@@ -14,6 +15,7 @@ mod environment_build_history;
 mod factory_details;
 mod memory;
 mod repository_inventory;
+mod profile_sessions;
 mod sandbox_envs;
 mod skills;
 pub(super) mod verification;
@@ -32,6 +34,10 @@ enum Section {
     Account,
     Preferences,
     Repositories,
+    Environments,
+    Mcps,
+    Variables,
+    Secrets,
     Models,
     Memory,
     Connections,
@@ -41,10 +47,14 @@ enum Section {
     Verification,
 }
 
-const SECTIONS: [Section; 9] = [
+const SECTIONS: [Section; 13] = [
     Section::Account,
     Section::Preferences,
     Section::Repositories,
+    Section::Environments,
+    Section::Mcps,
+    Section::Variables,
+    Section::Secrets,
     Section::Models,
     Section::Memory,
     Section::Connections,
@@ -66,6 +76,10 @@ impl Section {
             Self::Account => "account",
             Self::Preferences => "preferences",
             Self::Repositories => "repositories",
+            Self::Environments => "environments",
+            Self::Mcps => "mcps",
+            Self::Variables => "variables",
+            Self::Secrets => "secrets",
             Self::Models => "models",
             Self::Memory => "memory",
             Self::Connections => "connections",
@@ -81,6 +95,10 @@ impl Section {
             Self::Account => "Account",
             Self::Preferences => "Preferences",
             Self::Repositories => "Repositories",
+            Self::Environments => "Environments",
+            Self::Mcps => "MCP servers",
+            Self::Variables => "Variables",
+            Self::Secrets => "Secrets",
             Self::Models => "Models",
             Self::Memory => "Memory",
             Self::Connections => "Connections",
@@ -93,20 +111,20 @@ impl Section {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Theme {
+pub(crate) enum Theme {
     System,
     Light,
     Dark,
 }
 
-const THEMES: [Theme; 3] = [Theme::System, Theme::Light, Theme::Dark];
+pub(crate) const THEMES: [Theme; 3] = [Theme::System, Theme::Light, Theme::Dark];
 
 impl Theme {
     fn parse(value: &str) -> Option<Self> {
         THEMES.into_iter().find(|theme| theme.value() == value)
     }
 
-    fn value(self) -> &'static str {
+    pub(crate) fn value(self) -> &'static str {
         match self {
             Self::System => "system",
             Self::Light => "light",
@@ -114,7 +132,7 @@ impl Theme {
         }
     }
 
-    fn label(self) -> &'static str {
+    pub(crate) fn label(self) -> &'static str {
         match self {
             Self::System => "System",
             Self::Light => "Light",
@@ -131,7 +149,7 @@ impl Theme {
     }
 }
 
-fn stored_theme() -> Theme {
+pub(crate) fn stored_theme() -> Theme {
     let Some(storage) = web_sys::window().and_then(|window| window.local_storage().ok().flatten())
     else {
         return Theme::System;
@@ -180,8 +198,58 @@ fn system_prefers_dark() -> bool {
         .is_some_and(|query| query.matches())
 }
 
+thread_local! {
+    static SYSTEM_THEME_LISTENER: std::cell::RefCell<Option<SystemThemeListener>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+struct SystemThemeListener {
+    query: web_sys::MediaQueryList,
+    callback: Closure<dyn Fn()>,
+}
+
+impl Drop for SystemThemeListener {
+    fn drop(&mut self) {
+        if let Err(error) = self
+            .query
+            .remove_event_listener_with_callback("change", self.callback.as_ref().unchecked_ref())
+        {
+            tracing::warn!("could not stop following the system theme: {error:?}");
+        }
+    }
+}
+
 pub(super) fn apply_stored_theme() {
     apply_resolved(stored_theme().resolve());
+    follow_system_theme();
+}
+
+pub(crate) fn choose_theme(theme: Theme) {
+    store_theme(theme);
+    apply_resolved(theme.resolve());
+}
+
+fn follow_system_theme() {
+    SYSTEM_THEME_LISTENER.with(|listener| {
+        if listener.borrow().is_some() {
+            return;
+        }
+        let Some(query) = web_sys::window()
+            .and_then(|window| window.match_media(SYSTEM_DARK_QUERY).ok().flatten())
+        else {
+            return;
+        };
+        let changed = Closure::<dyn Fn()>::new(|| apply_resolved(stored_theme().resolve()));
+        match query.add_event_listener_with_callback("change", changed.as_ref().unchecked_ref()) {
+            Ok(()) => {
+                *listener.borrow_mut() = Some(SystemThemeListener {
+                    query,
+                    callback: changed,
+                });
+            }
+            Err(error) => tracing::warn!("could not follow the system theme: {error:?}"),
+        }
+    });
 }
 
 fn apply_resolved(theme: Theme) {
@@ -215,7 +283,18 @@ pub(super) struct Session {
     #[serde(default)]
     authenticated: bool,
     provider: Option<String>,
-    user: Option<User>,
+    pub(super) user: Option<User>,
+    #[serde(default)]
+    pub(super) builder_access: BuilderAccess,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub(super) struct BuilderAccess {
+    pub(super) can_write_agents: bool,
+    pub(super) can_write_skills: bool,
+    pub(super) can_use_favorites: bool,
+    pub(super) can_read_infrastructure: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -223,13 +302,13 @@ pub(super) struct Session {
 pub(super) struct User {
     name: Option<String>,
     email: Option<String>,
-    user_id: Option<String>,
+    pub(super) user_id: Option<String>,
     organization_id: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum AccountState {
-    AuthDisabled,
+    AuthDisabled(Session),
     SignedOut,
     SignedIn(Session),
 }
@@ -241,7 +320,12 @@ pub(super) async fn draft_resource_id() -> Result<Option<String>, String> {
 
 fn draft_resource_for_account(account: AccountState) -> Result<Option<String>, String> {
     match account {
-        AccountState::AuthDisabled => Ok(Some("local".to_owned())),
+        AccountState::AuthDisabled(session) => session
+            .user
+            .and_then(|user| user.user_id)
+            .filter(|id| !id.is_empty())
+            .map(Some)
+            .ok_or_else(|| "The local account is missing its user ID.".to_owned()),
         AccountState::SignedOut => Err("Sign in before starting a session.".to_owned()),
         AccountState::SignedIn(session) => session
             .user
@@ -259,7 +343,12 @@ mod draft_resource_tests {
     #[test]
     fn draft_resource_follows_account_state() -> serde_json::Result<()> {
         assert_eq!(
-            draft_resource_for_account(AccountState::AuthDisabled),
+            draft_resource_for_account(AccountState::AuthDisabled(
+                serde_json::from_value(serde_json::json!({
+                    "authenticated": true,
+                    "user": {"userId":"local"}
+                }))?
+            )),
             Ok(Some("local".to_owned()))
         );
         assert_eq!(
@@ -286,7 +375,18 @@ pub(super) async fn load_account() -> Result<AccountState, ApiError> {
     match api::get::<Session>(AUTH_ME).await {
         Ok(session) if session.authenticated => Ok(AccountState::SignedIn(session)),
         Ok(_) => Ok(AccountState::SignedOut),
-        Err(ApiError::Http { status: 404, .. }) => Ok(AccountState::AuthDisabled),
+        Err(ApiError::Http { status: 404, .. }) => {
+            let session: Session = api::get("/auth/local-capabilities")
+                .await
+                .map_err(|error| error)?;
+            if !session.authenticated || session.provider.as_deref() != Some("local") {
+                return Err(ApiError::Http {
+                    status: 403,
+                    message: Some("Local builder capabilities were not granted.".into()),
+                });
+            }
+            Ok(AccountState::AuthDisabled(session))
+        }
         Err(ApiError::Http {
             status: 401 | 403, ..
         }) => Ok(AccountState::SignedOut),
@@ -388,13 +488,41 @@ pub(super) fn SettingsPage(project_id: String, section: String) -> Element {
                 Some(Section::Account) => rsx! { AccountSettings {} },
                 Some(Section::Preferences) => rsx! { PreferenceSettings {} },
                 Some(Section::Repositories) => rsx! { RepositorySettings { key: "{project_id}", project_id: project_id.clone() } },
+                Some(Section::Environments) => rsx! {
+                    crate::screens::configuration::EnvironmentsScreen {
+                        key: "{project_id}/environments",
+                        project_id: project_id.clone(),
+                        client: crate::screens::configuration::Client::http(project_id.clone()),
+                    }
+                },
+                Some(Section::Mcps) => rsx! {
+                    crate::screens::configuration::McpsScreen {
+                        key: "{project_id}/mcps",
+                        project_id: project_id.clone(),
+                        client: crate::screens::configuration::Client::http(project_id.clone()),
+                    }
+                },
+                Some(Section::Variables) => rsx! {
+                    crate::screens::configuration::VariablesScreen {
+                        key: "{project_id}/variables",
+                        project_id: project_id.clone(),
+                        client: crate::screens::configuration::Client::http(project_id.clone()),
+                    }
+                },
+                Some(Section::Secrets) => rsx! {
+                    crate::screens::configuration::SecretsScreen {
+                        key: "{project_id}/secrets",
+                        project_id: project_id.clone(),
+                        client: crate::screens::configuration::Client::http(project_id.clone()),
+                    }
+                },
                 Some(Section::Models) => rsx! { crate::models::ModelSettings { project_id: project_id.clone() } },
                 Some(Section::Memory) => rsx! { memory::MemorySettings { project_id: project_id.clone() } },
                 Some(Section::Connections) => rsx! { connections::Connections {} },
                 Some(Section::Skills) => rsx! { skills::Skills { project_id: project_id.clone(), name: None, create: false } },
                 Some(Section::NewSkill) => rsx! { skills::Skills { project_id: project_id.clone(), name: None, create: true } },
                 Some(Section::FactoryDetails) => rsx! { FactoryDetails { project_id: project_id.clone() } },
-                Some(Section::Verification) => rsx! { verification::Verification {} },
+                Some(Section::Verification) => rsx! { verification::Verification { project_id: project_id.clone() } },
                 None => rsx! {
                     h1 { "Settings section not found" }
                     p { "No settings section named “{section}”." }
@@ -458,6 +586,19 @@ fn SettingsShell(project_id: String, current: Option<Section>, children: Element
 }
 
 #[component]
+pub(super) fn ProfilePage(project_id: String, sessions: bool) -> Element {
+    rsx! {
+        SettingsShell { project_id: project_id.clone(), current: None,
+            nav { aria_label: "Profile sections",
+                Link { to: Route::Profile { project_id: project_id.clone() }, "Overview" }
+                Link { to: Route::ProfileSessions { project_id }, "Sessions" }
+            }
+            if sessions { profile_sessions::Sessions {} } else { AccountSettings {} }
+        }
+    }
+}
+
+#[component]
 fn AccountSettings() -> Element {
     let account = use_resource(load_account);
     match &*account.read() {
@@ -467,7 +608,7 @@ fn AccountSettings() -> Element {
         Some(Ok(AccountState::SignedOut)) => rsx! {
             p { role: "status", "Sign in to view your account details." }
         },
-        Some(Ok(AccountState::AuthDisabled)) => rsx! {
+        Some(Ok(AccountState::AuthDisabled(_))) => rsx! {
             p { role: "status", "Authentication is not enabled for this deployment." }
         },
         Some(Err(error)) => rsx! { ErrorNotice { message: error.to_string() } },
@@ -510,7 +651,6 @@ fn ProfileView(session: Session) -> Element {
 #[component]
 fn PreferenceSettings() -> Element {
     let mut theme = use_signal(stored_theme);
-    use_effect(move || apply_resolved(theme().resolve()));
     rsx! {
         section { class: "settings-group", "aria-labelledby": "settings-preferences",
             h1 { id: "settings-preferences", "Preferences" }
@@ -522,7 +662,7 @@ fn PreferenceSettings() -> Element {
                 aria_describedby: "settings-theme-storage settings-theme-help",
                 onchange: move |event| {
                     if let Some(choice) = Theme::parse(&event.value()) {
-                        store_theme(choice);
+                        choose_theme(choice);
                         theme.set(choice);
                     }
                 },

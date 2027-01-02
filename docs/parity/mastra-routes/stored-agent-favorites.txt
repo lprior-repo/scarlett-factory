@@ -1,2 +1,0 @@
-mastra-routes:DELETE /stored/agents/:storedAgentId/favorite | pending | stored-agent-favorites | packages/server/src/server/handlers/stored-agent-favorites.ts:79 | - | - | -
-mastra-routes:PUT /stored/agents/:storedAgentId/favorite | pending | stored-agent-favorites | packages/server/src/server/handlers/stored-agent-favorites.ts:33 | - | - | -

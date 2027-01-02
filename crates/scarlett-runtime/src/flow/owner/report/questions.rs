@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 
 use scarlett_flow::{Command, graph::Graph, limits};
 use serde_json::{Value, json};
@@ -9,7 +9,7 @@ use super::{ENGINE_VERSION, invalid, results};
 
 const MAX_QUESTION_BYTES: usize = 4096;
 
-pub(super) type Pending = BTreeSet<(i64, i32)>;
+pub(super) type Pending = BTreeMap<(i64, i32), Option<String>>;
 
 pub(super) async fn pending(
     tx: &mut Transaction<'_, Postgres>,
@@ -17,12 +17,15 @@ pub(super) async fn pending(
     run: Uuid,
     execution: i32,
 ) -> Result<Pending, sqlx::Error> {
-    let rows = sqlx::query_as::<_, (i64, i32)>(
-        "SELECT s.firing, s.attempt FROM flow.step s
+    let rows = sqlx::query_as::<_, (i64, i32, Option<String>)>(
+        "SELECT s.firing, s.attempt, (SELECT min(t.due_at)::text FROM flow.timer t
+             WHERE t.run_id = s.run_id AND t.execution = s.execution
+               AND t.firing = s.firing AND t.attempt = s.attempt AND t.kind = 'timeout')
+         FROM flow.step s
          JOIN flow.run r USING (run_id, execution, shard)
          JOIN flow.shard h USING (shard, engine_version)
          WHERE r.project_id = $1 AND s.run_id = $2 AND s.execution = $3
-           AND r.engine_version = $4 AND r.status = 'running'
+           AND r.engine_version = $4 AND r.status IN ('running','waiting-budget')
            AND s.state = 'queued' AND s.queue = 'wait' AND s.signal IS NULL
            AND s.claimed_by IS NULL AND s.claim_until IS NULL AND s.local_lease IS NULL
            AND NOT EXISTS (
@@ -46,7 +49,7 @@ pub(super) async fn pending(
     .bind(i64::try_from(limits::MAX_RUNNING_STEPS).map_err(|_| invalid())?)
     .fetch_all(&mut **tx)
     .await?;
-    Ok(rows.into_iter().collect())
+    Ok(rows.into_iter().map(|(firing, attempt, deadline)| ((firing, attempt), deadline)).collect())
 }
 
 pub(super) fn project(graph: &Graph, commands: &[Command], pending: &Pending) -> Vec<Value> {
@@ -72,9 +75,7 @@ fn question(graph: &Graph, command: &Command, pending: &Pending) -> Option<Value
         return None;
     };
     let key = (i64::from(firing.get()), attempt);
-    if !pending.contains(&key) {
-        return None;
-    }
+    let deadline = pending.get(&key)?;
     let node = graph.nodes.get(node.as_usize())?;
     let text = config.get("question")?.as_str()?;
     if node.kind != "ask"
@@ -87,7 +88,10 @@ fn question(graph: &Graph, command: &Command, pending: &Pending) -> Option<Value
         return None;
     }
     let value = json!({
-        "node": node.name, "question": text, "firing": firing.get(), "attempt": attempt
+        "node": node.name, "question": text, "firing": firing.get(), "attempt": attempt,
+        "deadline": deadline, "question_type": config.get("question_type"),
+        "options": config.get("options"), "allow_freeform": config.get("allow_freeform"),
+        "default": config.get("default"), "context": config.get("prompt")
     });
     results::safe(&value).then_some(value)
 }

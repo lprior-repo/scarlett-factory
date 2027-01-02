@@ -1,6 +1,0 @@
-mastra-routes:DELETE /stored/skills/:storedSkillId | pending | stored-skills | packages/server/src/server/handlers/stored-skills.ts:496 | - | - | -
-mastra-routes:GET /stored/skills | pending | stored-skills | packages/server/src/server/handlers/stored-skills.ts:111 | - | - | -
-mastra-routes:GET /stored/skills/:storedSkillId | pending | stored-skills | packages/server/src/server/handlers/stored-skills.ts:244 | - | - | -
-mastra-routes:PATCH /stored/skills/:storedSkillId | pending | stored-skills | packages/server/src/server/handlers/stored-skills.ts:385 | - | - | -
-mastra-routes:POST /stored/skills | pending | stored-skills | packages/server/src/server/handlers/stored-skills.ts:286 | - | - | -
-mastra-routes:POST /stored/skills/:storedSkillId/publish | pending | stored-skills | packages/server/src/server/handlers/stored-skills.ts:563 | - | - | -

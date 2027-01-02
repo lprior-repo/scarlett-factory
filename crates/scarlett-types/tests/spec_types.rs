@@ -49,6 +49,10 @@ fn spec_001_bead_id_deserialize_validates() {
 }
 
 proptest! {
+    #![proptest_config(proptest::test_runner::Config {
+        cases: proptest::test_runner::Config::default().cases.max(1_000),
+        ..proptest::test_runner::Config::default()
+    })]
     #[test]
     fn spec_001_valid_ids_round_trip(s in "[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?") {
         let id = BeadId::parse(&s).unwrap();

@@ -8,6 +8,8 @@ use super::store::types::StepKey;
 
 pub mod model;
 pub mod publish;
+pub(crate) mod published;
+pub mod remote;
 pub mod results;
 pub mod sandbox;
 pub mod worker;
@@ -25,6 +27,8 @@ pub struct Job {
     pub generation: u32,
     pub scope: u32,
     pub workspace: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stage_id: Option<String>,
 }
 
 pub struct StepInput {
@@ -183,9 +187,17 @@ mod tests {
                 generation: 0,
                 scope: 0,
                 workspace: None,
+                stage_id: None,
             },
             claim_no: 0,
         }
+    }
+
+    #[test]
+    fn process_steps_never_replay_after_uncertain_effect() {
+        assert_eq!(repeat("process").unwrap(), Repeat::Never);
+        assert_eq!(repeat("judge").unwrap(), Repeat::Safe);
+        assert_eq!(repeat("noop").unwrap(), Repeat::Safe);
     }
 
     #[test]

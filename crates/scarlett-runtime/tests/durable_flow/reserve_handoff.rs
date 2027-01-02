@@ -22,7 +22,7 @@ async fn crashed_owner_handoff_reuses_committed_reservation_and_dispatch() -> Re
     let db = super::fixture().await?;
     let pool = &db.pool;
     sqlx::query(
-        "INSERT INTO flow.budget (project_id, ceiling, reserved) VALUES ('reserve-handoff', 5, 0)",
+        "INSERT INTO flow.budget (project_id, ceiling, reserved) VALUES ('reserve-handoff', 5, 0) ON CONFLICT (project_id) DO UPDATE SET ceiling = EXCLUDED.ceiling",
     )
     .execute(pool)
     .await?;

@@ -8,6 +8,9 @@ use sqlx::{PgPool, Row};
 pub const WORK_BOARD_KEY: &str = "work";
 
 pub const FACTORY_SKILL_NAMES: &[&str] = &[
+    "skill-writer",
+    "test-reviewer",
+    "rust-contract",
     "configure-factory-rules",
     "factory-build",
     "factory-gitlab-rereview",
@@ -206,7 +209,7 @@ pub async fn read_board(
     let Some(project_id) = normalize_project_id(project_id) else {
         return Ok(BoardGet::InvalidProjectId);
     };
-    let found = sqlx::query("SELECT 1 FROM factory_projects WHERE org_id = $1 AND id = $2::uuid")
+    let found = sqlx::query("SELECT 1 FROM projects WHERE org_id = $1 AND id = $2::uuid")
         .bind(org_id)
         .bind(&project_id)
         .fetch_optional(pool)
@@ -256,7 +259,7 @@ const BOARD_SQL: &str = "SELECT name, description, revision FROM factory_boards 
 
 const PHASES_SQL: &str = "SELECT phase_key, name, description, kind, runner, next_phases, \
      auto_start, auto_start_when, exit_tool, tools, outcomes \
-     FROM factory_board_phases \
+     FROM board_phases \
      WHERE org_id = $1 AND factory_project_id = $2 AND board_key = $3 \
      ORDER BY position";
 

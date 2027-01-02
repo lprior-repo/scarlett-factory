@@ -223,7 +223,9 @@ async fn run() -> Result<()> {
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    run().await
+    let result = run().await;
+    scarlett_runtime::background::drain(std::time::Duration::from_secs(2)).await?;
+    result
 }
 
 #[cfg(test)]

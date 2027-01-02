@@ -345,7 +345,7 @@ h("The application listener binds 127.0.0.1. Every request passes one router gat
   f"when they are on a public allowlist (API root, auth capabilities, sign-in, sign-up, refresh, logout, SSO login and "
   f"callback, and the Slack channel webhook) or when the request is local "
   f"({ref_link('crates/scarlett-server/src/api/factory-legacy-api-gate.rs:22-55', 'API gate')}). Other paths use "
-  f"`auth_mode` ({ref_link('crates/scarlett-server/src/api/factory-request-gate.rs:205-232', 'native gate')}). A request "
+  f"`auth_mode` ({ref_link('crates/scarlett-server/src/api/identity/request-gate.rs:205-232', 'native gate')}). A request "
   "is local when its Host is loopback and its Origin is loopback or absent. That defends against DNS rebinding and "
   "cross-site requests. It is sound only while the listener stays loopback-only (IMP-014).\n")
 h("**Contract.** Every operation that changes state passes the local-caller gate, except auth bootstrap (sign-in, "

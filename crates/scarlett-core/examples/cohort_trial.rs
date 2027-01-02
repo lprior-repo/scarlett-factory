@@ -15,6 +15,10 @@ struct CohortInput {
     arrivals: Vec<Arrival>,
     accepted_changes: Vec<AcceptedChange>,
     attempts: Vec<Attempt>,
+    #[serde(default)]
+    escaped_defects: Option<u64>,
+    #[serde(default)]
+    rollbacks: Option<u64>,
 }
 #[derive(Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -117,6 +121,8 @@ struct CohortReport {
     unique_integrations_per_hour: f64,
     eligible_arrivals: usize,
     unresolved_eligible_arrivals: usize,
+    escaped_defects: Option<u64>,
+    rollbacks: Option<u64>,
     attempts: usize,
     all_attempt_cost_usd: CostMetric,
     uncached_tokens: TokenMetric,
@@ -211,6 +217,8 @@ fn evaluate(input: CohortInput) -> std::result::Result<CohortReport, EvaluationE
         unique_integrations_per_hour,
         eligible_arrivals,
         unresolved_eligible_arrivals,
+        escaped_defects: input.escaped_defects,
+        rollbacks: input.rollbacks,
         attempts: attempts.len(),
         all_attempt_cost_usd: CostMetric {
             known_subtotal_usd: cost,
@@ -479,6 +487,8 @@ mod tests {
                 "unique_integrations_per_hour":1.0,
                 "eligible_arrivals":2,
                 "unresolved_eligible_arrivals":1,
+                "escaped_defects":null,
+                "rollbacks":null,
                 "attempts":3,
                 "all_attempt_cost_usd":{"known_subtotal_usd":1.5,"per_accepted_change_usd":0.5},
                 "uncached_tokens":{"known_subtotal":12,"per_accepted_change":4.0},
@@ -493,6 +503,22 @@ mod tests {
         let once = serde_json::to_string(&report).expect("report serializes");
         let twice = serde_json::to_string(&report).expect("report serializes");
         assert_eq!(once, twice);
+    }
+    #[test]
+    fn outcome_report_preserves_defects_rollbacks_and_unresolved_work() {
+        let report = evaluate(input(json!({
+            "window_hours": 2.0,
+            "arrivals": [{"id":"one","eligible":true,"resolved":false}],
+            "accepted_changes": [{"id":"one","integration_id":"integration"}],
+            "attempts": [{"id":"try","usage":{"cost_usd":4.0}}],
+            "escaped_defects": 2,
+            "rollbacks": 1
+        }))).expect("valid cohort");
+        assert_eq!(report.unique_integrations_per_hour, 0.5);
+        assert_eq!(report.all_attempt_cost_usd.per_accepted_change_usd, Some(4.0));
+        assert_eq!(report.unresolved_eligible_arrivals, 1);
+        assert_eq!(report.escaped_defects, Some(2));
+        assert_eq!(report.rollbacks, Some(1));
     }
     #[test]
     fn keeps_partial_usage_unknown_instead_of_counting_it_as_zero() {
@@ -613,6 +639,8 @@ mod tests {
             arrivals: Vec::new(),
             accepted_changes: Vec::new(),
             attempts: Vec::new(),
+            escaped_defects: None,
+            rollbacks: None,
         };
         assert_eq!(
             evaluate(empty()).unwrap_err(),
@@ -650,6 +678,8 @@ mod tests {
                 id: "try".into(),
                 usage: Some(usage),
             }],
+            escaped_defects: None,
+            rollbacks: None,
         };
         let negative_cost = make_input(AttemptUsage {
             cost_usd: Some(-0.1),

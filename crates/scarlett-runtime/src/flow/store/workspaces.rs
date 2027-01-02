@@ -177,7 +177,7 @@ async fn fetch_claim_candidate(
            AND ($3::integer IS NULL OR r.engine_version = $3)
            AND (s.claim_until IS NULL OR s.claim_until <= statement_timestamp())
            AND ((s.state = 'releasing' AND s.machine = $2) OR
-                (s.state = 'acquiring' AND r.execution = s.execution AND r.status = 'running'))
+                (s.state = 'acquiring' AND r.execution = s.execution AND r.status IN ('running','waiting-budget')))
          ORDER BY s.run_id, s.execution, s.scope, s.instance
          LIMIT 1 FOR NO KEY UPDATE OF s SKIP LOCKED",
     )
@@ -234,6 +234,103 @@ async fn exhaust_acquiring(
     Ok(None)
 }
 
+struct ClaimCandidate<'row> {
+    run_id: Uuid,
+    execution: i32,
+    scope: i32,
+    instance: i32,
+    state: String,
+    old_claim: i64,
+    attempts: i32,
+    row: &'row sqlx::postgres::PgRow,
+}
+
+fn decode_claim_candidate(row: &sqlx::postgres::PgRow) -> Result<ClaimCandidate<'_>, sqlx::Error> {
+    Ok(ClaimCandidate {
+        run_id: row.try_get("run_id")?,
+        execution: row.try_get("execution")?,
+        scope: row.try_get("scope")?,
+        instance: row.try_get("instance")?,
+        state: row.try_get("state")?,
+        old_claim: row.try_get("claim_no")?,
+        attempts: row.try_get("acquire_attempts")?,
+        row,
+    })
+}
+
+impl ClaimCandidate<'_> {
+    fn validate(&self) -> Result<(), sqlx::Error> {
+        if self.execution < 0
+            || self.scope < 0
+            || self.instance < 1
+            || self.old_claim < 0
+            || self.attempts < 0
+            || !matches!(self.state.as_str(), "acquiring" | "releasing")
+        {
+            return Err(protocol("invalid stored scope claim"));
+        }
+        Ok(())
+    }
+}
+
+async fn claim_exhausted(
+    tx: sqlx::Transaction<'_, sqlx::Postgres>,
+    candidate: ClaimCandidate<'_>,
+) -> Result<Option<ScopeClaim>, sqlx::Error> {
+    let row_machine: String = candidate.row.try_get("machine")?;
+    if row_machine.is_empty() {
+        return Err(protocol("invalid stored scope machine"));
+    }
+    exhaust_acquiring(
+        tx,
+        candidate.run_id,
+        candidate.execution,
+        candidate.scope,
+        candidate.instance,
+        candidate.old_claim,
+        row_machine,
+    )
+    .await
+}
+
+async fn update_claim(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    candidate: &ClaimCandidate<'_>,
+    machine: &str,
+    owner: &str,
+    ttl_ms: i64,
+) -> Result<bool, sqlx::Error> {
+    let claim_no = candidate
+        .old_claim
+        .checked_add(1)
+        .ok_or_else(|| protocol("scope claim overflow"))?;
+    assert!(claim_no > candidate.old_claim);
+    assert!(claim_no > 0);
+    let changed = sqlx::query(
+        "UPDATE flow.scope
+         SET machine = $5, claimed_by = $6, claim_no = $7,
+             acquire_attempts = acquire_attempts + CASE WHEN state = 'acquiring' THEN 1 ELSE 0 END,
+             claim_until = clock_timestamp() + ($8::bigint * interval '1 millisecond')
+         WHERE run_id = $1 AND execution = $2 AND scope = $3 AND instance = $4
+           AND claim_no = $9 AND state = $10 AND (state = 'acquiring' OR machine = $5)
+           AND (claim_until IS NULL OR claim_until <= clock_timestamp())",
+    )
+    .bind(candidate.run_id)
+    .bind(candidate.execution)
+    .bind(candidate.scope)
+    .bind(candidate.instance)
+    .bind(machine)
+    .bind(owner)
+    .bind(claim_no)
+    .bind(ttl_ms)
+    .bind(candidate.old_claim)
+    .bind(&candidate.state)
+    .execute(&mut **tx)
+    .await?;
+    assert!(changed.rows_affected() <= 1);
+    Ok(changed.rows_affected() == 1)
+}
+
 pub(crate) async fn claim_for(
     pool: &PgPool,
     queues: &[&str],
@@ -253,80 +350,29 @@ pub(crate) async fn claim_for(
         tx.rollback().await?;
         return Ok(None);
     };
-    let run_id: Uuid = row.try_get("run_id")?;
-    let execution: i32 = row.try_get("execution")?;
-    let scope: i32 = row.try_get("scope")?;
-    let instance: i32 = row.try_get("instance")?;
-    let state: String = row.try_get("state")?;
-    let old_claim: i64 = row.try_get("claim_no")?;
-    let attempts: i32 = row.try_get("acquire_attempts")?;
-    if execution < 0
-        || scope < 0
-        || instance < 1
-        || old_claim < 0
-        || attempts < 0
-        || !matches!(state.as_str(), "acquiring" | "releasing")
-    {
-        return Err(protocol("invalid stored scope claim"));
+    let candidate = decode_claim_candidate(&row)?;
+    candidate.validate()?;
+    if candidate.state == "acquiring" && candidate.attempts >= MAX_ACQUIRE_ATTEMPTS {
+        return claim_exhausted(tx, candidate).await;
     }
-    if state == "acquiring" && attempts >= MAX_ACQUIRE_ATTEMPTS {
-        let row_machine: String = row.try_get("machine")?;
-        if row_machine.is_empty() {
-            return Err(protocol("invalid stored scope machine"));
-        }
-        return exhaust_acquiring(
-            tx,
-            run_id,
-            execution,
-            scope,
-            instance,
-            old_claim,
-            row_machine,
-        )
-        .await;
-    }
-    let claim_no = old_claim
-        .checked_add(1)
-        .ok_or_else(|| protocol("scope claim overflow"))?;
-    assert!(claim_no > old_claim);
-    assert!(claim_no > 0);
-    let changed = sqlx::query(
-        "UPDATE flow.scope
-         SET machine = $5, claimed_by = $6, claim_no = $7,
-             acquire_attempts = acquire_attempts + CASE WHEN state = 'acquiring' THEN 1 ELSE 0 END,
-             claim_until = clock_timestamp() + ($8::bigint * interval '1 millisecond')
-         WHERE run_id = $1 AND execution = $2 AND scope = $3 AND instance = $4
-           AND claim_no = $9 AND state = $10 AND (state = 'acquiring' OR machine = $5)
-           AND (claim_until IS NULL OR claim_until <= clock_timestamp())",
-    )
-    .bind(run_id)
-    .bind(execution)
-    .bind(scope)
-    .bind(instance)
-    .bind(machine)
-    .bind(owner)
-    .bind(claim_no)
-    .bind(ttl_ms)
-    .bind(old_claim)
-    .bind(&state)
-    .execute(&mut *tx)
-    .await?;
-    assert!(changed.rows_affected() <= 1);
-
-    if changed.rows_affected() != 1 {
+    if !update_claim(&mut tx, &candidate, machine, owner, ttl_ms).await? {
         tx.rollback().await?;
         return Ok(None);
     }
+    let claim_no = candidate
+        .old_claim
+        .checked_add(1)
+        .ok_or_else(|| protocol("scope claim overflow"))?;
     let claim = ScopeClaim {
-        run_id,
-        execution,
-        scope,
-        instance,
+        run_id: candidate.run_id,
+        execution: candidate.execution,
+        scope: candidate.scope,
+        instance: candidate.instance,
         machine: machine.to_owned(),
         owner: owner.to_owned(),
         claim_no,
-        state,
-        sandbox_ref: row.try_get("sandbox_ref")?,
+        state: candidate.state,
+        sandbox_ref: candidate.row.try_get("sandbox_ref")?,
     };
     validate_claim(&claim)?;
     tx.commit().await?;
@@ -349,7 +395,7 @@ async fn lock_current(
                AND claim_until > statement_timestamp()
                AND (state = 'releasing' OR (state = 'acquiring' AND EXISTS (
                    SELECT 1 FROM flow.run r WHERE r.run_id = s.run_id
-                     AND r.execution = s.execution AND r.status = 'running'
+                     AND r.execution = s.execution AND r.status IN ('running','waiting-budget')
                )))
              FOR NO KEY UPDATE OF s
          )

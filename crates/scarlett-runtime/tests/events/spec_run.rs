@@ -86,6 +86,10 @@ fn spec_303_reasons_from_the_open_runs_table_map_to_outcomes() {
 }
 
 proptest! {
+    #![proptest_config(proptest::test_runner::Config {
+        cases: proptest::test_runner::Config::default().cases.max(1_000),
+        ..proptest::test_runner::Config::default()
+    })]
     #[test]
     fn spec_304_start_and_end_keys_never_collide(a in "[a-z0-9:-]{1,40}", b in "[a-z0-9:-]{1,40}") {
         prop_assert_ne!(start_key(&a), end_key(&b));

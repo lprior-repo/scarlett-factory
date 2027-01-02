@@ -3,6 +3,8 @@ use sqlx::PgPool;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ToolProviderConnectionKey<'a> {
     pub author_id: &'a str,
+    pub org_id: &'a str,
+    pub project_id: uuid::Uuid,
     pub provider_id: &'a str,
     pub toolkit: Option<&'a str>,
     pub connection_id: &'a str,
@@ -18,6 +20,8 @@ pub enum Disconnection {
 async fn pin_count(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     connection_id: &str,
+    org_id: &str,
+    project_id: uuid::Uuid,
 ) -> Result<i64, sqlx::Error> {
     let pinned: i64 = sqlx::query_scalar(
         r#"SELECT count(*)
@@ -25,11 +29,11 @@ async fn pin_count(
            LEFT JOIN LATERAL (
                SELECT v."toolProviders" AS config
                FROM scarlett_agent_versions v
-               WHERE v."agentId" = a.id OR v.id = a."activeVersionId"
+               WHERE v.org_id = $2 AND v.project_id = $3 AND (v."agentId" = a.id OR v.id = a."activeVersionId")
                ORDER BY (v.id = a."activeVersionId") DESC NULLS LAST, v."versionNumber" DESC
                LIMIT 1
            ) resolved ON TRUE
-           WHERE EXISTS (
+           WHERE a.org_id = $2 AND a.project_id = $3 AND EXISTS (
                SELECT 1
                FROM (
                    SELECT value AS config
@@ -66,6 +70,8 @@ async fn pin_count(
            )"#,
     )
     .bind(connection_id)
+    .bind(org_id)
+    .bind(project_id)
     .fetch_one(&mut **tx)
     .await?;
     Ok(pinned)
@@ -80,13 +86,15 @@ pub async fn delete_tool_provider_connection_gated(
     let matched = sqlx::query(
         "SELECT toolkit FROM public.scarlett_tool_provider_connections
          WHERE \"authorId\" = $1 AND \"providerId\" = $2 AND \"connectionId\" = $3
-           AND ($4::text IS NULL OR toolkit = $4)
+           AND ($4::text IS NULL OR toolkit = $4) AND org_id = $5 AND project_id = $6
          FOR UPDATE",
     )
     .bind(key.author_id)
     .bind(key.provider_id)
     .bind(key.connection_id)
     .bind(key.toolkit)
+    .bind(key.org_id)
+    .bind(key.project_id)
     .fetch_optional(&mut *tx)
     .await?;
     let Some(_) = matched else {
@@ -94,7 +102,7 @@ pub async fn delete_tool_provider_connection_gated(
         return Ok(Disconnection::NotFound);
     };
     if !force {
-        let pinned = pin_count(&mut tx, key.connection_id).await?;
+        let pinned = pin_count(&mut tx, key.connection_id, key.org_id, key.project_id).await?;
         if pinned > 0 {
             tx.rollback().await?;
             return Ok(Disconnection::Pinned(pinned));
@@ -103,12 +111,14 @@ pub async fn delete_tool_provider_connection_gated(
     let deleted = sqlx::query(
         "DELETE FROM public.scarlett_tool_provider_connections
          WHERE \"authorId\" = $1 AND \"providerId\" = $2 AND \"connectionId\" = $3
-           AND ($4::text IS NULL OR toolkit = $4)",
+           AND ($4::text IS NULL OR toolkit = $4) AND org_id = $5 AND project_id = $6",
     )
     .bind(key.author_id)
     .bind(key.provider_id)
     .bind(key.connection_id)
     .bind(key.toolkit)
+    .bind(key.org_id)
+    .bind(key.project_id)
     .execute(&mut *tx)
     .await?
     .rows_affected();

@@ -38,7 +38,10 @@ pub fn parse_delta_ops(delta: &Value) -> Result<Vec<DeltaOp>, TypeError> {
 }
 
 fn parse_op(op: &Value) -> Result<DeltaOp, TypeError> {
-    let task = || Ok(prop(Some(op), "task")?.cloned().unwrap_or(Value::Null));
+    let task = || match prop(Some(op), "task")? {
+        Some(task) => Ok(task.clone()),
+        None => Ok(Value::Null),
+    };
     match prop(Some(op), "op")? {
         Some(Value::String(kind)) if kind == "remove" => Ok(DeltaOp::Remove {
             id: prop(Some(op), "id")?.cloned(),
@@ -57,23 +60,36 @@ fn position(list: &[Value], id: Option<&Value>) -> Result<Option<usize>, TypeErr
     Ok(None)
 }
 
-pub fn apply_ops(tasks: &[Value], ops: &[DeltaOp]) -> Result<Vec<Value>, TypeError> {
-    let mut next = tasks.to_vec();
+fn apply_ops_in_place(tasks: &mut Vec<Value>, ops: &[DeltaOp]) -> Result<(), TypeError> {
     for op in ops {
         match op {
             DeltaOp::Remove { id } => {
-                if let Some(index) = position(&next, id.as_ref())? {
-                    next.remove(index);
+                if let Some(index) = position(tasks, id.as_ref())? {
+                    tasks.remove(index);
                 }
             }
             DeltaOp::Add { task } | DeltaOp::Update { task } => {
-                match position(&next, prop(Some(task), "id")?)? {
-                    Some(index) => next[index] = task.clone(),
-                    None => next.push(task.clone()),
+                let id = prop(Some(task), "id")?;
+                let mut replaced = false;
+                for current in tasks.iter_mut() {
+                    if strict_eq(prop(Some(current), "id")?, id) {
+                        *current = task.clone();
+                        replaced = true;
+                        break;
+                    }
+                }
+                if !replaced {
+                    tasks.push(task.clone());
                 }
             }
         }
     }
+    Ok(())
+}
+
+pub fn apply_ops(tasks: &[Value], ops: &[DeltaOp]) -> Result<Vec<Value>, TypeError> {
+    let mut next = tasks.to_vec();
+    apply_ops_in_place(&mut next, ops)?;
     Ok(next)
 }
 
@@ -81,9 +97,11 @@ pub fn effective_prior_tasks(
     snapshot: &[Value],
     deltas: &[Vec<DeltaOp>],
 ) -> Result<Vec<Value>, TypeError> {
-    deltas
-        .iter()
-        .try_fold(snapshot.to_vec(), |tasks, ops| apply_ops(&tasks, ops))
+    let mut tasks = snapshot.to_vec();
+    for ops in deltas {
+        apply_ops_in_place(&mut tasks, ops)?;
+    }
+    Ok(tasks)
 }
 
 pub fn fingerprint(task: &Value) -> Result<String, TypeError> {

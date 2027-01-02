@@ -56,7 +56,7 @@ pub enum BodyError {
     #[error("request body has more than {MAX_FIELDS} fields")]
     Fields,
     #[error("request body has an invalid string escape at byte {0}")]
-    Escape(usize),
+    Escape(u64),
     #[error("output token limits must be matching positive integers")]
     Limit,
     #[error("model after `only/` is not a valid model name")]
@@ -106,7 +106,10 @@ pub struct Body<'a> {
 }
 
 fn cache_session_id(raw: &str) -> Option<SessionId> {
-    let key = serde_json::from_str::<Cow<'_, str>>(raw).ok()?;
+    let key = match serde_json::from_str::<Cow<'_, str>>(raw) {
+        Ok(key) => key,
+        Err(_) => return None,
+    };
     if key.trim().is_empty() {
         return None;
     }
@@ -116,8 +119,13 @@ fn cache_session_id(raw: &str) -> Option<SessionId> {
     let mut hasher = FixedState::default().build_hasher();
     hasher.write(key.as_bytes());
     let mut id = ArrayString::<24>::new();
-    write!(id, "cache-{:016x}", hasher.finish()).ok()?;
-    SessionId::try_from(id.as_str()).ok()
+    if write!(id, "cache-{:016x}", hasher.finish()).is_err() {
+        return None;
+    }
+    match SessionId::try_from(id.as_str()) {
+        Ok(id) => Some(id),
+        Err(_) => None,
+    }
 }
 
 fn tokens(raw: &str, prior: Option<Tokens>) -> Result<Option<Tokens>, BodyError> {
@@ -134,7 +142,12 @@ fn tokens(raw: &str, prior: Option<Tokens>) -> Result<Option<Tokens>, BodyError>
 
 fn hex4(json: &[u8], at: usize) -> Option<u16> {
     json.get(at + 2..at + 6)?.iter().try_fold(0u16, |acc, &b| {
-        Some(acc << 4 | u16::from((b as char).to_digit(16)? as u8))
+        let digit = char::from(b).to_digit(16)?;
+        let digit = match u8::try_from(digit) {
+            Ok(digit) => digit,
+            Err(_) => return None,
+        };
+        Some(acc << 4 | u16::from(digit))
     })
 }
 
@@ -148,25 +161,39 @@ pub fn mend_escapes(json: &[u8]) -> Result<Cow<'_, [u8]>, BodyError> {
         next = match json.get(at + 1) {
             Some(b'"' | b'\\' | b'/' | b'b' | b'f' | b'n' | b'r' | b't') => at + 2,
             Some(b'u') => {
-                let code = hex4(json, at).ok_or(BodyError::Escape(at))?;
-                let low = || {
-                    (json.get(at + 6..at + 8) == Some(b"\\u"))
-                        .then(|| hex4(json, at + 6))
-                        .flatten()
+                let code = match hex4(json, at) {
+                    Some(code) => code,
+                    None => {
+                        return Err(BodyError::Escape(match u64::try_from(at) {
+                            Ok(at) => at,
+                            Err(_) => u64::MAX,
+                        }));
+                    }
+                };
+                let low = || match json.get(at + 6..at + 8) {
+                    Some(b"\\u") => hex4(json, at + 6),
+                    _ => None,
                 };
                 match code {
                     0xD800..=0xDBFF if low().is_some_and(|l| (0xDC00..=0xDFFF).contains(&l)) => {
                         at + 12
                     }
                     0xD800..=0xDFFF => {
-                        mended.get_or_insert_with(|| json.to_vec())[at..at + 6]
-                            .copy_from_slice(b"\\ufffd");
+                        let mended = mended.get_or_insert_with(|| json.to_vec());
+                        if let Some(window) = mended.get_mut(at..at + 6) {
+                            window.copy_from_slice(b"\\ufffd");
+                        }
                         at + 6
                     }
                     _ => at + 6,
                 }
             }
-            _ => return Err(BodyError::Escape(at)),
+            _ => {
+                return Err(BodyError::Escape(match u64::try_from(at) {
+                    Ok(at) => at,
+                    Err(_) => u64::MAX,
+                }));
+            }
         };
     }
     Ok(mended.map_or(Cow::Borrowed(json), Cow::Owned))
@@ -260,13 +287,29 @@ impl<'a> Body<'a> {
         cache_session: &mut Option<SessionId>,
     ) -> Result<(), BodyError> {
         match key {
-            "ai_deals_root" => self.root = serde_json::from_str(raw).ok(),
-            "ai_deals_session" => self.session = serde_json::from_str(raw).ok(),
+            "ai_deals_root" => {
+                self.root = match serde_json::from_str(raw) {
+                    Ok(id) => Some(id),
+                    Err(_) => None,
+                }
+            }
+            "ai_deals_session" => {
+                self.session = match serde_json::from_str(raw) {
+                    Ok(id) => Some(id),
+                    Err(_) => None,
+                }
+            }
             "prompt_cache_key" => *cache_session = cache_session_id(raw),
             "model" => {
-                let model = serde_json::from_str::<Cow<str>>(raw).unwrap_or_default();
+                let model = match serde_json::from_str::<Cow<str>>(raw) {
+                    Ok(model) => model,
+                    Err(_) => Cow::Borrowed(""),
+                };
                 let mut path = model.rsplit('/');
-                let name = path.next().unwrap_or_default();
+                let name = match path.next() {
+                    Some(name) => name,
+                    None => "",
+                };
                 self.only = (path.next() == Some("only"))
                     .then(|| ModelId::try_from(name).map_err(|_| BodyError::Model))
                     .transpose()?;
@@ -306,16 +349,28 @@ impl<'a> Body<'a> {
         self.shared_len
     }
 
+    pub fn has_provider_state_reference(&self) -> bool {
+        self.shared.iter().any(|field| {
+            matches!(field.key.as_ref(), "previous_response_id" | "conversation" | "conversation_id" | "thread_id")
+        })
+    }
+
     pub fn opening(&self) -> Option<SessionId> {
         let messages = self.shared.iter().rfind(|f| f.key == "messages")?;
         let raw = match &messages.raw {
             Raw::Borrowed(raw) | Raw::Shared(raw, _) => raw,
-            Raw::Mended(bytes) => std::str::from_utf8(bytes).ok()?,
+            Raw::Mended(bytes) => match std::str::from_utf8(bytes) {
+                Ok(raw) => raw,
+                Err(_) => return None,
+            },
         };
         let mut hasher = FixedState::default().build_hasher();
         let mut asked = false;
         for message in sonic_rs::to_array_iter(raw) {
-            let message = message.ok()?;
+            let message = match message {
+                Ok(message) => message,
+                Err(_) => return None,
+            };
             let role = message.get("role");
             match role.as_ref().and_then(|role| role.as_str()) {
                 Some("assistant") => break,
@@ -328,8 +383,13 @@ impl<'a> Body<'a> {
             return None;
         }
         let mut id = ArrayString::<24>::new();
-        write!(id, "opening-{:016x}", hasher.finish()).ok()?;
-        SessionId::try_from(id.as_str()).ok()
+        if write!(id, "opening-{:016x}", hasher.finish()).is_err() {
+            return None;
+        }
+        match SessionId::try_from(id.as_str()) {
+            Ok(id) => Some(id),
+            Err(_) => None,
+        }
     }
 
     pub fn render(&self, dispatch: &Dispatch, out: &mut Vec<u8>) {
@@ -388,7 +448,9 @@ impl<'a> Body<'a> {
             return;
         }
         out.extend_from_slice(b",\"chat_template_kwargs\":{");
-        out.extend_from_slice(self.kwargs.get(1..).unwrap_or_default());
+        if let Some(rest) = self.kwargs.get(1..) {
+            out.extend_from_slice(rest);
+        }
         if local {
             if !self.kwargs.is_empty() {
                 out.push(b',');
@@ -426,6 +488,15 @@ struct Choices {
     finished: bool,
 }
 
+impl Choices {
+    fn new() -> Self {
+        Self {
+            visible: false,
+            finished: false,
+        }
+    }
+}
+
 impl<'de> Deserialize<'de> for Choices {
     fn deserialize<D: serde::Deserializer<'de>>(de: D) -> Result<Self, D::Error> {
         struct Visitor;
@@ -440,7 +511,7 @@ impl<'de> Deserialize<'de> for Choices {
                 self,
                 mut seq: A,
             ) -> Result<Choices, A::Error> {
-                let mut result = Choices::default();
+                let mut result = Choices::new();
                 while let Some(choice) = seq.next_element::<Choice>()? {
                     result.finished |= choice.finish_reason.is_some();
                     result.visible |= choice.delta.is_some_and(Delta::shown)
@@ -570,20 +641,35 @@ pub enum Verdict {
     Failed,
 }
 
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Clone)]
 pub struct Precommit {
     buf: Vec<u8>,
     scanned: usize,
 }
 
+impl Default for Precommit {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Precommit {
+    pub fn new() -> Self {
+        Self {
+            buf: Vec::new(),
+            scanned: 0,
+        }
+    }
+
     pub fn remaining(&self) -> usize {
         PRECOMMIT_LIMIT - self.buf.len()
     }
 
     pub fn push(&mut self, chunk: &[u8]) -> Verdict {
         let take = chunk.len().min(self.remaining());
-        self.buf.extend_from_slice(&chunk[..take]);
+        if let Some(head) = chunk.get(..take) {
+            self.buf.extend_from_slice(head);
+        }
         let verdict = self.scan();
         if verdict == Verdict::Pending && take < chunk.len() {
             return Verdict::Commit;
@@ -593,8 +679,16 @@ impl Precommit {
 
     fn scan(&mut self) -> Verdict {
         let window = self.buf.len().min(PRECOMMIT_LIMIT);
-        while let Some(end) = memchr(b'\n', &self.buf[self.scanned..window]) {
-            let line = &self.buf[self.scanned..self.scanned + end];
+        for _ in 0..=window {
+            let Some(rest) = self.buf.get(self.scanned..window) else {
+                break;
+            };
+            let Some(end) = memchr(b'\n', rest) else {
+                break;
+            };
+            let Some(line) = self.buf.get(self.scanned..self.scanned + end) else {
+                break;
+            };
             self.scanned += end + 1;
             let Some(data) = line.strip_prefix(b"data:") else {
                 continue;
@@ -634,6 +728,18 @@ pub struct Tail {
 }
 
 impl Tail {
+    pub fn new() -> Self {
+        Self {
+            line: Vec::new(),
+            discarding: false,
+            done: false,
+            pending_done: false,
+            failed: false,
+            completed: false,
+            last_usage: None,
+        }
+    }
+
     pub fn reset(&mut self) {
         self.line.clear();
         self.discarding = false;
@@ -647,10 +753,14 @@ impl Tail {
     pub fn push(&mut self, chunk: &[u8]) {
         let mut start = 0;
         for offset in memchr::memchr_iter(b'\n', chunk) {
-            self.push_piece(&chunk[start..offset], true);
+            if let Some(piece) = chunk.get(start..offset) {
+                self.push_piece(piece, true);
+            }
             start = offset + 1;
         }
-        self.push_piece(&chunk[start..], false);
+        if let Some(rest) = chunk.get(start..) {
+            self.push_piece(rest, false);
+        }
     }
 
     fn push_piece(&mut self, piece: &[u8], complete: bool) {
@@ -759,7 +869,11 @@ struct UsageBody {
 pub fn usage(json: &[u8]) -> Option<Usage> {
     let json = json.trim_ascii();
     memchr::memmem::find(json, b"\"usage\"")?;
-    let u = serde_json::from_slice::<UsageHolder>(json).ok()?.usage?;
+    let holder = match serde_json::from_slice::<UsageHolder>(json) {
+        Ok(holder) => holder,
+        Err(_) => return None,
+    };
+    let u = holder.usage?;
     Some(Usage {
         prompt: Tokens::new(u.prompt_tokens),
         completion: Tokens::new(u.completion_tokens),
@@ -768,7 +882,10 @@ pub fn usage(json: &[u8]) -> Option<Usage> {
 }
 
 pub fn estimate_context(body_len: usize) -> Tokens {
-    Tokens::new(u32::try_from(body_len / 3).unwrap_or(u32::MAX))
+    Tokens::new(match u32::try_from(body_len / 3) {
+        Ok(tokens) => tokens,
+        Err(_) => u32::MAX,
+    })
 }
 
 #[cfg(test)]

@@ -1,0 +1,98 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use sha2::{Digest, Sha256};
+use sqlx::{Postgres, Transaction};
+use uuid::Uuid;
+
+use super::{MAX_DEPENDENCIES, ProjectScope, VersionError, WorkflowVersion, WorkflowVersionId, get_on};
+
+struct Frozen {
+    digest: [u8; 32],
+    dependencies: BTreeMap<String, WorkflowVersionId>,
+}
+
+pub async fn freeze_bundle_in(
+    tx: &mut Transaction<'_, Postgres>,
+    scope: &ProjectScope,
+    run: Uuid,
+    root: WorkflowVersionId,
+) -> Result<(), VersionError> {
+    let mut pending = vec![(root, 0usize)];
+    let mut versions = BTreeMap::new();
+    let mut edges = BTreeMap::<WorkflowVersionId, BTreeSet<WorkflowVersionId>>::new();
+    while let Some((id, depth)) = pending.pop() {
+        if depth > scarlett_flow::limits::MAX_NESTED_RUN_DEPTH {
+            return Err(VersionError::DependencyDepthExceeded);
+        }
+        if versions.contains_key(&id) {
+            continue;
+        }
+        if versions.len() >= MAX_DEPENDENCIES {
+            return Err(VersionError::DependencyClosureTooLarge);
+        }
+        let stored = get_on(&mut **tx, scope, id).await.map_err(|error| match error {
+            VersionError::NotFound(_) => VersionError::DependencyNotFound(id),
+            other => other,
+        })?;
+        if WorkflowVersionId::from_bytes(&stored.canonical_bytes) != id {
+            return Err(VersionError::DependencyInvalid(id));
+        }
+        let version: WorkflowVersion = serde_json::from_slice(&stored.canonical_bytes)
+            .map_err(|_| VersionError::DependencyInvalid(id))?;
+        version.validate().map_err(|_| VersionError::DependencyInvalid(id))?;
+        let project = scope.project().to_string();
+        let run_scope = crate::api_runs::blobs::RunScope::new(scope.org(), &project, run);
+        crate::api_runs::blobs::write_scoped_within(tx, run_scope, &stored.canonical_bytes)
+            .await
+            .map_err(|error| VersionError::Database(sqlx::Error::Protocol(error.to_string())))?;
+        let source = version.execution_source()?;
+        let graph = crate::flow::owner::definition(&source)
+            .map_err(|_| VersionError::DependencyInvalid(id))?;
+        let body = serde_json::to_vec(graph.graph()).map_err(|_| VersionError::DependencyInvalid(id))?;
+        if body.len() > scarlett_flow::limits::MAX_WORKFLOW_BYTES {
+            return Err(VersionError::DependencyInvalid(id));
+        }
+        let digest: [u8; 32] = Sha256::digest(&body).into();
+        sqlx::query("INSERT INTO flow.graph (digest,source,body) VALUES ($1,$2,$3) ON CONFLICT (digest) DO NOTHING")
+            .bind(digest.as_slice()).bind(&source).bind(&body).execute(&mut **tx).await?;
+        let matches: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM flow.graph WHERE digest=$1 AND body=$2)")
+            .bind(digest.as_slice()).bind(&body).fetch_one(&mut **tx).await?;
+        if !matches { return Err(VersionError::DependencyInvalid(id)); }
+        let children: BTreeSet<_> = version.workflow_dependencies.values().copied().collect();
+        pending.extend(children.iter().map(|child| (*child, depth + 1)));
+        edges.insert(id, children);
+        versions.insert(id, Frozen { digest, dependencies: version.workflow_dependencies });
+    }
+    if let Some(id) = super::dependency_cycle(&edges) {
+        return Err(VersionError::DependencyCycle(id));
+    }
+    let mut depths = BTreeMap::from([(root, 0usize)]);
+    let mut stack = vec![root];
+    while let Some(id) = stack.pop() {
+        let depth = *depths.get(&id).ok_or(VersionError::DependencyInvalid(id))?;
+        for child in edges.get(&id).into_iter().flatten() {
+            let next = depth + 1;
+            if next > scarlett_flow::limits::MAX_NESTED_RUN_DEPTH {
+                return Err(VersionError::DependencyDepthExceeded);
+            }
+            if depths.get(child).is_none_or(|previous| *previous < next) {
+                depths.insert(*child, next);
+                stack.push(*child);
+            }
+        }
+    }
+    let project = scope.project().to_string();
+    let root_digest = versions.get(&root).ok_or(VersionError::DependencyInvalid(root))?.digest;
+    let inserted = sqlx::query("INSERT INTO flow.version_bundle (run_id,project_id) SELECT run_id,project_id FROM flow.run WHERE run_id=$1 AND project_id=$2 AND graph_digest=$3")
+        .bind(run).bind(&project).bind(root_digest.as_slice()).execute(&mut **tx).await?;
+    if inserted.rows_affected() != 1 { return Err(VersionError::DependencyInvalid(root)); }
+    for parent in versions.values() {
+        for (name, child) in &parent.dependencies {
+            let child = versions.get(child).ok_or(VersionError::DependencyInvalid(*child))?;
+            sqlx::query("INSERT INTO flow.version_dependency (run_id,parent_digest,name,child_digest) VALUES ($1,$2,$3,$4)")
+                .bind(run).bind(parent.digest.as_slice()).bind(name).bind(child.digest.as_slice())
+                .execute(&mut **tx).await?;
+        }
+    }
+    Ok(())
+}

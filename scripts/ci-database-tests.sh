@@ -1,6 +1,12 @@
 #!/usr/bin/env bash
-# Runs each PostgreSQL test named in ci-database-tests.txt. The script fails if
-# a listed test does not exist, does not run, or does not pass.
+# Runs the full workspace test suite, ignored tests included, against the
+# disposable PostgreSQL services configured below. A failing test fails the
+# script. Services the ignored tests need: disposable PostgreSQL
+# (SCARLETT_PG_TEST_URL and DATABASE_URL, with pgvector), disposable workflow
+# PostgreSQL (SCARLETT_PG_WORKFLOW_TEST_URL), plus, for some ignored tests,
+# chromedriver with sandboxed Chrome and a built web app
+# (SCARLETT_DIOXUS_UI_DIST), a local ONNX Runtime library
+# (SCARLETT_EMBED_ORT_DYLIB), bubblewrap, openssl and curl.
 set -euo pipefail
 
 : "${SCARLETT_TEST_DISPOSABLE_DB:?CI must explicitly opt into disposable PostgreSQL tests}"
@@ -17,60 +23,4 @@ set -euo pipefail
   exit 2
 }
 
-list="$(dirname -- "${BASH_SOURCE[0]}")/ci-database-tests.txt"
-[[ -r "$list" ]] || {
-  echo "missing test list: $list" >&2
-  exit 2
-}
-
-entries=()
-while IFS= read -r line; do
-  [[ -z "$line" || "$line" == \#* ]] && continue
-  entries+=("$line")
-done <"$list"
-(( ${#entries[@]} > 0 )) || {
-  echo "test list has no entries: $list" >&2
-  exit 2
-}
-
-failed=0
-passed=0
-for entry in "${entries[@]}"; do
-  read -r package target name extra <<<"$entry"
-  if [[ -z "${name:-}" || -n "${extra:-}" ]]; then
-    echo "malformed entry (want: <package> <target> <test name>): $entry" >&2
-    exit 2
-  fi
-  [[ "$package" =~ ^[a-z0-9_-]+$ && "$target" =~ ^(lib|bin:[a-z0-9_-]+|[a-z0-9_-]+)$ && "$name" =~ ^[a-z0-9_]+$ ]] || {
-    echo "unsafe characters in entry: $entry" >&2
-    exit 2
-  }
-  case "$target" in
-    lib) target_args=(--lib) ;;
-    bin:*) target_args=(--bin "${target#bin:}") ;;
-    *) target_args=(--test "$target") ;;
-  esac
-
-  output=$(mktemp)
-  if ! cargo test --locked -p "$package" "${target_args[@]}" -- --include-ignored "$name" >"$output" 2>&1; then
-    cat "$output"
-    rm -f "$output"
-    echo "listed test failed: $package $target $name" >&2
-    failed=1
-    continue
-  fi
-  cat "$output"
-  if grep -Eq "^test ([^ ]*::)?${name} \.\.\. ok$" "$output"; then
-    passed=$((passed + 1))
-  else
-    echo "listed test did not run and pass: $package $target $name" >&2
-    failed=1
-  fi
-  rm -f "$output"
-done
-
-if (( failed != 0 )); then
-  echo "database tests: $passed of ${#entries[@]} listed tests passed; failures above" >&2
-  exit 1
-fi
-echo "database tests: all ${#entries[@]} listed tests passed"
+cargo test --locked --workspace --no-fail-fast -- --include-ignored

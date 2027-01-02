@@ -1,0 +1,1 @@
+agent-api-playground:/login | pending | login | packages/playground/src/App.tsx:190 | - | - | built, needs test: Assert navigation opens the /login equivalent and renders its data and controls.

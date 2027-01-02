@@ -79,6 +79,19 @@ fn resolves_each_scope_including_precedence_and_literal_text() -> Result<(), &'s
 }
 
 #[test]
+fn literal_dollar_prefix_survives_template_substitution() {
+    let input = json!({"amount": 42});
+    assert_eq!(
+        resolve_template(
+            "total=$${inputData.amount}",
+            context(Some(&input), None, None, &Map::new()),
+            &BTreeMap::new(),
+        ),
+        Ok("total=$42".to_owned())
+    );
+}
+
+#[test]
 fn coerces_primitives_and_json_encodes_compound_values() {
     let data = json!({
         "string":"text",
@@ -144,6 +157,25 @@ fn keeps_nullish_path_values_empty_but_rejects_missing_step_output_and_primitive
         )
         .map_err(|error| error.to_string()),
         Err("Invalid path missing.child in Template placeholder #1 (${inputData.missing.child}) in '${inputData.missing.child}'".to_owned())
+    );
+}
+
+#[test]
+fn missing_step_reference_is_rejected() {
+    let outputs = BTreeMap::from([("known".to_owned(), json!({"value": "present"}))]);
+    let result = resolve_template(
+        "${stepResults.missing.value}",
+        context(None, None, None, &Map::new()),
+        &outputs,
+    );
+    assert!(matches!(&result, Err(error) if error.to_string().contains("references stepResults.missing but step \"missing\" has no successful output")));
+    assert_eq!(
+        resolve_template(
+            "${stepResults.known.value}",
+            context(None, None, None, &Map::new()),
+            &outputs,
+        ),
+        Ok("present".to_owned())
     );
 }
 

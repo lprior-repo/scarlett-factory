@@ -71,14 +71,20 @@ pub fn dirname(path: &str) -> String {
     match trimmed.rfind('/') {
         None => ".".to_owned(),
         Some(0) => "/".to_owned(),
-        Some(index) => trimmed[..index].to_owned(),
+        Some(index) => match trimmed.get(..index) {
+            Some(dir) => dir.to_owned(),
+            None => ".".to_owned(),
+        },
     }
 }
 
 pub fn basename(path: &str) -> &str {
     let trimmed = path.trim_end_matches('/');
     match trimmed.rfind('/') {
-        Some(index) => &trimmed[index + 1..],
+        Some(index) => match trimmed.get(index + 1..) {
+            Some(base) => base,
+            None => trimmed,
+        },
         None => trimmed,
     }
 }

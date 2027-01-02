@@ -4,16 +4,16 @@
 # All of those helpers are now invoked only from startup:
 #   crates/scarlett-server/src/main.rs:605   fresh_schema::ensure_public_schema
 #   crates/scarlett-server/src/main.rs:621   units::observability_store::ensure_schema
-#   crates/scarlett-server/src/api/factory-boot.rs:16  initialize() calls
+#   crates/scarlett-server/src/api/http/boot.rs:16  initialize() calls
 #     ensure_schema on custom-provider-readiness, model-credential-readiness,
 #     model-preferences, web-voice, status-voice, intake-init,
 #     scarlett-api-datasets, scarlett-api-stored-resources (which delegates to
 #     scarlett-api-stored-agents and scarlett-api-stored-extra), and
-#     factory_router::ensure_github_project_schema.
+#     router::ensure_github_project_schema.
 # The renamed files factory-scarlett-api-{datasets,stored-agents,stored-extra,
 # stored-resources}.rs replace the removed factory-legacy-api-* files; their
 # ensure_schema functions have no request-path callers. Likewise
-# publish_pull (factory-github-project-git.rs) now only INSERT/SELECT/UPDATEs
+# publish_pull (github/github-project-git.rs) now only INSERT/SELECT/UPDATEs
 # scarlett_session_pull_receipts, created by ensure_schema at startup.
 # Remaining ensure_public_schema / ensure_collection callers in handler files
 # are all inside #[cfg(test)] fixtures.

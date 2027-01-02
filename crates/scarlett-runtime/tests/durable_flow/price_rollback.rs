@@ -99,18 +99,21 @@ async fn rejected_last_write_budget_leaves_everything_unchanged() -> Result<(), 
     let db = super::fixture().await?;
     let pool = &db.pool;
     sqlx::query(
-        "INSERT INTO flow.budget(project_id, ceiling, reserved) VALUES('rollback-budget', 0, 0)",
+        "INSERT INTO flow.budget(project_id, ceiling, reserved) VALUES('rollback-budget', 0, 0) ON CONFLICT (project_id) DO UPDATE SET ceiling = EXCLUDED.ceiling",
     )
     .execute(pool)
     .await?;
     let (run_id, lease, message) = setup(pool, "rollback-budget", "rollback").await?;
     seed_existing(pool, run_id).await?;
-    let before = snapshot(pool, run_id).await?;
+    let mut expected = snapshot(pool, run_id).await?;
+    for rows in &mut expected {
+        *rows = rows.replace(r#""status":"running""#, r#""status":"waiting-budget""#);
+    }
     let error = turn::save(pool, &lease, &save(message))
         .await
         .expect_err("budget must reject");
     assert!(error.to_string().contains("budget_conflict"));
-    assert_eq!(snapshot(pool, run_id).await?, before);
+    assert_eq!(snapshot(pool, run_id).await?, expected);
     Ok(())
 }
 
@@ -121,7 +124,7 @@ async fn rejected_reservation_can_retry_after_balance_change_without_duplicates(
     let db = super::fixture().await?;
     let pool = &db.pool;
     sqlx::query(
-        "INSERT INTO flow.budget(project_id, ceiling, reserved) VALUES('retry-price-budget', 0, 0)",
+        "INSERT INTO flow.budget(project_id, ceiling, reserved) VALUES('retry-price-budget', 0, 0) ON CONFLICT (project_id) DO UPDATE SET ceiling = EXCLUDED.ceiling",
     )
     .execute(pool)
     .await?;
@@ -156,7 +159,7 @@ async fn multi_project_batch_rejection_leaves_funded_neighbor_without_spend_or_t
 -> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
     let pool = &db.pool;
-    sqlx::query("INSERT INTO flow.budget(project_id, ceiling, reserved) VALUES('batch-funded', 5, 0), ('batch-unfunded', 0, 0)").execute(pool).await?;
+    sqlx::query("INSERT INTO flow.budget(project_id, ceiling, reserved) VALUES('batch-funded', 5, 0), ('batch-unfunded', 0, 0) ON CONFLICT (project_id) DO UPDATE SET ceiling = EXCLUDED.ceiling").execute(pool).await?;
     let (funded_id, funded_lease, funded_message) = setup(pool, "batch-funded", "funded").await?;
     let (unfunded_id, unfunded_lease, unfunded_message) =
         setup(pool, "batch-unfunded", "unfunded").await?;
@@ -212,7 +215,7 @@ async fn direct_spend_wins_group_reservation_without_partial_effects_or_double_r
     let db = super::fixture().await?;
     let pool = &db.pool;
     sqlx::query(
-        "INSERT INTO flow.budget(project_id, ceiling, reserved) VALUES('direct-race', 5, 0)",
+        "INSERT INTO flow.budget(project_id, ceiling, reserved) VALUES('direct-race', 5, 0) ON CONFLICT (project_id) DO UPDATE SET ceiling = EXCLUDED.ceiling",
     )
     .execute(pool)
     .await?;

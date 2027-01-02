@@ -9,15 +9,15 @@ source_references:
   formal_model: ScarlettFactory.tla
   pinned_rust:
     automation_ingress: crates/scarlett-runtime/src/adapters/automation_ingress.rs:21-105
-    automation_replay: crates/scarlett-server/src/api/factory-automation-runs.rs:219-283
+    automation_replay: crates/scarlett-server/src/api/automations/automation-runs.rs:219-283
     independent_receipt: crates/scarlett-runtime/src/run_start/checkout.rs:242-336
     new_branch_publish: crates/scarlett-runtime/src/run_start/checkout.rs:338-400
-    manual_git: crates/scarlett-server/src/api/factory-github-project-git.rs:191-300
-    automation_validation: crates/scarlett-server/src/api/factory-automation-runs.rs:54-82
+    manual_git: crates/scarlett-server/src/api/github/github-project-git.rs:191-300
+    automation_validation: crates/scarlett-server/src/api/automations/automation-runs.rs:54-82
     lease_claim: crates/scarlett-runtime/src/pg/factory_dispatch_leases.rs:225-304
-    workspace_advisory: crates/scarlett-server/src/api/factory-verification.rs:147-221
+    workspace_advisory: crates/scarlett-server/src/api/source_control/verification.rs:147-221
     whitespace: crates/scarlett-core/src/domain/js_text.rs:3-5
-    receipt_to_publish: crates/scarlett-server/src/api/factory-turn-repository.rs:140-184
+    receipt_to_publish: crates/scarlett-server/src/api/sessions/turn-repository.rs:140-184
 identity:
   intake_key:
     fields:

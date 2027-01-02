@@ -11,6 +11,15 @@ use sqlx::PgPool;
 use crate::flow::store::{StoreError, load};
 use crate::goals::{self, GoalReadError};
 
+mod bets;
+mod debt_capacity;
+mod lane_alerts;
+mod mixes;
+mod near_misses;
+mod routing;
+mod reviews;
+mod station_failures;
+
 /// Days read before the reported one, so quiet days do not starve the limits.
 const HISTORY_DAYS: u64 = 60;
 
@@ -33,13 +42,33 @@ const PUBLISHED_SQL: &str = "SELECT min(at) FROM scarlett.event \
 WHERE kind = 'publish' AND org_id = $1 AND factory_project_id = $2 \
 GROUP BY work_item_id HAVING min(at) >= $3 AND min(at) < $4";
 
-const ENDED_SQL: &str = "SELECT at, outcome, failure_class, tokens, cost_usd::float8 AS cost_usd \
+const ENDED_SQL: &str = "SELECT at, run_id, outcome, failure_class, tokens, cost_usd::float8 AS cost_usd \
 FROM scarlett.event \
-WHERE kind = 'run_end' AND org_id = $1 AND factory_project_id = $2 AND at >= $3 AND at < $4";
+WHERE kind = 'run_end' AND org_id = $1 AND factory_project_id = $2 AND at >= $3 AND at < $4 \
+ORDER BY at, id";
+
+const FAILURE_EXAMPLES: usize = 3;
+
+#[derive(Default)]
+struct FailureTally {
+    runs: u32,
+    example_run_ids: Vec<String>,
+}
+
+impl FailureTally {
+    fn example(&mut self, run_id: &str) {
+        if self.example_run_ids.len() < FAILURE_EXAMPLES
+            && !self.example_run_ids.iter().any(|id| id == run_id)
+        {
+            self.example_run_ids.push(run_id.to_owned());
+        }
+    }
+}
 
 #[derive(sqlx::FromRow)]
 struct Ended {
     at: DateTime<Utc>,
+    run_id: String,
     outcome: String,
     failure_class: Option<String>,
     tokens: Option<i64>,
@@ -55,7 +84,7 @@ struct Day {
     with_tokens: u32,
     cost_usd: Option<f64>,
     with_cost: u32,
-    failures: BTreeMap<Option<String>, u32>,
+    failures: BTreeMap<Option<String>, FailureTally>,
 }
 
 impl Day {
@@ -71,7 +100,9 @@ impl Day {
             self.with_cost += 1;
         }
         if run.outcome == "error" {
-            *self.failures.entry(run.failure_class).or_default() += 1;
+            let tally = self.failures.entry(run.failure_class).or_default();
+            tally.runs += 1;
+            tally.example(&run.run_id);
         }
     }
 
@@ -185,6 +216,22 @@ pub async fn report<Z: TimeZone>(
         .bind(to)
         .fetch_one(pool)
         .await?;
+    let card_costs = card_costs(pool, org_id, project_id, from, to).await?;
+    let station_failures = station_failures::rank(pool, org_id, project_id, from, to).await?;
+    let weeks = weeks(&loaded, &days, &windows, date, zone, first);
+    let weekly_constraint = scarlett_core::daily::reviews::constraint(&weeks);
+    let (weekly_routing, routing_proposals) = routing::review(pool, org_id, project_id, date, zone).await?;
+    let goals_file = match goals_file {
+        Some(path) => Some(goals::load(path).await?),
+        None => None,
+    };
+    let monthly_goals =
+        reviews::monthly_goals(pool, goals_file.as_ref(), org_id, project_id, date, zone).await?;
+    let weekly_feedback = if goals_file.is_some() {
+        reviews::weekly_feedback(pool, org_id, project_id, date, zone).await?
+    } else {
+        Vec::new()
+    };
     Ok(DailyReport {
         date,
         from,
@@ -193,7 +240,20 @@ pub async fn report<Z: TimeZone>(
             .is_some_and(|first| first < from)
             .then(|| before(date, 1)),
         later: date.succ_opt().filter(|next| *next <= newest),
-        goals: daily_goals(pool, goals_file, org_id, project_id, from, to).await?,
+        goals: daily_goals(pool, goals_file.as_ref(), org_id, project_id, from, to).await?,
+        planning_budgets: goals_file.as_ref().map_or_else(Vec::new, |file| {
+            file.for_project(project_id).filter_map(|objective| {
+                objective.planning_inputs.as_ref().map(|inputs| scarlett_core::daily::DailyPlanningBudget {
+                    objective_id: objective.id.clone(),
+                    title: objective.title.clone(),
+                    budget: inputs.budget.clone(),
+                })
+            }).collect()
+        }),
+        work_mixes: mixes::report(pool, goals_file.as_ref(), org_id, project_id, to).await?,
+        lane_defect_alerts: lane_alerts::report(pool, org_id, project_id, to).await?,
+        weekly_near_misses: near_misses::report(pool, org_id, project_id, to).await?,
+        debt_capacity: debt_capacity::report(pool, goals_file.as_ref(), org_id, project_id, to).await?,
         published: measure(|day| Some(f64::from(day.published))),
         runs_started: Measure::of(&started),
         run_success_percent: measure(Day::success_percent),
@@ -202,17 +262,28 @@ pub async fn report<Z: TimeZone>(
         runs_with_tokens: last.map_or(0, |day| day.with_tokens),
         cost_usd: recorded_cost,
         runs_with_cost: last.map_or(0, |day| day.with_cost),
+        card_costs,
         failures: last.map_or_else(Vec::new, |day| {
             let failures = day.failures.iter();
             failures
-                .map(|(class, runs)| Failure {
+                .map(|(class, tally)| Failure {
                     class: class.clone(),
-                    runs: *runs,
+                    runs: tally.runs,
+                    example_run_ids: tally.example_run_ids.clone(),
                 })
                 .collect()
         }),
+        station_failures,
         boards: daily_boards(&flows),
-        weeks: weeks(&loaded, &days, &windows, date, zone, first),
+        weeks,
+        weekly_constraint,
+        weekly_feedback,
+        weekly_improvements: reviews::weekly_improvements(pool, goals_file.as_ref(), org_id, project_id, to, if date == newest { now } else { to }).await?,
+        weekly_bet_scorecards: bets::scorecards(pool, goals_file.as_ref(), org_id, project_id, date, zone).await?,
+        weekly_routing,
+        routing_proposals,
+        monthly_goals,
+        monthly_distributions: mixes::monthly(pool, goals_file.as_ref(), org_id, project_id, date, zone).await?,
         review_replay: scarlett_core::daily::ReviewReplay {
             cards,
             priced,
@@ -220,6 +291,36 @@ pub async fn report<Z: TimeZone>(
             returned,
         },
     })
+}
+
+async fn card_costs(
+    pool: &PgPool,
+    org_id: &str,
+    project_id: &str,
+    from: DateTime<Utc>,
+    to: DateTime<Utc>,
+) -> Result<Vec<scarlett_core::daily::CardCost>, sqlx::Error> {
+    let rows = sqlx::query_as::<_, (String, Option<f64>, i64, Option<f64>, i64)>(include_str!(
+        "daily/card_costs.sql"
+    ))
+    .bind(org_id)
+    .bind(project_id)
+    .bind(from)
+    .bind(to)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(work_item_id, recorded_usd, unpriced_runs, lifetime_usd, lifetime_unpriced_runs)| {
+            scarlett_core::daily::CardCost {
+                work_item_id,
+                recorded_usd,
+                unpriced_runs,
+                lifetime_usd,
+                lifetime_unpriced_runs,
+            }
+        })
+        .collect())
 }
 
 fn weeks<Z: TimeZone>(
@@ -249,19 +350,9 @@ fn weeks<Z: TimeZone>(
         {
             break;
         }
-        let mut counts = BTreeMap::new();
-        for (day, &(at, _)) in days.iter().zip(windows) {
-            if at >= from && at < to {
-                for (class, runs) in &day.failures {
-                    *counts.entry(class.clone()).or_insert(0u32) += runs;
-                }
-            }
-        }
-        let mut failures: Vec<_> = counts
-            .into_iter()
-            .map(|(class, runs)| Failure { class, runs })
-            .collect();
-        failures.sort_by_key(|f| (f.class.is_none(), std::cmp::Reverse(f.runs)));
+        let failures = weekly_failures(days.iter().zip(windows).filter_map(|(day, &(at, _))| {
+            (at >= from && at < to).then_some(day)
+        }));
         let (waits, excluded_cards) = scarlett_core::flow::weekly::waits(
             &loaded.boards,
             &loaded.cards,
@@ -282,9 +373,32 @@ fn weeks<Z: TimeZone>(
     reports
 }
 
+fn weekly_failures<'a>(days: impl Iterator<Item = &'a Day>) -> Vec<Failure> {
+    let mut counts = BTreeMap::<_, FailureTally>::new();
+    for day in days {
+        for (class, daily) in &day.failures {
+            let total = counts.entry(class).or_default();
+            total.runs += daily.runs;
+            for run_id in &daily.example_run_ids {
+                total.example(run_id);
+            }
+        }
+    }
+    let mut failures: Vec<_> = counts
+        .into_iter()
+        .map(|(class, tally)| Failure {
+            class: (*class).clone(),
+            runs: tally.runs,
+            example_run_ids: tally.example_run_ids,
+        })
+        .collect();
+    failures.sort_by_key(|f| (std::cmp::Reverse(f.runs), f.class.is_none()));
+    failures
+}
+
 async fn daily_goals(
     pool: &PgPool,
-    file: Option<&Path>,
+    file: Option<&scarlett_core::goals::GoalsFile>,
     org_id: &str,
     project_id: &str,
     from: DateTime<Utc>,
@@ -293,27 +407,18 @@ async fn daily_goals(
     let Some(file) = file else {
         return Ok(Vec::new());
     };
-    let file = goals::load(file).await?;
-    let now = goals::measure(pool, &file, org_id, project_id, Some(to)).await?;
-    let then = goals::measure(pool, &file, org_id, project_id, Some(from)).await?;
-    let results = |report: scarlett_core::goals::GoalsReport| {
-        report.goals.into_iter().flat_map(|goal| {
-            let title = goal.title;
-            goal.key_results
-                .into_iter()
-                .map(move |result| (title.clone(), result))
-        })
-    };
-    Ok(results(now)
-        .zip(results(then))
-        .map(|((title, now), (_, then))| DailyGoal {
-            id: now.id,
-            title,
-            target_percent: now.target_percent,
-            current_percent: now.current_percent,
-            previous_percent: then.current_percent,
-        })
-        .collect())
+    let now = goals::measure(pool, file, org_id, project_id, Some(to)).await?;
+    let then = goals::measure(pool, file, org_id, project_id, Some(from)).await?;
+    Ok(now.goals.into_iter().filter_map(|goal| {
+        if goal.since >= to { return None; }
+        let previous = then.goals.iter().find(|old| old.id == goal.id && old.since == goal.since);
+        let key_results = goal.key_results.into_iter().filter_map(|result| {
+            let target_percent = result.target_percent?;
+            let previous_percent = previous.and_then(|old| old.key_results.iter().find(|item| item.id == result.id)).and_then(|item| item.current_percent);
+            Some(scarlett_core::daily::DailyKeyResult { id: result.id, target_percent, current_percent: result.current_percent, previous_percent })
+        }).collect::<Vec<_>>();
+        (!key_results.is_empty()).then_some(DailyGoal { id: goal.id, title: goal.title, key_results })
+    }).collect())
 }
 
 /// Every flow report lists the same boards in the same order.
@@ -370,6 +475,7 @@ mod daily_recorded_usage_tests {
         for &(tokens, cost_usd) in rows {
             day.add(Ended {
                 at: DateTime::<Utc>::default(),
+                run_id: String::new(),
                 outcome: "complete".to_owned(),
                 failure_class: None,
                 tokens,
@@ -383,6 +489,27 @@ mod daily_recorded_usage_tests {
     const PARTIAL_COST: [(Option<i64>, Option<f64>); 2] = [(Some(20), Some(4.0)), (Some(20), None)];
     const PARTIAL_TOKENS: [(Option<i64>, Option<f64>); 2] =
         [(Some(20), Some(2.0)), (None, Some(2.0))];
+
+    #[test]
+    fn weekly_failure_examples_are_distinct_and_bounded_without_capping_counts() {
+        let mut earlier = Day::default();
+        let mut later = Day::default();
+        for (day, ids) in [(&mut earlier, ["a", "b", "c"]), (&mut later, ["a", "d", "e"])] {
+            for id in ids {
+                day.add(Ended {
+                    at: DateTime::<Utc>::default(),
+                    run_id: id.to_owned(),
+                    outcome: "error".to_owned(),
+                    failure_class: Some("env_failure".to_owned()),
+                    tokens: None,
+                    cost_usd: None,
+                });
+            }
+        }
+        let failures = weekly_failures([&earlier, &later].into_iter());
+        assert_eq!(failures[0].runs, 6);
+        assert_eq!(failures[0].example_run_ids, ["a", "b", "c"]);
+    }
 
     #[test]
     fn current_partial_usage_does_not_hide_the_other_metrics_comparison() {

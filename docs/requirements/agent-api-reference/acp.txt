@@ -1,0 +1,2 @@
+agent-api-reference:https://docs.example.com/reference/acp/acp-agent | pending | acp | docs/src/content/en/reference/sidebars.js:20 | AcpAgent | - | not built: Add an ACP client wrapper that translates session and prompt events into agent replies.
+agent-api-reference:https://docs.example.com/reference/acp/create-acp-tool | pending | acp | docs/src/content/en/reference/sidebars.js:21 | createACPTool() | - | not built: Add an ACP-session-backed tool adapter with session lifecycle and cancellation.

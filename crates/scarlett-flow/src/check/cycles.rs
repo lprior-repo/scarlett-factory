@@ -3,7 +3,7 @@
 use std::collections::VecDeque;
 
 use petgraph::algo::kosaraju_scc;
-use petgraph::graph::{DiGraph, NodeIndex};
+use petgraph::graph::{Graph as DirectedGraph, NodeIndex};
 use petgraph::visit::EdgeRef;
 
 use super::Issue;
@@ -12,11 +12,17 @@ use crate::graph::{Graph, Join};
 use crate::ids::{EdgeId, NodeId};
 
 fn node_id(index: usize) -> Option<NodeId> {
-    u32::try_from(index).ok().map(NodeId::new)
+    match u32::try_from(index) {
+        Ok(value) => Some(NodeId::new(value)),
+        Err(_) => None,
+    }
 }
 
 fn cell(buffer: &[usize], index: usize) -> usize {
-    match buffer.get(index) {Some(value) => *value, None => usize::MAX}
+    match buffer.get(index) {
+        Some(value) => *value,
+        None => usize::MAX,
+    }
 }
 
 fn flag(buffer: &[bool], index: usize) -> bool {
@@ -47,7 +53,7 @@ fn check_components(components: &[Vec<NodeIndex>], component_of: &[usize]) {
     }
 }
 
-fn unmarked_ordinary(ordinary: &DiGraph<(), EdgeId>, errors: &mut Vec<Issue>) {
+fn unmarked_ordinary(ordinary: &DirectedGraph<(), EdgeId>, errors: &mut Vec<Issue>) {
     let components = kosaraju_scc(ordinary);
     for component in components.iter() {
         if !is_cyclic(ordinary, component) {
@@ -61,7 +67,7 @@ fn unmarked_ordinary(ordinary: &DiGraph<(), EdgeId>, errors: &mut Vec<Issue>) {
     }
 }
 
-fn is_cyclic(nodes_graph: &DiGraph<(), EdgeId>, nodes: &[NodeIndex]) -> bool {
+fn is_cyclic(nodes_graph: &DirectedGraph<(), EdgeId>, nodes: &[NodeIndex]) -> bool {
     nodes.len() > 1
         || nodes
             .first()
@@ -69,7 +75,7 @@ fn is_cyclic(nodes_graph: &DiGraph<(), EdgeId>, nodes: &[NodeIndex]) -> bool {
 }
 
 fn spread(
-    network: &DiGraph<(), EdgeId>,
+    network: &DirectedGraph<(), EdgeId>,
     component_of: &[usize],
     component: usize,
     visited: &mut [bool],
@@ -89,7 +95,7 @@ fn spread(
 
 struct Analyzer<'a> {
     graph: &'a Graph,
-    network: &'a DiGraph<(), EdgeId>,
+    network: &'a DirectedGraph<(), EdgeId>,
     components: &'a [Vec<NodeIndex>],
     component_of: &'a [usize],
     require_explicit_budget: bool,
@@ -304,7 +310,8 @@ impl Analyzer<'_> {
         assert!(index < self.graph.nodes.len());
         assert!(from_loop.len() > index);
         assert!(from_outside.len() > index);
-        let mut has_loop_input = false;        let mut has_external_input = false;
+        let mut has_loop_input = false;
+        let mut has_external_input = false;
         let node = NodeIndex::new(index);
         for edge in self
             .network
@@ -328,7 +335,7 @@ impl Analyzer<'_> {
 
 fn fanout_in_cycles(
     graph: &Graph,
-    network: &DiGraph<(), EdgeId>,
+    network: &DirectedGraph<(), EdgeId>,
     components: &[Vec<NodeIndex>],
     errors: &mut Vec<Issue>,
 ) {

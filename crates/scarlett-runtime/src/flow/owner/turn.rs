@@ -29,10 +29,11 @@ struct Turn<'a, P> {
     pending: Vec<Command>,
     acquiring: BTreeSet<ScopeId>,
     running: BTreeSet<FiringId>,
+    held: bool,
 }
 
 const MAX_TURN_ITERATIONS: usize = limits::MAX_LOG_RECORDS;
-const MAX_SAVE_TIMERS: usize = limits::MAX_RUNNING_STEPS;
+const MAX_SAVE_TIMERS: usize = 3 * limits::MAX_RUNNING_STEPS;
 
 pub(super) fn prepare(
     mut active: Active,
@@ -89,7 +90,8 @@ impl<'a, P: Policy> Drive<'a, P> {
                 capacity: view.capacity,
             },
             capacity_known: false,
-            released: active.readmit,
+            released: active.readmit || ready.released,
+            held: ready.held,
             reservations: BTreeMap::new(),
             save: Save {
                 applied: ready.applied,
@@ -114,7 +116,11 @@ impl<'a, P: Policy> Drive<'a, P> {
     fn current(active: &Active, event: Event) -> Next {
         let stale = matches!(event, Event::Admitted { .. } | Event::Routed { .. })
             && !active.state.awaits_decision(&event);
-        if stale { Next::Skip } else { Next::Event(event) }
+        if stale {
+            Next::Skip
+        } else {
+            Next::Event(event)
+        }
     }
 
     fn next_event(&mut self, active: &mut Active) -> Result<Next, Error> {
@@ -238,6 +244,11 @@ impl<'a, P: Policy> Drive<'a, P> {
         for step in &self.turn.save.steps {
             if let Some(cost) = self.turn.reservations.get(&(step.firing, step.attempt)) {
                 self.turn.save.reserve += cost;
+                self.turn.save.reservations.push((
+                    step.firing,
+                    step.attempt,
+                    *cost,
+                ));
             }
         }
         snapshot_if_due(&mut active, &mut self.turn.save)?;
@@ -306,7 +317,9 @@ impl<P: Policy> Turn<'_, P> {
     fn ensure_capacity(&mut self, state: &State) {
         if !self.capacity_known {
             self.capacity_known = true;
-            self.view.capacity = limits::MAX_RUNNING_STEPS.saturating_sub(running_steps(state)).saturating_sub(self.save.timers.len());
+            self.view.capacity = limits::MAX_RUNNING_STEPS
+                .saturating_sub(running_steps(state))
+                .saturating_sub(self.save.timers.len().div_ceil(3));
         }
     }
 
@@ -315,6 +328,9 @@ impl<P: Policy> Turn<'_, P> {
             return Ok(());
         }
         self.released = false;
+        if self.held {
+            return Ok(());
+        }
         self.capacity_known = true;
         let mut waiting = Vec::new();
         let mut started = 0usize;
@@ -332,8 +348,9 @@ impl<P: Policy> Turn<'_, P> {
         }
         let running = started.saturating_add(active.state.pending_starts().len());
         let free = limits::MAX_RUNNING_STEPS.saturating_sub(running);
-        let headroom =
-            MAX_SAVE_TIMERS.saturating_sub(self.save.timers.len().saturating_add(self.pending.len()));
+        let headroom = MAX_SAVE_TIMERS
+            .saturating_sub(self.save.timers.len()) / 3;
+        let headroom = headroom.saturating_sub(self.pending.len());
         self.view.capacity = free.min(headroom);
         active.readmit |= headroom < free;
         for command in waiting {
@@ -347,6 +364,9 @@ impl<P: Policy> Turn<'_, P> {
 
     fn command(&mut self, active: &mut Active, command: Command) -> Result<(), Error> {
         match command {
+            Command::Admit {
+                firing: Some(_), ..
+            } if self.held => {}
             Command::Admit { firing, attempt } => {
                 let node = firing
                     .map(|id| {
@@ -529,12 +549,13 @@ impl<P: Policy> Turn<'_, P> {
                 .merge_context(&std::mem::take(&mut active.context));
             let max_executions = u32::try_from(limits::MAX_EXECUTIONS)
                 .map_err(|_| invalid("invalid execution limit"))?;
-            let event = Event::Started {
-                context: Rc::new(context),
-                entry: Some(entry),
+            let event = Event::started(
+                active.state.rules(),
+                Rc::new(context),
+                Some(entry),
                 execution,
                 max_executions,
-            };
+            );
             let body = serde_json::to_string(&event).map_err(|_| invalid("invalid restart"))?;
             if body.len() > limits::MAX_PAYLOAD_BYTES {
                 return Err(invalid("restart payload too large"));
@@ -555,8 +576,11 @@ impl<P: Policy> Turn<'_, P> {
                     .map(|(_, _, _, outcome)| outcome),
             };
             let output = outcome.map_or(&Value::Null, |value| value.output.as_ref());
-            let result =
-                serde_json::to_string(output).map_err(|_| invalid("invalid run result"))?;
+            let result = if status == "cancelled" && self.save.fired.iter().any(|(_, _, kind)| kind == "run_stall") {
+                String::from(r#"{"reason":"run_inactivity_timeout"}"#)
+            } else {
+                serde_json::to_string(output).map_err(|_| invalid("invalid run result"))?
+            };
             self.save.finish = Some((status.to_owned(), result));
         }
         Ok(())

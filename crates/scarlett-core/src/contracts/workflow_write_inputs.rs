@@ -76,9 +76,13 @@ fn append_step_entries<'a>(
         step_id: Some(step_id),
         payload: Some(Cow::Borrowed(payload)),
     }));
-    let added = &mut entries[start..];
-    let order =
-        |entry: &JournalWriteEntry<'_>| entry.step_id.and_then(array_index).unwrap_or(u32::MAX);
+    let Some(added) = entries.get_mut(start..) else {
+        return;
+    };
+    let order = |entry: &JournalWriteEntry<'_>| match entry.step_id.and_then(array_index) {
+        Some(index) => index,
+        None => u32::MAX,
+    };
     if !added.iter().map(order).is_sorted() {
         added.sort_by_key(order);
     }
@@ -101,7 +105,10 @@ pub fn merge_step_result(existing: Option<&Value>, result: &Value) -> Value {
                 } else if has_pending {
                     previous_value.clone()
                 } else {
-                    next.get(key).unwrap_or(previous_value).clone()
+                    match next.get(key) {
+                        Some(value) => value.clone(),
+                        None => previous_value.clone(),
+                    }
                 };
                 fields.insert(key.clone(), value);
             }
@@ -203,10 +210,10 @@ fn preserve_nested_run_ids(merged: &mut Value, existing: Option<&Value>, result:
     let Some(fields) = merged.as_object_mut() else {
         return;
     };
-    let mut ids = old_ids
-        .and_then(Value::as_object)
-        .cloned()
-        .unwrap_or_default();
+    let mut ids = match old_ids.and_then(Value::as_object) {
+        Some(ids) => ids.clone(),
+        None => Map::new(),
+    };
     if let Some(new) = new_ids.and_then(Value::as_object) {
         ids.extend(new.iter().map(|(key, value)| (key.clone(), value.clone())));
     }

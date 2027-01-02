@@ -501,6 +501,7 @@ async fn worker_gateway_requires_verified_identity_and_live_fenced_reservation()
             &database.pool,
             "public",
             ReserveRequest {
+                project_id: "fixture-project",
                 reservation_id: &reservation_id,
                 work_id: &work_id,
                 owner_id: &owner_id,

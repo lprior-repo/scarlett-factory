@@ -106,27 +106,7 @@ pub(crate) fn StartWork(
             }
             groups
         });
-    let active_role = if role_labels.iter().any(|(choice, _)| choice == &role()) {
-        role()
-    } else {
-        role_labels
-            .first()
-            .map(|(choice, _)| choice.clone())
-            .unwrap_or_default()
-    };
-    let active_skill = role_skills
-        .iter()
-        .find(|(choice_role, skills)| {
-            choice_role == &active_role && skills.iter().any(|choice| choice == &skill())
-        })
-        .map(|(_, _)| skill())
-        .or_else(|| {
-            role_defaults
-                .iter()
-                .find(|(choice, _)| choice == &active_role)
-                .map(|(_, default)| default.clone())
-        })
-        .unwrap_or_default();
+    let (active_role, active_skill) = active_choice(&choices, &role(), &skill());
     let selected = role_skills.iter().any(|(choice_role, skills)| {
         choice_role == &active_role && skills.iter().any(|choice| choice == &active_skill)
     });
@@ -141,6 +121,7 @@ pub(crate) fn StartWork(
                     thread_id: session.thread_id.to_owned(),
                 }
                 StopRun {
+                    project_id: project_id.clone(),
                     session_id: session.session_id.to_owned(),
                     thread_id: session.thread_id.to_owned(),
                     refresh,
@@ -199,7 +180,7 @@ pub(crate) fn StartWork(
                         }
                     },
                     for (choice, label) in &role_labels {
-                        option { value: "{choice}", "{label}" }
+                        option { value: "{choice}", selected: choice == &active_role, "{label}" }
                     }
                 }
                 label { r#for: "run-skill", "Skill" }
@@ -209,7 +190,7 @@ pub(crate) fn StartWork(
                     for (choice_role, skills) in &role_skills {
                         if choice_role == &active_role {
                             for choice_skill in skills {
-                                option { value: "{choice_skill}", "{choice_skill}" }
+                                option { value: "{choice_skill}", selected: choice_skill == &active_skill, "{choice_skill}" }
                             }
                         }
                     }
@@ -269,11 +250,11 @@ pub(crate) fn StartWork(
 
 /// Shown only while the session has a live run; uses the session's own abort route.
 #[component]
-fn StopRun(session_id: String, thread_id: String, refresh: u64) -> Element {
+fn StopRun(project_id: String, session_id: String, thread_id: String, refresh: u64) -> Element {
     let mut state = use_signal(|| StopState::Ready);
-    let mut running = use_resource(use_reactive!(|(thread_id, refresh)| async move {
+    let mut running = use_resource(use_reactive!(|(project_id, thread_id, refresh)| async move {
         let _ = refresh;
-        api::active_threads()
+        api::active_threads(&project_id)
             .await
             .map(|active| active.may_run(&thread_id))
     }));
@@ -323,7 +304,7 @@ enum StopState {
 mod tests {
     use std::cell::Cell;
 
-    use super::{Submission, role_skills};
+    use super::{Submission, active_choice, role_skills};
     use crate::api::Phase;
 
     #[test]
@@ -374,6 +355,53 @@ mod tests {
                 format!("generated-{}", generated.get()),
             );
         }
+    }
+
+    #[test]
+    fn active_choice_keeps_valid_selections_and_repairs_stale_ones() {
+        let phases: Vec<Phase> = serde_json::from_value(serde_json::json!([
+            {
+                "key": "execute",
+                "name": "Execute",
+                "kind": "working",
+                "runner": { "context": "work", "skill": "factory-execute" }
+            },
+            {
+                "key": "review",
+                "name": "Review",
+                "kind": "working",
+                "runner": { "context": "review", "skill": "factory-review" }
+            },
+            {
+                "key": "default-role",
+                "name": "Default Role",
+                "kind": "working",
+                "runner": { "skill": "factory-default" }
+            }
+        ]))
+        .unwrap();
+        let choices = role_skills(&phases);
+
+        assert_eq!(
+            active_choice(&choices, "review", "factory-review"),
+            ("review".to_owned(), "factory-review".to_owned()),
+        );
+        assert_eq!(
+            active_choice(&choices, "work", "factory-default"),
+            ("work".to_owned(), "factory-default".to_owned()),
+        );
+        assert_eq!(
+            active_choice(&choices, "review", "factory-execute"),
+            ("review".to_owned(), "factory-review".to_owned()),
+        );
+        assert_eq!(
+            active_choice(&choices, "removed", "factory-default"),
+            ("work".to_owned(), "factory-execute".to_owned()),
+        );
+        assert_eq!(
+            active_choice(&[], "work", "factory-execute"),
+            (String::new(), String::new())
+        );
     }
 
     #[test]
@@ -431,6 +459,28 @@ mod tests {
         );
     }
 }
+fn active_choice(
+    choices: &[RoleSkill],
+    current_role: &str,
+    current_skill: &str,
+) -> (String, String) {
+    let role = if choices.iter().any(|choice| choice.role == current_role) {
+        current_role.to_owned()
+    } else {
+        choices
+            .first()
+            .map(|choice| choice.role.clone())
+            .unwrap_or_default()
+    };
+    let skill = choices
+        .iter()
+        .find(|choice| choice.role == role && choice.skill == current_skill)
+        .or_else(|| choices.iter().find(|choice| choice.role == role))
+        .map(|choice| choice.skill.clone())
+        .unwrap_or_default();
+    (role, skill)
+}
+
 fn role_skills(phases: &[api::Phase]) -> Vec<RoleSkill> {
     let mut choices: Vec<RoleSkill> = Vec::new();
     for phase in phases

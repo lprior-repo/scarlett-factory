@@ -7,8 +7,11 @@ fn active_nodes(s: &State) -> Vec<NodeId> {
     let mut visited = 0usize;
     for index in 0..node_count {
         visited = visited.saturating_add(1);
-        let node_id = u32::try_from(index).ok().map(NodeId::new);
-        if let Some(node) = node_id.filter(|node| s.live.active(*node)) {
+        let node = match u32::try_from(index) {
+            Ok(raw) => NodeId::new(raw),
+            Err(_) => continue,
+        };
+        if s.live.active(node) {
             nodes.push(node);
         }
     }
@@ -31,6 +34,7 @@ pub(super) fn begin(
     entry: Option<NodeId>,
     execution: u32,
     max_executions: u32,
+    rules: Result<super::rules::Rules, ErrorKind>,
     prior_firings: Option<&std::collections::BTreeMap<NodeId, u32>>,
     o: &mut Out,
 ) {
@@ -42,6 +46,14 @@ pub(super) fn begin(
         assert_eq!(o.commands.len(), command_count);
         return;
     }
+    let Ok(rules) = rules else {
+        s.error(ErrorKind::UnsupportedRules, o);
+        s.status = RunStatus::Failed;
+        s.phase = Phase::Finished;
+        assert_eq!(o.commands.len(), command_count);
+        return;
+    };
+    s.rules = rules;
     if entry.is_some_and(|node| !s.live.active(node)) {
         s.error(ErrorKind::UnknownEntryNode, o);
     }
@@ -263,7 +275,9 @@ fn acquire_scope(s: &mut State, scope: ScopeId, o: &mut Out) {
         }
         o.commands.push(Command::Acquire(scope));
     }
-    assert!(scope_held || matches!(o.commands.last(), Some(Command::Acquire(_))));
+    if !scope_held {
+        assert!(matches!(o.commands.last(), Some(Command::Acquire(_))));
+    }
 }
 
 fn complete_failure(

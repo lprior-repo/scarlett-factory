@@ -73,7 +73,7 @@ async fn purge_retries_finished_lineage_until_parent_child_grandchild_are_gone()
 
 #[tokio::test]
 #[ignore]
-async fn purge_retains_depth_bound_live_lineage_then_retires_leaf_first() -> Result<(), sqlx::Error>
+async fn purge_retains_depth_bound_live_lineage_until_batch_fits() -> Result<(), sqlx::Error>
 {
     let db = super::fixture().await?;
     let pool = &db.pool;
@@ -96,16 +96,13 @@ async fn purge_retains_depth_bound_live_lineage_then_retires_leaf_first() -> Res
         .await?;
     assert_eq!(retained, 9);
     finish(pool, lineage[8], "success").await?;
-    for expected_remaining in (0..=8).rev() {
-        assert_eq!(retention::purge(pool, 60 * 60 * 1000, 1).await?, 1);
-        let remaining: i64 =
-            sqlx::query_scalar("SELECT count(*) FROM flow.run WHERE run_id = ANY($1)")
-                .bind(&lineage)
-                .fetch_one(pool)
-                .await?;
-        assert_eq!(remaining, expected_remaining);
-    }
-    assert_eq!(retention::purge(pool, 60 * 60 * 1000, 1).await?, 0);
+    let report = retention::purge_report(pool, 60 * 60 * 1000, 8).await?;
+    assert_eq!(report.deleted, 0);
+    assert_eq!(report.skipped_lineages, 1);
+    let remaining: i64 = sqlx::query_scalar("SELECT count(*) FROM flow.run WHERE run_id = ANY($1)")
+        .bind(&lineage).fetch_one(pool).await?;
+    assert_eq!(remaining, 9);
+    assert_eq!(retention::purge(pool, 60 * 60 * 1000, 9).await?, 9);
     Ok(())
 }
 
@@ -138,10 +135,8 @@ async fn purge_protects_finished_ancestors_from_live_descendants() -> Result<(),
     assert_eq!(retention::purge(pool, 60 * 60 * 1000, 1).await?, 0);
     finish_after(pool, grandchild, "success", "2 days").await?;
 
-    assert_eq!(retention::purge(pool, 60 * 60 * 1000, 1).await?, 1);
-    assert_eq!(retention::purge(pool, 60 * 60 * 1000, 1).await?, 1);
-    assert_eq!(retention::purge(pool, 60 * 60 * 1000, 1).await?, 1);
     assert_eq!(retention::purge(pool, 60 * 60 * 1000, 1).await?, 0);
+    assert_eq!(retention::purge(pool, 60 * 60 * 1000, 3).await?, 3);
 
     let count: i64 = sqlx::query_scalar("SELECT count(*) FROM flow.run WHERE run_id = ANY($1)")
         .bind(vec![parent, child, grandchild])

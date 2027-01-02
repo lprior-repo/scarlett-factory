@@ -1,5 +1,0 @@
-mastra-routes:GET /editor/builder/registries | pending | builder-registry | packages/server/src/server/handlers/builder-registry.ts:194 | - | - | -
-mastra-routes:GET /editor/builder/registries/:registryId/popular | pending | builder-registry | packages/server/src/server/handlers/builder-registry.ts:248 | - | - | -
-mastra-routes:GET /editor/builder/registries/:registryId/preview | pending | builder-registry | packages/server/src/server/handlers/builder-registry.ts:276 | - | - | -
-mastra-routes:GET /editor/builder/registries/:registryId/search | pending | builder-registry | packages/server/src/server/handlers/builder-registry.ts:220 | - | - | -
-mastra-routes:POST /editor/builder/registries/:registryId/install | pending | builder-registry | packages/server/src/server/handlers/builder-registry.ts:312 | - | - | -

@@ -9,9 +9,9 @@ use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
 use super::ENGINE_VERSION;
-use crate::flow::steps::{Job, failure, results};
+use crate::flow::steps::{self, Job, failure, results};
 use crate::flow::store::types::{ShardLease, StepKey};
-use crate::flow::store::{codec, shard, waits};
+use crate::flow::store::{codec, holds, shard, waits};
 
 const PAGE: usize = 64;
 const PAGE_LIMIT: i64 = 64;
@@ -45,60 +45,100 @@ fn reference(config: &Value) -> Option<&str> {
     (fields.next().is_none() && !value.is_empty()).then_some(value)
 }
 
-fn compile(source: String, context: Value, parent_digest: Vec<u8>) -> Option<Start> {
-    if source.len() > MAX_WORKFLOW_BYTES || source.contains('\0') || !results::safe(&context) {
-        return None;
+fn refused(reason: &str) -> String {
+    String::from(reason)
+}
+
+fn assemble(
+    source: String,
+    graph: &Graph,
+    stored: Vec<u8>,
+    context: Value,
+    parent_digest: Vec<u8>,
+) -> Result<Start, String> {
+    if source.len() > MAX_WORKFLOW_BYTES || source.contains('\0') {
+        return Err(refused(
+            "child workflow source is too large or contains NUL",
+        ));
     }
-    let checked = scarlett_flow::yaml::load(&source).ok()?;
-    if !checked
-        .graph()
-        .nodes
-        .iter()
-        .all(|node| results::safe(&node.config))
-    {
-        return None;
+    if !results::safe(&context) {
+        return Err(refused("child workflow input is not safe to store"));
     }
-    let Ok(context) = scarlett_flow::yaml::inputs::resolve(checked.graph(), context) else {
-        return None;
-    };
-    let graph = serde_json::to_vec(checked.graph()).ok()?;
-    if graph.len() > MAX_WORKFLOW_BYTES {
-        return None;
+    if !graph.nodes.iter().all(|node| results::safe(&node.config)) {
+        return Err(refused("child workflow config is not safe to store"));
     }
-    assert!(graph.len() <= MAX_WORKFLOW_BYTES);
+    if graph.nodes.iter().any(|node| node.kind.len() > 64 || steps::repeat(&node.kind).is_err()) {
+        return Err(refused("child workflow has an unknown step kind"));
+    }
+    let context = scarlett_flow::yaml::inputs::resolve(graph, context)
+        .map_err(|error| format!("child workflow input rejected: {error}"))?;
+    if stored.len() > MAX_WORKFLOW_BYTES {
+        return Err(refused("child workflow graph is too large"));
+    }
+    assert!(stored.len() <= MAX_WORKFLOW_BYTES);
     assert!(source.len() <= MAX_WORKFLOW_BYTES);
-    let event = Event::Started {
-        context: Rc::new(context),
-        entry: None,
-        execution: 0,
-        max_executions: match u32::try_from(scarlett_flow::limits::MAX_EXECUTIONS) {
-            Ok(limit) => limit,
-            Err(_) => return None,
-        },
-    };
-    let body = serde_json::to_string(&event).ok()?;
+    let max_executions = u32::try_from(scarlett_flow::limits::MAX_EXECUTIONS)
+        .map_err(|_| refused("execution limit out of range"))?;
+    let event = Event::started(
+        scarlett_flow::Rules::newest(),
+        Rc::new(context),
+        None,
+        0,
+        max_executions,
+    );
+    let body = serde_json::to_string(&event)
+        .map_err(|_| refused("child workflow input cannot be encoded"))?;
     if body.len() > MAX_PAYLOAD_BYTES {
-        return None;
+        return Err(refused("child workflow input is too large"));
     }
     assert!(body.len() <= MAX_PAYLOAD_BYTES);
-    Some(Start {
+    Ok(Start {
         parent_digest,
         source,
-        digest: Sha256::digest(&graph).into(),
-        graph,
-        body: codec::pack(&body).ok()?,
+        digest: Sha256::digest(&stored).into(),
+        graph: stored,
+        body: codec::pack(&body).map_err(|_| refused("child workflow input cannot be packed"))?,
     })
 }
 
-async fn prepare(
+fn compile(source: String, context: Value, parent_digest: Vec<u8>) -> Result<Start, String> {
+    if source.len() > MAX_WORKFLOW_BYTES || source.contains('\0') {
+        return Err(refused(
+            "child workflow source is too large or contains NUL",
+        ));
+    }
+    let checked = scarlett_flow::yaml::load(&source)
+        .map_err(|error| format!("child workflow YAML is invalid: {error}"))?;
+    let stored = serde_json::to_vec(checked.graph())
+        .map_err(|_| refused("child workflow graph cannot be encoded"))?;
+    assemble(source, checked.graph(), stored, context, parent_digest)
+}
+
+fn pinned(
+    source: String,
+    stored: Vec<u8>,
+    digest: &[u8],
+    context: Value,
+    parent_digest: Vec<u8>,
+) -> Result<Start, String> {
+    let computed: [u8; 32] = Sha256::digest(&stored).into();
+    if computed.as_slice() != digest {
+        return Err(refused("stored child graph does not match its digest"));
+    }
+    let graph: Graph = serde_json::from_slice(&stored)
+        .map_err(|_| refused("stored child graph cannot be read"))?;
+    assemble(source, &graph, stored, context, parent_digest)
+}
+
+type Prepared = Result<Start, String>;
+
+async fn approved_parent(
     pool: &PgPool,
     project: &str,
     key: StepKey,
-    mut job: Job,
-) -> Result<Option<Start>, sqlx::Error> {
-    let Some(request) = reference(&job.config) else {
-        return Ok(None);
-    };
+    node: &str,
+    request: &str,
+) -> Result<Result<Vec<u8>, String>, sqlx::Error> {
     let parent = sqlx::query(
         "WITH RECURSIVE lineage AS (
              SELECT parent_run, 0 AS depth FROM flow.run WHERE run_id=$1 AND project_id=$2
@@ -121,72 +161,150 @@ async fn prepare(
     .fetch_optional(pool)
     .await?;
     let Some(parent) = parent else {
-        return Ok(None);
+        return Ok(Err(refused(
+            "parent run is missing, too deeply nested or its graph is corrupt",
+        )));
     };
     let digest: Vec<u8> = parent.try_get("digest")?;
     let graph: Graph = serde_json::from_slice(parent.try_get("body")?).map_err(|_| invalid())?;
     assert!(!digest.is_empty());
     assert!(!graph.nodes.is_empty());
-    let approved = graph.nodes.iter().any(|node| {
-        node.kind == "workflow" && node.name == job.node && reference(&node.config) == Some(request)
+    let approved = graph.nodes.iter().any(|candidate| {
+        candidate.kind == "workflow"
+            && candidate.name == node
+            && reference(&candidate.config) == Some(request)
     });
     if !approved {
-        return Ok(None);
+        return Ok(Err(refused(
+            "child workflow reference is not declared by the parent graph",
+        )));
     }
+    Ok(Ok(digest))
+}
+
+type Pin = (String, Vec<u8>, Vec<u8>);
+
+async fn bundle_pin(
+    pool: &PgPool,
+    project: &str,
+    run: Uuid,
+    parent_digest: &[u8],
+    name: &str,
+) -> Result<Option<Result<Pin, String>>, sqlx::Error> {
+    let root: Option<Uuid> = sqlx::query_scalar(
+        "WITH RECURSIVE lineage AS (
+             SELECT run_id,parent_run,0 AS depth FROM flow.run WHERE run_id=$1 AND project_id=$2
+             UNION ALL
+             SELECT p.run_id,p.parent_run,l.depth+1 FROM lineage l JOIN flow.run p ON p.run_id=l.parent_run
+             WHERE p.project_id=$2 AND l.depth < $3
+         ) SELECT b.run_id FROM lineage l JOIN flow.version_bundle b ON b.run_id=l.run_id
+           WHERE b.project_id=$2 LIMIT 1",
+    )
+    .bind(run).bind(project)
+    .bind(i32::try_from(MAX_NESTED_RUN_DEPTH).map_err(|_| invalid())?)
+    .fetch_optional(pool).await?;
+    let Some(root) = root else { return Ok(None) };
+    let pin = sqlx::query_as::<_, Pin>(
+        "SELECT g.source,g.body,g.digest FROM flow.version_dependency d
+         JOIN flow.graph g ON g.digest=d.child_digest
+         WHERE d.run_id=$1 AND d.parent_digest=$2 AND d.name=$3",
+    ).bind(root).bind(parent_digest).bind(name).fetch_optional(pool).await?;
+    Ok(Some(pin.ok_or_else(|| format!("frozen child workflow `{name}` is not declared"))))
+}
+
+async fn stored_pin(
+    pool: &PgPool,
+    project: &str,
+    request: &str,
+    named: bool,
+) -> Result<Result<Option<Pin>, String>, sqlx::Error> {
     let hash = match request.strip_prefix("sha256:") {
         Some(hash) => hash,
         None => request,
     };
-    let named = job.config.get("name").is_some();
     let is_hash = hash.len() == 64 && hash.bytes().all(|byte| byte.is_ascii_hexdigit());
-    let (source, pinned) = if named || is_hash {
-        let query = if named {
-            "SELECT g.source, g.body, g.digest FROM flow.run r JOIN flow.graph g ON g.digest=r.graph_digest
-             WHERE r.start_key=$1 AND r.project_id=$2 AND r.engine_version=$3 AND r.parent_run IS NULL"
-        } else {
-            "SELECT g.source, g.body, g.digest FROM flow.graph g WHERE g.digest=decode($1, 'hex')
-               AND EXISTS (SELECT 1 FROM flow.run r WHERE r.project_id=$2
-                           AND r.engine_version=$3 AND r.graph_digest=g.digest)"
-        };
-        let pin = sqlx::query_as::<_, (String, Vec<u8>, Vec<u8>)>(query)
-            .bind(if named { request } else { hash })
-            .bind(project)
-            .bind(ENGINE_VERSION)
-            .fetch_optional(pool)
-            .await?;
-        let Some((source, bytes, hash)) = pin else {
-            return Ok(None);
-        };
-        (source, Some((bytes, hash)))
-    } else {
-        let Some(Value::String(source)) = job.config.get_mut("workflow").map(Value::take) else {
-            return Ok(None);
-        };
-        (source, None)
-    };
-    let context = if let Some(context) = job.config.get_mut("context") {
-        context.take()
-    } else {
-        let input = if let Some(input) = job.config.get_mut("input") {
-            input.take()
-        } else if job.inputs.len() == 1 {
-            job.inputs.pop().ok_or_else(invalid)?
-        } else {
-            Value::Array(job.inputs)
-        };
-        Value::Object(serde_json::Map::from_iter([("input".into(), input)]))
-    };
-    let Some(start) = compile(source, context, digest) else {
-        return Ok(None);
-    };
-    assert!(!start.digest.is_empty());
-    assert!(!start.source.is_empty());
-    if let Some((bytes, hash)) = pinned
-        && (bytes != start.graph || hash.as_slice() != start.digest.as_slice())
-    {
-        return Ok(None);
+    if !named && !is_hash {
+        return Ok(Ok(None));
     }
-    Ok(Some(start))
+    let query = if named {
+        "SELECT g.source, g.body, g.digest FROM flow.run r JOIN flow.graph g ON g.digest=r.graph_digest
+         WHERE r.start_key=$1 AND r.project_id=$2 AND r.engine_version=$3 AND r.parent_run IS NULL"
+    } else {
+        "SELECT g.source, g.body, g.digest FROM flow.graph g WHERE g.digest=decode($1, 'hex')
+           AND EXISTS (SELECT 1 FROM flow.run r WHERE r.project_id=$2
+                       AND r.engine_version=$3 AND r.graph_digest=g.digest)"
+    };
+    let pin = sqlx::query_as::<_, Pin>(query)
+        .bind(if named { request } else { hash })
+        .bind(project)
+        .bind(ENGINE_VERSION)
+        .fetch_optional(pool)
+        .await?;
+    match pin {
+        Some(pin) => Ok(Ok(Some(pin))),
+        None => Ok(Err(format!(
+            "no stored workflow matches `{request}` in this project"
+        ))),
+    }
+}
+
+fn child_context(job: &mut Job) -> Result<Value, sqlx::Error> {
+    if let Some(context) = job.config.get_mut("context") {
+        return Ok(context.take());
+    }
+    let input = if let Some(input) = job.config.get_mut("input") {
+        input.take()
+    } else if job.inputs.len() == 1 {
+        job.inputs.pop().ok_or_else(invalid)?
+    } else {
+        Value::Array(std::mem::take(&mut job.inputs))
+    };
+    Ok(Value::Object(serde_json::Map::from_iter([(
+        "input".into(),
+        input,
+    )])))
+}
+
+async fn prepare(
+    pool: &PgPool,
+    project: &str,
+    key: StepKey,
+    mut job: Job,
+) -> Result<Prepared, sqlx::Error> {
+    let Some(request) = reference(&job.config) else {
+        return Ok(Err(refused(
+            "workflow step needs exactly one of workflow, name or digest",
+        )));
+    };
+    let digest = match approved_parent(pool, project, key, &job.node, request).await? {
+        Ok(digest) => digest,
+        Err(reason) => return Ok(Err(reason)),
+    };
+    let named = job.config.get("name").is_some();
+    let frozen = if named { bundle_pin(pool, project, key.run_id, &digest, request).await? } else { None };
+    let pin = match frozen {
+        Some(Ok(pin)) => Some(pin),
+        Some(Err(reason)) => return Ok(Err(reason)),
+        None => match stored_pin(pool, project, request, named).await? {
+            Ok(pin) => pin,
+            Err(reason) => return Ok(Err(reason)),
+        },
+    };
+    let inline = match job.config.get_mut("workflow").map(Value::take) {
+        Some(Value::String(source)) => Some(source),
+        _ => None,
+    };
+    let context = child_context(&mut job)?;
+    let start = match (pin, inline) {
+        (Some((source, stored, hash)), _) => pinned(source, stored, &hash, context, digest),
+        (None, Some(source)) => compile(source, context, digest),
+        (None, None) => Err(refused("workflow step has no workflow source")),
+    };
+    if let Ok(start) = &start {
+        assert!(!start.digest.is_empty());
+        assert!(!start.source.is_empty());
+    }
+    Ok(start)
 }
 
 async fn launch(
@@ -206,10 +324,10 @@ async fn launch(
         "SELECT 1 FROM flow.run p JOIN flow.step s ON s.run_id=p.run_id AND s.execution=p.execution
          WHERE p.run_id=$1 AND p.execution=$2 AND s.firing=$3 AND s.attempt=$4
            AND p.project_id=$5 AND p.shard=$6 AND p.engine_version=$7 AND p.graph_digest=$8
-           AND p.status='running' AND s.queue='wait' AND s.state='queued' AND s.signal IS NULL
+           AND p.status IN ('running','waiting-budget') AND s.queue='wait' AND s.state='queued' AND s.signal IS NULL
            AND s.claimed_by IS NULL AND s.claim_until IS NULL AND s.local_lease IS NULL
            AND NOT EXISTS (SELECT 1 FROM flow.timer t WHERE t.run_id=s.run_id AND t.execution=s.execution
-                           AND t.firing=s.firing AND t.attempt=s.attempt AND t.kind IN ('timeout','cancel_grace')
+                           AND t.firing=s.firing AND t.attempt=s.attempt AND t.kind IN ('timeout','cancel_grace','stall','run_stall')
                            AND t.due_at<=clock_timestamp())
            AND NOT EXISTS (SELECT 1 FROM flow.inbox i WHERE i.run_id=p.run_id AND i.applied_at IS NULL
                            AND (i.dedupe_key LIKE 'external:control:%'
@@ -226,7 +344,7 @@ async fn launch(
     .bind(&start.parent_digest)
     .fetch_optional(&mut *tx)
     .await?;
-    if pending.is_none() {
+    if pending.is_none() || holds::held(&mut tx, key.run_id).await? {
         return Ok(false);
     }
     sqlx::query(
@@ -309,7 +427,7 @@ async fn cascade(pool: &PgPool, lease: &ShardLease) -> Result<usize, sqlx::Error
            AND c.start_key=concat('child:',s.run_id,':',s.execution,':',s.firing,':',s.attempt)
          WHERE h.shard=$1 AND h.lease_no=$2 AND h.lease_owner=$3 AND h.lease_until>clock_timestamp()
            AND h.engine_version=$4
-           AND c.shard=h.shard AND c.engine_version=h.engine_version AND c.status='running'
+           AND c.shard=h.shard AND c.engine_version=h.engine_version AND c.status IN ('running','waiting-budget')
            AND (s.state<>'queued' OR s.signal IS NOT NULL OR p.status<>'running' OR p.execution<>s.execution)
            AND ($5::uuid IS NULL OR c.run_id>$5)
            AND NOT EXISTS (
@@ -356,7 +474,7 @@ async fn cascade(pool: &PgPool, lease: &ShardLease) -> Result<usize, sqlx::Error
                  JOIN flow.step s ON s.run_id=p.run_id AND s.queue='wait'
                    AND c.start_key=concat('child:',s.run_id,':',s.execution,':',s.firing,':',s.attempt)
                  WHERE c.run_id=$1 AND c.execution=$2 AND p.run_id=$3 AND p.shard=$4 AND c.shard=p.shard
-                   AND c.engine_version=$5 AND p.engine_version=$5 AND c.status='running'
+                   AND c.engine_version=$5 AND p.engine_version=$5 AND c.status IN ('running','waiting-budget')
                    AND (s.state<>'queued' OR s.signal IS NOT NULL OR p.status<>'running' OR p.execution<>s.execution)
                    AND coalesce(s.signal,'kill')=$6 FOR SHARE OF p,c,s
              ), sent AS (
@@ -388,21 +506,41 @@ async fn cascade(pool: &PgPool, lease: &ShardLease) -> Result<usize, sqlx::Error
     }
 }
 
-pub(super) async fn pump(pool: &PgPool, lease: &ShardLease) -> Result<usize, sqlx::Error> {
-    assert!(lease.lease_no >= 0);
-    assert!(!lease.owner.is_empty());
-    let mut count = 0;
-    let mut pages = 0usize;
-    let mut after = StepKey {
-        run_id: Uuid::nil(),
-        execution: -1,
-        firing: -1,
-        attempt: -1,
-    };
-    loop {
-        pages += 1;
-        assert!(pages <= MAX_PAGES, "pump pagination did not terminate");
-        let rows = sqlx::query(
+enum Resolved {
+    Launched(bool),
+    Done(Outcome),
+}
+
+async fn resolve(
+    pool: &PgPool,
+    lease: &ShardLease,
+    project: &str,
+    key: StepKey,
+    job: Job,
+    row: &sqlx::postgres::PgRow,
+) -> Result<Resolved, sqlx::Error> {
+    if let Some(child) = row.try_get::<Option<Uuid>, _>("child")? {
+        let status: &str = row.try_get("status")?;
+        return Ok(Resolved::Done(completed(child, status, row.try_get("result")?)));
+    }
+    match prepare(pool, project, key, job).await? {
+        Ok(start) => Ok(Resolved::Launched(
+            launch(pool, lease, project, key, start).await?,
+        )),
+        Err(reason) => {
+            let mut refusal = failure("invalid_workflow");
+            refusal.output = Rc::new(json!({"reason": reason}));
+            Ok(Resolved::Done(refusal))
+        }
+    }
+}
+
+async fn page(
+    pool: &PgPool,
+    lease: &ShardLease,
+    after: StepKey,
+) -> Result<Vec<sqlx::postgres::PgRow>, sqlx::Error> {
+    let rows = sqlx::query(
             "SELECT s.run_id,s.execution,s.firing,s.attempt,s.body,p.project_id,c.run_id AS child,
                     CASE WHEN c.parent_run=p.run_id AND c.shard=p.shard AND c.engine_version=p.engine_version
                          THEN c.status ELSE 'conflict' END AS status, c.result
@@ -411,10 +549,11 @@ pub(super) async fn pump(pool: &PgPool, lease: &ShardLease) -> Result<usize, sql
              LEFT JOIN flow.run c ON c.project_id=p.project_id
                AND c.start_key=concat('child:',s.run_id,':',s.execution,':',s.firing,':',s.attempt)
              WHERE h.shard=$1 AND h.lease_no=$2 AND h.lease_owner=$3 AND h.lease_until>clock_timestamp()
-               AND h.engine_version=$4 AND p.status='running'
+               AND h.engine_version=$4 AND p.status IN ('running','waiting-budget')
                AND s.state='queued' AND s.queue='wait' AND s.signal IS NULL
                AND s.claimed_by IS NULL AND s.claim_until IS NULL AND s.local_lease IS NULL
-               AND (c.status IS DISTINCT FROM 'running' OR c.parent_run IS DISTINCT FROM p.run_id
+               AND (c.status IS NULL OR c.status NOT IN ('running','waiting-budget')
+                    OR c.parent_run IS DISTINCT FROM p.run_id
                     OR c.shard<>p.shard OR c.engine_version<>p.engine_version)
                AND (s.run_id,s.execution,s.firing,s.attempt)>($5,$6,$7,$8)
              ORDER BY s.run_id,s.execution,s.firing,s.attempt LIMIT $9",
@@ -430,34 +569,59 @@ pub(super) async fn pump(pool: &PgPool, lease: &ShardLease) -> Result<usize, sql
         .bind(page_limit())
         .fetch_all(pool)
         .await?;
-        assert!(rows.len() <= PAGE);
+    assert!(rows.len() <= PAGE);
+    Ok(rows)
+}
+
+async fn settle(
+    pool: &PgPool,
+    lease: &ShardLease,
+    row: &sqlx::postgres::PgRow,
+    after: &mut StepKey,
+) -> Result<usize, sqlx::Error> {
+    *after = StepKey {
+        run_id: row.try_get("run_id")?,
+        execution: row.try_get("execution")?,
+        firing: row.try_get("firing")?,
+        attempt: row.try_get("attempt")?,
+    };
+    let key = *after;
+    let job = job(row.try_get("body")?)?;
+    if job.kind != "workflow" {
+        return Ok(0);
+    }
+    let project: &str = row.try_get("project_id")?;
+    let outcome = match resolve(pool, lease, project, key, job, row).await? {
+        Resolved::Launched(started) => return Ok(usize::from(started)),
+        Resolved::Done(outcome) => outcome,
+    };
+    let body = results::finish(key, outcome)?;
+    Ok(usize::from(
+        waits::child(pool, project, key, &body, lease).await?,
+    ))
+}
+
+pub(super) async fn pump(pool: &PgPool, lease: &ShardLease) -> Result<usize, sqlx::Error> {
+    assert!(lease.lease_no >= 0);
+    assert!(!lease.owner.is_empty());
+    let mut count = 0;
+    let mut after = StepKey {
+        run_id: Uuid::nil(),
+        execution: -1,
+        firing: -1,
+        attempt: -1,
+    };
+    for _ in 0..MAX_PAGES {
+        let rows = page(pool, lease, after).await?;
         let more = rows.len() == PAGE;
-        for row in rows {
-            after = StepKey {
-                run_id: row.try_get("run_id")?,
-                execution: row.try_get("execution")?,
-                firing: row.try_get("firing")?,
-                attempt: row.try_get("attempt")?,
-            };
-            let job = job(row.try_get("body")?)?;
-            if job.kind != "workflow" {
-                continue;
-            }
-            let project: &str = row.try_get("project_id")?;
-            let outcome = if let Some(child) = row.try_get::<Option<Uuid>, _>("child")? {
-                completed(child, row.try_get("status")?, row.try_get("result")?)
-            } else if let Some(start) = prepare(pool, project, after, job).await? {
-                count += usize::from(launch(pool, lease, project, after, start).await?);
-                continue;
-            } else {
-                failure("invalid_workflow")
-            };
-            let body = results::finish(after, outcome)?;
-            count += usize::from(waits::child(pool, project, after, &body, lease).await?);
+        for row in &rows {
+            count += settle(pool, lease, row, &mut after).await?;
         }
         if !more {
-            break;
+            return Ok(count + cascade(pool, lease).await?);
         }
     }
-    Ok(count + cascade(pool, lease).await?)
+    Err(sqlx::Error::Protocol(
+        "pump pagination did not terminate".into(),
+    ))
 }

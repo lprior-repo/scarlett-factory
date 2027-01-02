@@ -108,7 +108,8 @@ async fn update_rows(
              AS e(run_id,execution,firing,attempt,claim_no,lease_no)
          ), updated AS (
              UPDATE flow.step s
-             SET state='done', local_lease=NULL, claimed_by=NULL, claim_until=NULL
+             SET state='done', local_lease=NULL, claimed_by=NULL, claim_until=NULL,
+                 finished_at=clock_timestamp()
              FROM expected e
              WHERE s.run_id=e.run_id AND s.execution=e.execution
                AND s.firing=e.firing AND s.attempt=e.attempt
@@ -118,7 +119,7 @@ async fn update_rows(
                    SELECT 1 FROM flow.timer due
                    WHERE due.run_id=s.run_id AND due.execution=s.execution
                      AND due.firing=s.firing AND due.attempt=s.attempt
-                     AND due.kind IN ('timeout','cancel_grace')
+                     AND due.kind IN ('timeout','cancel_grace','stall','run_stall')
                      AND due.due_at <= clock_timestamp()
                )
              RETURNING s.run_id,s.execution,s.firing,s.attempt
@@ -127,7 +128,7 @@ async fn update_rows(
              USING updated u
              WHERE t.run_id=u.run_id AND t.execution=u.execution
                AND t.firing=u.firing AND t.attempt=u.attempt
-               AND t.kind IN ('timeout','cancel_grace')
+               AND t.kind IN ('timeout','cancel_grace','stall','run_stall')
              RETURNING t.run_id
          )
          SELECT count(*) AS updated FROM updated"#,
