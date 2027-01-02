@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use super::client::{ApiError, ProjectRun, StreamItem};
 
@@ -60,7 +60,7 @@ impl EventBuffer {
         if item.stream_seq <= self.cursor {
             return Append::Duplicate;
         }
-        if self.cursor != 0 && item.stream_seq != self.cursor + 1 {
+        if item.stream_seq != self.cursor + 1 {
             return Append::Gap;
         }
         self.ids.insert(item.id.clone());
@@ -83,6 +83,21 @@ impl EventBuffer {
         for item in items {
             let _ = self.append(item);
         }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Recovery {
+    Resume(u64),
+    ResetAndReplay,
+}
+
+pub fn recovery(buffer: &mut EventBuffer, error: &ApiError) -> Recovery {
+    if error.message.contains("sequence gap") {
+        buffer.clear();
+        Recovery::ResetAndReplay
+    } else {
+        Recovery::Resume(buffer.cursor())
     }
 }
 
@@ -480,6 +495,38 @@ mod tests {
     }
 
     #[test]
+    fn gap_recovery_resets_cursor_instead_of_repeating_the_failed_attachment() {
+        let error = ApiError::transport("Event stream has a sequence gap; reload the snapshot.");
+        let mut buffer = EventBuffer::default();
+        assert_eq!(
+            buffer.append(item(8, "old", "petri", serde_json::json!({}))),
+            Append::Gap
+        );
+        buffer.append(item(1, "old", "petri", serde_json::json!({})));
+        for sequence in 2..=8 {
+            let id = format!("old-{sequence}");
+            assert!(matches!(
+                buffer.append(item(sequence, &id, "petri", serde_json::json!({}))),
+                Append::Added(_)
+            ));
+        }
+        assert_eq!(recovery(&mut buffer, &error), Recovery::ResetAndReplay);
+        assert_eq!(buffer.cursor(), 0);
+        assert!(buffer.items().is_empty());
+        assert_eq!(
+            buffer.append(item(2, "stale", "petri", serde_json::json!({}))),
+            Append::Gap
+        );
+        assert_eq!(buffer.cursor(), 0);
+        buffer.append(item(1, "new", "petri", serde_json::json!({})));
+        assert_eq!(
+            recovery(&mut buffer, &ApiError::transport("offline")),
+            Recovery::Resume(1)
+        );
+        assert_eq!(buffer.cursor(), 1);
+    }
+
+    #[test]
     fn buffer_deduplicates_and_detects_gaps() {
         let mut buffer = EventBuffer::default();
         assert_eq!(
@@ -570,13 +617,17 @@ mod tests {
                 serde_json::json!({"record":{"kind":"run.lifecycle","transition":"running"}}),
             ),
         ];
-        let phases = phases(&items, 0);
+        let phases = phases(&items, 500);
         assert_eq!(
             phases.iter().map(|phase| phase.label).collect::<Vec<_>>(),
             vec!["Submitted", "Pending", "Running"]
         );
+        assert_eq!(phases[0].start_ms, 500);
         assert_eq!(phases[0].end_ms, Some(1_000));
+        assert_eq!(phases[1].start_ms, 1_000);
         assert_eq!(phases[1].end_ms, Some(2_000));
+        assert_eq!(phases[2].start_ms, 2_000);
+        assert_eq!(phases[2].end_ms, None);
         assert_eq!(format_duration(1_500), "1.5s");
         assert_eq!(format_duration(61_000), "1m 1s");
         let selected = HashSet::from(["Platform".to_owned()]);

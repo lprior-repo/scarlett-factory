@@ -1,35 +1,66 @@
 use dioxus::prelude::*;
 
+use super::client::{ApiError, Artifact, Stage};
 use super::model::artifacts;
 use super::shell::{self, EvidenceShell, EvidenceTab, ScreenContext};
+
+#[derive(Clone, Debug)]
+struct ArtifactsData {
+    entries: Vec<Artifact>,
+    stages: Vec<Stage>,
+}
 
 #[component]
 pub fn ArtifactsScreen(context: ScreenContext) -> Element {
     let mut revision = use_signal(|| 0u64);
+    let mut generation = use_signal(|| 0u64);
+    let mut data = use_signal(|| None::<Result<ArtifactsData, ApiError>>);
+    let mut stage_data = use_signal(|| None::<Result<Vec<Stage>, ApiError>>);
+    let mut refresh_error = use_signal(|| None::<ApiError>);
     let run = context.run();
-    let resource = use_resource(move || {
-        let run = run.clone();
+    use_effect(move || {
         let _ = revision();
-        async move {
+        let request_generation = generation.peek().wrapping_add(1);
+        *generation.write() = request_generation;
+        let run = run.clone();
+        spawn(async move {
             let (entries, stages) = futures::future::join(run.artifacts(), run.stages()).await;
-            match (entries, stages) {
-                (Ok(entries), Ok(stages)) => Ok((entries, stages)),
-                (Err(error), _) | (_, Err(error)) => Err(error),
+            if *generation.peek() != request_generation {
+                return;
             }
-        }
+            let artifact_stages = stages.as_ref().ok().cloned().unwrap_or_default();
+            stage_data.set(Some(stages));
+            let update = {
+                let current = data.peek();
+                shell::apply_generation(
+                    *generation.peek(),
+                    request_generation,
+                    &current,
+                    entries.map(|entries| ArtifactsData {
+                        entries,
+                        stages: artifact_stages,
+                    }),
+                )
+            };
+            if let Some((next, error)) = update {
+                data.set(next);
+                refresh_error.set(error);
+            }
+        });
     });
-    let loaded = resource.read();
-    let stages = shell::stage_result(
-        &loaded,
-        |data: &(Vec<super::client::Artifact>, Vec<super::client::Stage>)| &data.1,
-    );
+    let loaded = data();
+    let stages = stage_data();
     rsx! {
         EvidenceShell { context: context.clone(), active: Some(EvidenceTab::Artifacts), stages,
             h1 { "Artifacts" }
-            match &*loaded {
+            button { r#type: "button", onclick: move |_| shell::retry(&mut revision), "Refresh artifacts" }
+            if let Some(error) = refresh_error() {
+                shell::Notice { message: shell::error_text(&error, "Couldn't refresh artifacts."), error: true, on_retry: Some(EventHandler::new(move |_| shell::retry(&mut revision))) }
+            }
+            match &loaded {
                 None => rsx! { shell::Loading { label: "Loading artifacts…" } },
                 Some(Err(error)) => rsx! { shell::Failure { title: "Couldn't load artifacts".to_owned(), message: shell::error_text(error, "Couldn't load artifacts."), on_retry: move |_| shell::retry(&mut revision) } },
-                Some(Ok((entries, stages))) => {
+                Some(Ok(ArtifactsData { entries, stages })) => {
                     let files = artifacts::group_by_file(entries, stages);
                     let summary = artifacts::summarize(&files);
                     let (empty_title, empty_description) = artifacts::empty_copy();
@@ -61,6 +92,33 @@ pub fn ArtifactsScreen(context: ScreenContext) -> Element {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn artifact_refresh_error_retains_last_successful_entries() {
+        let entry = Artifact {
+            stage_id: "build".to_owned(),
+            node_slug: "build".to_owned(),
+            retry: 0,
+            relative_path: "out/result.txt".to_owned(),
+            size: 12,
+        };
+        let current = Some(Ok(ArtifactsData {
+            entries: vec![entry],
+            stages: Vec::new(),
+        }));
+        let error = ApiError::transport("offline");
+        let (next, refresh_error) = shell::apply_generation(2, 2, &current, Err(error.clone())).unwrap();
+        let retained = next.unwrap().unwrap();
+        assert_eq!(retained.entries.len(), 1);
+        assert_eq!(retained.entries[0].relative_path, "out/result.txt");
+        assert_eq!(refresh_error, Some(error.clone()));
+        assert!(shell::apply_generation(3, 2, &current, Err(error)).is_none());
     }
 }
 

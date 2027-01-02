@@ -38,7 +38,6 @@ pub fn split_path(path: &str) -> (String, String) {
 
 pub fn group_by_file(entries: &[Artifact], stages: &[Stage]) -> Vec<ArtifactFile> {
     let mut order = std::collections::HashMap::new();
-    let mut labels = std::collections::HashMap::new();
     let mut stage_labels = std::collections::HashMap::new();
     for (index, stage) in stages.iter().enumerate() {
         order.insert(stage.id.as_str(), index);

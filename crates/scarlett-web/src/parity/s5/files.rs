@@ -2,9 +2,9 @@ use dioxus::prelude::*;
 
 use super::client::{ApiError, FileDiff, FilesPage, Scope};
 use super::model::files;
-use super::shell::{self, ScreenContext};
+use super::shell::{self, EvidenceNav, ScreenContext};
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 struct FilesData {
     page: FilesPage,
     run_status: Option<String>,
@@ -116,22 +116,26 @@ pub fn FilesScreen(context: ScreenContext) -> Element {
             .as_ref()
             .and_then(|result| result.as_ref().ok())
             .is_some_and(|data| data.page.meta.to_sha.is_some());
-    let refresh_title = if refreshing {
-        "Refreshing"
-    } else if up_to_date {
-        "Up to date"
-    } else {
-        "Refresh"
-    };
+    let refresh = files::refresh_control(refreshing, up_to_date);
+    let commits_visible = current
+        .as_ref()
+        .and_then(|result| result.as_ref().ok())
+        .is_some_and(|data| files::commit_picker_visible(&data.page.meta));
     rsx! {
-        main { class: "s5-files-screen", onkeydown: move |event: Event<KeyboardData>| {
+        main { class: "s5-files-screen",
+            EvidenceNav { context: context.clone(), active: None }
+            div { onkeydown: move |event: Event<KeyboardData>| {
             if shell::keyboard_ignored(&event) { return; }
             let key = event.key().to_string();
             if key != "j" && key != "k" { return; }
-            let Some(Ok(data)) = data.peek().as_ref() else { return };
-            let current = selected.peek().as_ref().and_then(|path| data.page.data.iter().position(|diff| diff.path() == path));
-            if let Some(index) = files::next_file_index(&key, current, data.page.data.len(), false, false) {
-                let path = data.page.data[index].path().to_owned();
+            let next_path = {
+                let snapshot = data.peek();
+                let Some(Ok(data)) = snapshot.as_ref() else { return };
+                let current = selected.peek().as_ref().and_then(|path| data.page.data.iter().position(|diff| diff.path() == path));
+                files::next_file_index(&key, current, data.page.data.len(), false, false)
+                    .map(|index| data.page.data[index].path().to_owned())
+            };
+            if let Some(path) = next_path {
                 selected.set(Some(path.clone()));
                 shell::set_hash(Some(&path), true);
                 shell::focus_element(&format!("run-file:{path}"));
@@ -147,11 +151,14 @@ pub fn FilesScreen(context: ScreenContext) -> Element {
                     value: commit().unwrap_or_else(|| format!("scope:{}", scope().as_str())),
                     onchange: move |event| {
                         let value = event.value();
-                        if let Some(sha) = value.strip_prefix("commit:") {
-                            commit.set(Some(sha.to_owned()));
-                            shell::set_query("commit", Some(sha), true);
-                            shell::set_query("scope", None, true);
-                        } else if let Some(scope_value) = value.strip_prefix("scope:").and_then(Scope::parse) {
+                        if commits_visible {
+                            if let Some(sha) = value.strip_prefix("commit:") {
+                                commit.set(Some(sha.to_owned()));
+                                shell::set_query("commit", Some(sha), true);
+                                shell::set_query("scope", None, true);
+                            }
+                        }
+                        if let Some(scope_value) = value.strip_prefix("scope:").and_then(Scope::parse) {
                             commit.set(None);
                             scope.set(scope_value);
                             shell::set_query("commit", None, true);
@@ -164,14 +171,16 @@ pub fn FilesScreen(context: ScreenContext) -> Element {
                     for option in Scope::ALL {
                         option { value: "scope:{option.as_str()}", selected: commit().is_none() && scope() == option, "{option.label()}" }
                     }
-                    if let Some(Ok(data)) = current.as_ref() {
-                        for option in files::commit_options(&data.commits) {
-                            option {
-                                key: "{option.sha}",
-                                value: "commit:{option.sha}",
-                                title: "{option.title}",
-                                selected: commit().as_deref() == Some(option.sha.as_str()),
-                                "{option.label}"
+                    if commits_visible {
+                        if let Some(Ok(data)) = current.as_ref() {
+                            for option in files::commit_options(&data.commits) {
+                                option {
+                                    key: "{option.sha}",
+                                    value: "commit:{option.sha}",
+                                    title: "{option.title}",
+                                    selected: commit().as_deref() == Some(option.sha.as_str()),
+                                    "{option.label}"
+                                }
                             }
                         }
                     }
@@ -189,8 +198,8 @@ pub fn FilesScreen(context: ScreenContext) -> Element {
                 button {
                     r#type: "button",
                     aria_label: if refreshing { "Refreshing files" } else { "Refresh files" },
-                    title: refresh_title,
-                    disabled: refreshing || up_to_date,
+                    title: refresh.title,
+                    disabled: refresh.disabled,
                     onclick: move |_| shell::retry(&mut revision),
                     "Refresh"
                 }
@@ -216,6 +225,7 @@ pub fn FilesScreen(context: ScreenContext) -> Element {
                     }
                 },
                 _ => rsx! {},
+            }
             }
         }
     }
@@ -323,6 +333,50 @@ fn FileRow(
 }
 
 #[component]
+fn MarkdownInline(parts: Vec<files::MarkdownInline>) -> Element {
+    rsx! {
+        for part in parts {
+            match part {
+                files::MarkdownInline::Text(text) => rsx! { "{text}" },
+                files::MarkdownInline::Code(text) => rsx! { code { "{text}" } },
+            }
+        }
+    }
+}
+
+#[component]
+fn MarkdownPreview(source: String) -> Element {
+    let blocks = files::markdown_blocks(&source);
+    rsx! {
+        article { class: "s5-markdown-preview", "data-markdown-preview": "true",
+            for block in blocks {
+                match block {
+                    files::MarkdownBlock::Heading(level, text) => rsx! {
+                        match level {
+                            1 => rsx! { h1 { MarkdownInline { parts: files::markdown_inline(&text) } } },
+                            2 => rsx! { h2 { MarkdownInline { parts: files::markdown_inline(&text) } } },
+                            3 => rsx! { h3 { MarkdownInline { parts: files::markdown_inline(&text) } } },
+                            4 => rsx! { h4 { MarkdownInline { parts: files::markdown_inline(&text) } } },
+                            5 => rsx! { h5 { MarkdownInline { parts: files::markdown_inline(&text) } } },
+                            _ => rsx! { h6 { MarkdownInline { parts: files::markdown_inline(&text) } } },
+                        }
+                    },
+                    files::MarkdownBlock::Paragraph(text) => rsx! { p { MarkdownInline { parts: files::markdown_inline(&text) } } },
+                    files::MarkdownBlock::Code(text) => rsx! { pre { code { "{text}" } } },
+                    files::MarkdownBlock::List(items) => rsx! {
+                        ul {
+                            for item in items {
+                                li { MarkdownInline { parts: files::markdown_inline(&item) } }
+                            }
+                        }
+                    },
+                }
+            }
+        }
+    }
+}
+
+#[component]
 fn FilePreview(diff: FileDiff, split: bool, markdown_preview: bool) -> Element {
     let path = diff.path().to_owned();
     let placeholder = files::placeholder(
@@ -343,7 +397,7 @@ fn FilePreview(diff: FileDiff, split: bool, markdown_preview: bool) -> Element {
             h2 { "{path}" }
             if can_markdown && markdown_preview {
                 if let Some(contents) = diff.new_file.contents.as_deref() {
-                    article { class: "s5-markdown-preview", "{contents}" }
+                    MarkdownPreview { source: contents.to_owned() }
                 }
             } else if let Some(patch) = diff.unified_patch.as_deref() {
                 pre { "data-diff-style": if split { "split" } else { "unified" }, "{patch}" }

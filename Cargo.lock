@@ -5119,6 +5119,7 @@ dependencies = [
  "dioxus",
  "futures",
  "gloo-net",
+ "gloo-timers",
  "js-sys",
  "percent-encoding",
  "scarlett-core",

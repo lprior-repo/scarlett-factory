@@ -23,6 +23,18 @@ struct EventsData {
     status: StreamStatus,
 }
 
+fn update_data(data: &mut Signal<Option<Result<EventsData, ApiError>>>, update: impl FnOnce(&EventsData) -> EventsData) {
+    let mut current = data.write();
+    if let Some(Ok(existing)) = current.as_ref() {
+        let next = update(existing);
+        *current = Some(Ok(next));
+    }
+}
+
+fn set_data(data: &mut Signal<Option<Result<EventsData, ApiError>>>, next: EventsData) {
+    *data.write() = Some(Ok(next));
+}
+
 #[component]
 pub fn EventsScreen(context: ScreenContext) -> Element {
     let mut revision = use_signal(|| 0u64);
@@ -31,7 +43,12 @@ pub fn EventsScreen(context: ScreenContext) -> Element {
     let mut error = use_signal(|| None::<ApiError>);
     let mut waterfall = use_signal(|| context.first("view") != Some("events"));
     let mut search = use_signal(String::new);
-    let mut category = use_signal(|| None::<String>);
+    let mut categories = use_signal(|| {
+        CATEGORIES
+            .iter()
+            .map(|category| (*category).to_owned())
+            .collect::<std::collections::HashSet<_>>()
+    });
     let mut stage = use_signal(|| None::<String>);
     let mut order = use_signal(|| EventOrder::NewestFirst);
     let mut open = use_signal(|| None::<String>);
@@ -67,65 +84,120 @@ pub fn EventsScreen(context: ScreenContext) -> Element {
                 let mut snapshot = buffer.borrow_mut();
                 stream::replay(&run, &mut snapshot).await
             };
+            if *generation.peek() != request_generation {
+                return;
+            }
+            let mut replay_required = false;
             match replayed {
                 Ok(_) => {
                     error.set(None);
-                    data.set(Some(Ok(EventsData {
+                    set_data(&mut data, EventsData {
                         buffer: buffer.borrow().clone(),
-                        run: run_info,
-                        stages,
+                        run: run_info.clone(),
+                        stages: stages.clone(),
                         status: StreamStatus::Live,
-                    })));
+                    });
                 }
                 Err(next_error) => {
                     error.set(Some(next_error.clone()));
-                    if data.peek().is_none() {
-                        data.set(Some(Err(next_error)));
+                    if next_error.message.contains("sequence gap") {
+                        buffer.borrow_mut().clear();
+                        replay_required = true;
+                    } else {
+                        if data.peek().is_none() {
+                            *data.write() = Some(Err(next_error));
+                        }
+                        return;
                     }
-                    return;
                 }
             }
             loop {
                 if *generation.peek() != request_generation {
                     return;
                 }
-                if let Some(Ok(current)) = data.peek().as_ref() {
-                    data.set(Some(Ok(EventsData {
+                if replay_required {
+                    buffer.borrow_mut().clear();
+                    let snapshot = buffer.borrow().clone();
+                    update_data(&mut data, |current| EventsData {
+                        buffer: snapshot,
                         status: StreamStatus::Reconnecting,
                         ..current.clone()
-                    })));
+                    });
+                    let replayed = {
+                        let mut snapshot = buffer.borrow_mut();
+                        stream::replay(&run, &mut snapshot).await
+                    };
+                    if *generation.peek() != request_generation {
+                        return;
+                    }
+                    match replayed {
+                        Ok(_) => {
+                            replay_required = false;
+                            error.set(None);
+                            set_data(&mut data, EventsData {
+                                buffer: buffer.borrow().clone(),
+                                run: run_info.clone(),
+                                stages: stages.clone(),
+                                status: StreamStatus::Reconnecting,
+                            });
+                        }
+                        Err(replay_error) => {
+                            error.set(Some(replay_error));
+                            gloo_timers::future::TimeoutFuture::new(1_000).await;
+                            if *generation.peek() != request_generation {
+                                return;
+                            }
+                            continue;
+                        }
+                    }
                 }
+                update_data(&mut data, |current| EventsData {
+                    status: StreamStatus::Reconnecting,
+                    ..current.clone()
+                });
                 let cursor = buffer.borrow().cursor();
                 let result = stream::attach(&run, cursor, |item| {
+                    if *generation.peek() != request_generation {
+                        return stream::Append::Duplicate;
+                    }
                     let append = buffer.borrow_mut().append(item);
-                    if let Some(Ok(current)) = data.peek().as_ref() {
-                        data.set(Some(Ok(EventsData {
-                            buffer: buffer.borrow().clone(),
+                    if matches!(&append, stream::Append::Added(_) | stream::Append::Duplicate)
+                        && *generation.peek() == request_generation
+                    {
+                        let snapshot = buffer.borrow().clone();
+                        update_data(&mut data, |current| EventsData {
+                            buffer: snapshot,
                             status: StreamStatus::Live,
                             ..current.clone()
-                        })));
+                        });
                     }
                     append
                 })
                 .await;
+                if *generation.peek() != request_generation {
+                    return;
+                }
                 match result {
                     Ok(()) => {
-                        if let Some(Ok(current)) = data.peek().as_ref() {
-                            data.set(Some(Ok(EventsData {
-                                status: StreamStatus::Stale,
-                                ..current.clone()
-                            })));
-                        }
+                        update_data(&mut data, |current| EventsData {
+                            status: StreamStatus::Stale,
+                            ..current.clone()
+                        });
                         shell::retry(&mut revision);
                         return;
                     }
                     Err(next_error) => {
                         error.set(Some(next_error.clone()));
-                        if next_error.message.contains("sequence gap") {
-                            shell::retry(&mut revision);
-                            return;
+                        if stream::recovery(&mut buffer.borrow_mut(), &next_error)
+                            == stream::Recovery::ResetAndReplay
+                        {
+                            replay_required = true;
+                            continue;
                         }
                         gloo_timers::future::TimeoutFuture::new(1_000).await;
+                        if *generation.peek() != request_generation {
+                            return;
+                        }
                     }
                 }
             }
@@ -138,7 +210,7 @@ pub fn EventsScreen(context: ScreenContext) -> Element {
                 h1 { "Run Events" }
                 ViewToggle { waterfall: waterfall(), on_change: move |next| { waterfall.set(next); shell::set_query("view", (!next).then_some("events"), true); } }
                 match loaded.as_ref() {
-                    None => rsx! { shell::Loading { label: if waterfall() { "Loading waterfall…" } else { "Loading events…" } } },
+                    None => if waterfall() { rsx! { shell::Loading { label: "Loading waterfall…" } } } else { rsx! { shell::Loading { label: "Loading events…" } } },
                     Some(Err(load_error)) => {
                         let (title, description) = events::error_copy(waterfall(), load_error.status);
                         rsx! { shell::Failure { title: title.to_owned(), message: shell::error_text(load_error, &description), on_retry: move |_| shell::retry(&mut revision) } }
@@ -153,17 +225,25 @@ pub fn EventsScreen(context: ScreenContext) -> Element {
         .iter()
         .filter_map(stream::stage_label)
         .collect::<std::collections::BTreeSet<_>>();
+    let selected_categories = categories();
+    let available_categories = CATEGORIES
+        .iter()
+        .map(|category| (*category).to_owned())
+        .collect::<std::collections::HashSet<_>>();
+    let category_summary = stream::category_summary(Some(&selected_categories), &available_categories);
     let views = events::filtered(
         &items,
         &search(),
-        category().as_deref(),
+        Some(&selected_categories),
         stage().as_deref(),
         order(),
     );
     let origin_ms = timestamp_millis(&current.run.timestamps.created_at);
     let rows = events::waterfall(&items);
     let phases = stream::phases(&items, origin_ms);
-    let filtering = !search().is_empty() || category().is_some() || stage().is_some();
+    let filtering = !search().is_empty()
+        || selected_categories != available_categories
+        || stage().is_some();
     let stream_status = current.status;
     rsx! {
         EvidenceShell { context: context.clone(), active: Some(EvidenceTab::Events), stages: Some(Ok(current.stages.clone())),
@@ -180,10 +260,28 @@ pub fn EventsScreen(context: ScreenContext) -> Element {
                 div { class: "s5-event-controls",
                     label { r#for: "s5-event-search", "Search events" }
                     input { id: "s5-event-search", r#type: "search", placeholder: "Search events", value: "{search}", oninput: move |event| search.set(event.value()) }
-                    label { r#for: "s5-event-category", "Category" }
-                    select { id: "s5-event-category", value: category().unwrap_or_default(), onchange: move |event| category.set((!event.value().is_empty()).then(|| event.value())),
-                        option { value: "", "All types" }
-                        for item in CATEGORIES { option { value: "{item}", "{item}" } }
+                    fieldset { id: "s5-event-category", aria_label: "Categories",
+                        legend { "{category_summary}" }
+                        for item in CATEGORIES {
+                            label { r#for: "s5-event-category-{item}",
+                                input {
+                                    id: "s5-event-category-{item}",
+                                    r#type: "checkbox",
+                                    value: "{item}",
+                                    checked: selected_categories.contains(item),
+                                    onchange: move |event| {
+                                        let mut selected = categories.peek().clone();
+                                        if event.checked() {
+                                            selected.insert(item.to_owned());
+                                        } else {
+                                            selected.remove(item);
+                                        }
+                                        categories.set(selected);
+                                    }
+                                }
+                                "{item}"
+                            }
+                        }
                     }
                     label { r#for: "s5-event-stage", "Stage" }
                     select { id: "s5-event-stage", value: stage().unwrap_or_default(), onchange: move |event| stage.set((!event.value().is_empty()).then(|| event.value())),
@@ -194,13 +292,16 @@ pub fn EventsScreen(context: ScreenContext) -> Element {
                         if order() == EventOrder::NewestFirst { "Newest first" } else { "Oldest first" }
                     }
                     if filtering {
-                        button { r#type: "button", onclick: move |_| { search.set(String::new()); category.set(None); stage.set(None); }, "Clear" }
+                        button { r#type: "button", onclick: move |_| {
+                            search.set(String::new());
+                            categories.set(CATEGORIES.iter().map(|category| (*category).to_owned()).collect());
+                            stage.set(None);
+                        }, "Clear" }
                     }
                     span { role: "status", if filtering { "{views.len()} of {items.len()} items" } else { "{items.len()} items" } }
                 }
                 if items.is_empty() {
-                    let (title, description) = events::empty_copy(false);
-                    shell::Empty { title, description }
+                    shell::Empty { title: events::empty_copy(false).0, description: events::empty_copy(false).1 }
                 } else if views.is_empty() {
                     p { role: "status", "{events::no_match_copy()}" }
                 } else {
@@ -310,8 +411,7 @@ fn Waterfall(
         section { class: "s5-waterfall", aria_label: "Run waterfall",
             div { class: "s5-waterfall-axis", aria_hidden: "true", span { "0s" } }
             if phases.is_empty() && rows.is_empty() {
-                let (title, description) = events::empty_copy(true);
-                shell::Empty { title, description }
+                shell::Empty { title: events::empty_copy(true).0, description: events::empty_copy(true).1 }
             } else {
                 h2 { "Phases" }
                 ol {
@@ -319,7 +419,7 @@ fn Waterfall(
                         li { key: "{phase.label}",
                             span { "{phase.label}" }
                             span { "{stream::format_duration((phase.start_ms - origin_ms).max(0))}" }
-                            span { phase.end_ms.map(|end| stream::format_duration((end - phase.start_ms).max(0))).unwrap_or_else(|| "In flight".to_owned()) }
+                            span { "{phase.end_ms.map(|end| stream::format_duration((end - phase.start_ms).max(0))).unwrap_or_else(|| \"In flight\".to_owned())}" }
                         }
                     }
                 }

@@ -20,6 +20,8 @@ impl PartialEq for SourceLoader {
     }
 }
 
+impl Eq for SourceLoader {}
+
 impl SourceLoader {
     pub fn new<F, Fut>(loader: F) -> Self
     where

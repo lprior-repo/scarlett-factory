@@ -1,14 +1,20 @@
 use dioxus::prelude::*;
 
-use super::client::ApiError;
+use super::client::{ApiError, Stage};
 use super::model::settings::{self, Row, RowValue, SettingsModel};
 use super::shell::{self, EvidenceShell, EvidenceTab, ScreenContext};
+
+#[derive(Clone, Debug)]
+struct SettingsData {
+    snapshot: serde_json::Value,
+}
 
 #[component]
 pub fn SettingsScreen(context: ScreenContext) -> Element {
     let mut revision = use_signal(|| 0u64);
     let mut generation = use_signal(|| 0u64);
-    let mut data = use_signal(|| None::<Result<serde_json::Value, ApiError>>);
+    let mut data = use_signal(|| None::<Result<SettingsData, ApiError>>);
+    let mut stage_data = use_signal(|| None::<Result<Vec<Stage>, ApiError>>);
     let mut refresh_error = use_signal(|| None::<ApiError>);
     let mut json = use_signal(|| context.first("view") == Some("json"));
     let run = context.run();
@@ -18,26 +24,30 @@ pub fn SettingsScreen(context: ScreenContext) -> Element {
         *generation.write() = request_generation;
         let run = run.clone();
         spawn(async move {
-            let result = run.settings().await;
+            let (snapshot, stages) = futures::future::join(run.settings(), run.stages()).await;
             if *generation.peek() != request_generation {
                 return;
             }
-            match result {
-                Ok(next) => {
-                    refresh_error.set(None);
-                    data.set(Some(Ok(next)));
-                }
-                Err(error) if data.peek().as_ref().is_some_and(Result::is_ok) => {
-                    refresh_error.set(Some(error));
-                }
-                Err(error) => data.set(Some(Err(error))),
+            stage_data.set(Some(stages));
+            let update = {
+                let current = data.peek();
+                shell::apply_generation(
+                    *generation.peek(),
+                    request_generation,
+                    &current,
+                    snapshot.map(|snapshot| SettingsData { snapshot }),
+                )
+            };
+            if let Some((next, error)) = update {
+                data.set(next);
+                refresh_error.set(error);
             }
         });
     });
     let loaded = data();
     let view = if json() { "json" } else { "settings" };
     rsx! {
-        EvidenceShell { context: context.clone(), active: Some(EvidenceTab::Settings), stages: None,
+        EvidenceShell { context: context.clone(), active: Some(EvidenceTab::Settings), stages: stage_data(),
             h1 { "Run Settings" }
             h2 { "Run settings" }
             p { "Frozen settings snapshot used by this run." }
@@ -55,10 +65,10 @@ pub fn SettingsScreen(context: ScreenContext) -> Element {
                     let (title, description) = settings::error_copy(error.status);
                     rsx! { shell::Failure { title: title.to_owned(), message: description, on_retry: move |_| shell::retry(&mut revision) } }
                 }
-                Some(Ok(snapshot)) if view == "json" => rsx! {
+                Some(Ok(SettingsData { snapshot, .. })) if view == "json" => rsx! {
                     CollapsibleFile { name: "settings.json".to_owned(), contents: settings::json_text(snapshot) }
                 },
-                Some(Ok(snapshot)) => {
+                Some(Ok(SettingsData { snapshot, .. })) => {
                     let model = SettingsModel::from_json(snapshot);
                     rsx! {
                         SettingsSection { title: "Workflow", rows: model.workflow }

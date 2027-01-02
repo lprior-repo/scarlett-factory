@@ -36,8 +36,13 @@ impl Level {
             return None;
         }
         let rest = line[first..].trim_start();
-        let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
-        Self::parse(&rest[..end])
+        let end = rest.find(char::is_whitespace)?;
+        let level = Self::parse(&rest[..end])?;
+        let message = rest[end..].trim_start();
+        if message.is_empty() {
+            return None;
+        }
+        Some(level)
     }
 }
 
@@ -167,7 +172,7 @@ mod tests {
         );
         assert_eq!(Level::from_line("INFO started"), None);
         assert_eq!(Level::from_line("2026-01-01 INFO"), None);
-        assert_eq!(Level::from_line("2026-01-01 INFO "), Some(Level::Info));
+        assert_eq!(Level::from_line("2026-01-01 INFO "), None);
         assert_eq!(Level::from_line(" 2026 INFO indented"), None);
     }
 

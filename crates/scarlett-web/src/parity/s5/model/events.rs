@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use super::super::client::StreamItem;
 use super::super::stream::{category, event_category, event_name, stage_key, stage_label};
 
@@ -39,7 +41,7 @@ pub fn view(item: &StreamItem) -> EventView {
 pub fn filtered(
     items: &[StreamItem],
     search: &str,
-    category_filter: Option<&str>,
+    category_filter: Option<&HashSet<String>>,
     stage: Option<&str>,
     order: EventOrder,
 ) -> Vec<EventView> {
@@ -48,8 +50,9 @@ pub fn filtered(
         .iter()
         .filter(|item| {
             let view = view(item);
-            category_filter
-                .is_none_or(|category| view.category == category || view.event_category == category)
+            category_filter.is_none_or(|categories| {
+                categories.contains(view.category) || categories.contains(view.event_category)
+            })
                 && stage.is_none_or(|stage| view.stage.as_deref() == Some(stage))
                 && (needle.is_empty()
                     || format!("{} {} {}", view.event_name, view.id, view.detail)
@@ -208,16 +211,51 @@ mod tests {
             .len(),
             1
         );
+        let petri = HashSet::from(["Petri".to_owned()]);
+        let lifecycle = HashSet::from(["Lifecycle".to_owned()]);
+        let multiple = HashSet::from(["Petri".to_owned(), "Command".to_owned()]);
         assert_eq!(
-            filtered(&items, "", Some("Platform"), None, EventOrder::OldestFirst).len(),
-            0
+            filtered(&items, "", Some(&petri), None, EventOrder::OldestFirst).len(),
+            3
         );
         assert_eq!(
-            filtered(&items, "", Some("Petri"), None, EventOrder::OldestFirst).len(),
+            filtered(&items, "", Some(&lifecycle), None, EventOrder::OldestFirst).len(),
             3
+        );
+        assert_eq!(
+            filtered(&items, "", Some(&multiple), None, EventOrder::OldestFirst).len(),
+            3
+        );
+        assert_eq!(
+            filtered(&items, "", Some(&HashSet::new()), None, EventOrder::OldestFirst).len(),
+            0
         );
         assert_eq!(view(&items[0]).stage_key.as_deref(), Some("1:2"));
         assert_eq!(view(&items[0]).category, "Petri");
+    }
+
+    #[test]
+    fn category_set_combines_transport_and_event_categories() {
+        let mut items = vec![item(1, "petri", "command.started", None)];
+        let mut platform = item(2, "platform", "run.lifecycle", None);
+        platform.kind = "platform".to_owned();
+        items.push(platform);
+        let selected = HashSet::from(["Platform".to_owned(), "Agent".to_owned()]);
+        assert_eq!(
+            filtered(&items, "", Some(&selected), None, EventOrder::OldestFirst)
+                .iter()
+                .map(|view| view.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["platform"]
+        );
+        let selected = HashSet::from(["Petri".to_owned(), "Platform".to_owned()]);
+        assert_eq!(
+            filtered(&items, "", Some(&selected), None, EventOrder::OldestFirst)
+                .iter()
+                .map(|view| view.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["petri", "platform"]
+        );
     }
 
     #[test]

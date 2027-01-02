@@ -129,7 +129,6 @@ pub fn EvidenceShell(
     children: Element,
 ) -> Element {
     let mut collapsed = use_signal(|| false);
-    let files_path = context.path("files");
     let sidebar_id = "s5-stage-sidebar";
     let collapse_label = if collapsed() {
         "Expand sidebar"
@@ -156,22 +155,27 @@ pub fn EvidenceShell(
                         "{collapse_icon}"
                     }
                     if !collapsed() {
-                        nav { aria_label: "Evidence views",
-                            a { href: files_path, "Files" }
-                            for tab in TABS {
-                                a { href: context.path(tab.suffix()), aria_current: if active == Some(tab) { "page" } else { "false" }, "{tab.label()}" }
-                            }
-                        }
+                        EvidenceNav { context: context.clone(), active }
                         match stages {
                             None => rsx! { p { role: "status", "Loading stages…" } },
                             Some(Err(error)) => rsx! { p { role: "alert", "Couldn't load stages: {error.message}" } },
-                            Some(Ok(stages)) => rsx! {
-                                ol { class: "s5-stages", aria_label: "Run stages",
-                                    for stage in stages.iter().filter(|stage| super::model::artifacts::is_visible_stage(&stage.node_id)) {
-                                        li { key: "{stage.id}", "data-stage-id": "{stage.id}",
-                                            span { "{stage.label()}" }
-                                            span { class: "s5-stage-status", "{stage.status}" }
-                                            span { stage.wall_time_ms.map(|ms| super::stream::format_duration(ms as i64)).unwrap_or_else(|| "--".to_owned()) }
+                            Some(Ok(stages)) => {
+                                let stages = stages
+                                    .iter()
+                                    .filter(|stage| super::model::artifacts::is_visible_stage(&stage.node_id))
+                                    .collect::<Vec<_>>();
+                                rsx! {
+                                    if stages.is_empty() {
+                                        p { role: "status", "No stages available for this run." }
+                                    } else {
+                                        ol { class: "s5-stages", aria_label: "Run stages",
+                                            for stage in stages {
+                                                li { key: "{stage.id}", "data-stage-id": "{stage.id}",
+                                                    span { "{stage.label()}" }
+                                                    span { class: "s5-stage-status", "{stage.status}" }
+                                                    span { "{stage.wall_time_ms.map(|ms| super::stream::format_duration(ms as i64)).unwrap_or_else(|| \"--\".to_owned())}" }
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -199,17 +203,6 @@ pub async fn load_run_stages(run: &super::client::ProjectRun) -> Result<RunStage
     })
 }
 
-pub fn stage_result<T>(
-    data: &Option<Result<T, ApiError>>,
-    stages: impl Fn(&T) -> &[super::client::Stage],
-) -> Option<Result<Vec<super::client::Stage>, ApiError>> {
-    match data {
-        None => None,
-        Some(Ok(data)) => Some(Ok(stages(data).to_vec())),
-        Some(Err(error)) => Some(Err(error.clone())),
-    }
-}
-
 pub fn error_text(error: &ApiError, fallback: &str) -> String {
     if error.message.trim().is_empty() {
         fallback.to_owned()
@@ -228,7 +221,47 @@ pub fn changed_summary(total: u64, additions: u64, deletions: u64) -> String {
 }
 
 pub fn retry(revision: &mut Signal<u64>) {
-    *revision.write() = revision.peek().wrapping_add(1);
+    let next = revision.peek().wrapping_add(1);
+    *revision.write() = next;
+}
+
+pub fn apply_generation<T: Clone>(
+    latest_generation: u64,
+    request_generation: u64,
+    current: &Option<Result<T, ApiError>>,
+    next: Result<T, ApiError>,
+) -> Option<(Option<Result<T, ApiError>>, Option<ApiError>)> {
+    if latest_generation != request_generation {
+        return None;
+    }
+    let update = match next {
+        Ok(value) => (Some(Ok(value)), None),
+        Err(error) if current.as_ref().is_some_and(Result::is_ok) => {
+            (current.clone(), Some(error))
+        }
+        Err(error) => (Some(Err(error)), None),
+    };
+    Some(update)
+}
+
+#[component]
+pub fn EvidenceNav(context: ScreenContext, active: Option<EvidenceTab>) -> Element {
+    rsx! {
+        nav { aria_label: "Evidence views",
+            a {
+                href: context.path("files"),
+                aria_current: if active.is_none() { "page" } else { "false" },
+                "Files"
+            }
+            for tab in TABS {
+                a {
+                    href: context.path(tab.suffix()),
+                    aria_current: if active == Some(tab) { "page" } else { "false" },
+                    "{tab.label()}"
+                }
+            }
+        }
+    }
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -424,6 +457,32 @@ async fn copy_text_impl(text: &str) -> Result<(), String> {
 #[cfg(not(target_arch = "wasm32"))]
 async fn copy_text_impl(_text: &str) -> Result<(), String> {
     Err("Clipboard is available in the browser build.".to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn retained_results_ignore_stale_generations_and_keep_success_on_refresh_error() {
+        let current = Some(Ok("new".to_owned()));
+        assert_eq!(apply_generation(2, 1, &current, Ok("old".to_owned())), None);
+        let error = ApiError::transport("offline");
+        let (data, refresh_error) = apply_generation(2, 2, &current, Err(error.clone())).unwrap();
+        assert_eq!(data, current);
+        assert_eq!(refresh_error, Some(error));
+        let (data, refresh_error) = apply_generation(3, 3, &current, Ok("latest".to_owned())).unwrap();
+        assert_eq!(data, Some(Ok("latest".to_owned())));
+        assert_eq!(refresh_error, None);
+    }
+
+    #[test]
+    fn initial_errors_do_not_become_retained_data() {
+        let error = ApiError::transport("offline");
+        let (data, refresh_error) = apply_generation::<String>(1, 1, &None, Err(error.clone())).unwrap();
+        assert_eq!(data, Some(Err(error)));
+        assert_eq!(refresh_error, None);
+    }
 }
 
 pub async fn save_bytes(bytes: Vec<u8>, name: &str) -> Result<(), String> {

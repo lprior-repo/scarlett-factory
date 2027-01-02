@@ -31,6 +31,7 @@ mod models;
 mod new_session;
 mod operations;
 mod overview;
+mod parity;
 mod rule_decisions;
 mod schedules;
 mod sessions;
@@ -147,6 +148,31 @@ enum Route {
         project_id: String,
         board_id: String,
         into: Option<String>,
+    },
+    #[route("/factories/:project_id/runs/:run_id/files?:scope&:commit")]
+    RunFiles {
+        project_id: String,
+        run_id: String,
+        scope: Option<String>,
+        commit: Option<String>,
+    },
+    #[route("/factories/:project_id/runs/:run_id/artifacts")]
+    RunArtifacts { project_id: String, run_id: String },
+    #[route("/factories/:project_id/runs/:run_id/logs")]
+    RunLogs { project_id: String, run_id: String },
+    #[route("/factories/:project_id/runs/:run_id/events?:view")]
+    RunEvents {
+        project_id: String,
+        run_id: String,
+        view: Option<String>,
+    },
+    #[route("/factories/:project_id/runs/:run_id/source")]
+    RunSource { project_id: String, run_id: String },
+    #[route("/factories/:project_id/runs/:run_id/settings?:view")]
+    RunSettings {
+        project_id: String,
+        run_id: String,
+        view: Option<String>,
     },
     #[route("/factories/:project_id/overview")]
     Overview { project_id: String },
@@ -308,6 +334,58 @@ fn AppShell() -> Element {
         Outlet::<Route> {}
         command_palette::CommandPalette { is_open }
     }
+}
+
+fn evidence_screen(
+    kind: parity::s5::ScreenKind,
+    project_id: String,
+    run_id: String,
+    query: &[(&str, Option<String>)],
+) -> Element {
+    let api = parity::s5::client::Api::new(project_id.clone());
+    let run = api.run(run_id.clone());
+    let loader_run = run.clone();
+    let loader = parity::s5::model::source::SourceLoader::new(move || {
+        let run = loader_run.clone();
+        async move { run.source().await }
+    });
+    let mut context = parity::s5::ScreenContext::new(project_id, run_id, api)
+        .with_source_loader(loader);
+    context.query = query
+        .iter()
+        .filter_map(|(key, value)| value.as_ref().map(|value| ((*key).to_owned(), value.clone())))
+        .collect();
+    parity::s5::render(kind, context)
+}
+
+#[component]
+fn RunFiles(project_id: String, run_id: String, scope: Option<String>, commit: Option<String>) -> Element {
+    evidence_screen(parity::s5::ScreenKind::Files, project_id, run_id, &[("scope", scope), ("commit", commit)])
+}
+
+#[component]
+fn RunArtifacts(project_id: String, run_id: String) -> Element {
+    evidence_screen(parity::s5::ScreenKind::Artifacts, project_id, run_id, &[])
+}
+
+#[component]
+fn RunLogs(project_id: String, run_id: String) -> Element {
+    evidence_screen(parity::s5::ScreenKind::Logs, project_id, run_id, &[])
+}
+
+#[component]
+fn RunEvents(project_id: String, run_id: String, view: Option<String>) -> Element {
+    evidence_screen(parity::s5::ScreenKind::Events, project_id, run_id, &[("view", view)])
+}
+
+#[component]
+fn RunSource(project_id: String, run_id: String) -> Element {
+    evidence_screen(parity::s5::ScreenKind::Source, project_id, run_id, &[])
+}
+
+#[component]
+fn RunSettings(project_id: String, run_id: String, view: Option<String>) -> Element {
+    evidence_screen(parity::s5::ScreenKind::Settings, project_id, run_id, &[("view", view)])
 }
 
 #[component]
@@ -1154,6 +1232,35 @@ mod tests {
             route("/factories/f1/boards/ops/config")
         );
         assert!(matches!(route("/nowhere/at/all"), Route::NotFound { .. }));
+    }
+
+    #[test]
+    fn all_six_evidence_routes_parse_with_their_queries() {
+        assert!(matches!(
+            route("/factories/f1/runs/r1/files?scope=all&commit=abc"),
+            Route::RunFiles { project_id, run_id, scope: Some(scope), commit: Some(commit) }
+                if project_id == "f1" && run_id == "r1" && scope == "all" && commit == "abc"
+        ));
+        assert!(matches!(
+            route("/factories/f1/runs/r1/artifacts"),
+            Route::RunArtifacts { project_id, run_id } if project_id == "f1" && run_id == "r1"
+        ));
+        assert!(matches!(
+            route("/factories/f1/runs/r1/logs"),
+            Route::RunLogs { project_id, run_id } if project_id == "f1" && run_id == "r1"
+        ));
+        assert!(matches!(
+            route("/factories/f1/runs/r1/events?view=events"),
+            Route::RunEvents { view: Some(view), .. } if view == "events"
+        ));
+        assert!(matches!(
+            route("/factories/f1/runs/r1/source"),
+            Route::RunSource { project_id, run_id } if project_id == "f1" && run_id == "r1"
+        ));
+        assert!(matches!(
+            route("/factories/f1/runs/r1/settings?view=json"),
+            Route::RunSettings { view: Some(view), .. } if view == "json"
+        ));
     }
 
     #[test]

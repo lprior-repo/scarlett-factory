@@ -134,7 +134,7 @@ impl ProjectRun {
     }
 
     async fn send(&self, url: String, accept: &str) -> Result<gloo_net::http::Response, ApiError> {
-        gloo_net::http::Request::get(url)
+        gloo_net::http::Request::get(&url)
             .header("accept", accept)
             .header("X-Scarlett-Project", &self.project_id)
             .send()
@@ -204,6 +204,13 @@ impl ProjectRun {
 
     pub async fn logs(&self) -> Result<Option<String>, ApiError> {
         nullable(self.text(self.with_query("logs", &[]), "text/plain").await)
+    }
+
+    pub async fn source(&self) -> Result<Option<String>, ApiError> {
+        nullable(
+            self.text(self.with_query("graph/source", &[]), "text/yaml")
+                .await,
+        )
     }
 
     pub async fn events(&self, after: u64) -> Result<StreamPage, ApiError> {
@@ -493,11 +500,14 @@ impl Stage {
 
 #[derive(Clone, Debug, PartialEq, serde::Deserialize)]
 pub struct StreamItem {
+    #[serde(default)]
     pub run_id: String,
     pub stream_seq: u64,
     pub kind: String,
     pub id: String,
+    #[serde(default)]
     pub recorded_at: u64,
+    #[serde(default)]
     pub item: serde_json::Value,
 }
 
@@ -517,6 +527,7 @@ mod tests {
         let run = Api::new("factory / one".to_owned()).run("run/1".to_owned());
         assert_eq!(run.with_query("logs", &[]), "/api/v1/runs/run%2F1/logs");
         assert_eq!(run.attach_url(42), "/api/v1/runs/run%2F1/attach?after=42");
+        assert_eq!(run.with_query("graph/source", &[]), "/api/v1/runs/run%2F1/graph/source");
         assert_eq!(
             run.stage_artifact_download("stage/1", "a b.txt", 2),
             "/api/v1/runs/run%2F1/stages/stage%2F1/artifacts/download?filename=a%20b.txt&retry=2"

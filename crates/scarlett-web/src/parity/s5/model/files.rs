@@ -50,10 +50,135 @@ pub fn generated_stage(subject: &str) -> Option<String> {
     let message = tail[close + 1..].trim_start();
     let message = message.strip_prefix(':').unwrap_or(message).trim_start();
     let open = message.rfind(" (")?;
-    if !message.ends_with(')') || open == 0 || message[open + 2..message.len() - 1].contains(')') {
+    if !message.ends_with(')')
+        || open == 0
+        || message[open + 2..message.len() - 1].is_empty()
+        || message[open + 2..message.len() - 1].contains(')')
+    {
         return None;
     }
     Some(message[..open].trim().to_owned()).filter(|stage| !stage.is_empty())
+}
+
+pub fn commit_picker_visible(meta: &FilesMeta) -> bool {
+    meta.source == "sandbox"
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RefreshControl {
+    pub disabled: bool,
+    pub title: &'static str,
+}
+
+pub fn refresh_control(refreshing: bool, up_to_date: bool) -> RefreshControl {
+    RefreshControl {
+        disabled: refreshing,
+        title: if refreshing {
+            "Refreshing"
+        } else if up_to_date {
+            "Up to date"
+        } else {
+            "Refresh"
+        },
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MarkdownBlock {
+    Heading(u8, String),
+    Paragraph(String),
+    Code(String),
+    List(Vec<String>),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MarkdownInline {
+    Text(String),
+    Code(String),
+}
+
+pub fn markdown_inline(text: &str) -> Vec<MarkdownInline> {
+    let mut result = Vec::new();
+    let mut rest = text;
+    while let Some(open) = rest.find('`') {
+        let after = &rest[open + 1..];
+        let Some(close) = after.find('`') else {
+            break;
+        };
+        if open > 0 {
+            result.push(MarkdownInline::Text(rest[..open].to_owned()));
+        }
+        result.push(MarkdownInline::Code(after[..close].to_owned()));
+        rest = &after[close + 1..];
+    }
+    if !rest.is_empty() {
+        result.push(MarkdownInline::Text(rest.to_owned()));
+    }
+    result
+}
+
+pub fn markdown_blocks(source: &str) -> Vec<MarkdownBlock> {
+    let mut blocks = Vec::new();
+    let mut paragraph = Vec::new();
+    let mut list = Vec::new();
+    let mut code = Vec::new();
+    let mut fenced = false;
+    let flush_paragraph = |blocks: &mut Vec<MarkdownBlock>, paragraph: &mut Vec<String>| {
+        if !paragraph.is_empty() {
+            blocks.push(MarkdownBlock::Paragraph(paragraph.join(" ")));
+            paragraph.clear();
+        }
+    };
+    let flush_list = |blocks: &mut Vec<MarkdownBlock>, list: &mut Vec<String>| {
+        if !list.is_empty() {
+            blocks.push(MarkdownBlock::List(std::mem::take(list)));
+        }
+    };
+    for line in source.lines() {
+        if let Some(language) = line.strip_prefix("```") {
+            let _ = language;
+            if fenced {
+                blocks.push(MarkdownBlock::Code(std::mem::take(&mut code).join("\n")));
+                fenced = false;
+            } else {
+                flush_paragraph(&mut blocks, &mut paragraph);
+                flush_list(&mut blocks, &mut list);
+                fenced = true;
+            }
+            continue;
+        }
+        if fenced {
+            code.push(line.to_owned());
+            continue;
+        }
+        if line.trim().is_empty() {
+            flush_paragraph(&mut blocks, &mut paragraph);
+            flush_list(&mut blocks, &mut list);
+            continue;
+        }
+        if let Some(item) = line.strip_prefix("- ") {
+            flush_paragraph(&mut blocks, &mut paragraph);
+            list.push(item.to_owned());
+            continue;
+        }
+        flush_list(&mut blocks, &mut list);
+        let heading = line.chars().take_while(|character| *character == '#').count();
+        if (1..=6).contains(&heading) && line.as_bytes().get(heading) == Some(&b' ') {
+            flush_paragraph(&mut blocks, &mut paragraph);
+            blocks.push(MarkdownBlock::Heading(
+                heading as u8,
+                line[heading + 1..].trim().to_owned(),
+            ));
+        } else {
+            paragraph.push(line.trim().to_owned());
+        }
+    }
+    if fenced {
+        blocks.push(MarkdownBlock::Code(code.join("\n")));
+    }
+    flush_paragraph(&mut blocks, &mut paragraph);
+    flush_list(&mut blocks, &mut list);
+    blocks
 }
 
 pub fn selection_for(scope: Scope, commit: Option<&CommitOption>) -> Selection {
@@ -239,7 +364,7 @@ pub fn deep_link_toast(path: &str, found: bool) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::parity::s5::client::CommitParent;
+    use crate::parity::s5::client::{CommitParent, DiffStats};
 
     fn commit(sha: &str, subject: &str) -> Commit {
         Commit {
@@ -370,6 +495,52 @@ mod tests {
     }
 
     #[test]
+    fn refresh_and_commit_controls_follow_loading_and_sandbox_state() {
+        assert!(!refresh_control(false, true).disabled);
+        assert_eq!(refresh_control(false, true).title, "Up to date");
+        assert!(refresh_control(true, false).disabled);
+        let meta = FilesMeta {
+            source: "sandbox".to_owned(),
+            scope: "committed".to_owned(),
+            truncated: false,
+            total_changed: 0,
+            stats: DiffStats { additions: 0, deletions: 0 },
+            to_sha: None,
+            to_sha_committed_at: None,
+            degraded: false,
+            degraded_reason: None,
+            files_omitted_by_budget: 0,
+        };
+        assert!(commit_picker_visible(&meta));
+        assert!(!commit_picker_visible(&FilesMeta { source: "checkpoint".to_owned(), ..meta }));
+    }
+
+    #[test]
+    fn markdown_renders_blocks_and_inline_code_as_text_nodes() {
+        assert_eq!(
+            markdown_blocks("# Title\n\nHello `world`.\n\n- one\n- two\n\n```rust\nfn main() {}\n```"),
+            vec![
+                MarkdownBlock::Heading(1, "Title".to_owned()),
+                MarkdownBlock::Paragraph("Hello `world`.".to_owned()),
+                MarkdownBlock::List(vec!["one".to_owned(), "two".to_owned()]),
+                MarkdownBlock::Code("fn main() {}".to_owned()),
+            ]
+        );
+        assert_eq!(
+            markdown_inline("Hello `world`."),
+            vec![
+                MarkdownInline::Text("Hello ".to_owned()),
+                MarkdownInline::Code("world".to_owned()),
+                MarkdownInline::Text(".".to_owned()),
+            ]
+        );
+        assert_eq!(
+            markdown_inline("literal ` marker"),
+            vec![MarkdownInline::Text("literal ` marker".to_owned())]
+        );
+    }
+
+    #[test]
     fn keyboard_navigation_ignores_editing_and_modifiers() {
         assert_eq!(next_file_index("j", None, 3, false, false), Some(0));
         assert_eq!(next_file_index("k", None, 3, false, false), Some(0));
@@ -390,7 +561,7 @@ mod tests {
             scope: "committed".to_owned(),
             truncated: false,
             total_changed: 0,
-            stats: super::super::client::DiffStats {
+            stats: DiffStats {
                 additions: 0,
                 deletions: 0,
             },

@@ -16,7 +16,7 @@ pub use events::EventsScreen;
 pub use files::FilesScreen;
 pub use logs::LogsScreen;
 pub use settings::SettingsScreen;
-pub use shell::{EvidenceTab, ScreenContext, TABS};
+pub use shell::ScreenContext;
 pub use source::SourceScreen;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -111,11 +111,41 @@ pub fn registration(kind: ScreenKind) -> Registration {
 
 pub fn render(kind: ScreenKind, context: ScreenContext) -> Element {
     match kind {
-        ScreenKind::Files => FilesScreen(context),
-        ScreenKind::Artifacts => ArtifactsScreen(context),
-        ScreenKind::Logs => LogsScreen(context),
-        ScreenKind::Events => EventsScreen(context),
-        ScreenKind::Source => SourceScreen(context),
-        ScreenKind::Settings => SettingsScreen(context),
+        ScreenKind::Files => rsx! { FilesScreen { context } },
+        ScreenKind::Artifacts => rsx! { ArtifactsScreen { context } },
+        ScreenKind::Logs => rsx! { LogsScreen { context } },
+        ScreenKind::Events => rsx! { EventsScreen { context } },
+        ScreenKind::Source => rsx! { SourceScreen { context } },
+        ScreenKind::Settings => rsx! { SettingsScreen { context } },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn all_six_registrations_generate_navigation_paths_for_real_project_and_run_ids() {
+        let context = shell::ScreenContext::new(
+            "factory one".to_owned(),
+            "run/1".to_owned(),
+            client::Api::new("factory one".to_owned()),
+        );
+        let paths = ScreenKind::ALL.map(|kind| {
+            let registration = registration(kind);
+            assert_eq!(registration.path, kind.path());
+            context.path(registration.path)
+        });
+        assert_eq!(
+            paths,
+            [
+                "/factories/factory%20one/runs/run%2F1/files",
+                "/factories/factory%20one/runs/run%2F1/artifacts",
+                "/factories/factory%20one/runs/run%2F1/logs",
+                "/factories/factory%20one/runs/run%2F1/events",
+                "/factories/factory%20one/runs/run%2F1/source",
+                "/factories/factory%20one/runs/run%2F1/settings",
+            ]
+        );
     }
 }
