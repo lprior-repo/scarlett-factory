@@ -94,11 +94,8 @@ pub fn run_path(project_id: &str, run_id: &str) -> String {
     crate::routes::Route::RunDetail {
         project_id: project_id.to_owned(),
         run_id: run_id.to_owned(),
-        query: String::new(),
     }
     .to_string()
-    .trim_end_matches('?')
-    .to_owned()
 }
 
 pub fn navigate(path: String) {
@@ -129,7 +126,7 @@ pub fn Breadcrumbs(
 ) -> Element {
     rsx! {
         nav { class: "s8-breadcrumbs", aria_label: "Breadcrumb",
-            Link { to: section_path, "{section}" }
+            Link { to: NavigationTarget::Internal(section_path), "{section}" }
             span { aria_hidden: "true", " › " }
             span { "{current}" }
         }
