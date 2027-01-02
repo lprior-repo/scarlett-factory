@@ -1098,6 +1098,7 @@ async fn execute(
                 .iter()
                 .filter_map(|tool| tool.get("name").and_then(Value::as_str))
                 .collect();
+            let active_refs: Vec<&str> = active.iter().map(String::as_str).collect();
             let Some(scope) = browser_scope.as_ref() else {
                 journal.settle("failed").await;
                 thread_guard.finish("failed");
@@ -1150,7 +1151,7 @@ async fn execute(
                 &provider_headers,
                 model_id,
                 &turns,
-                &active,
+                &active_refs,
                 &registered,
                 &BuilderStore {
                     pool: storage.pool.clone(),

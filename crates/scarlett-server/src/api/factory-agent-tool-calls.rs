@@ -294,14 +294,31 @@ impl scarlett_runtime::turn::responses_tool_loop::Resolver for BuilderResolver<'
                 Ok(result)
             }));
         }
+        let Ok(args) = serde_json::from_str::<Value>(arguments) else {
+            return Ok(Some(Err("Invalid JSON tool arguments".to_owned())));
+        };
+        if crate::units::factory_knowledge_tools::is_write_tool(name) {
+            if self.knowledge.instance_key.is_empty() {
+                return Ok(Some(Err(
+                    "Knowledge tools are not bound to this agent run.".to_owned(),
+                )));
+            }
+            return Ok(Some(
+                crate::units::factory_knowledge_tools::execute(
+                    &self.builder.pool,
+                    self.knowledge,
+                    name,
+                    &args,
+                )
+                .await
+                .map_err(|error| error.0),
+            ));
+        }
         if builder_name(name).is_none() && browser::tool_name(name).is_none() {
             return Err(scarlett_runtime::turn::FactoryError::new(
                 "No handler for this registered tool",
             ));
         }
-        let Ok(args) = serde_json::from_str::<Value>(arguments) else {
-            return Ok(Some(Err("Invalid JSON tool arguments".to_owned())));
-        };
         Ok(Some(self.builder.call(name, &args).await))
     }
 }

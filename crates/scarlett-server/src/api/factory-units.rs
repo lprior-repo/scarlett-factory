@@ -229,6 +229,11 @@ pub(crate) mod browser;
 mod factory_agent_knowledge_context;
 #[path = "factory-knowledge-binding.rs"]
 pub(in crate::units) mod factory_knowledge_binding;
+#[path = "factory-knowledge-tools"]
+pub(in crate::units) mod factory_knowledge_tools;
+#[cfg(test)]
+#[path = "factory-knowledge-tools-tests.rs"]
+mod factory_knowledge_tools_tests;
 #[cfg(test)]
 #[path = "factory-agent-knowledge-context-tests.rs"]
 mod factory_agent_knowledge_context_tests;

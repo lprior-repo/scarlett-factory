@@ -16,11 +16,11 @@ use sha2::{Digest, Sha256};
 use std::borrow::Cow;
 use std::fmt::Write as _;
 
-pub(super) fn active_tool_definitions<'a>(
-    input: &'a Value,
-    agent: &'a Value,
+pub(super) fn active_tool_definitions(
+    input: &Value,
+    agent: &Value,
     tool_policy: ToolPolicy,
-) -> Option<(Vec<&'a str>, Vec<Value>)> {
+) -> Option<(Vec<String>, Vec<Value>)> {
     let active: Option<Vec<&str>> = match input.get("activeTools") {
         None => None,
         Some(active) => Some(
@@ -32,7 +32,7 @@ pub(super) fn active_tool_definitions<'a>(
         ),
     };
     let mut definitions = Vec::new();
-    let mut registered: Vec<&'a str> = Vec::new();
+    let mut registered: Vec<String> = Vec::new();
     if tool_policy == ToolPolicy::Disabled {
         return Some((Vec::new(), definitions));
     }
@@ -63,17 +63,41 @@ pub(super) fn active_tool_definitions<'a>(
             "type":"function", "name":id, "description":tool.get("description")?.as_str()?,
             "parameters":parameters,"strict":false
         }));
-        registered.push(id);
+        registered.push(id.to_owned());
+    }
+    if agent.get("knowledge").is_some() {
+        for tool in crate::units::factory_knowledge_tools::knowledge_tool_definitions() {
+            let id = tool.get("id")?.as_str()?;
+            if registered.iter().any(|name| name == id) {
+                continue;
+            }
+            if active.as_ref().is_some_and(|names| !names.contains(&id)) {
+                continue;
+            }
+            let mut schema: Value = serde_json::from_str(tool.get("inputSchema")?.as_str()?).ok()?;
+            let mut parameters = schema.get_mut("json")?.take();
+            parameters["$schema"] = json!("http://json-schema.org/draft-07/schema#");
+            if parameters.get("required").is_none() {
+                parameters["required"] = json!([]);
+            }
+            definitions.push(json!({
+                "type":"function", "name":id, "description":tool.get("description")?.as_str()?,
+                "parameters":parameters,"strict":false
+            }));
+            registered.push(id.to_owned());
+        }
     }
     // Same rule as the runtime registry: the names a model is told are available are exactly
     // the registered tools, in request order and without duplicates.
     let available = match active {
         None => registered,
         Some(names) => {
-            let mut available: Vec<&'a str> = Vec::with_capacity(names.len());
+            let mut available: Vec<String> = Vec::with_capacity(names.len());
             for name in names {
-                if registered.contains(&name) && !available.contains(&name) {
-                    available.push(name);
+                if registered.iter().any(|registered| registered == name)
+                    && !available.iter().any(|listed| listed == name)
+                {
+                    available.push(name.to_owned());
                 }
             }
             available
@@ -103,7 +127,7 @@ mod active_tool_tests {
         let agent = agent();
         let (available, definitions) =
             active_tool_definitions(&input, &agent, ToolPolicy::Unspecified).unwrap();
-        assert_eq!(available, ["beta", "alpha"]);
+        assert_eq!(available, vec!["beta".to_owned(), "alpha".to_owned()]);
         let defined: Vec<&str> = definitions
             .iter()
             .map(|d| d["name"].as_str().unwrap())
@@ -126,8 +150,27 @@ mod active_tool_tests {
         let agent = agent();
         let (available, definitions) =
             active_tool_definitions(&input, &agent, ToolPolicy::Unspecified).unwrap();
-        assert_eq!(available, ["alpha", "beta"]);
+        assert_eq!(available, vec!["alpha".to_owned(), "beta".to_owned()]);
         assert_eq!(definitions.len(), 2);
+    }
+
+    #[test]
+    fn knowledge_config_offers_write_tools() {
+        let mut agent = agent();
+        agent["knowledge"] = json!("main");
+        let (available, definitions) =
+            active_tool_definitions(&json!({}), &agent, ToolPolicy::Unspecified).unwrap();
+        for name in ["knowledge_page", "knowledge_note", "knowledge_sequence", "knowledge_pin"] {
+            assert!(available.iter().any(|listed| listed == name), "{name}");
+            assert!(definitions.iter().any(|d| d["name"] == name), "{name}");
+        }
+    }
+
+    #[test]
+    fn without_knowledge_config_no_write_tools() {
+        let (available, _) =
+            active_tool_definitions(&json!({}), &agent(), ToolPolicy::Unspecified).unwrap();
+        assert!(!available.iter().any(|listed| listed.starts_with("knowledge_")));
     }
 
     #[test]
