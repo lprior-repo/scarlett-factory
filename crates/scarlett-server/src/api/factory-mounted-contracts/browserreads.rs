@@ -110,7 +110,7 @@ async fn seed_project(fx: &Fixture) -> TestResult {
 }
 
 #[tokio::test]
-async fn browser_fetch_proof_reads_the_three_project_snapshots() -> TestResult {
+async fn browser_fetch_proof_reads_the_project_snapshots_and_audit() -> TestResult {
     let fx = fixture().await?;
     let router = browser_router(&fx);
     seed_project(&fx).await?;
@@ -146,6 +146,36 @@ async fn browser_fetch_proof_reads_the_three_project_snapshots() -> TestResult {
     assert_eq!(status, StatusCode::OK);
     let queue: Value = serde_json::from_slice(&body)?;
     assert_eq!(queue["queuedCount"], 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn browser_fetch_proof_reads_only_the_native_audit_get_route() -> TestResult {
+    let fx = fixture().await?;
+    let router = browser_router(&fx);
+    seed_project(&fx).await?;
+
+    let (status, body) = BrowserRequest::project("audit").send(&router).await?;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+
+    for request in [
+        BrowserRequest::project("audit").fetch_site(None),
+        BrowserRequest::project("audit")
+            .origin("http://example.com")
+            .fetch_site(None),
+        BrowserRequest::project("audit").header("x-forwarded-for", "127.0.0.1"),
+        BrowserRequest::project("audit/extra"),
+        BrowserRequest::project("audit").method(Method::POST),
+    ] {
+        let path = request.path.clone();
+        let method = request.method.clone();
+        let (status, _) = request.send(&router).await?;
+        assert_ne!(
+            status,
+            StatusCode::OK,
+            "{method} {path} must not pass the browser audit-read proof"
+        );
+    }
     Ok(())
 }
 

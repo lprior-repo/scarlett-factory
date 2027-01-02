@@ -127,18 +127,27 @@ pub async fn remove_run(
     run: Uuid,
     force: bool,
 ) -> Result<Removal, RemovalError> {
-    let mut attempt = 0;
-    loop {
-        let mut tx = pool.begin().await?;
-        match remove_in_tx(&mut tx, project, run, force).await {
-            Ok(removal) => {
-                tx.commit().await?;
-                return Ok(removal);
-            }
-            Err(RemovalError::Database(error)) if is_deadlock(&error) && attempt < 3 => {
-                attempt += 1;
-            }
-            Err(error) => return Err(error),
+    for _ in 0..3 {
+        match remove_once(pool, project, run, force).await? {
+            Err(RemovalError::Database(error)) if is_deadlock(&error) => {}
+            result => return result,
         }
+    }
+    remove_once(pool, project, run, force).await?
+}
+
+async fn remove_once(
+    pool: &PgPool,
+    project: &str,
+    run: Uuid,
+    force: bool,
+) -> Result<Result<Removal, RemovalError>, RemovalError> {
+    let mut tx = pool.begin().await?;
+    match remove_in_tx(&mut tx, project, run, force).await {
+        Ok(removal) => {
+            tx.commit().await?;
+            Ok(Ok(removal))
+        }
+        Err(error) => Ok(Err(error)),
     }
 }

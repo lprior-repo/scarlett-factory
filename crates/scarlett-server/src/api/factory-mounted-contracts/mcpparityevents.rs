@@ -268,6 +268,7 @@ async fn recorded_events_page_by_cursor_across_a_restart_within_one_project() ->
         }
     }
     let unscoped = hosted(base, testing());
+    let unscoped = mcp_authenticated(&fx, unscoped, PROJECT).await?;
     for action in ["poll", "stream"] {
         let path = format!("{EVENTS}/scarlett.run/{action}");
         let (status, refused) =
@@ -330,7 +331,8 @@ async fn emitted_events_reach_their_project_and_recorded_kinds_refuse_them() -> 
         refused,
         json!({"error":"This event is fed by a poll source and cannot be emitted"})
     );
-    let (status, refused) = send(&server, Method::POST, &emit, Some(json!({"data":{}}))).await?;
+    let unscoped = mcp_authenticated(&fx, server, PROJECT).await?;
+    let (status, refused) = send(&unscoped, Method::POST, &emit, Some(json!({"data":{}}))).await?;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(refused["code"], "project_required");
     Ok(())

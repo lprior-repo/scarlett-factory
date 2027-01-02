@@ -39,10 +39,10 @@ pub enum LimitKey {
 }
 
 fn len_u32(n: usize) -> u32 {
-    let Ok(v) = u32::try_from(n) else {
-        panic!("length exceeds u32::MAX");
-    };
-    v
+    match u32::try_from(n) {
+        Ok(v) => v,
+        Err(_) => u32::MAX,
+    }
 }
 
 impl LimitKey {
@@ -397,7 +397,8 @@ impl VQueue {
         assert!(new_deficit == self.deficit - 1);
         self.deficit = new_deficit;
         let Some(entry) = self.entries.get_mut(&key) else {
-            unreachable!("eligible head entry disappeared");
+            self.assert_invariants();
+            return VQueueDecision::Empty;
         };
         entry.stage = EntryStage::RunQueue;
         entry.status = EntryStatus::Running;
@@ -422,7 +423,7 @@ impl VQueue {
         }
         entry.status = EntryStatus::Done;
         let Some(entry) = self.entries.remove(key) else {
-            unreachable!("running entry disappeared before removal");
+            return Err(VQueueError::EntryNotFound(key.clone()));
         };
         assert!(&entry.key == key);
         assert!(entry.status == EntryStatus::Done);
@@ -505,12 +506,10 @@ impl VQueueSet {
             .map(|queue| queue.entries.len())
             .sum::<usize>();
         let queue_len = self.queues.get(&queue_id).map(|queue| queue.entries.len());
-        self.queues
+        let queue = self
+            .queues
             .entry(queue_id.clone())
             .or_insert_with(|| VQueue::new(queue_id.clone()));
-        let Some(queue) = self.queues.get_mut(&queue_id) else {
-            unreachable!("newly inserted queue disappeared");
-        };
         let result = queue.enqueue(entry);
         let new_total_len = self
             .queues
@@ -563,10 +562,10 @@ impl VQueueSet {
         let mut found: Option<(VQueueId, VQueueDecision)> = None;
         for _ in 0..n {
             let Some(id) = self.queues.keys().nth(idx).cloned() else {
-                unreachable!("queue index exceeded queue count");
+                break;
             };
             let Some(queue) = self.queues.get_mut(&id) else {
-                unreachable!("queue key disappeared during iteration");
+                break;
             };
             if queue.head().is_some_and(|e| e.is_eligible(now)) {
                 let decision = queue.next_decision(now);

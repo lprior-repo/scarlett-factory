@@ -31,16 +31,26 @@ pub enum Decision {
 pub(super) const MAX_PAUSE_MS: u64 = 120_000;
 
 fn after(at: Millis, delay: u64) -> Millis {
-    at.after(delay.min(i64::MAX as u64) as i64)
+    let signed = match i64::try_from(delay) {
+        Ok(value) => value,
+        Err(_) => i64::MAX,
+    };
+    at.after(signed)
 }
 
 impl Pacing {
     pub fn cooldown_ms(self, at: Millis) -> u64 {
-        self.cooldown_until.since(at).max(0) as u64
+        match u64::try_from(self.cooldown_until.since(at).max(0)) {
+            Ok(value) => value,
+            Err(_) => u64::MAX,
+        }
     }
 
     pub fn wait_ms(self, at: Millis) -> u64 {
-        self.next_start.max(self.cooldown_until).since(at).max(0) as u64
+        match u64::try_from(self.next_start.max(self.cooldown_until).since(at).max(0)) {
+            Ok(value) => value,
+            Err(_) => u64::MAX,
+        }
     }
 
     pub fn counts(self) -> (u64, u64) {

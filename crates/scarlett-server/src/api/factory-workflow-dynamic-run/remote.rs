@@ -34,6 +34,7 @@ pub(in crate::units::factory_scarlett_api_workflows) async fn handle(
     storage: &ProjectReads,
     workflow: &str,
     run: &str,
+    project_id: &str,
     request: Request,
     headers: &HeaderMap,
 ) -> Response {
@@ -57,12 +58,14 @@ pub(in crate::units::factory_scarlett_api_workflows) async fn handle(
         r#"SELECT ("resourceId" IS NULL OR "resourceId"=$3),
                   (COALESCE(header->($4::text)='true'::jsonb,false)
                    AND NOT header ?| ARRAY['scarlettEngine','scarlettDigest'])
-             FROM public.scarlett_workflow_runs WHERE workflow_name=$1 AND run_id=$2"#,
+             FROM public.scarlett_workflow_runs
+             WHERE workflow_name=$1 AND run_id=$2 AND project_id=$5"#,
     )
     .bind(workflow)
     .bind(run)
     .bind(&auth.user_id)
     .bind(super::super::NATIVE_ORIGIN)
+    .bind(project_id)
     .fetch_optional(&storage.pool)
     .await;
     let processor = match row {

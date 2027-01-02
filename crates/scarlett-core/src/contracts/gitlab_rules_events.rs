@@ -1,6 +1,6 @@
+use crate::board_engine::board_events::{UpdateEvent, list_change, update_event_facts};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use crate::board_engine::board_events::{UpdateEvent, list_change, update_event_facts};
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Delivery {
     pub edited: bool,
@@ -68,7 +68,10 @@ struct ActivitySignal<'a> {
     idle_behavior: &'static str,
 }
 pub fn activity_signal_for(context: &Value, delivery: Delivery) -> Option<Value> {
-    let context = ActivityContext::deserialize(context).ok()?;
+    let context = match ActivityContext::deserialize(context) {
+        Ok(context) => context,
+        Err(_) => return None,
+    };
     let event = match context.event {
         "issueCommented" if !delivery.note_edited => "work_item.commented",
         "issueUpdated" if delivery.edited => "work_item.edited",
@@ -82,17 +85,23 @@ pub fn activity_signal_for(context: &Value, delivery: Delivery) -> Option<Value>
         .note
         .and_then(|note| note.url)
         .filter(|_| event == "work_item.commented");
-    serde_json::to_value(ActivitySignal {
+    let serialized = serde_json::to_value(ActivitySignal {
         kind: "signalActivity",
         idempotency_key: format!("{}:activity", context.ingress.id),
         event,
         reference: format!("{}#{}", context.repository.full_name, context.issue.number),
-        url: note_url.unwrap_or(context.issue.url),
+        url: match note_url {
+            Some(url) => url,
+            None => context.issue.url,
+        },
         author: actor.username.filter(|username| !username.is_empty()),
         author_trusted: actor.trusted,
         idle_behavior: "persist",
-    })
-    .ok()
+    });
+    match serialized {
+        Ok(value) => Some(value),
+        Err(_) => None,
+    }
 }
 #[derive(Deserialize)]
 struct ListDelta<T> {
@@ -127,7 +136,10 @@ impl Assignee {
     }
 }
 fn delta<'a, T: Deserialize<'a>>(changes: Option<&'a Value>, key: &str) -> Option<ListDelta<T>> {
-    ListDelta::deserialize(changes?.get(key)?).ok()
+    match ListDelta::deserialize(changes?.get(key)?) {
+        Ok(delta) => Some(delta),
+        Err(_) => None,
+    }
 }
 fn names<T>(entries: Option<Vec<T>>, name: fn(T) -> Option<String>) -> Vec<String> {
     entries.into_iter().flatten().filter_map(name).collect()

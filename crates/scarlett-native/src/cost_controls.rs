@@ -17,6 +17,7 @@ pub struct Budget {
     pub period: String,
     pub limit: String,
     pub spent: Option<String>,
+    pub reserved: Option<String>,
     pub remaining: Option<String>,
     pub state: String,
     pub updated_at: String,
@@ -44,14 +45,14 @@ pub struct Recommendation {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct RouteTarget {
-    pub tier: String,
+    pub tier: Option<String>,
     pub model: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Evidence {
-    pub from: String,
-    pub to: String,
+    pub from: Option<String>,
+    pub to: Option<String>,
     pub samples: i64,
     pub escalation_rate: Option<f64>,
     pub spend_micro_usd: Option<String>,
@@ -78,6 +79,8 @@ struct BudgetDto {
     period: String,
     limit: String,
     spent: Option<String>,
+    #[serde(default)]
+    reserved: Option<String>,
     remaining: Option<String>,
     state: String,
     updated_at: String,
@@ -107,15 +110,15 @@ struct RecommendationDto {
 
 #[derive(Clone, Debug, Default, Deserialize)]
 struct RouteTargetDto {
-    tier: String,
+    tier: Option<String>,
     model: Option<String>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct EvidenceDto {
-    from: String,
-    to: String,
+    from: Option<String>,
+    to: Option<String>,
     samples: i64,
     escalation_rate: Option<f64>,
     spend: Option<SpendDto>,
@@ -148,6 +151,7 @@ pub fn decode_cost_budgets(bytes: &[u8]) -> Result<CostBudgets, String> {
             period: budget.period,
             limit: budget.limit,
             spent: budget.spent,
+            reserved: budget.reserved,
             remaining: budget.remaining,
             state: budget.state,
             updated_at: budget.updated_at,
@@ -215,13 +219,50 @@ mod tests {
     use super::*;
 
     #[test]
+    fn shared_cost_budgets_fixture_preserves_known_and_unknown_totals() {
+        let report = decode_cost_budgets(include_bytes!("../fixtures/cost-budgets.json")).unwrap();
+        assert_eq!(report.revision, 3);
+        assert_eq!(report.budgets.len(), 2);
+        let known = &report.budgets[0];
+        assert_eq!(known.spent.as_deref(), Some("2500"));
+        assert_eq!(known.reserved.as_deref(), Some("500"));
+        assert_eq!(known.remaining.as_deref(), Some("7000"));
+        let unknown = &report.budgets[1];
+        assert_eq!(unknown.goal_id, None);
+        assert_eq!(unknown.spent, None);
+        assert_eq!(unknown.reserved.as_deref(), Some("0"));
+        assert_eq!(unknown.remaining, None);
+        assert_eq!(unknown.state, "unknown");
+    }
+
+    #[test]
+    fn shared_recommendations_fixture_preserves_route_evidence() {
+        let report = decode_recommendations(include_bytes!("../fixtures/cost-recommendations.json")).unwrap();
+        assert_eq!(report.recommendations.len(), 1);
+        assert_eq!(report.next_cursor, None);
+        let recommendation = &report.recommendations[0];
+        assert_eq!(recommendation.status, "pending");
+        assert_eq!(recommendation.current.tier.as_deref(), Some("standard"));
+        assert_eq!(recommendation.proposed.tier.as_deref(), Some("premium"));
+        assert_eq!(recommendation.evidence.samples, 12);
+        assert_eq!(recommendation.evidence.escalation_rate, Some(0.25));
+        assert_eq!(recommendation.evidence.spend_micro_usd.as_deref(), Some("2400"));
+        assert_eq!(recommendation.evidence.cost_per_outcome_micro_usd, None);
+        assert_eq!(recommendation.evidence.outcome_points, None);
+    }
+
+    #[test]
     fn empty_budgets_and_null_coverage_remain_distinct() {
         let empty = decode_cost_budgets(br#"{"projectId":"p1","revision":2,"budgets":[],"asOf":"2027-01-01T00:00:00Z"}"#).unwrap();
         assert!(empty.budgets.is_empty());
         let report = decode_cost_budgets(br#"{"projectId":"p1","revision":2,"budgets":[{"budgetId":"b1","goalId":null,"tier":"cheap","unit":"microUsd","period":"daily","limit":"1000","spent":null,"remaining":null,"state":"active","updatedAt":"2027-01-01T00:00:00Z"}],"asOf":"2027-01-01T00:00:00Z"}"#).unwrap();
         assert_eq!(report.budgets[0].spent, None);
         assert_eq!(report.budgets[0].remaining, None);
+        assert_eq!(report.budgets[0].reserved, None);
         assert_eq!(report.budgets[0].limit, "1000");
+        let reserved = decode_cost_budgets(br#"{"projectId":"p1","revision":2,"budgets":[{"budgetId":"b1","goalId":null,"tier":"cheap","unit":"microUsd","period":"daily","limit":"1000","spent":"600","reserved":"200","remaining":"400","state":"active","updatedAt":"2027-01-01T00:00:00Z"}],"asOf":"2027-01-01T00:00:00Z"}"#).unwrap();
+        assert_eq!(reserved.budgets[0].spent.as_deref(), Some("600"));
+        assert_eq!(reserved.budgets[0].reserved.as_deref(), Some("200"));
     }
 
     #[test]
@@ -232,6 +273,12 @@ mod tests {
         assert_eq!(recommendation.evidence.spend_micro_usd, None);
         assert_eq!(recommendation.current.model, None);
         assert_eq!(report.next_cursor, None);
+        let nullable_tier = decode_recommendations(br#"{"recommendations":[{"recommendationId":"00000000-0000-0000-0000-000000000001","revision":3,"status":"pending","taskType":"review","repoArea":null,"current":{"tier":null,"model":"runtime-model"},"proposed":{"tier":null,"model":null},"reasonCodes":[],"evidence":{"from":"2027-01-01T00:00:00Z","to":"2027-01-02T00:00:00Z","samples":0,"escalationRate":null,"spend":null,"costPerOutcomePoint":null},"createdAt":"2027-01-02T00:00:00Z"}],"nextCursor":null}"#).unwrap();
+        assert_eq!(nullable_tier.recommendations[0].current.tier, None);
+        assert_eq!(nullable_tier.recommendations[0].current.model.as_deref(), Some("runtime-model"));
+        let nullable_times = decode_recommendations(br#"{"recommendations":[{"recommendationId":"00000000-0000-0000-0000-000000000001","revision":3,"status":"pending","taskType":"review","repoArea":null,"current":{"tier":null,"model":"runtime-model"},"proposed":{"tier":null,"model":null},"reasonCodes":[],"evidence":{"from":null,"to":null,"samples":0,"escalationRate":null,"spend":null,"costPerOutcomePoint":null},"createdAt":"2027-01-02T00:00:00Z"}],"nextCursor":null}"#).unwrap();
+        assert_eq!(nullable_times.recommendations[0].evidence.from, None);
+        assert_eq!(nullable_times.recommendations[0].evidence.to, None);
     }
 
     #[test]

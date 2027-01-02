@@ -360,6 +360,25 @@ async fn isolate_single(
     Ok(())
 }
 
+fn push_half<'batch>(
+    stack: &mut Vec<&'batch [(&'batch Lease, &'batch Save)]>,
+    current: &'batch [(&'batch Lease, &'batch Save)],
+) {
+    let midpoint = current.len() / 2;
+    assert!(midpoint >= 1);
+    assert!(midpoint < current.len());
+    let upper = match current.get(midpoint..) {
+        Some(upper) => upper,
+        None => return,
+    };
+    let lower = match current.get(..midpoint) {
+        Some(lower) => lower,
+        None => return,
+    };
+    stack.push(upper);
+    stack.push(lower);
+}
+
 async fn isolate(
     pool: &PgPool,
     batch: &[(&Lease, &Save)],
@@ -383,33 +402,21 @@ async fn isolate(
                 if current.len() == 1 {
                     push_stale(out, current);
                 } else {
-                    let midpoint = current.len() / 2;
-                    assert!(midpoint >= 1);
-                    assert!(midpoint < current.len());
-                    stack.push(&current[midpoint..]);
-                    stack.push(&current[..midpoint]);
+                    push_half(&mut stack, current);
                 }
             }
             Err(error) if refresh_error(&error) => {
                 if current.len() == 1 {
                     push_refresh(out, current);
                 } else {
-                    let midpoint = current.len() / 2;
-                    assert!(midpoint >= 1);
-                    assert!(midpoint < current.len());
-                    stack.push(&current[midpoint..]);
-                    stack.push(&current[..midpoint]);
+                    push_half(&mut stack, current);
                 }
             }
             Err(error) if deterministic(&error) => {
                 if current.len() == 1 {
                     isolate_single(pool, current, out).await?;
                 } else {
-                    let midpoint = current.len() / 2;
-                    assert!(midpoint >= 1);
-                    assert!(midpoint < current.len());
-                    stack.push(&current[midpoint..]);
-                    stack.push(&current[..midpoint]);
+                    push_half(&mut stack, current);
                 }
             }
             Err(error) => return Err(error),

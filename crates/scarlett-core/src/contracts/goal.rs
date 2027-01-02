@@ -139,18 +139,19 @@ pub fn resolve_effective_settings(
             .get()
             .cloned()
             .or_else(|| agent.judge_model_id.clone()),
-        max_runs: record
-            .max_runs
-            .get()
-            .copied()
-            .or(agent.max_runs)
-            .unwrap_or(DEFAULT_GOAL_MAX_RUNS),
-        prompt: record
+        max_runs: match record.max_runs.get().copied().or(agent.max_runs) {
+            Some(max_runs) => max_runs,
+            None => DEFAULT_GOAL_MAX_RUNS,
+        },
+        prompt: match record
             .prompt
             .get()
             .cloned()
             .or_else(|| agent.prompt.clone())
-            .unwrap_or_else(|| DEFAULT_GOAL_JUDGE_PROMPT.to_owned()),
+        {
+            Some(prompt) => prompt,
+            None => DEFAULT_GOAL_JUDGE_PROMPT.to_owned(),
+        },
         max_steps: agent.max_steps,
     }
 }
@@ -234,7 +235,10 @@ pub fn json_string_from_utf16(units: &[u16]) -> String {
             Ok('\n') => out.push_str("\\n"),
             Ok('\r') => out.push_str("\\r"),
             Ok('\t') => out.push_str("\\t"),
-            Ok(c) if u32::from(c) < 0x20 => push_unicode_escape(&mut out, u32::from(c) as u16),
+            Ok(c) if u32::from(c) < 0x20 => match u16::try_from(u32::from(c)) {
+                Ok(unit) => push_unicode_escape(&mut out, unit),
+                Err(_) => out.push(c),
+            },
             Ok(c) => out.push(c),
             Err(error) => push_unicode_escape(&mut out, error.unpaired_surrogate()),
         }
@@ -247,12 +251,20 @@ fn push_unicode_escape(out: &mut String, unit: u16) {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     out.push_str("\\u");
     for shift in [12u32, 8, 4, 0] {
-        out.push(char::from(HEX[usize::from((unit >> shift) & 0xf)]));
+        let index = usize::from((unit >> shift) & 0xf);
+        if let Some(digit) = HEX.get(index) {
+            out.push(char::from(*digit));
+        }
     }
 }
 
 static PARTIAL_REASON: LazyLock<Option<Regex>> =
-    LazyLock::new(|| Regex::new(r#""reason"\s*:\s*"((?:\\.|[^"\\])*)"#).ok());
+    LazyLock::new(
+        || match Regex::new(r#""reason"\s*:\s*"((?:\\.|[^"\\])*)"#) {
+            Ok(regex) => Some(regex),
+            Err(_) => None,
+        },
+    );
 
 pub fn partial_reason(text: &str) -> Option<String> {
     let regex = PARTIAL_REASON.as_ref()?;

@@ -11,8 +11,11 @@ use thiserror::Error;
 
 #[path = "configuration_http.rs"]
 pub mod configuration_http;
+#[path = "configuration_service.rs"]
 mod configuration_service;
+#[path = "configuration_store.rs"]
 mod configuration_store;
+#[path = "configuration_validation.rs"]
 mod configuration_validation;
 
 #[cfg(test)]
@@ -25,6 +28,7 @@ mod configuration_tests;
 pub use crate::units::parity::ProjectScope as Scope;
 pub use configuration_service::ConfigurationService;
 pub(super) use configuration_store::lock_environment_for_automation_reference_check;
+pub(crate) use configuration_store::seed_default_environment;
 pub use configuration_store::{EnvironmentStore, McpServerStore, PgConfigurationStore};
 
 pub type BoxFuture<T> = Pin<Box<dyn Future<Output = T> + Send + 'static>>;

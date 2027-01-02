@@ -189,6 +189,47 @@ async fn saved(router: &Router) -> TestResult {
     Ok(())
 }
 #[tokio::test]
+async fn legacy_stream_returns_the_older_event_contract() -> TestResult {
+    let fx = fixture().await?;
+    let ctx = Context::new().await?;
+    let router = ctx.router(&fx).await?;
+    let events = stream(
+        &router,
+        "stream-legacy",
+        "legacy-stream",
+        start("simple wait"),
+    )
+    .await?;
+    assert_eq!(
+        events.first().ok_or("missing legacy start")?["type"],
+        "start"
+    );
+    assert!(events.iter().any(|event| event["type"] == "step-start"));
+    assert_eq!(
+        events.last().ok_or("missing legacy step finish")?["type"],
+        "step-finish"
+    );
+    assert!(
+        events
+            .iter()
+            .all(|event| !matches!(event["type"].as_str(), Some("workflow-start" | "finish")))
+    );
+    post_run(
+        &router,
+        "resume",
+        "legacy-stream",
+        json!({"resumeData":{"approved":true}}),
+    )
+    .await?;
+    let resumed = stream(&router, "observe-stream-legacy", "legacy-stream", json!({})).await?;
+    assert_eq!(
+        resumed.last().ok_or("missing legacy finish")?["type"],
+        "finish"
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn clarification_then_approval_survives_remount_and_replays_observed_events() -> TestResult {
     let fx = fixture().await?;
     let ctx = Context::new().await?;
@@ -407,7 +448,11 @@ async fn async_routes_return_final_results_after_provider_completion() -> TestRe
     post_run(&router, "create-run", "async-start", json!({})).await?;
     let worker = tokio::spawn({
         let router = router.clone();
-        async move { post_run(&router, "start-async", "async-start", start("hold-model")).await }
+        async move {
+            post_run(&router, "start-async", "async-start", start("hold-model"))
+                .await
+                .map_err(|error| error.to_string())
+        }
     });
     timeout(Duration::from_secs(3), ctx.gate.entered.notified()).await?;
     assert!(!worker.is_finished());
@@ -429,6 +474,7 @@ async fn async_routes_return_final_results_after_provider_completion() -> TestRe
                 json!({"resumeData":{"approved":true}}),
             )
             .await
+            .map_err(|error| error.to_string())
         }
     });
     timeout(Duration::from_secs(3), ctx.gate.entered.notified()).await?;

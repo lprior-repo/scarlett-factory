@@ -14,10 +14,10 @@ pub fn settings_index(access: AccessContext) -> Element {
                     if !section.label.is_empty() { h2 { "{section.label}" } }
                     div { class: "s9-card-grid",
                         for item in section.items {
-                            a {
+                            Link {
                                 key: "{item.href}",
                                 class: "s9-settings-card",
-                                href: "{item.route(&project_id)}",
+                                to: item.target(&project_id),
                                 span { class: "s9-card-icon", aria_hidden: "true", "◆" }
                                 strong { "{item.name}" }
                                 p { "{item.description}" }
@@ -29,26 +29,4 @@ pub fn settings_index(access: AccessContext) -> Element {
         }
     };
     shell(title, Some(&project_id), None, body)
-}
-
-pub fn v2_settings_placeholder() -> Element {
-    rsx! {
-        main { class: "s9-empty-page",
-            h1 { "Settings" }
-            p { class: "s9-empty-label", "Not available yet" }
-            p { "Settings is on the map but not built yet." }
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn placeholder_contains_upstream_not_available_copy() {
-        let text = crate::parity::s9::components::render(v2_settings_placeholder());
-        assert!(text.contains("Not available yet"));
-        assert!(text.contains("Settings is on the map but not built yet."));
-    }
 }

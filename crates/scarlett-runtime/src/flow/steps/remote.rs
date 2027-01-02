@@ -15,6 +15,9 @@ pub const MAX_ENVIRONMENT_VARIABLES: usize = 256;
 pub const MAX_ENVIRONMENT_BYTES: usize = 64 * 1024;
 pub const MAX_ENVIRONMENT_NAME_BYTES: usize = 255;
 
+/// Hard cap on a trusted-worker credential: `min(remaining lease, this)`.
+pub const TRUSTED_WORKER_MAX_TTL: Duration = Duration::from_secs(5 * 60);
+
 pub struct RemoteCommand {
     pub run_id: Uuid,
     pub program: String,

@@ -15,6 +15,36 @@ async fn insert_project(fx: &Fixture, name: &str) -> TestResult {
 }
 
 #[tokio::test]
+async fn mounted_project_create_seeds_an_editable_default_environment() -> TestResult {
+    let fx = fixture().await?;
+    let router = router_for(&fx).await?;
+    let (status, body) = send(
+        &router,
+        Method::POST,
+        "/web/factory/projects",
+        Some(json!({"name":"Environment contract project"})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let project_id = body["project"]["id"]
+        .as_str()
+        .ok_or("created project has no id")?;
+    let environment = sqlx::query_as::<_, (String, Option<String>, Option<i32>, Option<String>, bool, bool)>(
+        "SELECT provider, image_docker, resources_cpu, resources_memory, lifecycle_preserve, lifecycle_stop_on_terminal FROM scarlett_api_environments WHERE org_id = 'local' AND project_id = $1 AND id = 'default'",
+    )
+    .bind(project_id)
+    .fetch_one(&fx.pool)
+    .await?;
+    assert_eq!(environment.0, "docker");
+    assert_eq!(environment.1.as_deref(), Some("buildpack-deps:noble"));
+    assert_eq!(environment.2, Some(2));
+    assert_eq!(environment.3.as_deref(), Some("4GB"));
+    assert!(!environment.4);
+    assert!(environment.5);
+    Ok(())
+}
+
+#[tokio::test]
 async fn mounted_project_collection_lists_persisted_project_data() -> TestResult {
     let fx = fixture().await?;
     insert_project(&fx, "Collection contract project").await?;

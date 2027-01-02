@@ -87,7 +87,7 @@ async fn claim_sets_started_at_and_terminal_paths_set_finished_at() -> Result<()
         .ok_or(sqlx::Error::RowNotFound)?;
     let (restarted, cleared) = step_times(pool, &key).await?;
     assert!(restarted.is_some());
-    assert!(restarted != started.as_deref());
+    assert_ne!(restarted.as_deref(), started.as_deref());
     assert_eq!(cleared, None);
 
     let lease = super::lease(pool, run_id, "owner-times-2").await?;

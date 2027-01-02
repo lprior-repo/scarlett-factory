@@ -98,17 +98,37 @@ pub(super) async fn lookup_owner(
     owner: &str,
     id: &str,
 ) -> Result<Option<ProviderRow>, SaveError> {
+    lookup_owner_for(pool, "local", personal, owner, id).await
+}
+
+pub(super) async fn lookup_owner_for(
+    pool: &PgPool,
+    org: &str,
+    personal: bool,
+    owner: &str,
+    id: &str,
+) -> Result<Option<ProviderRow>, SaveError> {
     let row = if personal {
-        sqlx::query_as(select_row_owner())
-            .bind(id)
-            .bind(owner)
-            .fetch_optional(pool)
-            .await?
+        sqlx::query_as::<_, ProviderRow>(&format!(
+            "SELECT {}, true AS personal FROM user_custom_providers \
+             WHERE org_id=$1 AND user_id=$2 AND provider_id=$3",
+            columns!()
+        ))
+        .bind(org)
+        .bind(owner)
+        .bind(id)
+        .fetch_optional(pool)
+        .await?
     } else {
-        sqlx::query_as(select_row(personal))
-            .bind(id)
-            .fetch_optional(pool)
-            .await?
+        sqlx::query_as::<_, ProviderRow>(&format!(
+            "SELECT {}, false AS personal FROM custom_providers \
+             WHERE org_id=$1 AND provider_id=$2",
+            columns!()
+        ))
+        .bind(org)
+        .bind(id)
+        .fetch_optional(pool)
+        .await?
     };
     Ok(row)
 }

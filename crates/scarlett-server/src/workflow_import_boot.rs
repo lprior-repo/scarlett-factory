@@ -3,6 +3,7 @@ use std::time::Duration;
 
 use scarlett_runtime::pg::workflow_history_import::{
     WorkflowHistoryImportError, WorkflowHistoryImportPage, import_workflow_history_v1_page,
+    retry_unresolved_imports, skipped_import_count,
     workflow_history_v1_source_is_empty as source_is_empty,
 };
 use sqlx::PgPool;
@@ -35,12 +36,53 @@ pub(super) enum BootImportError {
 }
 
 pub(super) async fn complete(pool: &PgPool) -> Result<u64, BootImportError> {
-    drain_with_completion_check(
+    let schema_ready: bool =
+        sqlx::query_scalar("SELECT to_regclass('public.scarlett_workflow_v1_retired') IS NOT NULL")
+            .fetch_one(pool)
+            .await
+            .map_err(|error| BootImportError::Page {
+                retired: 0,
+                source: error.into(),
+            })?;
+    if schema_ready {
+        retry_unresolved_imports(pool)
+            .await
+            .map_err(|error| BootImportError::Page {
+                retired: 0,
+                source: error.into(),
+            })?;
+    }
+    let retired = drain_with_completion_check(
         |limit| import_workflow_history_v1_page(pool, limit),
         || source_is_empty(pool),
         WALL_BUDGET,
     )
-    .await
+    .await?;
+    let ledger_exists: bool =
+        sqlx::query_scalar("SELECT to_regclass('public.scarlett_workflow_v1_retired') IS NOT NULL")
+            .fetch_one(pool)
+            .await
+            .map_err(|error| BootImportError::Page {
+                retired,
+                source: error.into(),
+            })?;
+    let skipped = if ledger_exists {
+        skipped_import_count(pool)
+            .await
+            .map_err(|error| BootImportError::Page {
+                retired,
+                source: error.into(),
+            })?
+    } else {
+        0
+    };
+    if skipped > 0 {
+        tracing::warn!(
+            skipped,
+            "workflow history snapshots skipped; source rows retained"
+        );
+    }
+    Ok(retired)
 }
 
 async fn drain_with_completion_check(
@@ -86,6 +128,7 @@ async fn drain_pages(
             WorkflowHistoryImportPage::Progress { retired: count } => {
                 *retired += u64::from(count.get());
             }
+            WorkflowHistoryImportPage::Skipped { .. } => {}
         }
     }
     if completion_check()

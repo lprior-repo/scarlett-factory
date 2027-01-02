@@ -1,3 +1,5 @@
+use std::fmt;
+
 use async_trait::async_trait;
 use jiff::Timestamp;
 use serde_json::Value;
@@ -20,6 +22,14 @@ pub enum StoreError {
     Contended,
     Database,
 }
+
+impl fmt::Display for StoreError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "run store rejected the operation: {self:?}")
+    }
+}
+
+impl std::error::Error for StoreError {}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Deletion {

@@ -50,6 +50,7 @@ async fn pinned_running_run_restarts_from_journal() {
         workflow_id: id,
         workflow: &definition,
         run_id,
+        project_id: Some(super::native_tests::PROJECT),
     };
     let result = match start(&services, run, &json!({"inputData":{}}), true).await {
         Ok(result) => result,

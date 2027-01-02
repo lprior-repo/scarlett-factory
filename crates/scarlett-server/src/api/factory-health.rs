@@ -21,7 +21,7 @@ pub(super) fn get(request: &HeaderMap) -> Response {
     let body = serde_json::json!({
         "success": true,
         "status": "ok",
-        "mode": "normal",
+        "mode": crate::install_runtime::mode(),
         "run_engine": {
             "status": crate::run_engine::status().as_str(),
             "error": crate::run_engine::failure(),

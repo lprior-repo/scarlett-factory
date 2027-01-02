@@ -10,11 +10,19 @@ use std::time::Duration;
 use tokio::time::timeout;
 use tower::ServiceExt;
 
+pub(super) const PROJECT: &str = "11111111-1111-1111-1111-111111111111";
+
 pub(super) async fn mounted_router() -> Result<(ReplayDb, Router), Box<dyn std::error::Error>> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let storage =
         crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&db.url());
     crate::fresh_schema::ensure_public_schema(&mut *storage.pool.acquire().await?).await?;
+    sqlx::query(
+        "INSERT INTO factory_projects (id, org_id, created_by, name) VALUES ($1::uuid, 'org', 'test', $1) ON CONFLICT (id) DO NOTHING",
+    )
+    .bind(PROJECT)
+    .execute(&storage.pool)
+    .await?;
     let router = crate::units::test_app(storage);
     Ok((db, router))
 }
@@ -28,7 +36,8 @@ pub(super) async fn request(
         .method(method)
         .uri(path)
         .header("host", "localhost")
-        .header("origin", "http://localhost");
+        .header("origin", "http://localhost")
+        .header("x-scarlett-project", PROJECT);
     if body.is_some() {
         builder = builder.header("content-type", "application/json");
     }

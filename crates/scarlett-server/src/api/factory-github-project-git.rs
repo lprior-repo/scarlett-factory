@@ -2,7 +2,9 @@ use axum::body::to_bytes;
 use axum::extract::{Extension, Path, Request};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
-use scarlett_runtime::session_runtime::workspace_fs::publishing::SessionGit;
+use scarlett_runtime::session_runtime::{
+    workspace_fs::publishing::SessionGit, workspace_scope::WorkspaceScope,
+};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use tokio::runtime::Handle;
@@ -169,11 +171,15 @@ pub(in crate::units) async fn handle(
     };
     let pool = context.storage.pool.clone();
     let actor = context.auth.clone();
+    let scope = WorkspaceScope::new(
+        actor.org_id.clone(),
+        binding.project_id,
+        actor.user_id.clone(),
+    );
     match entry
         .run_git(
             &pool,
-            &actor.org_id,
-            &actor.user_id,
+            &scope,
             move |git, branch, installation, repository| {
                 if context.project.installation_id != installation
                     || context.project.external_id != repository

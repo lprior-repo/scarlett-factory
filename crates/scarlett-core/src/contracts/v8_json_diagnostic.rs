@@ -36,12 +36,18 @@ const EXPECTED_COLON: &str = "Expected ':' after property name in JSON";
 const EXPECTED_COMMA_OR_BRACE: &str = "Expected ',' or '}' after property value in JSON";
 const EXPECTED_COMMA_OR_BRACKET: &str = "Expected ',' or ']' after array element in JSON";
 pub fn json_parse_error(source: &str) -> Option<String> {
-    let text = source.strip_prefix('\u{feff}').unwrap_or(source);
+    let text = match source.strip_prefix('\u{feff}') {
+        Some(text) => text,
+        None => source,
+    };
     let units: Vec<u16> = text.encode_utf16().collect();
     json_parse_error_units(&units, Some(text)).map(|message| String::from_utf16_lossy(&message))
 }
 pub fn json_parse_error_utf16(source: &[u16]) -> Option<Vec<u16>> {
-    let units = source.strip_prefix(&[0xFEFF]).unwrap_or(source);
+    let units = match source.strip_prefix(&[0xFEFF]) {
+        Some(units) => units,
+        None => source,
+    };
     json_parse_error_units(units, None)
 }
 fn json_parse_error_units(units: &[u16], text: Option<&str>) -> Option<Vec<u16>> {
@@ -53,7 +59,11 @@ fn json_parse_error_units(units: &[u16], text: Option<&str>) -> Option<Vec<u16>>
 }
 impl JsonScan<'_> {
     fn byte_at(&self, at: usize) -> Option<u8> {
-        self.units.get(at).and_then(|&unit| u8::try_from(unit).ok())
+        let unit = self.units.get(at)?;
+        match u8::try_from(*unit) {
+            Ok(byte) => Some(byte),
+            Err(_) => None,
+        }
     }
     fn byte(&self) -> Option<u8> {
         self.byte_at(self.at)
@@ -65,16 +75,19 @@ impl JsonScan<'_> {
         matches!(self.byte(), Some(b'0'..=b'9'))
     }
     fn skip_whitespace(&mut self) {
-        while matches!(self.byte(), Some(b' ' | b'\t' | b'\n' | b'\r')) {
+        while let Some(b' ' | b'\t' | b'\n' | b'\r') = self.byte() {
             self.at += 1;
         }
     }
+    fn peek_token(&mut self) -> Option<u8> {
+        self.skip_whitespace();
+        self.byte()
+    }
     fn document(&mut self) -> JsonStep {
         let mut open: Vec<bool> = Vec::new();
-        'value: loop {
-            self.skip_whitespace();
-            match self.byte() {
-                Some(b'{') => {
+        'value: while let Some(token) = self.peek_token() {
+            match token {
+                b'{' => {
                     self.at += 1;
                     self.skip_whitespace();
                     if self.at_byte(b'}') {
@@ -85,7 +98,7 @@ impl JsonScan<'_> {
                         continue 'value;
                     }
                 }
-                Some(b'[') => {
+                b'[' => {
                     self.at += 1;
                     self.skip_whitespace();
                     if self.at_byte(b']') {
@@ -95,49 +108,43 @@ impl JsonScan<'_> {
                         continue 'value;
                     }
                 }
-                Some(b'"') => self.string()?,
-                Some(b'-' | b'0'..=b'9') => self.number()?,
-                Some(b't') => self.literal(b"true")?,
-                Some(b'f') => self.literal(b"false")?,
-                Some(b'n') => self.literal(b"null")?,
+                b'"' => self.string()?,
+                b'-' | b'0'..=b'9' => self.number()?,
+                b't' => self.literal(b"true")?,
+                b'f' => self.literal(b"false")?,
+                b'n' => self.literal(b"null")?,
                 _ => return Err(self.fail(Fault::Token)),
             }
-            loop {
-                match open.last() {
-                    None => break 'value,
-                    Some(false) => {
-                        self.skip_whitespace();
-                        match self.byte() {
-                            Some(b',') => {
-                                self.at += 1;
-                                continue 'value;
-                            }
-                            Some(b']') => {
-                                self.at += 1;
-                                open.pop();
-                            }
-                            _ => return Err(self.fail(Fault::ArraySeparator)),
-                        }
+            while let Some(&in_object) = open.last() {
+                self.skip_whitespace();
+                match (in_object, self.byte()) {
+                    (false, Some(b',')) => {
+                        self.at += 1;
+                        continue 'value;
                     }
-                    Some(true) => {
-                        self.skip_whitespace();
-                        match self.byte() {
-                            Some(b',') => {
-                                self.at += 1;
-                                self.skip_whitespace();
-                                self.key(Fault::DoubleQuotedProperty)?;
-                                continue 'value;
-                            }
-                            Some(b'}') => {
-                                self.at += 1;
-                                open.pop();
-                            }
-                            _ => return Err(self.fail(Fault::ObjectSeparator)),
-                        }
+                    (false, Some(b']')) => {
+                        self.at += 1;
+                        open.pop();
                     }
+                    (false, _) => return Err(self.fail(Fault::ArraySeparator)),
+                    (true, Some(b',')) => {
+                        self.at += 1;
+                        self.skip_whitespace();
+                        self.key(Fault::DoubleQuotedProperty)?;
+                        continue 'value;
+                    }
+                    (true, Some(b'}')) => {
+                        self.at += 1;
+                        open.pop();
+                    }
+                    (true, _) => return Err(self.fail(Fault::ObjectSeparator)),
                 }
             }
+            return self.finish();
         }
+        Err(self.fail(Fault::Token))
+    }
+    fn finish(&mut self) -> JsonStep {
         self.skip_whitespace();
         if self.at < self.units.len() {
             return Err(self.fail(Fault::Trailing));
@@ -167,10 +174,7 @@ impl JsonScan<'_> {
     }
     fn string(&mut self) -> JsonStep {
         self.at += 1;
-        loop {
-            let Some(&unit) = self.units.get(self.at) else {
-                return Err(self.fail(Fault::StringEnd));
-            };
+        while let Some(&unit) = self.units.get(self.at) {
             match unit {
                 0x22 => {
                     self.at += 1;
@@ -184,6 +188,7 @@ impl JsonScan<'_> {
                 _ => self.at += 1,
             }
         }
+        Err(self.fail(Fault::StringEnd))
     }
     fn escape(&mut self) -> JsonStep {
         match self.byte() {
@@ -240,7 +245,7 @@ impl JsonScan<'_> {
         Ok(())
     }
     fn digits(&mut self) {
-        while self.at_digit() {
+        while let Some(b'0'..=b'9') = self.byte() {
             self.at += 1;
         }
     }
@@ -329,7 +334,11 @@ fn unexpected_token(
         _ => {
             let len = units.len();
             let mut out = js_units("Unexpected token '");
-            match char::decode_utf16(units[at..].iter().copied()).next() {
+            let decoded = match units.get(at..) {
+                Some(rest) => char::decode_utf16(rest.iter().copied()).next(),
+                None => None,
+            };
+            match decoded {
                 Some(Ok(character)) => {
                     out.extend(character.encode_utf16(&mut [0; 2]).iter().copied());
                 }
@@ -338,9 +347,11 @@ fn unexpected_token(
             }
             out.extend(js_units("', "));
             let quoted = |out: &mut Vec<u16>, range: std::ops::Range<usize>| {
-                out.push(0x22);
-                out.extend_from_slice(&units[range]);
-                out.push(0x22);
+                if let Some(span) = units.get(range) {
+                    out.push(0x22);
+                    out.extend_from_slice(span);
+                    out.push(0x22);
+                }
             };
             if len < 21 {
                 quoted(&mut out, 0..len);

@@ -189,6 +189,14 @@ struct Rejects<'a> {
     skips: Vec<&'a str>,
 }
 
+fn field<'a>(fields: &'a Value, key: &str) -> Option<&'a Value> {
+    fields.get(key)
+}
+
+fn field_is_string(fields: &Value, key: &str) -> bool {
+    fields.get(key).is_some_and(Value::is_string)
+}
+
 fn failure_kind(raw: &RawValue, skip: Option<&str>) -> StepResult<&'static str> {
     if raw.get().len() > MAX_REPORT_BYTES || skip.is_some_and(|lane| lane.is_empty()) {
         return Err(INVALID);
@@ -199,27 +207,86 @@ fn failure_kind(raw: &RawValue, skip: Option<&str>) -> StepResult<&'static str> 
         .filter(|value| value.len() == 1)
         .ok_or(INVALID)?;
     let (kind, fields) = object.iter().next().ok_or(INVALID)?;
-    let tool = fields["tool"]
-        .as_str()
+    let tool = field(fields, "tool")
+        .and_then(Value::as_str)
         .filter(|tool| !tool.is_empty())
         .ok_or(INVALID)?;
     if let Some(lane) = skip
         && (tool != lane
-            || !fields["reason"]
-                .as_str()
+            || !field(fields, "reason")
+                .and_then(Value::as_str)
                 .is_some_and(|s| s.starts_with("required lane skipped: ")))
     {
         return Err(INVALID);
     }
     match kind.as_str() {
-        "InfraFailure" if fields["reason"].is_string() => Ok("InfraFailure"),
-        "ToolFailure" if fields["termination"].is_object() || fields["termination"].is_string() => {
+        "InfraFailure" if field_is_string(fields, "reason") => Ok("InfraFailure"),
+        "ToolFailure"
+            if field(fields, "termination")
+                .is_some_and(|value| value.is_object() || value.is_string()) =>
+        {
             Ok("ToolFailure")
         }
-        "ResourceFailure" if fields["limit"].is_string() => Ok("ResourceFailure"),
-        "SuspiciousFailure" if fields["evidence"].is_string() => Ok("SuspiciousFailure"),
+        "ResourceFailure" if field_is_string(fields, "limit") => Ok("ResourceFailure"),
+        "SuspiciousFailure" if field_is_string(fields, "evidence") => Ok("SuspiciousFailure"),
         _ => Err(INVALID),
     }
+}
+
+fn valid_rule_id(rule_id: &str) -> bool {
+    rule_id.len() <= 96
+        && rule_id.contains('_')
+        && rule_id
+            .bytes()
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
+}
+
+fn findings_summary<'a>(
+    entry: &Entry<'a>,
+    items: &[Finding<'a>],
+    rejects: &mut Rejects<'a>,
+) -> StepResult<Value> {
+    if items.len() > 100_000 {
+        return Err(INVALID);
+    }
+    let mut rules = BTreeSet::new();
+    let mut rejected = 0usize;
+    for item in items {
+        if item.lane != entry.lane || !matches!(item.effect, "Reject" | "Informational") {
+            return Err(INVALID);
+        }
+        if item.effect == "Reject" {
+            let (expected, rest) = rejects.findings.split_first().ok_or(INVALID)?;
+            if expected != item {
+                return Err(INVALID);
+            }
+            rejects.findings = rest;
+            rejected += 1;
+        }
+        if !valid_rule_id(item.rule_id) {
+            return Err(INVALID);
+        }
+        if rules.len() < 12 {
+            rules.insert(item.rule_id);
+        }
+    }
+    Ok(json!({
+        "lane": entry.lane,
+        "findings": items.len(),
+        "rejecting": rejected,
+        "sample_rules": rules,
+        "outcome": "Findings",
+    }))
+}
+
+fn skippable(reason: &RawValue) -> bool {
+    matches!(
+        reason.get(),
+        "\"PriorCompilationFailure\""
+            | "\"NotSelectedByScope\""
+            | "\"NotApplicable\""
+            | "\"PolicyDisabled\""
+    ) || reason.get().starts_with("{\"ToolUnavailable\":")
 }
 
 fn summarize<'a>(
@@ -235,46 +302,13 @@ fn summarize<'a>(
         return Err(INVALID);
     }
     let result = serde_json::from_str::<Evaluation<'_>>(raw).map_err(|_| INVALID)?;
-    let mut summary = json!({"lane":entry.lane});
-    let (status, evidence) = match result {
-        Evaluation::Clean { evidence } if clean_evidence(entry.lane, evidence) => {
-            ("Clean", evidence.get())
-        }
+    let (evidence, summary) = match result {
+        Evaluation::Clean { evidence } if clean_evidence(entry.lane, evidence) => (
+            evidence.get(),
+            json!({"lane": entry.lane, "outcome": "Clean"}),
+        ),
         Evaluation::Findings(items) if !items.is_empty() => {
-            if items.len() > 100_000 {
-                return Err(INVALID);
-            }
-            let mut rules = BTreeSet::new();
-            let mut rejected = 0usize;
-            for item in &items {
-                if item.lane != entry.lane || !matches!(item.effect, "Reject" | "Informational") {
-                    return Err(INVALID);
-                }
-                if item.effect == "Reject" {
-                    let (expected, rest) = rejects.findings.split_first().ok_or(INVALID)?;
-                    if expected != item {
-                        return Err(INVALID);
-                    }
-                    rejects.findings = rest;
-                    rejected += 1;
-                }
-                if item.rule_id.len() > 96
-                    || !item.rule_id.contains('_')
-                    || !item
-                        .rule_id
-                        .bytes()
-                        .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
-                {
-                    return Err(INVALID);
-                }
-                if rules.len() < 12 {
-                    rules.insert(item.rule_id);
-                }
-            }
-            summary["findings"] = json!(items.len());
-            summary["rejecting"] = json!(rejected);
-            summary["sample_rules"] = json!(rules);
-            ("Findings", raw)
+            (raw, findings_summary(entry, &items, rejects)?)
         }
         Evaluation::Failed(failure) if proof.is_none() => {
             let (expected, rest) = rejects.failures.split_first().ok_or(INVALID)?;
@@ -282,22 +316,18 @@ fn summarize<'a>(
                 return Err(INVALID);
             }
             rejects.failures = rest;
-            summary["failure"] = json!(failure_kind(failure, None)?);
-            ("Failed", raw)
+            let kind = failure_kind(failure, None)?;
+            (
+                raw,
+                json!({"lane": entry.lane, "failure": kind, "outcome": "Failed"}),
+            )
         }
         Evaluation::Skipped(reason) if proof.is_none() => {
-            if !matches!(
-                reason.get(),
-                "\"PriorCompilationFailure\""
-                    | "\"NotSelectedByScope\""
-                    | "\"NotApplicable\""
-                    | "\"PolicyDisabled\""
-            ) && !reason.get().starts_with("{\"ToolUnavailable\":")
-            {
+            if !skippable(reason) {
                 return Err(INVALID);
             }
             rejects.skips.push(entry.lane);
-            ("Skipped", raw)
+            (raw, json!({"lane": entry.lane, "outcome": "Skipped"}))
         }
         _ => return Err(INVALID),
     };
@@ -308,8 +338,97 @@ fn summarize<'a>(
     {
         return Err(INVALID);
     }
-    summary["outcome"] = json!(status);
     Ok(summary)
+}
+
+fn pass_summary(code: i32, variant: &str, receipt: &Receipt<'_>) -> StepResult<Value> {
+    if receipt.scope != "Release"
+        || receipt.schema_version != 1
+        || ![
+            receipt.source_digest,
+            receipt.cargo_lock_digest,
+            receipt.policy_digest,
+            receipt.toolchain_digest,
+        ]
+        .into_iter()
+        .all(digest)
+    {
+        return Err(INVALID);
+    }
+    Ok(json!({"variant": variant, "code": code, "receipt": receipt}))
+}
+
+fn reject_summary(code: i32, variant: &str, report: &Report<'_>) -> StepResult<Value> {
+    let count = report.code_findings.as_ref().ok_or(INVALID)?.len();
+    let failures = report.gate_failures.as_ref().ok_or(INVALID)?.len();
+    if count == 0 && failures == 0 {
+        return Err(INVALID);
+    }
+    Ok(json!({
+        "variant": variant,
+        "code": code,
+        "code_findings": count,
+        "gate_failures": failures,
+    }))
+}
+
+fn policy_summary(code: i32, variant: &str, report: &Report<'_>) -> StepResult<Value> {
+    let diagnostics = report.diagnostics.as_ref().ok_or(INVALID)?;
+    if diagnostics.is_empty()
+        || diagnostics.iter().any(|d| {
+            d.message.trim().is_empty() || !matches!(d.severity.as_str(), "Error" | "Warning")
+        })
+    {
+        return Err(INVALID);
+    }
+    Ok(json!({"variant": variant, "code": code, "diagnostics": diagnostics.len()}))
+}
+
+fn lane_summaries<'a>(report: &Report<'a>, rejects: &mut Rejects<'a>) -> StepResult<Vec<Value>> {
+    let per_lane = report.per_lane.as_ref().ok_or(INVALID)?;
+    if per_lane.len() != RELEASE.len() {
+        return Err(INVALID);
+    }
+    let mut lanes = Vec::with_capacity(RELEASE.len());
+    for (index, (lane, entry)) in RELEASE.iter().zip(per_lane.iter()).enumerate() {
+        if entry.lane != *lane {
+            return Err(INVALID);
+        }
+        let proof = match report
+            .receipt
+            .as_ref()
+            .map(|receipt| receipt.lanes.get(index))
+        {
+            Some(Some(proof)) => Some(proof),
+            Some(None) => return Err(INVALID),
+            None => None,
+        };
+        lanes.push(summarize(entry, proof, rejects)?);
+    }
+    Ok(lanes)
+}
+
+fn failures_explained(rejects: &Rejects<'_>) -> bool {
+    let mut skipped = rejects.skips.iter().copied();
+    rejects
+        .failures
+        .iter()
+        .all(|failure| skipped.any(|lane| failure_kind(failure, Some(lane)).is_ok()))
+}
+
+fn extend_object(
+    output: Value,
+    entries: impl IntoIterator<Item = (&'static str, Value)>,
+) -> StepResult<Value> {
+    match output {
+        Value::Object(mut fields) => {
+            for (key, value) in entries {
+                fields.insert(String::from(key), value);
+            }
+            Ok(Value::Object(fields))
+        }
+        _ => Err(INVALID),
+    }
 }
 
 fn report_summary(code: i32, bytes: &[u8]) -> StepResult<Value> {
@@ -317,52 +436,23 @@ fn report_summary(code: i32, bytes: &[u8]) -> StepResult<Value> {
         return Err(INVALID);
     }
     let report: Report<'_> = serde_json::from_slice(bytes).map_err(|_| INVALID)?;
-    let mut output = json!({"variant": report.variant, "code":code});
-    match (code, report.variant, &report.receipt) {
+    let variant = report.variant;
+    let output = match (code, variant, &report.receipt) {
         (0, "Pass", Some(receipt))
-            if report.code_findings.is_none()
-                && report.gate_failures.is_none()
-                && receipt.scope == "Release"
-                && receipt.schema_version == 1
-                && [
-                    receipt.source_digest,
-                    receipt.cargo_lock_digest,
-                    receipt.policy_digest,
-                    receipt.toolchain_digest,
-                ]
-                .into_iter()
-                .all(digest) =>
+            if report.code_findings.is_none() && report.gate_failures.is_none() =>
         {
-            output["receipt"] = json!(receipt);
+            pass_summary(code, variant, receipt)?
         }
-        (1, "Reject", None) => {
-            let count = report.code_findings.as_ref().ok_or(INVALID)?.len();
-            let failures = report.gate_failures.as_ref().ok_or(INVALID)?.len();
-            if count == 0 && failures == 0 {
-                return Err(INVALID);
-            }
-            output["code_findings"] = json!(count);
-            output["gate_failures"] = json!(failures);
-        }
+        (1, "Reject", None) => reject_summary(code, variant, &report)?,
         (2, "PolicyError", None)
             if report.per_lane.is_none()
                 && report.code_findings.is_none()
                 && report.gate_failures.is_none() =>
         {
-            let diagnostics = report.diagnostics.ok_or(INVALID)?;
-            if diagnostics.is_empty()
-                || diagnostics.iter().any(|d| {
-                    d.message.trim().is_empty()
-                        || !matches!(d.severity.as_str(), "Error" | "Warning")
-                })
-            {
-                return Err(INVALID);
-            }
-            output["diagnostics"] = json!(diagnostics.len());
-            return Ok(output);
+            return policy_summary(code, variant, &report);
         }
         _ => return Err(INVALID),
-    }
+    };
     if report.diagnostics.is_some() {
         return Err(INVALID);
     }
@@ -377,29 +467,11 @@ fn report_summary(code: i32, bytes: &[u8]) -> StepResult<Value> {
         },
         skips: Vec::new(),
     };
-    let mut lanes = Vec::with_capacity(RELEASE.len());
-    let per_lane = report.per_lane.ok_or(INVALID)?;
-    if per_lane.len() != RELEASE.len() {
+    let lanes = lane_summaries(&report, &mut rejects)?;
+    if !rejects.findings.is_empty() || !failures_explained(&rejects) {
         return Err(INVALID);
     }
-    for (index, entry) in per_lane.iter().enumerate() {
-        if entry.lane != RELEASE[index] {
-            return Err(INVALID);
-        }
-        let proof = report.receipt.as_ref().map(|receipt| &receipt.lanes[index]);
-        lanes.push(summarize(entry, proof, &mut rejects)?);
-    }
-    if !rejects.findings.is_empty() {
-        return Err(INVALID);
-    }
-    let mut skipped = rejects.skips.into_iter();
-    for failure in rejects.failures {
-        if !skipped.any(|lane| failure_kind(failure, Some(lane)).is_ok()) {
-            return Err(INVALID);
-        }
-    }
-    output["per_lane"] = Value::Array(lanes);
-    Ok(output)
+    extend_object(output, [("per_lane", Value::Array(lanes))])
 }
 
 pub(super) fn project(base: &str, head: &str, result: &Output) -> StepResult<Outcome> {
@@ -428,9 +500,17 @@ pub(super) fn project(base: &str, head: &str, result: &Output) -> StepResult<Out
         }
         _ => return Err(INVALID),
     };
-    summary["base"] = json!(base);
-    summary["commit"] = json!(head);
-    summary["report_sha256"] = json!(format!("{:x}", Sha256::digest(&result.stdout)));
+    let summary = extend_object(
+        summary,
+        [
+            ("base", json!(base)),
+            ("commit", json!(head)),
+            (
+                "report_sha256",
+                json!(format!("{:x}", Sha256::digest(&result.stdout))),
+            ),
+        ],
+    )?;
     let mut outcome = Outcome::new(
         if code == 0 {
             Status::Success

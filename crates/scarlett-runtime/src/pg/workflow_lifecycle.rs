@@ -23,6 +23,10 @@ pub enum CancelV2WorkflowRunOutcome {
 pub enum WorkflowRunResourceScope<'a> {
     Unscoped,
     Exact(Option<&'a str>),
+    Project {
+        project_id: &'a str,
+        resource_id: Option<&'a str>,
+    },
 }
 
 #[derive(Debug, Error)]
@@ -54,16 +58,18 @@ pub async fn load_v2_workflow_run_status(
 ) -> Result<Option<String>, WorkflowLifecycleError> {
     let mut tx = pool.begin().await?;
     set_statement_timeout(&mut tx).await?;
-    let (unscoped, resource_id) = scope_parts(resource_scope);
+    let (unscoped, resource_id, project_id) = scope_parts(resource_scope);
     let status = sqlx::query_scalar::<_, String>(
         "SELECT status FROM public.scarlett_workflow_runs \
          WHERE workflow_name = $1 AND run_id = $2 \
-           AND ($3::boolean OR \"resourceId\" IS NOT DISTINCT FROM $4::text)",
+           AND ($3::boolean OR \"resourceId\" IS NOT DISTINCT FROM $4::text) \
+           AND ($5::text IS NULL OR project_id = $5::text)",
     )
     .bind(workflow_name)
     .bind(run_id)
     .bind(unscoped)
     .bind(resource_id)
+    .bind(project_id)
     .fetch_optional(&mut *tx)
     .await
     .map_err(map_database_error)?;
@@ -95,8 +101,8 @@ pub async fn cancel_v2_workflow_run_in_tx(
     lock_run_ownership_claim(tx, run_id)
         .await
         .map_err(map_database_error)?;
-    let (unscoped, resource_id) = scope_parts(resource_scope);
-    if !run_exists(tx, workflow_name, run_id, unscoped, resource_id).await? {
+    let (unscoped, resource_id, project_id) = scope_parts(resource_scope);
+    if !run_exists(tx, workflow_name, run_id, unscoped, resource_id, project_id).await? {
         return Ok(CancelV2WorkflowRunOutcome::Missing);
     }
     lock_workflow_run(tx, workflow_name, run_id)
@@ -105,12 +111,14 @@ pub async fn cancel_v2_workflow_run_in_tx(
     let row = sqlx::query(
         "SELECT status, header->>'scarlettEngine' AS scarlett_engine, header->>'scarlettDigest' AS scarlett_digest FROM public.scarlett_workflow_runs \
          WHERE workflow_name = $1 AND run_id = $2 \
-           AND ($3::boolean OR \"resourceId\" IS NOT DISTINCT FROM $4::text) FOR UPDATE",
+           AND ($3::boolean OR \"resourceId\" IS NOT DISTINCT FROM $4::text) \
+           AND ($5::text IS NULL OR project_id = $5::text) FOR UPDATE",
     )
     .bind(workflow_name)
     .bind(run_id)
     .bind(unscoped)
     .bind(resource_id)
+    .bind(project_id)
     .fetch_optional(&mut **tx)
     .await
     .map_err(map_database_error)?;
@@ -125,7 +133,6 @@ pub async fn cancel_v2_workflow_run_in_tx(
     if TERMINAL_STATUSES.contains(&status.as_str()) {
         return Ok(CancelV2WorkflowRunOutcome::Preserved);
     }
-    ensure_no_active_owner(tx, workflow_name, run_id).await?;
     if status == "running" && scarlett_engine.as_deref() == Some("scarlett-v1") {
         let digest = scarlett_digest.ok_or_else(|| {
             sqlx::Error::Protocol("scarlett-v1 workflow run is missing scarlettDigest".into())
@@ -147,12 +154,14 @@ pub async fn cancel_v2_workflow_run_in_tx(
          SET status = 'canceled', header = jsonb_set(header, '{status}', '\"canceled\"'::jsonb, true), \
              \"updatedAt\" = statement_timestamp(), \"updatedAtZ\" = statement_timestamp() \
          WHERE workflow_name = $1 AND run_id = $2 \
-           AND ($3::boolean OR \"resourceId\" IS NOT DISTINCT FROM $4::text)",
+           AND ($3::boolean OR \"resourceId\" IS NOT DISTINCT FROM $4::text) \
+           AND ($5::text IS NULL OR project_id = $5::text)",
     )
     .bind(workflow_name)
     .bind(run_id)
     .bind(unscoped)
     .bind(resource_id)
+    .bind(project_id)
     .execute(&mut **tx)
     .await
     .map_err(map_database_error)?;
@@ -203,8 +212,8 @@ async fn delete_run_in_tx(
     if let Some(fence) = fence {
         assert_write_fence(tx, run_id, fence, "deleteWorkflowRun").await?;
     }
-    let (unscoped, resource_id) = scope_parts(resource_scope);
-    if !run_exists(tx, workflow_name, run_id, unscoped, resource_id).await? {
+    let (unscoped, resource_id, project_id) = scope_parts(resource_scope);
+    if !run_exists(tx, workflow_name, run_id, unscoped, resource_id, project_id).await? {
         return Ok(false);
     }
     lock_workflow_run(tx, workflow_name, run_id)
@@ -213,12 +222,14 @@ async fn delete_run_in_tx(
     let row = sqlx::query(
         "SELECT \"stateShared\" FROM public.scarlett_workflow_runs \
          WHERE workflow_name = $1 AND run_id = $2 \
-           AND ($3::boolean OR \"resourceId\" IS NOT DISTINCT FROM $4::text) FOR UPDATE",
+           AND ($3::boolean OR \"resourceId\" IS NOT DISTINCT FROM $4::text) \
+           AND ($5::text IS NULL OR project_id = $5::text) FOR UPDATE",
     )
     .bind(workflow_name)
     .bind(run_id)
     .bind(unscoped)
     .bind(resource_id)
+    .bind(project_id)
     .fetch_optional(&mut **tx)
     .await
     .map_err(map_database_error)?;
@@ -230,8 +241,9 @@ async fn delete_run_in_tx(
     }
     let state_shared: bool = row.try_get("stateShared").map_err(map_database_error)?;
     let has_children = sqlx::query_scalar::<_, bool>(
-        "SELECT EXISTS (SELECT 1 FROM public.scarlett_workflow_run_entries \
-         WHERE kind = 'state-base' AND payload ->> 'workflowName' = $1 AND payload ->> 'runId' = $2)",
+        "SELECT EXISTS (SELECT 1 FROM public.scarlett_workflow_run_entries e \
+         WHERE e.kind = 'state-base' AND e.payload ->> 'workflowName' = $1 \
+           AND e.payload ->> 'runId' = $2)",
     )
     .bind(workflow_name)
     .bind(run_id)
@@ -248,21 +260,31 @@ async fn delete_run_in_tx(
         invalidate_owner_fence(tx, run_id).await?;
     }
     sqlx::query(
-        "DELETE FROM public.scarlett_workflow_run_entries WHERE workflow_name = $1 AND run_id = $2",
-    )
-    .bind(workflow_name)
-    .bind(run_id)
-    .execute(&mut **tx)
-    .await
-    .map_err(map_database_error)?;
-    let deleted = sqlx::query(
-        "DELETE FROM public.scarlett_workflow_runs WHERE workflow_name = $1 AND run_id = $2 \
-         AND ($3::boolean OR \"resourceId\" IS NOT DISTINCT FROM $4::text)",
+        "DELETE FROM public.scarlett_workflow_run_entries e \
+         USING public.scarlett_workflow_runs r \
+         WHERE (e.workflow_name, e.run_id) = (r.workflow_name, r.run_id) \
+           AND r.workflow_name = $1 AND r.run_id = $2 \
+           AND ($3::boolean OR r.\"resourceId\" IS NOT DISTINCT FROM $4::text) \
+           AND ($5::text IS NULL OR r.project_id = $5::text)",
     )
     .bind(workflow_name)
     .bind(run_id)
     .bind(unscoped)
     .bind(resource_id)
+    .bind(project_id)
+    .execute(&mut **tx)
+    .await
+    .map_err(map_database_error)?;
+    let deleted = sqlx::query(
+        "DELETE FROM public.scarlett_workflow_runs WHERE workflow_name = $1 AND run_id = $2 \
+         AND ($3::boolean OR \"resourceId\" IS NOT DISTINCT FROM $4::text) \
+         AND ($5::text IS NULL OR project_id = $5::text)",
+    )
+    .bind(workflow_name)
+    .bind(run_id)
+    .bind(unscoped)
+    .bind(resource_id)
+    .bind(project_id)
     .execute(&mut **tx)
     .await
     .map_err(map_database_error)?
@@ -277,16 +299,19 @@ async fn run_exists(
     run_id: &str,
     unscoped: bool,
     resource_id: Option<&str>,
+    project_id: Option<&str>,
 ) -> Result<bool, WorkflowLifecycleError> {
     sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM public.scarlett_workflow_runs \
          WHERE workflow_name = $1 AND run_id = $2 \
-           AND ($3::boolean OR \"resourceId\" IS NOT DISTINCT FROM $4::text))",
+           AND ($3::boolean OR \"resourceId\" IS NOT DISTINCT FROM $4::text) \
+           AND ($5::text IS NULL OR project_id = $5::text))",
     )
     .bind(workflow_name)
     .bind(run_id)
     .bind(unscoped)
     .bind(resource_id)
+    .bind(project_id)
     .fetch_one(&mut **tx)
     .await
     .map_err(map_database_error)
@@ -359,9 +384,13 @@ fn map_database_error(error: sqlx::Error) -> WorkflowLifecycleError {
     }
 }
 
-fn scope_parts(scope: WorkflowRunResourceScope<'_>) -> (bool, Option<&str>) {
+fn scope_parts(scope: WorkflowRunResourceScope<'_>) -> (bool, Option<&str>, Option<&str>) {
     match scope {
-        WorkflowRunResourceScope::Unscoped => (true, None),
-        WorkflowRunResourceScope::Exact(resource_id) => (false, resource_id),
+        WorkflowRunResourceScope::Unscoped => (true, None, None),
+        WorkflowRunResourceScope::Exact(resource_id) => (false, resource_id, None),
+        WorkflowRunResourceScope::Project {
+            project_id,
+            resource_id,
+        } => (resource_id.is_none(), resource_id, Some(project_id)),
     }
 }

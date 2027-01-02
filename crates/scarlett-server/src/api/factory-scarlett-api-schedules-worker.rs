@@ -245,6 +245,14 @@ async fn settle_one(conn: &mut PgTransaction<'_>, cutoff: i64) -> Result<bool, s
         schedule_run::settle_workflow(conn, &row, &run_id, row.next_fire_at, "schedule-fire")
             .await?
     };
+    let paused: bool =
+        sqlx::query_scalar("SELECT status = 'paused' FROM public.scarlett_schedules WHERE id = $1")
+            .bind(&row.id)
+            .fetch_one(&mut **conn)
+            .await?;
+    if paused {
+        return Ok(true);
+    }
     update_cursor(
         conn,
         &row,

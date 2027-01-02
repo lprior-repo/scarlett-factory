@@ -173,6 +173,7 @@ pub(super) async fn handle(
     route: &str,
     raw_body: Option<&[u8]>,
     headers: &HeaderMap,
+    scope: Option<&crate::units::parity::ProjectScope>,
 ) -> Response {
     let parsed_body = match gate_body(raw_body, headers) {
         BodyGate::TooLarge => {
@@ -215,7 +216,7 @@ pub(super) async fn handle(
     }
     let session_id = hono_decode_component(session_id);
     let _transition = registry.transition_guard(&session_id).await;
-    let hub = match registry.session_hub(storage, &session_id).await {
+    let hub = match registry.session_hub_in(storage, &session_id, scope).await {
         Ok(Some(hub)) => hub,
         Ok(None) => {
             return native_json(

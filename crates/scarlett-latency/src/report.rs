@@ -240,7 +240,7 @@ fn line(measured: &Measured, verdict: &str, base: &Baselines) -> String {
         ..
     } = measured.summary;
     format!(
-        "{:<12} {:>7} {:>7} {:>11} {:>6} {:>11} {:>11} {:>11} {:>12} {:>12} {:>12} {:>12} {:>12}  {verdict}\n",
+        "{:<18} {:>7} {:>7} {:>11} {:>6} {:>11} {:>11} {:>11} {:>12} {:>12} {:>12} {:>12} {:>12}  {verdict}\n",
         measured.plan.name,
         count,
         measured.plan.warmup,
@@ -273,9 +273,10 @@ fn header(config: &Config, profile: &str, environment: &Environment) -> String {
         .map(|(name, value)| format!("{name}={value}"))
         .join(" ");
     format!(
-        "profile={profile} storage={} seed={} {settings}\ncpus={cpus} cpu_busy_during_run={busy_percent}%\nbefore: {load_before}\nafter:  {load_after}\nresult: {standing}\n{:<12} {:>7} {:>7} {:>11} {:>6} {:>11} {:>11} {:>11} {:>12} {:>12} {:>12} {:>12} {:>12}  limit on p99\n",
+        "profile={profile} storage={} seed={} {settings}\ncpus={cpus} cpu_busy_during_run={busy_percent}%\nbefore: {load_before}\nafter:  {load_after}\nresult: {standing}\n{}\n{:<18} {:>7} {:>7} {:>11} {:>6} {:>11} {:>11} {:>11} {:>12} {:>12} {:>12} {:>12} {:>12}  limit on p99\n",
         config.storage,
         config.seed,
+        pending(),
         "operation",
         "samples",
         "warmup",
@@ -323,6 +324,19 @@ pub fn render(
         misses.extend(row_misses);
     }
     Ok(Verdict { table, misses })
+}
+
+fn pending() -> String {
+    let waiting = crate::config::PENDING
+        .iter()
+        .map(|(name, branch)| format!("{name} (waiting for {branch})"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    if waiting.is_empty() {
+        String::from("pending: none")
+    } else {
+        format!("pending: {waiting}")
+    }
 }
 
 pub fn load1() -> Result<String> {
@@ -520,6 +534,21 @@ mod tests {
         assert!(render(&selected, "release", &rows, &environment()).is_err());
         assert!(render(&config(None)?, "release", &rows, &environment()).is_err());
         assert!(render(&selected, "release", &[], &environment()).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn pending_operations_are_named_and_never_selected() -> Result<()> {
+        let rows = vec![
+            measured("fdatasync", false, vec![1; 100])?,
+            measured("pg_commit", false, vec![1; 100])?,
+            measured("enqueue", true, vec![1; 100])?,
+        ];
+        let verdict = render(&config(None)?, "release", &rows, &environment())?;
+        assert!(verdict.table.contains("flow_resume (waiting for train/flow-runtime)"));
+        assert!(verdict.table.contains("flow_pause (waiting for train/fb05)"));
+        assert!(!verdict.table.contains("flow_resume\n"));
+        assert!(config(Some("flow_pause")).is_err());
         Ok(())
     }
 

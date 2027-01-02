@@ -536,6 +536,12 @@ pub async fn save_batch(pool: &PgPool, batch: &[(&Lease, &Save)]) -> Result<bool
         tx.rollback().await?;
         return Ok(false);
     }
+    if !terminal.is_empty() {
+        sqlx::query("DELETE FROM flow.run_control WHERE run_id = ANY($1::uuid[])")
+            .bind(&terminal)
+            .execute(&mut *tx)
+            .await?;
+    }
     let mut stream_items: Vec<super::stream::StreamAppend> = Vec::with_capacity(batch.len());
     for ((lease, _), count) in batch.iter().zip(payloads.rec_counts.iter()) {
         if *count <= 0 {
@@ -567,5 +573,8 @@ pub async fn save_batch(pool: &PgPool, batch: &[(&Lease, &Save)]) -> Result<bool
         return Ok(false);
     }
     tx.commit().await?;
+    for (lease, save) in batch {
+        super::super::super::api_runs::run_logs::enqueue(pool, lease.run_id, &save.records);
+    }
     Ok(true)
 }

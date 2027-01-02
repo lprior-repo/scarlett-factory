@@ -136,7 +136,7 @@ fn chain<'a>(
         let index = entries
             .binary_search_by_key(&current.seq, WorkflowRunEntry::seq)
             .map_err(|_| WorkflowJournalError::MissingDraft(current.seq))?;
-        let WorkflowRunEntry::StateDraft { draft, .. } = &entries[index] else {
+        let Some(WorkflowRunEntry::StateDraft { draft, .. }) = entries.get(index) else {
             return Err(WorkflowJournalError::MissingDraft(current.seq));
         };
         remaining = remaining
@@ -159,7 +159,10 @@ fn chain<'a>(
     let up_to = version.map_or(entries.len(), |version| {
         entries.partition_point(|entry| entry.seq() <= version.seq)
     });
-    let eligible = &entries[..up_to];
+    let eligible = match entries.get(..up_to) {
+        Some(eligible) => eligible,
+        None => entries,
+    };
     for (index, entry) in eligible.iter().enumerate().rev() {
         let base = match entry {
             WorkflowRunEntry::State { state, .. } => StateBase::Full(state),
@@ -168,7 +171,10 @@ fn chain<'a>(
         };
         return Ok(StateChain {
             base: Some(base),
-            committed: &eligible[index + 1..],
+            committed: match eligible.get(index + 1..) {
+                Some(committed) => committed,
+                None => &[],
+            },
         });
     }
     Ok(StateChain {
@@ -208,8 +214,11 @@ pub(crate) fn materialize_state_resolving<'a>(
             .filter(|state| !state.is_null())
             .map(Cow::into_owned),
         None => None,
-    }
-    .unwrap_or_else(|| Value::Object(serde_json::Map::new()));
+    };
+    let initial = match initial {
+        Some(state) => state,
+        None => Value::Object(serde_json::Map::new()),
+    };
 
     let committed = state_chain
         .committed

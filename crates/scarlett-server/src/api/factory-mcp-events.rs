@@ -1,3 +1,4 @@
+use super::super::parity::principal::CredentialStore;
 use super::project::{McpProject, Scope};
 use super::protocol::RpcError;
 use super::{Arc, HeaderMap, HeaderValue, Response, StatusCode, Value, header, json};
@@ -5,6 +6,7 @@ use crate::units::add_cors;
 use axum::body::Body;
 use base64::{Engine as _, prelude::BASE64_URL_SAFE_NO_PAD};
 use futures_util::stream::{self, Stream, StreamExt};
+use jiff::Timestamp;
 use scarlett_runtime::js_date::to_iso_string;
 use scarlett_runtime::pg::mcp_server::{last_event_id, read_events};
 use std::collections::{HashMap, VecDeque};
@@ -12,11 +14,13 @@ use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
 use tokio::time::{Instant, sleep, sleep_until};
+use uuid::Uuid;
 
 const RING_CAPACITY: usize = 1000;
 const MAX_STREAMS: usize = 1024;
 const DEFAULT_MAX_EVENTS: usize = 100;
 pub(super) const MAX_EVENTS: u64 = 1000;
+const REAUTH_INTERVAL: Duration = Duration::from_secs(15);
 const STREAM_BATCH: usize = 200;
 const TABLE_INTERVAL: Duration = Duration::from_secs(1);
 const HEARTBEAT: Duration = Duration::from_secs(30);
@@ -499,12 +503,20 @@ pub(super) fn sse(
     response
 }
 
+struct Reauth {
+    store: CredentialStore,
+    credential_id: Uuid,
+    next: Instant,
+}
+
 struct Live {
     feed: Feed,
     position: i64,
     wake: Option<watch::Receiver<i64>>,
     pending: VecDeque<Frame>,
     heartbeat: Instant,
+    reauth: Option<Reauth>,
+    closed: bool,
     failing: bool,
     more: bool,
     _permit: OwnedSemaphorePermit,
@@ -532,13 +544,57 @@ impl Live {
         }
     }
 
+    async fn reauth_wait(access: &mut Option<Reauth>) {
+        match access {
+            Some(access) => sleep_until(access.next).await,
+            None => std::future::pending().await,
+        }
+    }
+
+    async fn credential_still_active(access: &Reauth) -> bool {
+        matches!(
+            access
+                .store
+                .credential_active(access.credential_id, Timestamp::now())
+                .await,
+            Ok(true)
+        )
+    }
+
     async fn next(&mut self) -> Frame {
         loop {
+            if self.closed {
+                return Frame::Error;
+            }
+            if self
+                .reauth
+                .as_ref()
+                .is_some_and(|access| access.next <= Instant::now())
+            {
+                let Some(access) = self.reauth.as_mut() else {
+                    continue;
+                };
+                access.next = Instant::now() + REAUTH_INTERVAL;
+                if !Self::credential_still_active(access).await {
+                    self.closed = true;
+                    return Frame::Error;
+                }
+            }
             if let Some(frame) = self.pending.pop_front() {
                 self.heartbeat = Instant::now() + HEARTBEAT;
                 return frame;
             }
             tokio::select! {
+                () = Self::reauth_wait(&mut self.reauth) => {
+                    let Some(access) = self.reauth.as_mut() else {
+                        continue;
+                    };
+                    access.next = Instant::now() + REAUTH_INTERVAL;
+                    if !Self::credential_still_active(access).await {
+                        self.closed = true;
+                        return Frame::Error;
+                    }
+                }
                 () = Self::changed(&mut self.wake, self.more) => {
                     match self.feed.read(self.position, STREAM_BATCH, None).await {
                         Ok(page) => {
@@ -604,14 +660,24 @@ pub(super) async fn stream(
         position: page.position,
         wake,
         heartbeat: Instant::now() + HEARTBEAT,
+        reauth: scope.principal.as_ref().and_then(|principal| {
+            Some(Reauth {
+                store: CredentialStore::new(scope.pool.clone()),
+                credential_id: principal.credential_id()?,
+                next: Instant::now() + REAUTH_INTERVAL,
+            })
+        }),
+        closed: false,
         failing: false,
         more: false,
         _permit: permit,
     };
     live.take(page);
-    Ok(stream::unfold(live, |mut live| async move {
+    Ok(stream::unfold(Some(live), |live| async move {
+        let mut live = live?;
         let frame = live.next().await;
-        Some((frame, live))
+        let next = (!live.closed).then_some(live);
+        Some((frame, next))
     }))
 }
 

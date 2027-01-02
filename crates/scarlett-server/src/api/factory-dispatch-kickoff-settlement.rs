@@ -36,6 +36,32 @@ pub(in crate::units) enum Error {
     Database(#[from] sqlx::Error),
     #[error("Kickoff completion receipt commit outcome is unknown: {0}")]
     ReceiptCommit(#[source] sqlx::Error),
+    #[error("Publication remote is unreachable")]
+    PublicationUnreachable,
+    #[error("Publication target moved to a different commit")]
+    PublicationConflict,
+}
+
+fn observed(
+    finding: super::super::factory_publication_receipt::Finding,
+) -> Result<(), Error> {
+    use super::super::factory_publication_receipt::Finding;
+    match finding {
+        Finding::Published => Ok(()),
+        Finding::Conflict => Err(Error::PublicationConflict),
+        Finding::Finish | Finding::Retry => Err(Error::PublicationUnreachable),
+    }
+}
+
+fn probed_stage(
+    finding: super::super::factory_publication_receipt::Finding,
+) -> Result<(), Error> {
+    use super::super::factory_publication_receipt::Finding;
+    match finding {
+        Finding::Published | Finding::Finish => Ok(()),
+        Finding::Conflict => Err(Error::PublicationConflict),
+        Finding::Retry => Err(Error::PublicationUnreachable),
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -44,6 +70,12 @@ pub(super) enum Recovery {
     Complete(String),
     OlderComplete,
     Settled,
+}
+
+struct ProbedPublication {
+    run: KickoffRun,
+    receipt: super::super::factory_publication_receipt::Receipt,
+    finding: super::super::factory_publication_receipt::Finding,
 }
 
 type Tx<'a> = Transaction<'a, Postgres>;
@@ -324,24 +356,221 @@ impl Attempt<'_> {
         now: i64,
         observability_enabled: bool,
     ) -> Result<(Tx<'a>, Recovery), Error> {
+        self.resume_with(
+            pool,
+            now,
+            observability_enabled,
+            super::super::factory_publication_receipt::probe,
+            super::super::factory_publication_receipt::finish,
+        )
+        .await
+    }
+
+    async fn resume_with<'a>(
+        &self,
+        pool: &'a PgPool,
+        now: i64,
+        observability_enabled: bool,
+        probe: super::super::factory_publication_receipt::Probe,
+        finish: super::super::factory_publication_receipt::Finish,
+    ) -> Result<(Tx<'a>, Recovery), Error> {
+        let probed = self.probe_publication(pool, probe).await?;
+        if let Some(publication) = probed.as_ref() {
+            probed_stage(publication.finding)?;
+        }
+        let probed = self.finish_publication(pool, finish, probed).await?;
+        if let Some(publication) = probed.as_ref() {
+            observed(publication.finding)?;
+        }
         let mut tx = self.begin(pool).await?;
-        let Some(run) = self.latest(&mut tx).await? else {
+        let run = self.latest(&mut tx).await?;
+        if let Some(probed) = probed.as_ref() {
+            let run = run.ok_or(Error::PublicationUnreachable)?;
+            let recovery = self
+                .settle_probed_publication(&mut tx, &run, probed, now)
+                .await?;
+            return Ok((tx, recovery));
+        }
+        let Some(run) = run else {
             return Ok((tx, Recovery::Start));
         };
-        let disposition =
-            match scarlett_runtime::events::lock_run_completion(&mut tx, &run.run.kickoff_id)
-                .await?
-            {
-                Some(receipt) => {
-                    self.settle_receipt(&mut tx, &run, &receipt, now, observability_enabled)
-                        .await?
-                }
-                None => {
-                    self.settle_without_receipt(&mut tx, &run, now, "aborted", run_failed(), false)
-                        .await?
-                }
-            };
+        if self.publication_receipt(&mut tx, &run).await?.is_some() {
+            tx.rollback().await?;
+            return Err(Error::PublicationUnreachable);
+        }
+        let disposition = match scarlett_runtime::events::lock_run_completion(&mut tx, &run.run.kickoff_id)
+            .await?
+        {
+            Some(receipt) => {
+                self.settle_receipt(&mut tx, &run, &receipt, now, observability_enabled)
+                    .await?
+            }
+            None => {
+                self.settle_without_receipt(&mut tx, &run, now, "aborted", run_failed(), false)
+                    .await?
+            }
+        };
         Ok((tx, disposition))
+    }
+
+    async fn finish_publication(
+        &self,
+        pool: &PgPool,
+        finish: super::super::factory_publication_receipt::Finish,
+        probed: Option<ProbedPublication>,
+    ) -> Result<Option<ProbedPublication>, Error> {
+        use super::super::factory_publication_receipt::Finding;
+        let Some(mut probed) = probed else {
+            return Ok(None);
+        };
+        if probed.finding != Finding::Finish {
+            return Ok(Some(probed));
+        }
+        let mut tx = self.begin(pool).await?;
+        let run = self.latest(&mut tx).await?;
+        let run = run.ok_or(Error::PublicationUnreachable)?;
+        if run.run.kickoff_id != probed.run.run.kickoff_id || run.attempt != probed.run.attempt {
+            return Err(Error::PublicationUnreachable);
+        }
+        let receipt = self
+            .publication_receipt(&mut tx, &run)
+            .await?
+            .ok_or(Error::PublicationUnreachable)?;
+        if receipt != probed.receipt {
+            return Err(Error::PublicationUnreachable);
+        }
+        tx.rollback().await?;
+        probed.finding = finish(&receipt).await;
+        Ok(Some(probed))
+    }
+
+    async fn probe_publication(
+        &self,
+        pool: &PgPool,
+        probe: super::super::factory_publication_receipt::Probe,
+    ) -> Result<Option<ProbedPublication>, Error> {
+        let mut tx = self.begin(pool).await?;
+        let Some(run) = self.latest(&mut tx).await? else {
+            tx.rollback().await?;
+            return Ok(None);
+        };
+        let Some(receipt) = self.publication_receipt(&mut tx, &run).await? else {
+            tx.rollback().await?;
+            return Ok(None);
+        };
+        tx.rollback().await?;
+        let finding = probe(&receipt).await;
+        Ok(Some(ProbedPublication {
+            run,
+            receipt,
+            finding,
+        }))
+    }
+
+    async fn publication_receipt(
+        &self,
+        tx: &mut Tx<'_>,
+        run: &KickoffRun,
+    ) -> Result<Option<super::super::factory_publication_receipt::Receipt>, Error> {
+        if !self.owns_native_owner(run) || !is_open(run) {
+            return Ok(None);
+        }
+        let Some(owner) = run.run.owner_id.as_deref() else {
+            return Ok(None);
+        };
+        let Some(generation) = native_generation(&run.run) else {
+            return Ok(None);
+        };
+        super::super::factory_publication_receipt::load(
+            tx, &run.run.kickoff_id, &self.record.id, &self.record.binding_id,
+            run.attempt, owner, generation,
+        ).await.map_err(|error| match error {
+            super::super::factory_publication_receipt::Error::Database(error) => Error::Database(error),
+        })
+    }
+
+    async fn settle_probed_publication(
+        &self,
+        tx: &mut Tx<'_>,
+        run: &KickoffRun,
+        probed: &ProbedPublication,
+        now: i64,
+    ) -> Result<Recovery, Error> {
+        if run.run.kickoff_id != probed.run.run.kickoff_id
+            || run.attempt != probed.run.attempt
+            || !self.owns_native_owner(run)
+            || !is_open(run)
+        {
+            return Err(Error::PublicationUnreachable);
+        }
+        let receipt = self
+            .publication_receipt(tx, run)
+            .await?
+            .ok_or(Error::PublicationUnreachable)?;
+        if receipt != probed.receipt {
+            return Err(Error::PublicationUnreachable);
+        }
+        self.settle_publication(tx, run, &receipt, probed.finding, now)
+            .await
+    }
+
+    async fn settle_publication(
+        &self,
+        tx: &mut Tx<'_>,
+        run: &KickoffRun,
+        receipt: &super::super::factory_publication_receipt::Receipt,
+        finding: super::super::factory_publication_receipt::Finding,
+        now: i64,
+    ) -> Result<Recovery, Error> {
+        use super::super::factory_publication_receipt::{Finding, branch};
+        match finding {
+            Finding::Finish | Finding::Retry => {
+                Err(Error::PublicationUnreachable)
+            }
+            Finding::Conflict => Err(Error::PublicationConflict),
+            Finding::Published => {
+                self.verify_claim(tx).await?;
+                lock_settling_binding(tx, run).await?;
+                scarlett_runtime::events::delete_run_completion(tx, &run.run.kickoff_id).await?;
+                let kind = if let Some(effect_id) = receipt.protected_effect_id.as_deref() {
+                    let Some(generation) = native_generation(&run.run) else {
+                        return Err(Error::OwnershipLost);
+                    };
+                    if !scarlett_runtime::run_start::checkout::acknowledge_protected_effect(
+                        &mut **tx,
+                        &self.record.id,
+                        generation,
+                        effect_id,
+                        &receipt.effect.revision,
+                    )
+                    .await?
+                    {
+                        return Err(Error::OwnershipLost);
+                    }
+                    "protected_integration"
+                } else {
+                    "candidate_branch"
+                };
+                let publish = scarlett_runtime::events::Publish {
+                    kind,
+                    repository: &receipt.effect.remote,
+                    branch: branch(&receipt.effect.target),
+                    commit: &receipt.effect.revision,
+                    tree: &receipt.tree,
+                };
+                scarlett_runtime::events::record_publish_on(
+                    &mut **tx, &event_run(&run.run, run.attempt), now, &publish,
+                ).await?;
+                let end = bare_end(RunOutcome::Complete);
+                record_unmetered_end(tx, run, now, history_reason(end.outcome)).await?;
+                apply_end(tx, run, run.attempt, now, &end).await?;
+                self.verify_claim(tx).await?;
+                if retire_stopped_run(tx, run).await? {
+                    return Ok(Recovery::Settled);
+                }
+                Ok(Recovery::Complete(run.run.kickoff_id.clone()))
+            }
+        }
     }
 
     async fn settle_receipt(
@@ -406,8 +635,50 @@ impl Attempt<'_> {
         interrupted: bool,
         message: Option<&str>,
     ) -> Result<Recovery, Error> {
+        self.settle_unconfirmed_provider_with(
+            pool,
+            now,
+            interrupted,
+            message,
+            super::super::factory_publication_receipt::probe,
+            super::super::factory_publication_receipt::finish,
+        )
+        .await
+    }
+
+    async fn settle_unconfirmed_provider_with(
+        &self,
+        pool: &PgPool,
+        now: i64,
+        interrupted: bool,
+        message: Option<&str>,
+        probe: super::super::factory_publication_receipt::Probe,
+        finish: super::super::factory_publication_receipt::Finish,
+    ) -> Result<Recovery, Error> {
+        let probed = self.probe_publication(pool, probe).await?;
+        if let Some(publication) = probed.as_ref() {
+            probed_stage(publication.finding)?;
+        }
+        let probed = self.finish_publication(pool, finish, probed).await?;
+        if let Some(publication) = probed.as_ref() {
+            observed(publication.finding)?;
+        }
         let mut tx = self.begin(pool).await?;
-        let run = self.latest(&mut tx).await?.ok_or(Error::OwnershipLost)?;
+        let run = self.latest(&mut tx).await?;
+        if let Some(probed) = probed.as_ref() {
+            let run = run.ok_or(Error::PublicationUnreachable)?;
+            let recovery = self
+                .settle_probed_publication(&mut tx, &run, probed, now)
+                .await?;
+            self.verify_claim(&mut tx).await?;
+            tx.commit().await?;
+            return Ok(recovery);
+        }
+        let run = run.ok_or(Error::OwnershipLost)?;
+        if self.publication_receipt(&mut tx, &run).await?.is_some() {
+            tx.rollback().await?;
+            return Err(Error::PublicationUnreachable);
+        }
         if run.attempt != self.record.attempts
             || run.run.owner_id.as_deref() != Some(self.owner)
             || !is_open(&run)

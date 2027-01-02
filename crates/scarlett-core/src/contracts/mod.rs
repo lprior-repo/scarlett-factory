@@ -52,6 +52,7 @@ pub mod workflow_structure;
 pub mod workflow_write_inputs;
 
 pub(crate) const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
+const MAX_SAFE_INTEGER_F64: f64 = 9_007_199_254_740_991.0;
 
 fn is_ascii_identifier(text: &str) -> bool {
     let mut bytes = text.bytes();
@@ -80,8 +81,16 @@ pub fn js_whitespace(character: char) -> bool {
     crate::decisions::js_compat::is_js_space(character)
 }
 
+pub(crate) fn float_to_u64(number: f64) -> u64 {
+    number as u64
+}
+
+pub(crate) fn float_to_i64(number: f64) -> i64 {
+    number as i64
+}
+
 pub(crate) fn is_safe_integer(number: f64) -> bool {
-    number.is_finite() && number.fract() == 0.0 && number.abs() <= MAX_SAFE_INTEGER as f64
+    number.is_finite() && number.fract() == 0.0 && number.abs() <= MAX_SAFE_INTEGER_F64
 }
 
 pub(crate) fn json_safe_integer(value: Option<&serde_json::Value>) -> Option<f64> {

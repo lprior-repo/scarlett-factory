@@ -127,7 +127,10 @@ pub fn settle(
                 Status::Defaulted
             };
             SettledDecision {
-                answer: typed.unwrap_or_else(|| decision.default.clone()),
+                answer: match typed {
+                    Some(answer) => answer,
+                    None => decision.default.clone(),
+                },
                 decision,
                 status,
             }
@@ -143,7 +146,10 @@ pub fn settle_answered(
     mut decisions: Vec<OpenDecision>,
     answers: &Value,
 ) -> Result<Vec<SettledDecision>, String> {
-    let mut typed = answers.as_object().cloned().unwrap_or_default();
+    let mut typed = match answers.as_object() {
+        Some(answers) => answers.clone(),
+        None => serde_json::Map::new(),
+    };
     typed.retain(|_, answer| answer.as_str().is_none_or(|text| !text.trim().is_empty()));
     decisions.retain(|decision| typed.contains_key(&decision.id));
     settle(decisions, Some(&Value::Object(typed)))
@@ -155,19 +161,21 @@ pub fn record(earlier: &Value, settled: &[SettledDecision]) -> Result<Value, ser
         .into_iter()
         .flatten()
         .filter(|entry| {
-            entry["status"] == "answered"
+            entry.get("status").and_then(Value::as_str) == Some("answered")
                 && !settled.iter().any(|new| {
                     new.status == Status::Answered
-                        && entry["question"] == new.decision.question.as_str()
+                        && entry.get("question").and_then(Value::as_str)
+                            == Some(new.decision.question.as_str())
                 })
         })
         .cloned()
         .collect::<Vec<_>>();
     for new in settled {
         if new.status == Status::Answered
-            || !entries
-                .iter()
-                .any(|entry| entry["question"] == new.decision.question.as_str())
+            || !entries.iter().any(|entry| {
+                entry.get("question").and_then(Value::as_str)
+                    == Some(new.decision.question.as_str())
+            })
         {
             entries.push(serde_json::to_value(new)?);
         }
@@ -183,9 +191,9 @@ pub fn describe(recorded: &Value) -> impl Iterator<Item = String> + '_ {
         .into_iter()
         .flatten()
         .filter_map(|entry| {
-            let question = entry["question"].as_str()?;
-            let answer = entry["answer"].as_str()?;
-            let source = if entry["status"] == "answered" {
+            let question = entry.get("question")?.as_str()?;
+            let answer = entry.get("answer")?.as_str()?;
+            let source = if entry.get("status").and_then(Value::as_str) == Some("answered") {
                 "Decided by the owner"
             } else {
                 "Default taken"
@@ -202,7 +210,14 @@ fn valid_id(id: &str) -> bool {
 }
 
 fn one_line(text: &str) -> String {
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
+    let mut line = String::new();
+    for word in text.split_whitespace() {
+        if !line.is_empty() {
+            line.push(' ');
+        }
+        line.push_str(word);
+    }
+    line
 }
 
 #[cfg(test)]

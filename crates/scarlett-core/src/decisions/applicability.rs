@@ -66,14 +66,16 @@ fn carries_role(
 ) -> bool {
     let phase = boards.role_for_phase(&item.board, stage);
     let is_work = boards.is_work_board(&item.board);
-    work_stage_carries(
+    match work_stage_carries(
         is_work,
         phase.as_deref(),
         stage,
         decided.role,
         decided.skill,
-    )
-    .unwrap_or_else(|| phase.as_deref() == Some(decided.role))
+    ) {
+        Some(carries) => carries,
+        None => phase.as_deref() == Some(decided.role),
+    }
 }
 
 pub fn decision_overtaken(

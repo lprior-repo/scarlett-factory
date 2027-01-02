@@ -9,18 +9,11 @@ fn is_terminal(save: &Save) -> bool {
 fn collect_keys(batch: &[(&Lease, &Save)]) -> (Vec<uuid::Uuid>, Vec<i32>) {
     let mut run_ids = Vec::new();
     let mut executions = Vec::new();
-    let count = batch.len();
-    let mut index = 0;
-    while index < count {
-        let Some((lease, save)) = batch.get(index) else {
-            index += 1;
-            continue;
-        };
+    for (lease, save) in batch {
         if is_terminal(save) {
             run_ids.push(lease.run_id);
             executions.push(lease.execution);
         }
-        index += 1;
     }
     assert!(run_ids.len() == executions.len());
     assert!(run_ids.len() >= 1 || executions.is_empty());

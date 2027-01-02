@@ -60,7 +60,11 @@ fn inspect_node(
     inspect_region(graph, position, start, until, authored, errors);
 }
 
-fn effective_until(declared: Option<NodeId>, finish: Option<NodeId>, authored: bool) -> Option<NodeId> {
+fn effective_until(
+    declared: Option<NodeId>,
+    finish: Option<NodeId>,
+    authored: bool,
+) -> Option<NodeId> {
     if declared.is_some() || !authored {
         return declared;
     }

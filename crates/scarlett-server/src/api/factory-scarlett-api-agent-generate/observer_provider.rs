@@ -3,9 +3,9 @@ use std::borrow::Cow;
 use scarlett_runtime::memory::om::config::auto_pick;
 use scarlett_runtime::observation::observe::request::ObserverTextRequest;
 use scarlett_runtime::turn::{
-    FactoryError, complete_text::anthropic_content, om_model::remap_openai_model_for_codex_oauth,
-    provider::WireRequest, reply_source::Streamed, rig_http::RigHttp, step_observer::NoObserver,
-    turn_wire::WireKind,
+    FactoryError, om_model::remap_openai_model_for_codex_oauth, provider::WireRequest,
+    provider_reply::anthropic_content, reply_source::Streamed, rig_http::RigHttp,
+    step_observer::NoObserver, turn_wire::WireKind,
 };
 use serde_json::{Value, json};
 

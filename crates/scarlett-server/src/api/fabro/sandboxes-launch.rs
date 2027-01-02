@@ -12,6 +12,7 @@ use super::fabro::run_environment::{
     RunEnvironmentResolver,
 };
 use super::fabro_sandboxes_driver::DriverProviders;
+use crate::units::fabro_sandboxes_trusted_worker::TrustedWorkerLauncher;
 use super::fabro_sandboxes_provision::EnsureSandboxError;
 use crate::units::parity::ProjectScope;
 
@@ -19,14 +20,18 @@ pub(crate) struct RunSandboxLauncher {
     pool: PgPool,
     resolver: Arc<dyn RunEnvironmentResolver>,
     drivers: DriverProviders,
+    trusted: Result<Option<Arc<TrustedWorkerLauncher>>, RemoteFailure>,
 }
 
 impl RunSandboxLauncher {
     pub(crate) fn new(pool: PgPool, resolver: Arc<dyn RunEnvironmentResolver>) -> Self {
+        let trusted = TrustedWorkerLauncher::from_environment(pool.clone())
+            .map(|launcher| launcher.map(Arc::new));
         Self {
             drivers: DriverProviders::new(pool.clone()),
             pool,
             resolver,
+            trusted,
         }
     }
 
@@ -177,6 +182,9 @@ impl RemoteLauncher for RunSandboxLauncher {
         Box<dyn std::future::Future<Output = Result<RemoteOutcome, RemoteFailure>> + Send + 'a>,
     > {
         Box::pin(async move {
+            if let Some(trusted) = self.trusted.as_ref().map_err(|error| *error)? {
+                return trusted.launch(command).await;
+            }
             let scope = self.scope(command.run_id).await?;
             let environment = decide(
                 self.resolver

@@ -201,10 +201,13 @@ impl Certificate {
                 .iter()
                 .position(|known| *known == verdict.reviewer)
                 .ok_or(INCONSISTENT)?;
-            if role_seen[slot] {
+            let Some(seen) = role_seen.get_mut(slot) else {
+                return Err(INCONSISTENT);
+            };
+            if *seen {
                 return Err(INCONSISTENT);
             }
-            role_seen[slot] = true;
+            *seen = true;
             if verdict.approved {
                 approved_verdicts += 1;
             }

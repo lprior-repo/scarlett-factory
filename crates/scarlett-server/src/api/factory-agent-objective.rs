@@ -13,6 +13,10 @@ pub(super) async fn handle(
     Path((agent_id, thread_id)): Path<(String, String)>,
     request: Request,
 ) -> Response {
+    let scope = request
+        .extensions()
+        .get::<super::parity::ProjectScope>()
+        .cloned();
     let headers = request.headers().clone();
     let method = request.method().clone();
     let operation = match method {
@@ -49,13 +53,7 @@ pub(super) async fn handle(
     {
         return response;
     }
-    let owner = match sqlx::query_scalar::<_, String>(
-        r#"SELECT "resourceId" FROM scarlett_threads WHERE id = $1"#,
-    )
-    .bind(&thread_id)
-    .fetch_optional(&storage.pool)
-    .await
-    {
+    let owner = match read_thread_owner(&storage, &thread_id, scope.as_ref()).await {
         Ok(Some(owner)) => owner,
         Ok(None) => return thread_not_found(&headers),
         Err(error) => return storage_error(error, operation, &headers),
@@ -77,6 +75,7 @@ pub(super) async fn handle(
                 &thread_id,
                 &owner,
                 body.as_ref(),
+                scope.as_ref(),
             )
             .await
             {
@@ -90,6 +89,7 @@ pub(super) async fn handle(
             &thread_id,
             &owner,
             body.as_ref(),
+            scope.as_ref(),
         )
         .await
         {
@@ -101,6 +101,7 @@ pub(super) async fn handle(
                 &storage.pool,
                 &thread_id,
                 &owner,
+                scope.as_ref(),
             )
             .await
             {
@@ -109,6 +110,31 @@ pub(super) async fn handle(
             }
         }
     }
+}
+
+async fn read_thread_owner(
+    storage: &ProjectReads,
+    thread_id: &str,
+    scope: Option<&super::parity::ProjectScope>,
+) -> Result<Option<String>, sqlx::Error> {
+    let Some(scope) = scope else {
+        return sqlx::query_scalar::<_, String>(
+            r#"SELECT "resourceId" FROM scarlett_threads WHERE id = $1"#,
+        )
+        .bind(thread_id)
+        .fetch_optional(&storage.pool)
+        .await;
+    };
+    let predicate =
+        super::factory_scarlett_api_agent_controller::lifecycle::thread_scope_predicate("$2", "$3");
+    let sql =
+        format!("SELECT t.\"resourceId\" FROM scarlett_threads t WHERE t.id = $1 AND {predicate}");
+    sqlx::query_scalar::<_, String>(&sql)
+        .bind(thread_id)
+        .bind(scope.org_id())
+        .bind(scope.project_id())
+        .fetch_optional(&storage.pool)
+        .await
 }
 
 fn validate_agent_goal(

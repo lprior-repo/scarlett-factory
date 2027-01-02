@@ -1,6 +1,7 @@
 use super::*;
 use crate::api_runs::versions::WorkflowVersion;
 use crate::api_runs::{ApiRunError, PgRunDefinitions, Scope};
+use uuid::Uuid;
 
 // `set` lowers to a noop node whose config is the wrapped expression
 // `${{ <value> }}`. A bare `hello` would be parsed as an identifier, which
@@ -383,7 +384,7 @@ async fn metadata_failure_happens_before_native_creation() {
     ));
     let run_scope = Scope::new("org", project.project().to_string()).unwrap();
     assert!(matches!(
-        super::super::get(&pool, &run_scope, super::ulid_to_uuid(run_id.0)).await,
+        super::super::get(&pool, &run_scope, super::super::ulid_to_uuid(run_id.0)).await,
         Err(ApiRunError::NotFound)
     ));
 }

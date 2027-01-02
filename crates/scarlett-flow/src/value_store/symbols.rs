@@ -10,8 +10,6 @@ impl ValueStore {
         assert!(text.len() < 4097);
         self.charge(text.len())?;
         let next_index = self.symbols.len();
-        assert!(next_index <= 4294967295);
-        assert!(next_index < 4294967296);
         let id_value = u32::try_from(next_index).map_err(|_| "too many symbols".to_string())?;
         assert!(SymbolId::new(id_value).as_usize() == next_index);
         let expected_len = next_index
@@ -27,8 +25,6 @@ impl ValueStore {
     }
     pub fn symbol(&self, id: SymbolId) -> Result<&str, String> {
         let index = id.as_usize();
-        assert!(index <= 4294967295);
-        assert!(index < 4294967296);
         if index >= self.symbols.len() {
             return Err("symbol id out of bounds".into());
         }

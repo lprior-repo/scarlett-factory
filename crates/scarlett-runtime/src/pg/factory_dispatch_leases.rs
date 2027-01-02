@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use scarlett_core::contracts::factory_dispatch_policy::DecisionLane;
 use scarlett_core::guards;
 use serde_json::Value;
@@ -5,6 +7,9 @@ use sqlx::{PgExecutor, PgPool, Postgres, Row, Transaction, postgres::PgRow};
 use uuid::Uuid;
 
 use super::work_item_funding::end_attempts_in;
+
+const MAX_CLAIM_GENERATION: u64 = 9_223_372_036_854_775_807;
+const MAX_DELIVERY_GENERATION: u64 = 2_147_483_647;
 
 #[derive(Clone, Copy, Debug)]
 pub struct LeaseIdentity<'a> {
@@ -45,7 +50,10 @@ fn generated_counter(value: &str, maximum: u64, allow_zero: bool) -> Option<u64>
     {
         return None;
     }
-    let counter = value.parse::<u64>().ok()?;
+    let counter = match value.parse::<u64>() {
+        Ok(counter) => counter,
+        Err(_) => return None,
+    };
     (counter <= maximum && (allow_zero || counter != 0)).then_some(counter)
 }
 
@@ -61,18 +69,18 @@ fn parse_lease_token(lease_owner: &str, deferred: bool) -> Option<ParsedLeaseTok
         return None;
     }
     let (prefix, claim) = prefix.rsplit_once(':')?;
-    let claim_generation = generated_counter(claim, i64::MAX as u64, false)?;
+    let claim_generation = generated_counter(claim, MAX_CLAIM_GENERATION, false)?;
     let (prefix, delivery_generation) = if deferred {
         let (prefix, delivery) = prefix.rsplit_once(':')?;
         (
             prefix,
-            Some(generated_counter(delivery, i32::MAX as u64, true)?),
+            Some(generated_counter(delivery, MAX_DELIVERY_GENERATION, true)?),
         )
     } else {
         (prefix, None)
     };
     let (owner, attempt) = prefix.rsplit_once(':')?;
-    if owner.is_empty() || generated_counter(attempt, i32::MAX as u64, false).is_none() {
+    if owner.is_empty() || generated_counter(attempt, MAX_DELIVERY_GENERATION, false).is_none() {
         return None;
     }
     Some(ParsedLeaseToken {
@@ -94,16 +102,24 @@ pub fn claim_generation(lease_owner: &str) -> Option<ClaimGeneration> {
 }
 
 pub(crate) fn pending_lease_claim_generation(lease_owner: &str) -> Option<i64> {
-    parse_lease_token(lease_owner, false)
-        .and_then(|token| i64::try_from(token.claim_generation).ok())
+    let token = parse_lease_token(lease_owner, false)?;
+    match i64::try_from(token.claim_generation) {
+        Ok(generation) => Some(generation),
+        Err(_) => None,
+    }
 }
 
 fn deferred_lease_generations(lease_owner: &str) -> Option<(i64, i64)> {
     let token = parse_lease_token(lease_owner, true)?;
-    Some((
-        i64::try_from(token.claim_generation).ok()?,
-        i64::try_from(token.delivery_generation?).ok()?,
-    ))
+    let claim_generation = match i64::try_from(token.claim_generation) {
+        Ok(generation) => generation,
+        Err(_) => return None,
+    };
+    let delivery_generation = match i64::try_from(token.delivery_generation?) {
+        Ok(generation) => generation,
+        Err(_) => return None,
+    };
+    Some((claim_generation, delivery_generation))
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -199,12 +215,12 @@ const INTERACTIVE: &str = "COALESCE(decision->>'type' IN ('sendMessage', 'signal
     AND actor->'trusted' = 'true'::jsonb \
     AND actor->'factoryAuthored' = 'false'::jsonb, FALSE)";
 
-fn lane_predicate(lane: Option<DecisionLane>) -> String {
+fn lane_predicate(lane: Option<DecisionLane>) -> Cow<'static, str> {
     match lane {
-        None => "TRUE".to_owned(),
-        Some(DecisionLane::Interactive) => INTERACTIVE.to_owned(),
-        Some(DecisionLane::Automated) => format!("{RUN_BEARING} AND NOT {INTERACTIVE}"),
-        Some(DecisionLane::Bookkeeping) => format!("NOT {RUN_BEARING}"),
+        None => Cow::Borrowed("TRUE"),
+        Some(DecisionLane::Interactive) => Cow::Borrowed(INTERACTIVE),
+        Some(DecisionLane::Automated) => Cow::Owned(format!("{RUN_BEARING} AND NOT {INTERACTIVE}")),
+        Some(DecisionLane::Bookkeeping) => Cow::Owned(format!("NOT {RUN_BEARING}")),
     }
 }
 

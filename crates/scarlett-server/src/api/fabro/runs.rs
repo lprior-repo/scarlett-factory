@@ -3,7 +3,7 @@ pub mod access;
 #[path = "runs/batch.rs"]
 mod batch;
 #[path = "runs/codec.rs"]
-mod codec;
+pub(crate) mod codec;
 #[path = "runs/error.rs"]
 mod error;
 #[path = "runs/port.rs"]
@@ -18,7 +18,7 @@ mod query;
 #[path = "runs/request.rs"]
 mod request;
 #[path = "runs/shape.rs"]
-mod shape;
+pub(crate) mod shape;
 #[path = "runs/store.rs"]
 pub(crate) mod store;
 

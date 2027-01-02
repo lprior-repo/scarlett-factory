@@ -130,11 +130,9 @@ fn ServerRow(
     };
     let navigator = use_navigator();
     let key_href = href.clone();
-    let click_href = href.clone();
-    let click_navigator = navigator.clone();
     rsx! { tr { key: "{id}", id: "parity-row-{index}", "data-row-index": "{index}", tabindex: "0", class: if selected() == index { "selected" } else { "" }, onfocus: move |_| selected.set(index),
         onkeydown: move |event: Event<KeyboardData>| if event.key() == Key::Enter { event.prevent_default(); let _ = navigator.push(key_href.clone()); },
-        td { a { href, onclick: move |event| { event.prevent_default(); event.stop_propagation(); let _ = click_navigator.push(click_href.clone()); }, onkeydown: move |event: Event<KeyboardData>| event.stop_propagation(), "{truncated(display_name(&server), 50)}" } }
+        td { Link { to: href, "{truncated(display_name(&server), 50)}" } }
         td { code { "{url}" } } td { "{agents}" } td { "{total}" } td { "{workflows}" }
     } }
 }

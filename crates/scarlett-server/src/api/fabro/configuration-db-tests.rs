@@ -6,7 +6,7 @@ use uuid::Uuid;
 use super::*;
 use crate::fresh_schema::tests::Lab;
 
-fn scope(org_id: &str, project_id: Uuid) -> Scope {
+fn project_scope(org_id: &str, project_id: Uuid) -> Scope {
     Scope::new(org_id, project_id)
 }
 
@@ -56,13 +56,17 @@ async fn environment_defaults_follow_storage_and_local_provider_policy()
         return Ok(());
     };
     let project_id = Uuid::new_v4();
-    let scope = scope("org-a", project_id);
-    let foreign = scope("org-b", project_id);
+    let scope = project_scope("org-a", project_id);
+    let foreign = project_scope("org-b", project_id);
     let disabled = PgConfigurationStore::new(lab.pool.clone(), false);
     let enabled = PgConfigurationStore::new(lab.pool.clone(), true);
 
-    assert!(disabled.list(scope.clone()).await?.is_empty());
-    assert!(disabled.list(foreign.clone()).await?.is_empty());
+    assert!(EnvironmentStore::list(&disabled, scope.clone())
+        .await?
+        .is_empty());
+    assert!(EnvironmentStore::list(&disabled, foreign.clone())
+        .await?
+        .is_empty());
     let error = disabled
         .resolve_run_defaults(scope.clone(), &mut *lab.pool.acquire().await?)
         .await
@@ -74,10 +78,18 @@ async fn environment_defaults_follow_storage_and_local_provider_policy()
     );
 
     let local = environment_id("local")?;
-    assert_eq!(enabled.list(scope.clone()).await?[0].id, local);
-    assert_eq!(enabled.get(scope.clone(), local.clone()).await?.id, local);
+    assert_eq!(
+        EnvironmentStore::list(&enabled, scope.clone()).await?[0].id,
+        local
+    );
+    assert_eq!(
+        EnvironmentStore::get(&enabled, scope.clone(), local.clone())
+            .await?
+            .id,
+        local
+    );
     assert!(matches!(
-        disabled.get(scope.clone(), local.clone()).await,
+        EnvironmentStore::get(&disabled, scope.clone(), local.clone()).await,
         Err(ConfigurationError::NotFound { .. })
     ));
     let error = disabled
@@ -103,21 +115,31 @@ async fn environment_defaults_follow_storage_and_local_provider_policy()
     );
 
     let default_id = environment_id("default")?;
-    let default = enabled
-        .create(scope.clone(), default_id.clone(), environment_settings())
-        .await?;
+    let default = EnvironmentStore::create(
+        &enabled,
+        scope.clone(),
+        default_id.clone(),
+        environment_settings(),
+    )
+    .await?;
     assert!(matches!(
-        enabled.get(foreign.clone(), default_id.clone()).await,
+        EnvironmentStore::get(&enabled, foreign.clone(), default_id.clone()).await,
         Err(ConfigurationError::NotFound { .. })
     ));
-    assert!(disabled.list(foreign.clone()).await?.is_empty());
-    let ids = enabled
-        .list(scope.clone())
+    assert!(
+        EnvironmentStore::list(&disabled, foreign.clone())
+            .await?
+            .is_empty()
+    );
+    let ids = EnvironmentStore::list(&enabled, scope.clone())
         .await?
         .iter()
-        .map(|environment| environment.id.as_str())
+        .map(|environment| environment.id.clone())
         .collect::<Vec<_>>();
-    assert_eq!(ids, ["default", "local"]);
+    assert_eq!(
+        ids.iter().map(ConfigurationId::as_str).collect::<Vec<_>>(),
+        ["default", "local"]
+    );
     assert_eq!(
         disabled
             .resolve_run_defaults(scope.clone(), &mut *lab.pool.acquire().await?)
@@ -127,21 +149,37 @@ async fn environment_defaults_follow_storage_and_local_provider_policy()
         1
     );
 
-    enabled
-        .delete(scope.clone(), default_id.clone(), default.revision.clone())
-        .await?;
-    assert!(disabled.list(scope.clone()).await?.is_empty());
-    assert_eq!(enabled.list(scope.clone()).await?.len(), 1);
+    EnvironmentStore::delete(
+        &enabled,
+        scope.clone(),
+        default_id.clone(),
+        default.revision.clone(),
+    )
+    .await?;
+    assert!(
+        EnvironmentStore::list(&disabled, scope.clone())
+            .await?
+            .is_empty()
+    );
+    assert_eq!(
+        EnvironmentStore::list(&enabled, scope.clone())
+            .await?
+            .len(),
+        1
+    );
     assert!(matches!(
         disabled
             .resolve_run_defaults(scope.clone(), &mut *lab.pool.acquire().await?)
             .await,
         Err(ConfigurationError::RunEnvironment(id)) if id == "default"
     ));
-    enabled
-        .create(scope.clone(), default_id, environment_settings())
-        .await?;
-    assert_eq!(disabled.list(scope.clone()).await?.len(), 1);
+    EnvironmentStore::create(&enabled, scope.clone(), default_id, environment_settings()).await?;
+    assert_eq!(
+        EnvironmentStore::list(&disabled, scope.clone())
+            .await?
+            .len(),
+        1
+    );
     lab.finish().await
 }
 
@@ -152,46 +190,50 @@ async fn mcp_store_isolates_tenants_checks_cas_and_redacts_secrets() -> Result<(
         return Ok(());
     };
     let project_id = Uuid::new_v4();
-    let scope = scope("org-a", project_id);
-    let foreign = scope("org-a", Uuid::new_v4());
+    let scope = project_scope("org-a", project_id);
+    let foreign = project_scope("org-a", Uuid::new_v4());
     let store = PgConfigurationStore::new(lab.pool.clone(), false);
     let id = mcp_id("fixture")?;
-    let created = store
-        .create(
-            scope.clone(),
-            id.clone(),
-            mcp_replacement("private", "first-secret"),
-        )
-        .await?;
+    let created = McpServerStore::create(
+        &store,
+        scope.clone(),
+        id.clone(),
+        mcp_replacement("private", "first-secret"),
+    )
+    .await?;
 
-    assert!(store.list(foreign.clone()).await?.is_empty());
+    assert!(
+        McpServerStore::list(&store, foreign.clone())
+            .await?
+            .is_empty()
+    );
     assert!(matches!(
-        store.get(foreign.clone(), id.clone()).await,
+        McpServerStore::get(&store, foreign.clone(), id.clone()).await,
         Err(ConfigurationError::NotFound { .. })
     ));
     let stale = "0".repeat(64).parse()?;
     assert!(matches!(
-        store
-            .replace(
-                scope.clone(),
-                id.clone(),
-                stale,
-                mcp_replacement("stale", "stale-secret"),
-            )
-            .await,
-        Err(ConfigurationError::StaleRevision { .. })
-    ));
-    let replaced = store
-        .replace(
+        McpServerStore::replace(
+            &store,
             scope.clone(),
             id.clone(),
-            created.revision,
-            mcp_replacement("current", "current-secret"),
+            stale,
+            mcp_replacement("stale", "stale-secret"),
         )
-        .await?;
+        .await,
+        Err(ConfigurationError::StaleRevision { .. })
+    ));
+    let replaced = McpServerStore::replace(
+        &store,
+        scope.clone(),
+        id.clone(),
+        created.revision,
+        mcp_replacement("current", "current-secret"),
+    )
+    .await?;
     assert_ne!(replaced.revision.as_str(), "0".repeat(64));
 
-    let stored = store.get(scope.clone(), id).await?;
+    let stored = McpServerStore::get(&store, scope.clone(), id).await?;
     let view = serde_json::to_value(McpServerView::from(&stored))?;
     assert_eq!(view["display_name"], "current");
     assert_eq!(view["transport"]["env_keys"], serde_json::json!(["TOKEN"]));
@@ -199,13 +241,13 @@ async fn mcp_store_isolates_tenants_checks_cas_and_redacts_secrets() -> Result<(
     assert!(!rendered.contains("current-secret"));
     assert!(!rendered.contains("first-secret"));
 
-    store
-        .create(
-            scope.clone(),
-            environment_id("default")?,
-            environment_settings(),
-        )
-        .await?;
+    EnvironmentStore::create(
+        &store,
+        scope.clone(),
+        environment_id("default")?,
+        environment_settings(),
+    )
+    .await?;
     let snapshot = store
         .resolve_run_defaults(scope.clone(), &mut *lab.pool.acquire().await?)
         .await?;

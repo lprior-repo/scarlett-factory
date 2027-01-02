@@ -1,4 +1,135 @@
 use super::*;
+use replay_db_rs::{ReplayDb, ToolPaths};
+use sqlx::PgPool;
+use std::error::Error;
+use uuid::Uuid;
+
+type TestResult<T = ()> = Result<T, Box<dyn Error + Send + Sync>>;
+
+async fn abort_fixture(instance: usize) -> TestResult<(ReplayDb, PgPool, Uuid)> {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let pool = PgPool::connect(&db.url()).await?;
+    sqlx::raw_sql(include_str!("../../../../migrations/0482-agent-thread-leases.sql"))
+        .execute(&pool)
+        .await?;
+    lease::register_pool(instance, &pool);
+    Ok((db, pool, Uuid::new_v4()))
+}
+
+async fn seed_scoped_lease(
+    pool: &PgPool,
+    org_id: &str,
+    project_id: Uuid,
+    agent_id: &str,
+    resource_id: Option<&str>,
+    thread_id: &str,
+    run_id: &str,
+) -> TestResult {
+    lease::acquire_scoped(
+        pool,
+        Some((org_id, project_id)),
+        agent_id,
+        resource_id,
+        thread_id,
+        run_id,
+    )
+    .await
+    .map_err(|_| "scoped lease acquisition failed")?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn scoped_thread_abort_flags_lease_without_legacy_lookup() -> TestResult {
+    let (_db, pool, project_id) = abort_fixture(9951).await?;
+    seed_scoped_lease(
+        &pool,
+        "abort-org",
+        project_id,
+        "agent-scoped-abort",
+        Some("resource-scoped-abort"),
+        "thread-scoped-abort",
+        "run-scoped-abort",
+    )
+    .await?;
+    assert!(
+        !abort_thread_scoped(
+            9951,
+            ("abort-org", project_id),
+            "agent-scoped-abort",
+            Some("resource-scoped-abort"),
+            "thread-scoped-abort",
+            Some("run-scoped-abort"),
+            false,
+        )
+        .await?
+    );
+    let aborted: bool = sqlx::query_scalar(
+        "SELECT abort_requested FROM public.scarlett_agent_thread_leases \
+         WHERE org_id=$1 AND project_id=$2 AND agent_id=$3 AND resource_id=$4 \
+         AND thread_id=$5 AND run_id=$6",
+    )
+    .bind("abort-org")
+    .bind(project_id)
+    .bind("agent-scoped-abort")
+    .bind("resource-scoped-abort")
+    .bind("thread-scoped-abort")
+    .bind("run-scoped-abort")
+    .fetch_one(&pool)
+    .await?;
+    assert!(aborted);
+    Ok(())
+}
+
+#[tokio::test]
+async fn scoped_run_abort_flags_only_matching_authenticated_scope() -> TestResult {
+    let (_db, pool, project_id) = abort_fixture(9952).await?;
+    seed_scoped_lease(
+        &pool,
+        "abort-org",
+        project_id,
+        "agent-scoped-run-abort",
+        None,
+        "thread-scoped-run-abort",
+        "run-scoped-target",
+    )
+    .await?;
+    seed_scoped_lease(
+        &pool,
+        "other-abort-org",
+        project_id,
+        "agent-scoped-run-abort",
+        None,
+        "thread-other-run-abort",
+        "run-scoped-target",
+    )
+    .await?;
+    assert_eq!(
+        abort_run_scoped(
+            9952,
+            ("abort-org", project_id),
+            "agent-scoped-run-abort",
+            "run-scoped-target",
+        )
+        .await?,
+        None
+    );
+    let rows: Vec<(String, bool)> = sqlx::query_as(
+        "SELECT org_id, abort_requested FROM public.scarlett_agent_thread_leases \
+         WHERE agent_id=$1 AND run_id=$2 ORDER BY org_id",
+    )
+    .bind("agent-scoped-run-abort")
+    .bind("run-scoped-target")
+    .fetch_all(&pool)
+    .await?;
+    assert_eq!(
+        rows,
+        vec![
+            ("abort-org".to_owned(), true),
+            ("other-abort-org".to_owned(), false),
+        ]
+    );
+    Ok(())
+}
 #[tokio::test]
 async fn deferred_runs_are_fifo_and_stale_completion_cannot_clear_handoff() {
     let key = ThreadKey::new(

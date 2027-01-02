@@ -43,7 +43,10 @@ pub(crate) fn content_text(content: &JsValue) -> String {
 }
 
 pub(crate) fn parse_content(text: &str) -> JsValue {
-    parse_js(text).unwrap_or_else(|| JsValue::string(text))
+    match parse_js(text) {
+        Some(value) => value,
+        None => JsValue::string(text),
+    }
 }
 
 pub(crate) fn content_value(content: &JsValue) -> JsValue {

@@ -6,6 +6,7 @@ use super::*;
 use crate::units::{
     ProjectReads, factory_request_auth::RequestAuth, factory_session_workspace::Mappings,
 };
+use scarlett_runtime::session_runtime::workspace_scope::WorkspaceScope;
 
 #[path = "factory-mounted-contracts/githubpublish.rs"]
 mod githubpublish;
@@ -320,7 +321,16 @@ async fn mounted_workspace_start_materializes_exact_pin_and_retires() -> TestRes
         (StatusCode::OK, json!({"removed":true}))
     );
     absent(&router).await?;
-    assert!(native.storage.sessions.registered_workspace(KEY).is_none());
+    assert!(
+        native
+            .storage
+            .sessions
+            .registered_workspace(
+                KEY,
+                &WorkspaceScope::new("local", uuid::Uuid::parse_str(PROJECT)?, "local"),
+            )
+            .is_none()
+    );
     assert!(!native.checkout().exists());
     Ok(())
 }
@@ -336,6 +346,7 @@ async fn mounted_workspace_revision_identity_fences_recycled_registration() -> T
         (StatusCode::OK, json!({"started": true}))
     );
     let auth = RequestAuth {
+        project_id: Some(uuid::Uuid::parse_str(PROJECT)?),
         user_id: "local".to_owned(),
         org_id: "local".to_owned(),
     };
@@ -515,7 +526,16 @@ async fn mounted_workspace_restart_does_not_publish_when_cleanup_exceeds_depth_l
         )
     );
     absent(&fresh).await?;
-    assert!(native.storage.sessions.registered_workspace(KEY).is_none());
+    assert!(
+        native
+            .storage
+            .sessions
+            .registered_workspace(
+                KEY,
+                &WorkspaceScope::new("local", uuid::Uuid::parse_str(PROJECT)?, "local"),
+            )
+            .is_none()
+    );
     assert_eq!(fs::read(preserved)?, b"beyond cleanup bound");
 
     fs::remove_dir_all(deep_root)?;
