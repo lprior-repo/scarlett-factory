@@ -155,6 +155,9 @@ fn body_limit(method: &Method, path: &str) -> Option<usize> {
     ) {
         return None;
     }
+    if let Some(operation) = super::parity::find(method, path) {
+        return Some(operation.body_limit);
+    }
     let limited_observability_route = matches!(
         path,
         "/api/observability/traces/delete"
