@@ -304,10 +304,7 @@ pub fn format_observer_date(ms: i64, zone: ObserverZone) -> String {
     let local = LocalTime::new(ms, zone);
     format!(
         "{} {} {}",
-        match MONTHS.get(local.month_index()) {
-            Some(month) => *month,
-            None => "Jan",
-        },
+        MONTHS[local.month_index()],
         local.day,
         local.era_free_year()
     )
@@ -379,10 +376,7 @@ impl LocalTime {
     }
 
     fn month_index(&self) -> usize {
-        match usize::try_from(self.month - 1) {
-            Ok(index) => index,
-            Err(_) => 0,
-        }
+        usize::try_from(self.month - 1).unwrap_or(0)
     }
 
     fn era_free_year(&self) -> i64 {
@@ -511,22 +505,8 @@ pub fn format_js_date_string_in_zone(
     let (year, month, day) = civil_from_days(local_days);
     let ms_of_day = local.rem_euclid(DAY_MS);
     let name = icu_name(zone, epoch_ms)?;
-    let weekday_index = match usize::try_from(local_days.rem_euclid(7)) {
-        Ok(index) => index,
-        Err(_) => 0,
-    };
-    let month_index = match usize::try_from(month - 1) {
-        Ok(index) => index,
-        Err(_) => 0,
-    };
-    let weekday = match WEEKDAYS.get(weekday_index) {
-        Some(weekday) => *weekday,
-        None => "Thu",
-    };
-    let month_name = match MONTHS.get(month_index) {
-        Some(month) => *month,
-        None => "Jan",
-    };
+    let weekday = WEEKDAYS[usize::try_from(local_days.rem_euclid(7)).unwrap_or(0)];
+    let month_name = MONTHS[usize::try_from(month - 1).unwrap_or(0)];
     let hour = ms_of_day / 3_600_000;
     let minute = (ms_of_day / 60_000) % 60;
     let second = (ms_of_day / 1000) % 60;

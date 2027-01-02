@@ -69,12 +69,17 @@ fn apply_ops_in_place(tasks: &mut Vec<Value>, ops: &[DeltaOp]) -> Result<(), Typ
                 }
             }
             DeltaOp::Add { task } | DeltaOp::Update { task } => {
-                match position(tasks, prop(Some(task), "id")?)? {
-                    Some(index) => match tasks.get_mut(index) {
-                        Some(current) => *current = task.clone(),
-                        None => tasks.push(task.clone()),
-                    },
-                    None => tasks.push(task.clone()),
+                let id = prop(Some(task), "id")?;
+                let mut replaced = false;
+                for current in tasks.iter_mut() {
+                    if strict_eq(prop(Some(current), "id")?, id) {
+                        *current = task.clone();
+                        replaced = true;
+                        break;
+                    }
+                }
+                if !replaced {
+                    tasks.push(task.clone());
                 }
             }
         }

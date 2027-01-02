@@ -4,7 +4,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::rc::{Rc, Weak};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LockResult, Mutex, MutexGuard};
 use std::task::{Context, Poll, Wake, Waker};
 
 use super::types::{BoardDescription, Fut};
@@ -12,6 +12,13 @@ use super::types::{BoardDescription, Fut};
 pub type LoadResult = Result<Rc<BoardDescription>, String>;
 
 type Entry = (usize, u64);
+
+fn recover<'a, T>(result: LockResult<MutexGuard<'a, T>>) -> MutexGuard<'a, T> {
+    match result {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    }
+}
 
 #[derive(Default)]
 struct Core {
@@ -31,15 +38,16 @@ impl Wake for TaskWake {
     }
 
     fn wake_by_ref(self: &Arc<Self>) {
-        if let Ok(mut queue) = self.core.queue.lock()
-            && !queue.contains(&self.entry)
         {
-            queue.push_back(self.entry);
+            let mut queue = recover(self.core.queue.lock());
+            if !queue.contains(&self.entry) {
+                queue.push_back(self.entry);
+            }
         }
         if self.core.busy.load(Ordering::Acquire) == 0 {
-            let callers = match self.core.outer.lock() {
-                Ok(mut callers) => std::mem::take(&mut *callers),
-                Err(_) => return,
+            let callers = {
+                let mut callers = recover(self.core.outer.lock());
+                std::mem::take(&mut *callers)
             };
             for caller in callers {
                 caller.wake();
@@ -197,16 +205,17 @@ impl Sched {
         if self.core.busy.load(Ordering::Acquire) != 0 {
             return;
         }
-        if let Ok(mut callers) = self.core.outer.lock()
-            && !callers.iter().any(|known| known.will_wake(caller))
         {
-            callers.push(caller.clone());
+            let mut callers = recover(self.core.outer.lock());
+            if !callers.iter().any(|known| known.will_wake(caller)) {
+                callers.push(caller.clone());
+            }
         }
         self.core.busy.fetch_add(1, Ordering::AcqRel);
         loop {
-            let next = match self.core.queue.lock() {
-                Ok(mut queue) => queue.pop_front(),
-                Err(_) => break,
+            let next = {
+                let mut queue = recover(self.core.queue.lock());
+                queue.pop_front()
             };
             match next {
                 Some(entry) => self.poll_entry(entry),

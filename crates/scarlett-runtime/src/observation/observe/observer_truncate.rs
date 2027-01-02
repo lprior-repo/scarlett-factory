@@ -57,13 +57,12 @@ impl<'a> PrefixCounter<'a> {
                 && matches!(ch, ' ' | '\n' | '\t' | '\r')
                 && previous.is_some_and(|p| p.is_ascii_alphanumeric())
             {
-                if let Some(chunk) = text.get(chunk_start..byte) {
-                    running += token_count(chunk);
-                    cuts.push(byte);
-                    tokens_before.push(running);
-                    chunk_start = byte;
-                    chunk_start_units = units;
-                }
+                let chunk = text.split_at(byte).0.split_at(chunk_start).1;
+                running += token_count(chunk);
+                cuts.push(byte);
+                tokens_before.push(running);
+                chunk_start = byte;
+                chunk_start_units = units;
             }
             units += ch.len_utf16();
             previous = Some(ch);
@@ -76,18 +75,16 @@ impl<'a> PrefixCounter<'a> {
     }
 
     fn count(&self, end: usize, suffix: &str) -> i64 {
-        let Some((&cut, &before)) = self
-            .cuts
-            .iter()
-            .zip(&self.tokens_before)
-            .rev()
-            .find(|(cut, _)| *cut <= end)
-        else {
-            return 0;
-        };
-        let Some(rest) = self.text.get(cut..end) else {
-            return before;
-        };
+        let mut cut = 0;
+        let mut before = 0;
+        for (&candidate, &tokens) in self.cuts.iter().zip(&self.tokens_before) {
+            if candidate > end {
+                break;
+            }
+            cut = candidate;
+            before = tokens;
+        }
+        let rest = self.text.split_at(end).0.split_at(cut).1;
         let tail = format!("{rest}{suffix}");
         before + token_count(&tail)
     }
@@ -135,10 +132,8 @@ pub fn truncate_string_by_tokens(text: &str, max_tokens: u64) -> Cow<'_, str> {
         }
     }
     let (visible_end, suffix, _) = best;
-    match text.get(..visible_end) {
-        Some(visible) => Cow::Owned(format!("{visible}{suffix}")),
-        None => Cow::Borrowed(text),
-    }
+    let (visible, _) = text.split_at(visible_end);
+    Cow::Owned(format!("{visible}{suffix}"))
 }
 
 pub fn format_tool_result_for_observer(value: &Value, max_tokens: Option<u64>) -> String {

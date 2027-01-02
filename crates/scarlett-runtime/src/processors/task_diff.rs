@@ -33,9 +33,9 @@ pub fn diff_tasks(
     current: &[Value],
     shared: bool,
 ) -> Result<Vec<DeltaOp>, TypeError> {
-    let mut prior_by_id: HashMap<Key, usize> = HashMap::new();
+    let mut prior_by_id: HashMap<Key, &Value> = HashMap::new();
     for (index, task) in prior.iter().enumerate() {
-        prior_by_id.insert(key_of(prop(Some(task), "id")?, Some(index)), index);
+        prior_by_id.insert(key_of(prop(Some(task), "id")?, Some(index)), task);
     }
     let mut current_keys = Vec::with_capacity(current.len());
     for (index, task) in current.iter().enumerate() {
@@ -48,10 +48,7 @@ pub fn diff_tasks(
     for (task, key) in current.iter().zip(&current_keys) {
         match prior_by_id.get(key) {
             None => ops.push(DeltaOp::Add { task: task.clone() }),
-            Some(&before) => {
-                let Some(previous) = prior.get(before) else {
-                    continue;
-                };
+            Some(previous) => {
                 if fingerprint(previous)? != fingerprint(task)? {
                     ops.push(DeltaOp::Update { task: task.clone() });
                 }

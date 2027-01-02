@@ -9,10 +9,7 @@ pub fn safe_slice_units(text: &str, max_units: usize) -> &str {
     for (index, ch) in text.char_indices() {
         units += ch.len_utf16();
         if units > max_units {
-            return match text.get(..index) {
-                Some(head) => head,
-                None => text,
-            };
+            return text.split_at(index).0;
         }
     }
     text
