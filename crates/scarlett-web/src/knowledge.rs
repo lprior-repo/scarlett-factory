@@ -33,6 +33,7 @@ impl Page {
         match (self.child_count, self.child_count_capped) {
             (Some(0), _) => None,
             (Some(count), Some(true)) => Some(format!("{count}+ children")),
+            (Some(1), _) => Some("1 child".into()),
             (Some(count), _) => Some(format!("{count} children")),
             (None, _) => Some("children".into()),
         }
@@ -664,6 +665,76 @@ fn ActivityPane(project_id: String, mut selected: Signal<Option<String>>) -> Ele
                     if feed.next_cursor.is_some() { p { class: "warning", "Older activity is not shown." } }
                 },
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Page;
+
+    fn page_with_children(count: Option<usize>, capped: Option<bool>) -> Page {
+        Page {
+            id: String::new(),
+            is_scope: false,
+            address: None,
+            display_label: None,
+            name: String::new(),
+            description: None,
+            body: None,
+            child_count: count,
+            child_count_capped: capped,
+        }
+    }
+
+    #[test]
+    fn exact_one_without_capped_flag_is_singular() {
+        assert_eq!(
+            page_with_children(Some(1), None)
+                .children_label()
+                .as_deref(),
+            Some("1 child")
+        );
+    }
+
+    #[test]
+    fn exact_one_with_false_capped_flag_is_singular() {
+        assert_eq!(
+            page_with_children(Some(1), Some(false))
+                .children_label()
+                .as_deref(),
+            Some("1 child")
+        );
+    }
+
+    #[test]
+    fn other_child_count_labels_preserve_existing_semantics() {
+        for capped in [None, Some(false), Some(true)] {
+            assert_eq!(page_with_children(Some(0), capped).children_label(), None);
+            assert_eq!(
+                page_with_children(None, capped).children_label().as_deref(),
+                Some("children")
+            );
+        }
+        assert_eq!(
+            page_with_children(Some(1), Some(true))
+                .children_label()
+                .as_deref(),
+            Some("1+ children")
+        );
+        for count in [2, usize::MAX] {
+            let exact = format!("{count} children");
+            let lower = format!("{count}+ children");
+            for capped in [None, Some(false)] {
+                assert_eq!(
+                    page_with_children(Some(count), capped).children_label(),
+                    Some(exact.clone())
+                );
+            }
+            assert_eq!(
+                page_with_children(Some(count), Some(true)).children_label(),
+                Some(lower)
+            );
         }
     }
 }
