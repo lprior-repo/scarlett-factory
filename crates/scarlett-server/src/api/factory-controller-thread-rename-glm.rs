@@ -311,6 +311,7 @@ mod tests {
     use scarlett_runtime::live_sessions::live_runs::LiveRunRegistry;
 
     use tokio::time::timeout;
+    use uuid::Uuid;
 
     #[tokio::test]
     #[ignore = "requires the disposable PostgreSQL oracle"]
