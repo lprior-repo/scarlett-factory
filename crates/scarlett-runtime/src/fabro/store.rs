@@ -556,8 +556,9 @@ async fn lock_run_row(
 ) -> Result<(), StoreError> {
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))")
         .bind(
-            serde_json::to_string(&(&scope.org_id, &scope.project_id, scope.run_id))
-                .expect("run scope strings serialize"),
+            serde_json::to_string(&(&scope.org_id, &scope.project_id, scope.run_id)).map_err(
+                |error| StoreError::InvalidData(format!("run scope does not serialize: {error}")),
+            )?,
         )
         .execute(&mut **transaction)
         .await?;
@@ -714,7 +715,7 @@ fn crockford_base32(bytes: &[u8; 16]) -> String {
         *digit = ALPHABET[(value & 31) as usize];
         value >>= 5;
     }
-    String::from_utf8(encoded.to_vec()).expect("Crockford base32 is ASCII")
+    encoded.into_iter().map(char::from).collect()
 }
 
 #[cfg(test)]

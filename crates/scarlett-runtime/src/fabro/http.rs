@@ -233,11 +233,13 @@ async fn request_context(
     next: axum::middleware::Next,
 ) -> Response {
     let request_id = Uuid::new_v4().to_string();
+    let Ok(request_id_header) = HeaderValue::from_str(&request_id) else {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    };
     let mut response = next.run(request).await;
-    response.headers_mut().insert(
-        "x-request-id",
-        HeaderValue::from_str(&request_id).expect("UUID is a valid header value"),
-    );
+    response
+        .headers_mut()
+        .insert("x-request-id", request_id_header);
     with_request_id(response, request_id).await
 }
 
@@ -300,10 +302,14 @@ async fn with_request_id(response: Response, request_id: String) -> Response {
         );
     }
     let bytes = serde_json::to_vec(&value).map(Bytes::from).unwrap_or(bytes);
-    parts.headers.insert(
-        header::CONTENT_LENGTH,
-        HeaderValue::from_str(&bytes.len().to_string()).expect("content length is valid"),
-    );
+    match HeaderValue::from_str(&bytes.len().to_string()) {
+        Ok(value) => {
+            parts.headers.insert(header::CONTENT_LENGTH, value);
+        }
+        Err(_) => {
+            parts.headers.remove(header::CONTENT_LENGTH);
+        }
+    }
     Response::from_parts(parts, Body::from(bytes))
 }
 
