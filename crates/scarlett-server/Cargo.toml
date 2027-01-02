@@ -74,7 +74,7 @@ toml_edit = "0.25"
 tower = { version = "0.5", default-features = false, features = ["util"] }
 tracing = { version = "0.1", features = ["attributes"] }
 tracing-subscriber = { workspace = true }
-ulid = "1"
+ulid = { version = "1", features = ["serde"] }
 url = "2.5.9"
 uuid = { version = "1", features = ["v4"] }
 

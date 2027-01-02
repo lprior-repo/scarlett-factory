@@ -350,7 +350,8 @@ impl AsyncTurn<'_, '_, '_> {
             self.push_stored_assistant(batch, parts);
         }
         if let Some(id) = self.live.take() {
-            self.emit(json!({"type":"message_end","id":id}))
+            let event = self.end_assistant_message(&id);
+            self.emit(event)
                 .await
                 .map_err(ControllerRoundError::Direct)?;
         }
@@ -500,7 +501,8 @@ impl AsyncTurn<'_, '_, '_> {
         };
         parts.extend(std::mem::take(&mut batch.stored));
         self.push_stored_assistant(batch, parts);
-        self.emit(json!({"type":"message_end","id":batch.mid}))
+        let event = self.end_assistant_message(&batch.mid);
+        self.emit(event)
             .await
             .map_err(ControllerRoundError::Direct)?;
         self.live = None;
@@ -524,7 +526,8 @@ impl AsyncTurn<'_, '_, '_> {
                 live: batch.base + batch.call_count,
             });
         } else {
-            self.emit(json!({"type":"message_end","id":batch.mid}))
+            let event = self.end_assistant_message(&batch.mid);
+            self.emit(event)
                 .await
                 .map_err(ControllerRoundError::Direct)?;
             self.live = None;

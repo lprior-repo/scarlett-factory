@@ -152,7 +152,7 @@ async fn create_skill(
     about: String,
     text: String,
     workspace: Option<String>,
-    signals: SkillSignals,
+    mut signals: SkillSignals,
     on_created: EventHandler<()>,
 ) {
     let files = skill_files(&title, &text);
@@ -164,7 +164,7 @@ async fn create_skill(
             json!({
                 "name": title,
                 "description": about,
-                "visibility": if signals.public() { "public" } else { "private" },
+                "visibility": if (signals.public)() { "public" } else { "private" },
                 "instructions": text,
                 "files": files,
             }),
