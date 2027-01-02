@@ -19,12 +19,20 @@ pub struct Measured {
     pub load1: String,
 }
 
+pub const CONCURRENCY: usize = 1;
+
 pub trait Operation {
     fn once(&mut self, index: usize, salt: u64) -> impl Future<Output = Result<u64>>;
 }
 
-pub async fn measure(plan: Plan, seed: &mut Seed, operation: &mut impl Operation) -> Result<Measured> {
-    assert!(plan.samples > 0);
+pub async fn measure(
+    plan: Plan,
+    seed: &mut Seed,
+    operation: &mut impl Operation,
+) -> Result<Measured> {
+    if plan.samples == 0 {
+        return Err(BenchError::Engine(String::from("no samples requested")));
+    }
     for index in 0..plan.warmup {
         operation.once(index, seed.next()).await?;
     }
@@ -32,8 +40,12 @@ pub async fn measure(plan: Plan, seed: &mut Seed, operation: &mut impl Operation
     for index in 0..plan.samples {
         nanos.push(operation.once(plan.warmup + index, seed.next()).await?);
     }
-    let summary = summarize(nanos)
-        .ok_or_else(|| BenchError::Engine(String::from("no samples collected")))?;
+    let summary =
+        summarize(nanos).ok_or_else(|| BenchError::Engine(String::from("no samples collected")))?;
     let load1 = crate::report::load1()?;
-    Ok(Measured { plan, summary, load1 })
+    Ok(Measured {
+        plan,
+        summary,
+        load1,
+    })
 }
