@@ -18,15 +18,6 @@ const SCOPED_THREAD_SQL: &str = r#"SELECT 1 FROM scarlett_threads WHERE "resourc
     AND NOT COALESCE(metadata @> '{"forkedSubagent":true}'::jsonb, false)
     LIMIT 1"#;
 
-pub(super) async fn interrupt_current(
-    registry: &Registry,
-    storage: &ProjectReads,
-    session_id: &str,
-    runtime: Option<&super::TurnRuntime>,
-) -> Result<(), Response> {
-    interrupt_current_in(registry, storage, session_id, runtime, None).await
-}
-
 pub(super) async fn interrupt_current_in(
     registry: &Registry,
     storage: &ProjectReads,

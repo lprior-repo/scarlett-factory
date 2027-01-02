@@ -680,15 +680,6 @@ pub(super) enum SignalBindingState {
     Changed,
 }
 
-pub(super) async fn prepare_signal_binding(
-    registry: &Registry,
-    storage: &ProjectReads,
-    session_id: &str,
-    expected: Option<&SignalBinding>,
-) -> Result<SignalBindingState, CreateError> {
-    prepare_signal_binding_in(registry, storage, session_id, expected, None).await
-}
-
 pub(super) async fn prepare_signal_binding_in(
     registry: &Registry,
     storage: &ProjectReads,
