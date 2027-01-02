@@ -8,9 +8,21 @@ use super::budget::reserve_batch;
 
 const DEADLOCK_RETRIES: u8 = 3;
 
-const SIZE_SQL: &str = "(SELECT coalesce(sum(pg_column_size(x.body)), 0) FROM flow.record x WHERE x.run_id = r.run_id) \
-     + (SELECT coalesce(sum(pg_column_size(x.body)), 0) FROM flow.step x WHERE x.run_id = r.run_id) \
-     + (SELECT coalesce(sum(pg_column_size(x.state)), 0) FROM flow.snapshot x WHERE x.run_id = r.run_id)";
+const SIZE_SQL: &str = "pg_column_size(r) \
+     + (SELECT coalesce(sum(pg_column_size(x)), 0) FROM flow.record x WHERE x.run_id = r.run_id) \
+     + (SELECT coalesce(sum(pg_column_size(x)), 0) FROM flow.snapshot x WHERE x.run_id = r.run_id) \
+     + (SELECT coalesce(sum(pg_column_size(x)), 0) FROM flow.inbox x WHERE x.run_id = r.run_id) \
+     + (SELECT coalesce(sum(pg_column_size(x)), 0) FROM flow.step x WHERE x.run_id = r.run_id) \
+     + (SELECT coalesce(sum(pg_column_size(x)), 0) FROM flow.timer x WHERE x.run_id = r.run_id) \
+     + (SELECT coalesce(sum(pg_column_size(x)), 0) FROM flow.scope x WHERE x.run_id = r.run_id) \
+     + (SELECT coalesce(sum(pg_column_size(x)), 0) FROM flow.rejection x WHERE x.run_id = r.run_id) \
+     + (SELECT coalesce(sum(pg_column_size(x)), 0) FROM flow.rejection_overflow x WHERE x.run_id = r.run_id) \
+     + (SELECT coalesce(sum(pg_column_size(x)), 0) FROM flow.run_stream x WHERE x.run_id = r.run_id) \
+     + (SELECT coalesce(sum(pg_column_size(x)), 0) FROM flow.model_receipt x WHERE x.run_id = r.run_id) \
+     + (SELECT coalesce(sum(pg_column_size(x)), 0) FROM flow.effect_receipt x WHERE x.run_id = r.run_id) \
+     + (SELECT coalesce(sum(pg_column_size(x)), 0) FROM public.scarlett_api_runs x WHERE x.run_id = r.run_id) \
+     + (SELECT coalesce(sum(pg_column_size(x)), 0) FROM public.scarlett_api_run_alias x WHERE x.run_id = r.run_id) \
+     + (SELECT coalesce(sum(pg_column_size(x)), 0) FROM public.scarlett_api_run_records x WHERE x.run_id = r.run_id)";
 
 const PROJECT_RUNS_SQL: &str = "SELECT r.run_id, r.status, \
      (extract(epoch FROM r.created_at) * 1000000)::bigint AS created_us, \

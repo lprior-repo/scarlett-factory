@@ -4,6 +4,7 @@ use scarlett_runtime::flow::store::prune::{
     Pruned, RunCounts, StoredStatus, host_usage, project_run_counts, project_runs, prune_run,
     prune_runs,
 };
+use serde_json::json;
 use sqlx::PgPool;
 use std::time::Duration;
 use uuid::Uuid;
@@ -206,6 +207,56 @@ async fn batch_pruning_returns_actual_sizes_and_mixed_outcomes() -> TestResult {
     assert_eq!(results[2].size_bytes, 0);
     assert_eq!(stored(&pool, removed).await?, (false, false));
     assert_eq!(stored(&pool, protected).await?, (true, true));
+    Ok(())
+}
+
+#[tokio::test]
+async fn retained_start_inbox_and_result_are_included_in_reclaimed_bytes() -> TestResult {
+    let pool = pool().await?;
+    let scope = scope("demo")?;
+    let mut start_request = request("retained-input", "retained-input");
+    start_request.context = json!({"padding": "x".repeat(16 * 1024)});
+    let run = start(&pool, &scope, start_request).await?.id;
+    sqlx::query(FINISH).bind(run).execute(&pool).await?;
+    sqlx::query("UPDATE flow.inbox SET applied_at = now() WHERE run_id = $1")
+        .bind(run)
+        .execute(&pool)
+        .await?;
+    let result = vec![0x5a; 8 * 1024];
+    sqlx::query("UPDATE flow.run SET result = $2 WHERE run_id = $1")
+        .bind(run)
+        .bind(&result)
+        .execute(&pool)
+        .await?;
+    let inbox_bytes: i32 =
+        sqlx::query_scalar("SELECT pg_column_size(body) FROM flow.inbox WHERE run_id = $1")
+            .bind(run)
+            .fetch_one(&pool)
+            .await?;
+    let other_payload_rows: i64 = sqlx::query_scalar(
+        "SELECT (SELECT count(*) FROM flow.record WHERE run_id = $1)
+              + (SELECT count(*) FROM flow.step WHERE run_id = $1)
+              + (SELECT count(*) FROM flow.snapshot WHERE run_id = $1)",
+    )
+    .bind(run)
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(other_payload_rows, 0);
+    let inbox_bytes = u64::try_from(inbox_bytes)?;
+    assert!(inbox_bytes >= 16 * 1024);
+
+    let planned = project_runs(&pool, "acme", "demo").await?;
+    let planned = planned
+        .iter()
+        .find(|candidate| candidate.id() == run)
+        .ok_or("retained-input run missing")?;
+    let minimum_bytes = inbox_bytes + u64::try_from(result.len())?;
+    assert!(planned.size_bytes() >= minimum_bytes);
+    let pruned = prune_runs(&pool, "acme", "demo", &[run]).await?;
+    assert_eq!(pruned.len(), 1);
+    assert_eq!(pruned[0].outcome, Pruned::Removed);
+    assert_eq!(pruned[0].size_bytes, planned.size_bytes());
+    assert!(pruned[0].size_bytes >= minimum_bytes);
     Ok(())
 }
 
