@@ -1330,7 +1330,8 @@ fn parse_path(path: &str) -> Option<(&str, &str)> {
     if agent_id.contains('/') {
         return None;
     }
-    (!action.contains('/') || action == "stream/ui").then_some((agent_id, action))
+    (!action.contains('/') || action == "stream/ui" || action == "network/approval")
+        .then_some((agent_id, action))
 }
 
 fn plain_not_found(headers: &HeaderMap) -> Response {

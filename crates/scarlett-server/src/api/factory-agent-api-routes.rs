@@ -141,4 +141,12 @@ pub(super) fn router() -> Router<Original> {
             "/api/agents/{agent_id}/network/approval",
             post(factory_scarlett_api_agent_generate::network::decide),
         )
+        .route(
+            "/api/agents/{agent_id}/approve-network-tool-call",
+            post(factory_scarlett_api_agent_generate::network::decide),
+        )
+        .route(
+            "/api/agents/{agent_id}/decline-network-tool-call",
+            post(factory_scarlett_api_agent_generate::network::decide),
+        )
 }

@@ -87,6 +87,22 @@ pub(in crate::units) async fn decide(
     Path(agent): Path<String>,
     request: Request,
 ) -> Response {
+    let action = super::parse_path(request.uri().path()).map(|(_, action)| action);
+    let approved = match action {
+        Some("approve-network-tool-call") => Some(true),
+        Some("decline-network-tool-call") => Some(false),
+        Some("network/approval") => None,
+        _ => return super::plain_not_found(request.headers()),
+    };
+    decide_inner(storage, agent, request, approved).await
+}
+
+async fn decide_inner(
+    storage: ProjectReads,
+    agent: String,
+    request: Request,
+    path_decision: Option<bool>,
+) -> Response {
     use super::approval::{ClaimError, claim};
     let Ok(auth) = resolve_request_auth(&request) else {
         return native_json(
@@ -106,15 +122,58 @@ pub(in crate::units) async fn decide(
     let Ok(bytes) = axum::body::to_bytes(body, 65536).await else {
         return invalid();
     };
-    let Ok(input) = serde_json::from_slice::<Value>(&bytes) else {
-        return invalid();
+    let input = match serde_json::from_slice::<Value>(&bytes) {
+        Ok(Value::Object(input)) => Value::Object(input),
+        Ok(value) => {
+            return super::super::factory_scarlett_api_agents::root_not_object(
+                &value,
+                &parts.headers,
+            );
+        }
+        Err(error) => {
+            return super::super::factory_scarlett_api_agents::malformed_json(
+                &bytes,
+                &error,
+                &parts.headers,
+            );
+        }
     };
-    let approved = match input["decision"].as_str() {
-        Some("approve") => true,
-        Some("decline") => false,
-        _ => return invalid(),
+    let approved = match path_decision {
+        Some(approved) => approved,
+        None => match input["decision"].as_str() {
+            Some("approve") => true,
+            Some("decline") => false,
+            _ => return invalid(),
+        },
     };
-    if ["runId", "threadId", "resourceId"]
+    if path_decision.is_some() {
+        let issues: Vec<Value> = ["runId"]
+            .into_iter()
+            .filter_map(|field| {
+                super::super::factory_scarlett_api_agents::string_schema_issue(
+                    field,
+                    input.get(field),
+                )
+            })
+            .collect();
+        if !issues.is_empty() {
+            return native_json(
+                StatusCode::BAD_REQUEST,
+                json!({"error":"Invalid request body","issues":issues}),
+                &parts.headers,
+            );
+        }
+        if input["runId"].as_str().is_some_and(str::is_empty) {
+            return native_json(
+                StatusCode::BAD_REQUEST,
+                json!({"error":"Run id is required"}),
+                &parts.headers,
+            );
+        }
+        if !agents::agent_is_registered(&agent) {
+            return agents::agent_not_found(&agent, &parts.headers);
+        }
+    } else if ["runId", "threadId", "resourceId"]
         .iter()
         .any(|key| input[*key].as_str().is_none_or(str::is_empty))
     {
@@ -133,7 +192,8 @@ pub(in crate::units) async fn decide(
             json!({"error":super::approval::RESUME_UNCERTAIN}),
             &parts.headers,
         ),
-        Err(_) => native_json(
+        Err(ClaimError::Admission(response)) => *response,
+        Err(ClaimError::Missing | ClaimError::ForeignThread) => native_json(
             StatusCode::NOT_FOUND,
             json!({"error":"No suspended run"}),
             &parts.headers,
@@ -619,9 +679,9 @@ async fn restore_claimed_cursor(
     }
     snapshot["status"] = Value::String("suspended".into());
     snapshot["claim"] = Value::Null;
-    let snapshot_object = snapshot.as_object_mut().ok_or_else(|| {
-        sqlx::Error::Protocol("Claimed network approval is not an object".into())
-    })?;
+    let snapshot_object = snapshot
+        .as_object_mut()
+        .ok_or_else(|| sqlx::Error::Protocol("Claimed network approval is not an object".into()))?;
     for field in [
         "rollbackIndex",
         "rollbackCall",
@@ -1037,8 +1097,7 @@ impl Network {
         }
         self.execution_unresolved = self.execution_claim.is_some() && call_id.is_some();
         let result = self.dispatch(primitive, prompt).await;
-        if let (Some(claim), Some(call_id)) =
-            (self.execution_claim.as_deref(), call_id.as_deref())
+        if let (Some(claim), Some(call_id)) = (self.execution_claim.as_deref(), call_id.as_deref())
         {
             let saved = result.clone().map_err(|error| {
                 error.1["error"]

@@ -1,5 +1,5 @@
-use super::super::ProjectReads;
 use super::super::super::factory_scarlett_api_agent_subscribe::ThreadRunGuard;
+use super::super::ProjectReads;
 use super::{Cursor, MAX_SNAPSHOT_BYTES, WORKFLOW};
 use axum::{http::HeaderMap, response::Response};
 use scarlett_runtime::pg::workflow_history_import::NATIVE_AGENT_STREAM;
@@ -116,8 +116,15 @@ pub(super) async fn claim_for(
         if let Some((_, storage, headers)) = native {
             let model = state.input["model"].as_str().ok_or(ClaimError::Conflict)?;
             reservation = Some(
-                super::super::queue::direct(storage, agent, &state.input, &state.run_id, model, headers)
-                    .map_err(|response| ClaimError::Admission(Box::new(response)))?,
+                super::super::queue::direct(
+                    storage,
+                    agent,
+                    &state.input,
+                    &state.run_id,
+                    model,
+                    headers,
+                )
+                .map_err(|response| ClaimError::Admission(Box::new(response)))?,
             );
         }
         state.status = "resuming".into();
@@ -205,7 +212,9 @@ async fn check_native_thread(
     .await?;
     match owner {
         Some(Some(owner)) if owner == resource => Ok(()),
-        None if super::super::memory::read_only_requested(&state.input["memory"], &Value::Null) => Ok(()),
+        None if super::super::memory::read_only_requested(&state.input["memory"], &Value::Null) => {
+            Ok(())
+        }
         _ => Err(ClaimError::ForeignThread),
     }
 }

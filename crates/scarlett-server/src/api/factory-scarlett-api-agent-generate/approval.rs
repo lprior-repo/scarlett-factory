@@ -243,7 +243,11 @@ impl Gate {
     }
 
     async fn execution_token(&self) -> Option<String> {
-        self.execution.lock().await.clone().or_else(|| self.previous.clone())
+        self.execution
+            .lock()
+            .await
+            .clone()
+            .or_else(|| self.previous.clone())
     }
 
     pub async fn release_checkpoint(&self) -> Result<(), sqlx::Error> {
