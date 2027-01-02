@@ -525,24 +525,26 @@ fn evidence_screen(
     run_id: String,
     query: &[(&str, Option<String>)],
 ) -> Element {
-    let api = parity::s5::client::Api::new(project_id.clone());
-    let run = api.run(run_id.clone());
-    let loader_run = run.clone();
-    let loader = parity::s5::model::source::SourceLoader::new(move || {
-        let run = loader_run.clone();
-        async move { run.source().await }
-    });
-    let mut context =
-        parity::s5::ScreenContext::new(project_id, run_id, api).with_source_loader(loader);
-    context.query = query
-        .iter()
-        .filter_map(|(key, value)| {
-            value
-                .as_ref()
-                .map(|value| ((*key).to_owned(), value.clone()))
-        })
-        .collect();
-    parity::s5::render(kind, context)
+    for key in [format!("{kind:?}/{project_id}/{run_id}")] {
+        let api = parity::s5::client::Api::new(project_id.clone());
+        let run = api.run(run_id.clone());
+        let loader_run = run.clone();
+        let loader = parity::s5::model::source::SourceLoader::new(move || {
+            let run = loader_run.clone();
+            async move { run.source().await }
+        });
+        let mut context =
+            parity::s5::ScreenContext::new(project_id, run_id, api).with_source_loader(loader);
+        context.query = query
+            .iter()
+            .filter_map(|(key, value)| {
+                value
+                    .as_ref()
+                    .map(|value| ((*key).to_owned(), value.clone()))
+            })
+            .collect();
+        rsx! { div { key: "{key}", {parity::s5::render(kind, context)} } }
+    }
 }
 
 #[component]
@@ -1118,7 +1120,7 @@ pub(crate) fn StudioResources(project_id: String) -> Element {
 }
 
 fn platform_page(project_id: String, kind: ScreenKind) -> Element {
-    let child = rsx! { S9Page { project_id: project_id.clone(), kind } };
+    let child = rsx! { S9Page { key: "{project_id}/{kind:?}", project_id: project_id.clone(), kind } };
     rsx! { FactoryShell { project_id, active: "settings".to_string(), child } }
 }
 
