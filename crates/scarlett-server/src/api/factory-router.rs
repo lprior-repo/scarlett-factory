@@ -1005,6 +1005,9 @@ pub(super) fn router_with_provider_registry(
             &integration_readiness,
         )))
         .merge(api_data_routes::router())
+        .merge(super::fabro::configuration::configuration_http::router(
+            projects.pool.clone(),
+        ))
         .merge(api_stored_routes::router())
         .merge(factory_web_status_routes::router(Arc::clone(
             &integration_readiness,
