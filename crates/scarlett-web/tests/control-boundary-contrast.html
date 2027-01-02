@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Control boundary contrast regression</title>
+  <link rel="stylesheet" href="../assets/factory.css">
+  <style>button, input, select, textarea { transition: none !important; }</style>
+</head>
+<body>
+<pre id="result">WAITING</pre>
+<kbd id="decorative">Enter</kbd>
+<script>
+"use strict";
+// Passive local fixture: direct production stylesheet, no application or backend.
+const surfaces = ["canvas", "panel", "soft"];
+for (const surface of surfaces) {
+  const section = document.createElement("section");
+  section.dataset.surface = surface;
+  section.style.cssText = "background:var(--" + surface + ");padding:1rem";
+  section.innerHTML = '<button type="button">Button</button>' +
+    '<input type="text" aria-label="Text">' +
+    '<select aria-label="Choice"><option>Choice</option></select>' +
+    '<textarea aria-label="Notes">Notes</textarea>';
+  document.body.appendChild(section);
+}
+
+function luminance(color) {
+  const match = /^rgb\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)$/.exec(color);
+  if (!match) throw new Error("Unexpected computed color: " + color);
+  const [r, g, b] = match.slice(1).map(Number).map(value => {
+    const srgb = value / 255;
+    return srgb <= 0.04045 ? srgb / 12.92 : ((srgb + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+function contrast(a, b) {
+  const [lower, higher] = [luminance(a), luminance(b)].sort((x, y) => x - y);
+  return (higher + 0.05) / (lower + 0.05);
+}
+
+window.addEventListener("load", () => {
+  const results = [];
+  const decorativeStroke = { light: "rgb(199, 203, 223)", dark: "rgb(57, 61, 85)" };
+  const backgrounds = {
+    light: { canvas: "rgb(247, 248, 252)", panel: "rgb(255, 255, 255)", soft: "rgb(240, 241, 249)" },
+    dark: { canvas: "rgb(10, 11, 17)", panel: "rgb(20, 22, 33)", soft: "rgb(28, 30, 46)" }
+  };
+  try {
+    for (const theme of ["light", "dark"]) {
+      document.documentElement.className = theme;
+      for (const section of document.querySelectorAll("section[data-surface]")) {
+        const background = getComputedStyle(section).backgroundColor;
+        for (const control of section.querySelectorAll("button, input, select, textarea")) {
+          const style = getComputedStyle(control);
+          const border = style.borderTopColor;
+          const outer = contrast(border, background);
+          const inner = contrast(border, style.backgroundColor);
+          results.push({
+            theme, surface: section.dataset.surface, control: control.tagName,
+            border, background, fill: style.backgroundColor, outer, inner,
+            passed: background === backgrounds[theme][section.dataset.surface] &&
+              style.backgroundColor === backgrounds[theme].panel &&
+              style.borderTopStyle === "solid" && parseFloat(style.borderTopWidth) > 0 &&
+              outer >= 3 && inner >= 3
+          });
+        }
+      }
+      const stroke = getComputedStyle(document.getElementById("decorative")).borderTopColor;
+      results.push({
+        theme, control: "KBD", stroke,
+        passed: stroke === decorativeStroke[theme]
+      });
+    }
+  } catch (error) {
+    results.push({ error: String(error), passed: false });
+  }
+  const failures = results.filter(result => !result.passed);
+  if (results.length !== 26) failures.push({ error: "Expected 26 cases" });
+  document.getElementById("result").textContent =
+    JSON.stringify({ cases: results.length, failures, results });
+  document.title = failures.length ? "FAIL: control boundary contrast" : "PASS: control boundary contrast";
+});
+</script>
+</body>
+</html>
