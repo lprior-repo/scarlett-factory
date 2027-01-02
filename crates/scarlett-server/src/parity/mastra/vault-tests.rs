@@ -15,6 +15,7 @@ struct FakeVault {
     request: Mutex<Option<VaultCredentialRequest>>,
     grants: Mutex<Vec<NewVaultGrant>>,
     fail_create: Mutex<Option<VaultPortError>>,
+    opens: Mutex<usize>,
 }
 
 impl FakeVault {
@@ -23,12 +24,18 @@ impl FakeVault {
             request: Mutex::new(Some(request)),
             grants: Mutex::new(Vec::new()),
             fail_create: Mutex::new(None),
+            opens: Mutex::new(0),
         }
+    }
+
+    fn open_count(&self) -> usize {
+        *self.opens.lock().expect("opens lock")
     }
 }
 
 impl VaultPort for FakeVault {
     async fn open(&self, ticket: &str) -> Result<Option<VaultCredentialRequest>, VaultPortError> {
+        *self.opens.lock().expect("opens lock") += 1;
         let request = self.request.lock().expect("request lock");
         Ok(request
             .as_ref()
@@ -101,14 +108,26 @@ async fn call(
     caller: Option<VaultCaller>,
     payload: String,
 ) -> (StatusCode, Value) {
+    let header = caller
+        .as_ref()
+        .and_then(|caller| HeaderValue::from_str(&caller.project_id).ok());
+    call_with_header(vault, caller, header, payload).await
+}
+
+async fn call_with_header(
+    vault: Option<Arc<FakeVault>>,
+    caller: Option<VaultCaller>,
+    header: Option<HeaderValue>,
+    payload: String,
+) -> (StatusCode, Value) {
     let mut request = Request::post(SUBMIT_VAULT_REQUEST_PATH)
         .header("content-type", "application/json")
         .body(Body::from(payload))
         .expect("request");
+    if let Some(header) = header {
+        request.headers_mut().insert(SCARLETT_PROJECT_HEADER, header);
+    }
     if let Some(caller) = caller {
-        if let Ok(value) = HeaderValue::from_str(&caller.project_id) {
-            request.headers_mut().insert(SCARLETT_PROJECT_HEADER, value);
-        }
         request.extensions_mut().insert(caller);
     }
     let response = router(vault).oneshot(request).await.expect("response");
@@ -223,6 +242,120 @@ async fn rejects_foreign_project_header() {
     let json: Value = serde_json::from_slice(&bytes).expect("JSON error");
     assert_eq!(json, json!({"error": "Credential request not found"}));
     assert!(vault.grants.lock().expect("grants lock").is_empty());
+    assert_eq!(vault.open_count(), 0);
+}
+
+#[tokio::test]
+async fn project_header_is_checked_against_caller_before_opening_request() {
+    let vault = Arc::new(FakeVault::new(request()));
+    let mut other_caller = caller();
+    other_caller.project_id = "other".to_owned();
+    let (status, json) = call_with_header(
+        Some(vault.clone()),
+        Some(other_caller),
+        Some(HeaderValue::from_static("p")),
+        body(Value::Null),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(json, json!({"error": "Credential request not found"}));
+    assert_eq!(vault.open_count(), 0);
+    assert!(vault.grants.lock().expect("grants lock").is_empty());
+}
+
+#[tokio::test]
+async fn matching_header_does_not_override_request_project_ownership() {
+    let mut stored_request = request();
+    stored_request.project_id = Some("request-project".to_owned());
+    let vault = Arc::new(FakeVault::new(stored_request));
+    let (status, json) = call_with_header(
+        Some(vault.clone()),
+        Some(caller()),
+        Some(HeaderValue::from_static("p")),
+        body(Value::Null),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(json, json!({"error": "Credential request not found"}));
+    assert_eq!(vault.open_count(), 1);
+    assert!(vault.grants.lock().expect("grants lock").is_empty());
+}
+
+#[tokio::test]
+async fn rejects_empty_and_non_ascii_project_headers_before_opening_request() {
+    let vault = Arc::new(FakeVault::new(request()));
+    for header in [
+        HeaderValue::from_static(""),
+        HeaderValue::from_bytes("prøject".as_bytes()).expect("non-ASCII header"),
+    ] {
+        let (status, json) = call_with_header(
+            Some(vault.clone()),
+            Some(caller()),
+            Some(header),
+            body(Value::Null),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(
+            json,
+            json!({"error": "X-Scarlett-Project header is required"})
+        );
+    }
+    assert_eq!(vault.open_count(), 0);
+    assert!(vault.grants.lock().expect("grants lock").is_empty());
+}
+
+#[tokio::test]
+async fn project_header_precedes_missing_vault_and_malformed_body() {
+    let (status, json) = call_with_header(None, Some(caller()), None, body(Value::Null)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        json,
+        json!({"error": "X-Scarlett-Project header is required"})
+    );
+
+    let vault = Arc::new(FakeVault::new(request()));
+    let (status, json) =
+        call_with_header(Some(vault.clone()), Some(caller()), None, "{".to_owned()).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        json,
+        json!({"error": "X-Scarlett-Project header is required"})
+    );
+    assert_eq!(vault.open_count(), 0);
+    assert!(vault.grants.lock().expect("grants lock").is_empty());
+}
+
+#[tokio::test]
+async fn explicit_correct_project_header_allows_submission() {
+    let vault = Arc::new(FakeVault::new(request()));
+    let mut submit = Request::post(SUBMIT_VAULT_REQUEST_PATH)
+        .header("content-type", "application/json")
+        .header(SCARLETT_PROJECT_HEADER, "p")
+        .body(Body::from(body(Value::Null)))
+        .expect("request");
+    submit.extensions_mut().insert(caller());
+    let response = router(Some(vault.clone()))
+        .oneshot(submit)
+        .await
+        .expect("response");
+    assert_eq!(response.status(), StatusCode::OK);
+    let bytes = response
+        .into_body()
+        .collect()
+        .await
+        .expect("body")
+        .to_bytes();
+    let json: Value = serde_json::from_slice(&bytes).expect("JSON response");
+    assert_eq!(
+        json,
+        json!({"grantId": "ticket-1", "hosts": ["api.acme.test", "cdn.acme.test"]})
+    );
+    assert_eq!(vault.open_count(), 1);
+    let grants = vault.grants.lock().expect("grants lock");
+    assert_eq!(grants.len(), 1);
+    assert_eq!(grants[0].project_id.as_deref(), Some("p"));
+    assert_eq!(grants[0].values.get("password").map(String::as_str), Some("hunter2"));
 }
 
 #[tokio::test]
