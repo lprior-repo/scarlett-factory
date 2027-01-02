@@ -45,6 +45,8 @@ mod mutations;
 mod observations;
 #[path = "factory-memory-working.rs"]
 mod working;
+#[path = "factory-memory-include.rs"]
+mod include_filter;
 use branch::{branch_history, branch_thread, list_branches, parent_thread};
 use mutations::{clone_thread, create_thread, delete_thread, transfer_thread, update_thread};
 use working::{update_working_memory, working_memory};
@@ -555,7 +557,21 @@ async fn read_messages(
         "DESC" => Order::Desc,
         _ => return invalid_order_by(headers, "direction"),
     };
-    match load_messages(pool, scope, thread_id, resource_id, page, per_page, order).await {
+    let include = match value(query, "include") {
+        Some(raw) => match include_filter::parse_include_query(raw) {
+            Ok(include) => include,
+            Err(()) => return invalid_query_field(headers, "include"),
+        },
+        None => None,
+    };
+    let filter = match value(query, "filter") {
+        Some(raw) => match include_filter::parse_filter_query(raw) {
+            Ok(filter) => filter,
+            Err(()) => return invalid_query_field(headers, "filter"),
+        },
+        None => None,
+    };
+    match load_messages(pool, scope, thread_id, resource_id, page, per_page, order, include, filter).await {
         Ok(Some(body)) => native_json(StatusCode::OK, body, headers),
         Ok(None) => thread_not_found(headers),
         Err(MessageLoadError::ResourceMismatch) => resource_forbidden(headers),
@@ -577,6 +593,8 @@ async fn load_messages(
     page: i64,
     per_page: Option<i64>,
     order: Order,
+    include: Option<Vec<include_filter::Include>>,
+    filter: Option<include_filter::Filter>,
 ) -> Result<Option<Value>, MessageLoadError> {
     let thread = match memory_api::get_thread(pool, scope, thread_id).await {
         Ok(thread) => thread,
@@ -589,32 +607,40 @@ async fn load_messages(
     if resource_id.is_some_and(|resource_id| resource_id != owner) {
         return Err(MessageLoadError::ResourceMismatch);
     }
-    let messages = branch::reachable_messages(pool, scope, thread_id)
+    let all = branch::reachable_messages(pool, scope, thread_id)
         .await
         .map_err(|_| MessageLoadError::Storage)?;
-    let total = messages.len() as i64;
+    let filtered = match &filter {
+        Some(filter) => include_filter::apply_filter(all.clone(), filter),
+        None => all.clone(),
+    };
+    let total = filtered.len() as i64;
     let offset = per_page.map_or(0, |per_page| page.saturating_mul(per_page).max(0));
-    let messages = match (order, per_page) {
-        (_, None) => messages,
-        (Order::Asc, Some(per_page)) => messages
+    let page_count = per_page.map_or(filtered.len(), |per_page| filtered.len().min(per_page as usize));
+    let mut messages = match (order, per_page) {
+        (_, None) => filtered,
+        (Order::Asc, Some(per_page)) => filtered
             .into_iter()
             .skip(offset as usize)
             .take(per_page as usize)
             .collect(),
-        (Order::Desc, Some(per_page)) => messages
+        (Order::Desc, Some(per_page)) => filtered
             .into_iter()
             .rev()
             .skip(offset as usize)
             .take(per_page as usize)
             .collect(),
     };
+    if let Some(include) = include {
+        messages = include_filter::apply_include_to_page(messages, &all, &include, matches!(order, Order::Desc));
+    }
     Ok(Some(json!({
         "messages":messages,
         "uiMessages":null,
         "total":total,
         "page":page,
         "perPage":per_page.map_or(json!(false),|value|json!(value)),
-        "hasMore":per_page.is_some_and(|_|offset.saturating_add(messages.len() as i64) < total)
+        "hasMore":per_page.is_some_and(|_|offset.saturating_add(page_count as i64) < total)
     })))
 }
 

@@ -458,8 +458,8 @@ pub(super) async fn transfer_thread(
     };
     let result = async {
         let mut transaction = pool.begin().await.map_err(|_| ThreadMutationError::Storage)?;
-        let source = sqlx::query_as::<_, (String, Option<String>, Value)>(&format!(
-            r#"SELECT "resourceId","parentThreadId",{} FROM scarlett_threads WHERE id=$1 AND org_id=$2 AND project_id=$3 FOR UPDATE"#,
+        let source = sqlx::query_as::<_, (String, Option<String>, Option<String>, Option<chrono::DateTime<chrono::Utc>>, Option<chrono::DateTime<chrono::Utc>>, Value)>(&format!(
+            r#"SELECT "resourceId","parentThreadId","branchPointMessageId","branchPointCreatedAt","branchCreatedAt",{} FROM scarlett_threads WHERE id=$1 AND org_id=$2 AND project_id=$3 FOR UPDATE"#,
             memory_api::THREAD_JSON,
         ))
         .bind(thread_id)
@@ -468,9 +468,18 @@ pub(super) async fn transfer_thread(
         .fetch_optional(&mut *transaction)
         .await
         .map_err(|_| ThreadMutationError::Storage)?;
-        let Some((source_resource, parent, current)) = source else {
+        let Some((source_resource, parent, branch_point, branch_point_created, branch_created, current)) = source else {
             return Ok::<Option<Value>, ThreadMutationError>(None);
         };
+        // A pending branch is one whose four branch columns are only partly
+        // populated: branch_thread writes all four in one INSERT and the 0201
+        // backfill sets all four from one metadata blob, so a partial row can
+        // only be a half-written branch. It is invisible to the parent/children
+        // checks below, so answer 404 before it can break lineage.
+        let branch_fields = [parent.is_some(), branch_point.is_some(), branch_point_created.is_some(), branch_created.is_some()];
+        if branch_fields.iter().any(|set| *set) && !branch_fields.iter().all(|set| *set) {
+            return Ok::<Option<Value>, ThreadMutationError>(None);
+        }
         if query_resource.is_some_and(|resource| resource != source_resource) {
             return Err(ThreadMutationError::Forbidden);
         }
