@@ -1,5 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::convert::Infallible;
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
@@ -8,7 +10,9 @@ use axum::body::{Body, Bytes};
 use axum::extract::Request;
 use axum::http::{HeaderValue, header};
 use axum::response::Response;
-use scarlett_runtime::api_runs::{self, EventSource, PgEventSource, StreamItem, StreamPageRequest};
+use scarlett_runtime::api_runs::{
+    self, EventSource, GuardError, PgEventSource, StreamGuard, StreamItem, StreamPageRequest,
+};
 use tokio::sync::{Mutex as AsyncMutex, mpsc, oneshot};
 use uuid::Uuid;
 
@@ -57,6 +61,93 @@ struct Grants {
     access: Access,
     user: String,
     projects: Vec<Uuid>,
+}
+
+fn access(principal: &ApiPrincipal) -> Access {
+    match principal.kind() {
+        PrincipalKind::Local => Access::Local,
+        PrincipalKind::Session { credential_id } => Access::Credential {
+            id: *credential_id,
+            kind: "session",
+        },
+        PrincipalKind::Token { credential_id } => Access::Credential {
+            id: *credential_id,
+            kind: "token",
+        },
+        PrincipalKind::Worker { credential_id, .. } => Access::Credential {
+            id: *credential_id,
+            kind: "worker",
+        },
+    }
+}
+
+fn grants(principal: &ApiPrincipal) -> Grants {
+    Grants {
+        access: access(principal),
+        user: principal.user_id().to_owned(),
+        projects: principal.projects().to_vec(),
+    }
+}
+
+pub(super) struct RunGuard {
+    pool: sqlx::PgPool,
+    org: String,
+    project: Uuid,
+    run: Uuid,
+    grants: Grants,
+}
+
+impl RunGuard {
+    pub(super) fn for_request(
+        pool: &sqlx::PgPool,
+        principal: &ApiPrincipal,
+        project: Uuid,
+        run: Uuid,
+    ) -> Self {
+        Self {
+            pool: pool.clone(),
+            org: principal.org_id().to_owned(),
+            project,
+            run,
+            grants: grants(principal),
+        }
+    }
+
+    async fn worker_still_active(&self) -> Result<bool, GuardError> {
+        let Access::Credential { id, kind: "worker" } = self.grants.access else {
+            return Ok(true);
+        };
+        sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS(SELECT 1 FROM scarlett_api_credentials \
+             WHERE id = $1 AND org_id = $2 AND user_id = $3 AND kind = 'worker' \
+               AND run_id = $4 AND revoked_at IS NULL AND expires_at > now())",
+        )
+        .bind(id)
+        .bind(&self.org)
+        .bind(&self.grants.user)
+        .bind(self.run)
+        .fetch_one(&self.pool)
+        .await
+        .map_err(|_| GuardError::Unavailable)
+    }
+}
+
+impl StreamGuard for RunGuard {
+    fn check(&self) -> Pin<Box<dyn Future<Output = Result<(), GuardError>> + Send + '_>> {
+        Box::pin(async move {
+            if !self.worker_still_active().await? {
+                return Err(GuardError::Revoked);
+            }
+            let projects = current_projects(&self.pool, &self.org, &self.grants)
+                .await
+                .map_err(|_| GuardError::Unavailable)?;
+            if projects.contains(&self.project) {
+                Ok(())
+            } else {
+                Err(GuardError::Revoked)
+            }
+        })
+    }
 }
 
 #[derive(Clone, Default)]
@@ -137,18 +228,7 @@ pub(super) async fn global(request: &Request, pool: &sqlx::PgPool) -> Result<Res
         .get::<ApiPrincipal>()
         .ok_or_else(ApiError::unauthorized)?;
     principal.require_user()?;
-    let access = match principal.kind() {
-        PrincipalKind::Local => Access::Local,
-        PrincipalKind::Session { credential_id } => Access::Credential {
-            id: *credential_id,
-            kind: "session",
-        },
-        PrincipalKind::Token { credential_id } => Access::Credential {
-            id: *credential_id,
-            kind: "token",
-        },
-        PrincipalKind::Worker { .. } => return Err(ApiError::forbidden()),
-    };
+    let grants = grants(principal);
     let project = if request.headers().contains_key(ProjectScope::HEADER) {
         Some(
             ProjectScope::from_headers(pool, principal, request.headers())
@@ -164,11 +244,7 @@ pub(super) async fn global(request: &Request, pool: &sqlx::PgPool) -> Result<Res
     let (closed, close_receiver) = oneshot::channel();
     let id = hub
         .subscribe(
-            Grants {
-                access,
-                user: principal.user_id().to_owned(),
-                projects: principal.projects().to_vec(),
-            },
+            grants,
             Filter {
                 granted: Vec::new(),
                 project,
@@ -472,7 +548,10 @@ fn prepare_run(state: &mut HubState, project: Uuid, run: Uuid, head: u64) -> Opt
         if !subscription.filter.allows(project, run) {
             continue;
         }
-        let position = *subscription.positions.entry(run).or_insert(head);
+        let position = *subscription.positions.entry(run).or_insert(0);
+        if position >= head {
+            continue;
+        }
         after = Some(after.map_or(position, |current: u64| current.min(position)));
     }
     after
@@ -485,7 +564,7 @@ fn publish(state: &mut HubState, project: Uuid, items: Vec<StreamItem>) {
         let seq = item.seq;
         let item = Arc::new(item);
         for (id, subscription) in &mut state.subscribers {
-            if !subscription.filter.allows(project, run) {
+            if slow.contains(id) || !subscription.filter.allows(project, run) {
                 continue;
             }
             let position = subscription.positions.entry(run).or_insert(0);
@@ -804,32 +883,56 @@ mod tests {
     }
 
     #[test]
-    fn new_subscriber_starts_at_head_without_skipping_existing_backlog() {
+    fn run_created_after_subscribing_is_replayed_from_the_first_event() {
         let project = Uuid::new_v4();
         let run = Uuid::new_v4();
-        let (existing, mut existing_rx, _existing_closed) =
-            subscription(vec![project], None, None, HashMap::from([(run, 2)]), 8);
-        let (new, mut new_rx, _new_closed) =
+        let (subscriber, mut receiver, _closed) =
             subscription(vec![project], None, None, HashMap::new(), 8);
         let mut state = HubState {
-            next_subscriber: 2,
-            subscribers: HashMap::from([(1, existing), (2, new)]),
+            next_subscriber: 1,
+            subscribers: HashMap::from([(1, subscriber)]),
+            scan_after: None,
+        };
+        assert_eq!(prepare_run(&mut state, project, run, 5), Some(0));
+        publish(
+            &mut state,
+            project,
+            vec![
+                item(run, 1),
+                item(run, 2),
+                item(run, 3),
+                item(run, 4),
+                item(run, 5),
+            ],
+        );
+        let seqs = (0..5)
+            .map(|_| receiver.try_recv().expect("replayed event").seq)
+            .collect::<Vec<_>>();
+        assert_eq!(seqs, vec![1, 2, 3, 4, 5]);
+        assert_eq!(state.subscribers[&1].positions[&run], 5);
+    }
+
+    #[test]
+    fn subscriber_seeded_at_the_head_only_receives_new_events() {
+        let project = Uuid::new_v4();
+        let run = Uuid::new_v4();
+        let (subscriber, mut receiver, _closed) =
+            subscription(vec![project], None, None, HashMap::from([(run, 2)]), 8);
+        let mut state = HubState {
+            next_subscriber: 1,
+            subscribers: HashMap::from([(1, subscriber)]),
             scan_after: None,
         };
         assert_eq!(prepare_run(&mut state, project, run, 5), Some(2));
         publish(
             &mut state,
             project,
-            vec![item(run, 3), item(run, 4), item(run, 5), item(run, 6)],
+            vec![item(run, 3), item(run, 4), item(run, 5)],
         );
-        let existing_seqs = (0..4)
-            .map(|_| existing_rx.try_recv().expect("existing event").seq)
+        let seqs = (0..3)
+            .map(|_| receiver.try_recv().expect("live event").seq)
             .collect::<Vec<_>>();
-        assert_eq!(existing_seqs, vec![3, 4, 5, 6]);
-        assert_eq!(new_rx.try_recv().expect("new live event").seq, 6);
-        assert!(new_rx.try_recv().is_err());
-        assert_eq!(state.subscribers[&1].positions[&run], 6);
-        assert_eq!(state.subscribers[&2].positions[&run], 6);
+        assert_eq!(seqs, vec![3, 4, 5]);
     }
 
     #[test]
@@ -866,7 +969,7 @@ mod tests {
             subscribers: HashMap::from([(1, subscription)]),
             scan_after: None,
         };
-        prepare_run(&mut state, project, run, 0);
+        prepare_run(&mut state, project, run, 2);
         publish(&mut state, project, vec![item(run, 1)]);
         publish(&mut state, project, vec![item(run, 2)]);
         assert!(state.subscribers.is_empty());
@@ -877,6 +980,34 @@ mod tests {
         let body = String::from_utf8(body.to_vec()).expect("UTF-8 error frame");
         assert!(body.contains(&api_runs::uuid_to_ulid(run).to_string()));
         assert!(body.contains(":1"));
+        assert!(body.contains("\"retryable\":true"));
+    }
+
+    #[tokio::test]
+    async fn slow_subscriber_receives_nothing_after_the_dropped_event() {
+        let project = Uuid::new_v4();
+        let run = Uuid::new_v4();
+        let (subscription, mut receiver, closed) =
+            subscription(vec![project], None, None, HashMap::new(), 1);
+        let mut state = HubState {
+            next_subscriber: 1,
+            subscribers: HashMap::from([(1, subscription)]),
+            scan_after: None,
+        };
+        prepare_run(&mut state, project, run, 4);
+        publish(
+            &mut state,
+            project,
+            vec![item(run, 1), item(run, 2), item(run, 3), item(run, 4)],
+        );
+        assert!(matches!(closed.await, Ok(Close::Slow)));
+        let seqs = std::iter::from_fn(|| receiver.try_recv().ok())
+            .map(|item| item.seq)
+            .collect::<Vec<_>>();
+        assert_eq!(seqs, vec![1]);
+        let resume = HashMap::from([(run, 1)]);
+        let body = String::from_utf8(error_bytes(Close::Slow, &resume).to_vec())
+            .expect("UTF-8 error frame");
         assert!(body.contains("\"retryable\":true"));
     }
 }

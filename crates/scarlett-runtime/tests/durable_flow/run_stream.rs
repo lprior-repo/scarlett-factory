@@ -313,7 +313,7 @@ async fn items_committed_between_replay_and_live_are_not_lost() -> Result<(), sq
 
 #[tokio::test]
 #[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
-async fn terminal_status_without_terminal_item_yields_visible_error() -> Result<(), sqlx::Error> {
+async fn terminal_status_without_terminal_item_is_not_retryable() -> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
     let pool = &db.pool;
     let run_id = seed(pool, "run_stream", "terminal").await?;
@@ -358,8 +358,40 @@ async fn terminal_status_without_terminal_item_yields_visible_error() -> Result<
         .next()
         .await
         .err()
-        .ok_or_else(|| missing_item("terminal item never arrives"))?;
-    assert!(end.to_string().contains("terminal item never arrived"));
+        .ok_or_else(|| missing_item("terminal close"))?;
+    assert_eq!(end, FollowEnd::Terminal);
+    assert!(!end.retryable());
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
+async fn finished_run_attached_from_the_head_closes_cleanly() -> Result<(), sqlx::Error> {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    let run_id = seed(pool, "run_stream", "head-finished").await?;
+    save_records(pool, run_id, "body", 1).await?;
+    sqlx::query(
+        "UPDATE flow.run SET status = 'success', finished_at = clock_timestamp() WHERE run_id = $1",
+    )
+    .bind(run_id)
+    .execute(pool)
+    .await?;
+    let source = source(pool, "run_stream").await?;
+    let config = FollowConfig {
+        buffer: 4,
+        batch: 4,
+        poll: Duration::from_millis(20),
+        stall: Duration::from_secs(2),
+    };
+    let mut following = follow(source, run_id, FollowFrom::Head, config)
+        .await
+        .map_err(|e| sqlx::Error::Protocol(e.to_string()))?;
+    let end = following
+        .next()
+        .await
+        .map_err(|e| sqlx::Error::Protocol(e.to_string()))?;
+    assert_eq!(end, None);
     Ok(())
 }
 

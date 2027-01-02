@@ -326,8 +326,10 @@ async fn head_started_follower_closes_without_delivering_replayed_items() {
     let response = follow_response(following, Encoding::FabroSse, None);
     let collected = response.into_body().collect().await.unwrap().to_bytes();
     let text = String::from_utf8_lossy(&collected).to_string();
-    assert!(!text.contains("\"stream_seq\":1"), "{text}");
-    assert!(text.contains("terminal item never arrived"), "{text}");
+    assert!(
+        text.is_empty(),
+        "head-started finished run must close cleanly: {text}"
+    );
 }
 
 #[tokio::test]
@@ -486,7 +488,7 @@ async fn response_makes_source_failure_visible_and_retryable() {
 }
 
 #[tokio::test]
-async fn terminal_status_without_item_surfaces_visible_error_frame() {
+async fn terminal_status_without_item_surfaces_non_retryable_error_frame() {
     let source = Fixture {
         fail_after_pages: false,
         pages: std::sync::Mutex::new(vec![
@@ -513,8 +515,11 @@ async fn terminal_status_without_item_surfaces_visible_error_frame() {
     let mut frames = text.split("\n\n").filter(|frame| !frame.is_empty());
     assert!(frames.next().unwrap().contains("\"stream_seq\":1"));
     let error = frames.next().unwrap();
-    assert!(error.contains("terminal item never arrived"), "{error}");
-    assert!(error.contains("\"retryable\":true"));
+    assert!(
+        error.contains("run finished before its terminal event was published"),
+        "{error}"
+    );
+    assert!(error.contains("\"retryable\":false"));
     assert!(frames.next().is_none());
 }
 

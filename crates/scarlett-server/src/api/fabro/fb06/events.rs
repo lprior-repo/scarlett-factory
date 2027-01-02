@@ -1,10 +1,12 @@
 use axum::extract::Request;
 use axum::response::Response;
-use scarlett_runtime::api_runs::{EventSource, FollowFrom, FollowConfig, StreamPageRequest};
+use scarlett_runtime::api_runs::{
+    EventSource, FollowConfig, FollowFrom, StreamPageRequest, follow_guarded,
+};
 use serde_json::json;
 
-use super::{Context, json, redactor, run_id, runtime};
-use crate::api::parity::ApiError;
+use super::{Context, attach, json, redactor, run_id, runtime};
+use crate::api::parity::{ApiError, ApiPrincipal, PrincipalKind};
 use crate::parity::stream::{Encoding, fabro_page, follow_response};
 
 pub(super) async fn list(
@@ -51,11 +53,23 @@ pub(super) async fn attach(
         Some(after) => FollowFrom::After(after),
         None => FollowFrom::Head,
     };
-    let following = scarlett_runtime::api_runs::follow(
+    let principal = request
+        .extensions()
+        .get::<ApiPrincipal>()
+        .ok_or_else(ApiError::unauthorized)?;
+    match principal.kind() {
+        PrincipalKind::Worker { run_id: actual, .. } if *actual == id => {}
+        PrincipalKind::Worker { .. } => return Err(ApiError::forbidden()),
+        _ => {}
+    }
+    let guard =
+        attach::RunGuard::for_request(&context.pool, principal, context.scope.project_id(), id);
+    let following = follow_guarded(
         source,
         id,
         from,
         FollowConfig::default(),
+        Some(Box::new(guard)),
     )
     .await
     .map_err(super::internal)?;

@@ -31,7 +31,10 @@ pub(super) async fn run(
     let text = String::from_utf8_lossy(&bytes);
     let changed = redactor(request.headers())
         .and_then(|redactor| redactor.bytes(text.as_bytes()))
-        .map_or_else(|| text.into_owned(), |bytes| String::from_utf8_lossy(&bytes).into_owned());
+        .map_or_else(
+            || text.into_owned(),
+            |bytes| String::from_utf8_lossy(&bytes).into_owned(),
+        );
     Ok((
         [(header::CONTENT_TYPE, "text/plain; charset=utf-8")],
         changed,
@@ -83,6 +86,7 @@ pub(super) async fn command(
             None => (Vec::new(), serde_json::Value::Null),
         },
     };
+    let bytes = redact(request, bytes);
     let start = offset.min(bytes.len());
     let end = start.saturating_add(limit).min(bytes.len());
     Ok(json(json!({
@@ -94,6 +98,12 @@ pub(super) async fn command(
         "cas_ref": cas_ref,
         "live_streaming": cas_ref.is_null() && stage.outcome.is_none(),
     })))
+}
+
+fn redact(request: &Request, bytes: Vec<u8>) -> Vec<u8> {
+    redactor(request.headers())
+        .and_then(|redactor| redactor.bytes(&bytes))
+        .map_or(bytes, |redacted| redacted.to_vec())
 }
 
 fn inline_output(stage: &stages::Stage) -> Option<String> {

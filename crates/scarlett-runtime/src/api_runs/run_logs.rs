@@ -1,6 +1,7 @@
 use scarlett_scrub::{Policy, Redactor};
 use sqlx::{PgPool, Row};
-use std::sync::LazyLock;
+use std::collections::HashMap;
+use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
 use tokio::sync::mpsc;
 use uuid::Uuid;
@@ -8,9 +9,9 @@ use uuid::Uuid;
 use super::Scope;
 
 pub const MAX_LOG_BYTES: usize = 16 * 1024 * 1024;
-pub const MAX_LOG_CHUNKS: i64 = 256;
 const CHUNK_BYTES: usize = 1024 * 1024;
 const QUEUE_BATCHES: usize = 64;
+const MAX_LOST_RUNS: usize = 4096;
 
 struct CaptureBatch {
     pool: PgPool,
@@ -28,6 +29,8 @@ struct Rendered {
     dropped: usize,
 }
 
+static LOST: LazyLock<Mutex<HashMap<Uuid, usize>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+
 static SENDER: LazyLock<mpsc::Sender<CaptureBatch>> = LazyLock::new(|| {
     let (sender, receiver) = mpsc::channel(QUEUE_BATCHES);
     tokio::spawn(async move {
@@ -40,6 +43,16 @@ pub(crate) fn enqueue(pool: &PgPool, run_id: Uuid, records: &[crate::flow::store
     if records.is_empty() {
         return;
     }
+    let bytes = records
+        .iter()
+        .map(|record| {
+            record
+                .origin
+                .len()
+                .saturating_add(record.body.len())
+                .saturating_add(2)
+        })
+        .fold(0usize, usize::saturating_add);
     let records = records
         .iter()
         .map(|record| CaptureRecord {
@@ -52,13 +65,46 @@ pub(crate) fn enqueue(pool: &PgPool, run_id: Uuid, records: &[crate::flow::store
         run_id,
         records,
     };
-    let _ = SENDER.try_send(batch);
+    if SENDER.try_send(batch).is_err() {
+        note_lost(run_id, bytes);
+    }
+}
+
+fn note_lost(run_id: Uuid, bytes: usize) {
+    let mut lost = LOST.lock().unwrap_or_else(|error| error.into_inner());
+    if lost.len() >= MAX_LOST_RUNS && !lost.contains_key(&run_id) {
+        return;
+    }
+    let entry = lost.entry(run_id).or_insert(0);
+    *entry = entry.saturating_add(bytes);
+}
+
+fn take_lost(run_id: Uuid) -> usize {
+    LOST.lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .remove(&run_id)
+        .unwrap_or(0)
+}
+
+fn with_loss_marker(run_id: Uuid, mut records: Vec<CaptureRecord>) -> Vec<CaptureRecord> {
+    let lost = take_lost(run_id);
+    if lost > 0 {
+        records.insert(
+            0,
+            CaptureRecord {
+                origin: "[scarlett]".to_owned(),
+                body: format!("capture queue overflow; {lost} bytes lost"),
+            },
+        );
+    }
+    records
 }
 
 async fn worker(mut receiver: mpsc::Receiver<CaptureBatch>) {
     while let Some(batch) = receiver.recv().await {
         let redactor = Redactor::from_env(Policy::Secrets).ok();
-        let rendered = render(&batch.records, redactor.as_ref());
+        let records = with_loss_marker(batch.run_id, batch.records);
+        let rendered = render(&records, redactor.as_ref());
         if let Err(error) = append(&batch.pool, batch.run_id, rendered).await {
             tracing::warn!(%error, "run log capture failed");
         }
@@ -144,10 +190,6 @@ async fn append_inner(
     let chunks = rendered.bytes[..accepted].chunks(CHUNK_BYTES);
     let mut inserted = 0i64;
     for chunk in chunks {
-        if next + inserted >= MAX_LOG_CHUNKS {
-            dropped = dropped.saturating_add(chunk.len());
-            continue;
-        }
         sqlx::query(
             "INSERT INTO public.scarlett_api_run_logs \
              (org, project_id, run_id, chunk_seq, bytes) VALUES ($1, $2, $3, $4, $5)",
@@ -220,7 +262,10 @@ pub async fn read(
         dropped = dropped.saturating_add(row.try_get("dropped_bytes")?);
     }
     if dropped > 0 {
-        let marker = format!("[scarlett: run log truncated at 16 MiB; {dropped} bytes dropped]\n");
+        let marker = format!(
+            "[scarlett: run log truncated at {} MiB; {dropped} bytes dropped]\n",
+            MAX_LOG_BYTES / CHUNK_BYTES
+        );
         bytes.truncate(MAX_LOG_BYTES.saturating_sub(marker.len()));
         bytes.extend_from_slice(marker.as_bytes());
     }
@@ -317,6 +362,25 @@ mod tests {
                 .expect("drop database");
             self.admin.close().await;
         }
+    }
+
+    #[test]
+    fn queue_overflow_is_reported_once_in_the_next_batch() {
+        let run = Uuid::new_v4();
+        let records = vec![CaptureRecord {
+            origin: "step".to_owned(),
+            body: "hello".to_owned(),
+        }];
+        note_lost(run, 128);
+        note_lost(run, 128);
+        let marked = with_loss_marker(run, records);
+        assert_eq!(marked.len(), 2);
+        assert_eq!(marked[0].origin, "[scarlett]");
+        assert_eq!(marked[0].body, "capture queue overflow; 256 bytes lost");
+        assert_eq!(marked[1].body, "hello");
+        assert_eq!(take_lost(run), 0);
+        let following = with_loss_marker(run, Vec::new());
+        assert!(following.is_empty());
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
