@@ -1,6 +1,8 @@
 use crate::support::{TestResult, pool, request, scope};
-use scarlett_runtime::api_runs::run_settings::{RunSettingsError, resolve};
-use scarlett_runtime::api_runs::start;
+use scarlett_runtime::api_runs::run_settings::{
+    RunSettings, RunSettingsError, resolve, resolve_scoped,
+};
+use scarlett_runtime::api_runs::{Scope, start};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -62,6 +64,41 @@ fn manifest(environment: &str, environment_revision: &str, mcp: Value) -> Value 
             "mcp_servers": mcp,
         }
     })
+}
+
+#[test]
+fn legacy_environment_rows_deny_local_execution() -> TestResult {
+    let legacy = RunSettings {
+        referenced: true,
+        environment: json!({"provider": "local"}),
+        mcp_servers: Vec::new(),
+    };
+    assert!(!legacy.allow_local()?);
+
+    let allowed = RunSettings {
+        environment: json!({"allow_local": true}),
+        ..legacy
+    };
+    assert!(allowed.allow_local()?);
+    Ok(())
+}
+
+#[tokio::test]
+async fn scoped_resolution_rejects_foreign_and_unknown_runs() -> TestResult {
+    let pool = pool().await?;
+    let run = start_with_context(&pool, "scoped", json!({})).await?;
+    let own = Scope::new("acme", "scoped")?;
+    let foreign = Scope::new("acme", "foreign")?;
+    assert!(!resolve_scoped(&pool, &own, run).await?.referenced);
+    assert!(matches!(
+        resolve_scoped(&pool, &foreign, run).await,
+        Err(RunSettingsError::NotFound)
+    ));
+    assert!(matches!(
+        resolve_scoped(&pool, &own, Uuid::new_v4()).await,
+        Err(RunSettingsError::NotFound)
+    ));
+    Ok(())
 }
 
 #[tokio::test]
