@@ -7,6 +7,8 @@ use axum::{
     response::Response,
 };
 use serde_json::{Value, json};
+use sqlx::PgPool;
+use uuid::Uuid;
 
 use super::{
     CustomProviders, ProjectReads, factory_health, factory_model_projection as projection,
@@ -139,27 +141,18 @@ pub(super) async fn models(
         return super::factory_model_catalog::unavailable(headers);
     }
     let user = session.as_ref().map_or(LOCAL, |(policy, _)| policy.owner());
-    let scope = match scopes.as_slice() {
-        [scope] => Some(*scope),
-        _ => None,
-    };
-    let (credentials, custom_providers) = match domain.model_catalog_data_read(user, scope).await {
-        Ok(data) => data,
-        Err(_) => {
+    let (models, providers) = match available_models(&domain, user, &scopes).await {
+        Ok(catalog) => catalog,
+        Err(status) => {
             return native_json(
-                StatusCode::SERVICE_UNAVAILABLE,
+                status,
                 json!({"error": "model_catalog_unavailable"}),
                 headers,
             );
         }
     };
     let fallback = if scoped {
-        let providers: Vec<_> = credentials
-            .status
-            .iter()
-            .filter(|record| scopes.contains(&record.scope))
-            .map(|record| record.provider.as_str())
-            .collect();
+        let providers: Vec<_> = providers.iter().map(String::as_str).collect();
         default_candidate(
             CredentialState::Fresh(FreshCredentials {
                 available_provider_ids: &providers,
@@ -170,7 +163,67 @@ pub(super) async fn models(
     } else {
         None
     };
+    let body = if let Some((policy, metadata)) = session {
+        policy.catalog(models, metadata.as_ref())
+    } else if scoped {
+        let fallback_model_id = fallback.filter(|id| models.iter().any(|model| model["id"] == *id));
 
+        json!({"fallbackModelId": fallback_model_id, "models": models})
+    } else {
+        json!({"models": models})
+    };
+    native_json(StatusCode::OK, body, headers)
+}
+
+pub(super) async fn eligible_chat_model(
+    domain: &CustomProviders,
+    pool: &PgPool,
+    org: &str,
+    project: Uuid,
+    user: &str,
+    provider: &str,
+    model: &str,
+) -> Result<bool, StatusCode> {
+    let model_scope = sqlx::query_scalar::<_, String>(
+        "SELECT model_scope FROM factory_projects WHERE org_id=$1 AND id=$2",
+    )
+    .bind(org)
+    .bind(project)
+    .fetch_optional(pool)
+    .await
+    .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+    .ok_or(StatusCode::NOT_FOUND)?;
+    let scopes = if model_scope == "user" {
+        vec![CredentialScope::User]
+    } else {
+        vec![CredentialScope::User, CredentialScope::Org]
+    };
+    let (models, _) = available_models(domain, user, &scopes).await?;
+    let id = format!("{provider}/{model}");
+    Ok(models.iter().any(|candidate| {
+        candidate["id"] == id && candidate["chatSupported"] == Value::Bool(true)
+    }))
+}
+
+async fn available_models(
+    domain: &CustomProviders,
+    user: &str,
+    scopes: &[CredentialScope],
+) -> Result<(Vec<Value>, Vec<String>), StatusCode> {
+    let scope = match scopes {
+        [scope] => Some(*scope),
+        _ => None,
+    };
+    let (credentials, custom_providers) = domain
+        .model_catalog_data_read(user, scope)
+        .await
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    let providers = credentials
+        .status
+        .iter()
+        .filter(|record| scopes.contains(&record.scope))
+        .map(|record| record.provider.clone())
+        .collect();
     let grants: Vec<_> = credentials
         .grants
         .into_iter()
@@ -213,31 +266,14 @@ pub(super) async fn models(
             });
         }
     }
-    let models = match projected_models(projection::ProjectionInput {
+    let models = projected_models(projection::ProjectionInput {
         models: builtins,
         provider_access,
         tenant_credentials: Some(grants),
-        custom_providers: custom_provider_facts(custom_providers, &scopes),
-    }) {
-        Some(models) => models,
-        None => {
-            return native_json(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                json!({"error": "model_catalog_unavailable"}),
-                headers,
-            );
-        }
-    };
-    let body = if let Some((policy, metadata)) = session {
-        policy.catalog(models, metadata.as_ref())
-    } else if scoped {
-        let fallback_model_id = fallback.filter(|id| models.iter().any(|model| model["id"] == *id));
-
-        json!({"fallbackModelId": fallback_model_id, "models": models})
-    } else {
-        json!({"models": models})
-    };
-    native_json(StatusCode::OK, body, headers)
+        custom_providers: custom_provider_facts(custom_providers, scopes),
+    })
+    .ok_or(StatusCode::INTERNAL_SERVER_ERROR)?;
+    Ok((models, providers))
 }
 
 fn cold_models() -> Option<Vec<Value>> {

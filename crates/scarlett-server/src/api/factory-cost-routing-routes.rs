@@ -1,0 +1,545 @@
+#![forbid(unsafe_code)]
+
+use std::sync::Arc;
+
+use axum::{
+    Extension,
+    extract::{Path, Request, rejection::PathRejection},
+    http::Method,
+    response::Response,
+};
+use jiff::Timestamp;
+use scarlett_runtime::pg::{
+    cost_approvals::{self, CostApproval, CostApprovalDecision},
+    cost_control::{self, CostError},
+    cost_routing::{self, ProjectRouting, RoutingApproval, RoutingDismissal, RoutingRecommendation},
+};
+use serde::Serialize;
+use serde_json::{Map, Value, json};
+use sqlx::{Postgres, Transaction};
+use uuid::Uuid;
+
+use super::{
+    ApprovalPath, RecommendationPath, RouteResult, Scope, approval_path, authorize, body, database,
+    idempotency_key, invalid_query, iso, map_approval_error, map_routing_error, method_not_allowed,
+    missing, model_catalog_error, model_not_eligible, mutation_response, page, project_not_found,
+    project_path, recommendation_path, replay, request_hash, revision, string,
+};
+use super::super::{CustomProviders, ProjectReads, factory_models_route};
+
+fn to_value<T: Serialize>(value: &T) -> RouteResult<Value> {
+    serde_json::to_value(value).map_err(|_| database())
+}
+
+fn decimal(value: i64) -> Value {
+    Value::String(value.to_string())
+}
+
+fn optional_decimal(value: Option<i64>) -> Value {
+    value.map_or(Value::Null, decimal)
+}
+
+fn target_json(model: &str, tier: Option<&str>) -> Value {
+    json!({"tier": tier, "model": model})
+}
+
+pub(super) fn recommendation_json(
+    recommendation: &RoutingRecommendation,
+) -> RouteResult<Value> {
+    let current = &recommendation.current;
+    let proposed = &recommendation.proposed;
+    let evidence = &recommendation.evidence;
+    Ok(json!({
+        "recommendationId": recommendation.recommendation_id,
+        "revision": recommendation.revision,
+        "status": recommendation.status,
+        "taskType": recommendation.task_type,
+        "repoArea": recommendation.repo_area,
+        "current": target_json(&current.model, current.tier.as_deref()),
+        "proposed": target_json(&proposed.model, proposed.tier.as_deref()),
+        "reasonCodes": recommendation.reason_codes,
+        "evidence": {
+            "from": evidence.from.map(iso),
+            "to": evidence.to.map(iso),
+            "samples": evidence.samples,
+            "escalationRate": evidence.escalation_rate,
+            "spend": evidence.spend_micro_usd.map(|value| json!({"microUsd": decimal(value)})),
+            "costPerOutcomePoint": Value::Null,
+        },
+        "createdAt": iso(recommendation.created_at),
+    }))
+}
+
+pub(super) fn approval_json(approval: &CostApproval) -> RouteResult<Value> {
+    let mut value = to_value(approval)?;
+    let object = value.as_object_mut().ok_or_else(database)?;
+    for name in ["currentLimit", "requestedLimit"] {
+        let amount = object
+            .get(name)
+            .and_then(Value::as_i64)
+            .ok_or_else(database)?;
+        object.insert(name.into(), decimal(amount));
+    }
+    if let Some(spent) = object.get("spent").and_then(Value::as_i64) {
+        object.insert("spent".into(), decimal(spent));
+    }
+    let current = approval.current_limit;
+    let requested = approval.requested_limit;
+    object.insert("delta".into(), decimal(requested.saturating_sub(current)));
+    object.remove("periodFrom");
+    object.remove("periodTo");
+    object.insert(
+        "period".into(),
+        json!({"name": approval.period, "from": iso(approval.period_from), "to": iso(approval.period_to)}),
+    );
+    Ok(value)
+}
+
+pub(super) async fn recommendations(
+    Extension(storage): Extension<ProjectReads>,
+    path: Result<Path<String>, PathRejection>,
+    request: Request,
+) -> Response {
+    if request.method() != Method::GET {
+        return method_not_allowed(request.headers(), "GET");
+    }
+    let headers = request.headers().clone();
+    let result = async {
+        let project = project_path(path)?;
+        let scope = authorize(&storage, &request, project).await?;
+        let (status, before, limit) = page(&request, &["pending", "applied", "dismissed"])?;
+        let mut tx = storage.pool.begin().await.map_err(|_| database())?;
+        let (rows, next) = cost_routing::list_recommendations(
+            &mut tx,
+            &scope.org,
+            scope.project,
+            status.as_deref(),
+            before,
+            limit,
+        )
+        .await
+        .map_err(map_routing_error)?;
+        tx.commit().await.map_err(|_| database())?;
+        let recommendations = rows
+            .iter()
+            .map(recommendation_json)
+            .collect::<RouteResult<Vec<_>>>()?;
+        Ok(json!({"recommendations": recommendations, "nextCursor": next}))
+    }
+    .await;
+    mutation_response(result, &headers)
+}
+
+pub(super) async fn approvals(
+    Extension(storage): Extension<ProjectReads>,
+    path: Result<Path<String>, PathRejection>,
+    request: Request,
+) -> Response {
+    if request.method() != Method::GET {
+        return method_not_allowed(request.headers(), "GET");
+    }
+    let headers = request.headers().clone();
+    let result = async {
+        let project = project_path(path)?;
+        let scope = authorize(&storage, &request, project).await?;
+        let (status, before, limit) = page(
+            &request,
+            &["pending", "approved", "dismissed", "expired"],
+        )?;
+        let mut tx = storage.pool.begin().await.map_err(|_| database())?;
+        let (rows, next) = cost_approvals::list_approvals(
+            &mut tx,
+            &scope.org,
+            scope.project,
+            status.as_deref(),
+            before,
+            limit,
+        )
+        .await
+        .map_err(map_approval_error)?;
+        tx.commit().await.map_err(|_| database())?;
+        let approvals = rows.iter().map(approval_json).collect::<RouteResult<Vec<_>>>()?;
+        Ok(json!({"approvals": approvals, "nextCursor": next}))
+    }
+    .await;
+    mutation_response(result, &headers)
+}
+
+fn routing_json(routing: &ProjectRouting) -> RouteResult<Value> {
+    Ok(json!({
+        "role": routing.role,
+        "provider": routing.provider,
+        "model": routing.model,
+        "tier": routing.tier,
+        "recommendationId": routing.recommendation_id,
+        "revision": routing.revision,
+        "updatedAt": iso(routing.updated_at),
+        "confidence": Value::Null,
+    }))
+}
+
+pub(super) async fn project_routing(
+    Extension(storage): Extension<ProjectReads>,
+    path: Result<Path<String>, PathRejection>,
+    request: Request,
+) -> Response {
+    if request.method() != Method::GET {
+        return method_not_allowed(request.headers(), "GET");
+    }
+    let headers = request.headers().clone();
+    let result = async {
+        let project = project_path(path)?;
+        let scope = authorize(&storage, &request, project).await?;
+        if request.uri().query().is_some() {
+            return Err(invalid_query());
+        }
+        let at = Timestamp::now();
+        let mut tx = storage.pool.begin().await.map_err(|_| database())?;
+        let revision = cost_control::project_revision(&mut tx, &scope.org, scope.project)
+            .await
+            .map_err(map_routing_error)?;
+        let rows = cost_routing::list_project_routing(&mut tx, &scope.org, scope.project, 100)
+            .await
+            .map_err(map_routing_error)?;
+        let mut entries = Vec::with_capacity(rows.len());
+        for routing in &rows {
+            let mut entry = routing_json(routing)?;
+            let recommendation = recommendation_for_routing(&mut tx, &scope, routing).await?;
+            if let Some(recommendation) = recommendation {
+                let object = entry.as_object_mut().ok_or_else(database)?;
+                object.insert("status".into(), json!(recommendation.status));
+                object.insert("reasonCodes".into(), json!(recommendation.reason_codes));
+                object.insert("evidence".into(), recommendation_json(&recommendation)?["evidence"].clone());
+            }
+            entries.push(entry);
+        }
+        tx.commit().await.map_err(|_| database())?;
+        Ok(json!({
+            "projectId": scope.project,
+            "revision": revision,
+            "entries": entries,
+            "asOf": iso(at),
+        }))
+    }
+    .await;
+    mutation_response(result, &headers)
+}
+
+async fn recommendation_for_routing(
+    tx: &mut Transaction<'_, Postgres>,
+    scope: &Scope,
+    routing: &ProjectRouting,
+) -> RouteResult<Option<RoutingRecommendation>> {
+    cost_routing::get_recommendation(
+        tx,
+        &scope.org,
+        scope.project,
+        routing.recommendation_id,
+    )
+    .await
+    .map_err(map_routing_error)
+}
+
+async fn require_project_owner(
+    tx: &mut Transaction<'_, Postgres>,
+    scope: &Scope,
+) -> RouteResult<()> {
+    let owner = sqlx::query_scalar::<_, String>(
+        "SELECT created_by FROM factory_projects WHERE org_id=$1 AND id=$2 FOR UPDATE",
+    )
+    .bind(&scope.org)
+    .bind(scope.project)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(|_| database())?
+    .ok_or_else(project_not_found)?;
+    if owner != scope.actor {
+        return Err(map_routing_error(CostError::NotOwner));
+    }
+    Ok(())
+}
+
+async fn require_recommendation(
+    tx: &mut Transaction<'_, Postgres>,
+    scope: &Scope,
+    recommendation_id: Uuid,
+) -> RouteResult<()> {
+    let exists = sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS(SELECT 1 FROM factory_routing_recommendations \
+         WHERE org_id=$1 AND project_id=$2 AND id=$3)",
+    )
+    .bind(&scope.org)
+    .bind(scope.project)
+    .bind(recommendation_id)
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(|_| database())?;
+    if exists {
+        Ok(())
+    } else {
+        Err(missing("recommendation_not_found"))
+    }
+}
+
+async fn require_approval(
+    tx: &mut Transaction<'_, Postgres>,
+    scope: &Scope,
+    approval_id: Uuid,
+) -> RouteResult<()> {
+    let exists = sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS(SELECT 1 FROM factory_cost_approvals \
+         WHERE org_id=$1 AND project_id=$2 AND id=$3)",
+    )
+    .bind(&scope.org)
+    .bind(scope.project)
+    .bind(approval_id)
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(|_| database())?;
+    if exists {
+        Ok(())
+    } else {
+        Err(missing("approval_not_found"))
+    }
+}
+
+fn proposed_model(input: &Map<String, Value>) -> RouteResult<(&str, &str)> {
+    let model = string(input, "proposedModelId", 512).map_err(|_| model_not_eligible())?;
+    let (provider, name) = model.split_once('/').ok_or_else(model_not_eligible)?;
+    if provider.is_empty() || name.is_empty() || name.contains('/') {
+        return Err(model_not_eligible());
+    }
+    Ok((provider, name))
+}
+
+pub(super) async fn approve_recommendation(
+    Extension(storage): Extension<ProjectReads>,
+    Extension(domain): Extension<Arc<CustomProviders>>,
+    path: Result<Path<RecommendationPath>, PathRejection>,
+    request: Request,
+) -> Response {
+    if request.method() != Method::POST {
+        return method_not_allowed(request.headers(), "POST");
+    }
+    let headers = request.headers().clone();
+    let result = async {
+        let (project, recommendation_id) = recommendation_path(path)?;
+        let scope = authorize(&storage, &request, project).await?;
+        let method = request.method().clone();
+        let uri_path = request.uri().path().to_owned();
+        let (headers, bytes, input) = body(request).await?;
+        let expected = revision(&input)?;
+        let (provider, model) = proposed_model(&input)?;
+        let key = idempotency_key(&headers)?;
+        let hash = request_hash(&method, &uri_path, &bytes);
+        let mut tx = storage.pool.begin().await.map_err(|_| database())?;
+        require_recommendation(&mut tx, &scope, recommendation_id).await?;
+        require_project_owner(&mut tx, &scope).await?;
+        if replay(&mut tx, &scope, "routing.approve", &key, &hash)
+            .await
+            .map_err(map_routing_error)?
+            .is_some()
+        {
+            let response = cost_routing::approve_recommendation(
+                &mut tx,
+                &scope.org,
+                scope.project,
+                recommendation_id,
+                &scope.actor,
+                expected,
+                provider,
+                model,
+                true,
+                &key,
+                &hash,
+            )
+            .await
+            .map_err(map_routing_error)?;
+            tx.commit().await.map_err(|_| database())?;
+            return routing_approval_json(response);
+        }
+        tx.commit().await.map_err(|_| database())?;
+        let eligible = factory_models_route::eligible_chat_model(
+            &domain,
+            &storage.pool,
+            &scope.org,
+            scope.project,
+            &scope.actor,
+            provider,
+            model,
+        )
+        .await
+        .map_err(model_catalog_error)?;
+        let mut tx = storage.pool.begin().await.map_err(|_| database())?;
+        let response = cost_routing::approve_recommendation(
+            &mut tx,
+            &scope.org,
+            scope.project,
+            recommendation_id,
+            &scope.actor,
+            expected,
+            provider,
+            model,
+            eligible,
+            &key,
+            &hash,
+        )
+        .await
+        .map_err(map_routing_error)?;
+        tx.commit().await.map_err(|_| database())?;
+        routing_approval_json(response)
+    }
+    .await;
+    mutation_response(result, &headers)
+}
+
+pub(super) async fn dismiss_recommendation(
+    Extension(storage): Extension<ProjectReads>,
+    path: Result<Path<RecommendationPath>, PathRejection>,
+    request: Request,
+) -> Response {
+    if request.method() != Method::POST {
+        return method_not_allowed(request.headers(), "POST");
+    }
+    let headers = request.headers().clone();
+    let result = async {
+        let (project, recommendation_id) = recommendation_path(path)?;
+        let scope = authorize(&storage, &request, project).await?;
+        let method = request.method().clone();
+        let uri_path = request.uri().path().to_owned();
+        let (headers, bytes, input) = body(request).await?;
+        let expected = revision(&input)?;
+        let reason = string(&input, "reason", 2_000).map_err(|_| invalid_query())?;
+        let key = idempotency_key(&headers)?;
+        let hash = request_hash(&method, &uri_path, &bytes);
+        let mut tx = storage.pool.begin().await.map_err(|_| database())?;
+        require_recommendation(&mut tx, &scope, recommendation_id).await?;
+        require_project_owner(&mut tx, &scope).await?;
+        let response = cost_routing::dismiss_recommendation(
+            &mut tx,
+            &scope.org,
+            scope.project,
+            recommendation_id,
+            &scope.actor,
+            expected,
+            reason,
+            &key,
+            &hash,
+        )
+        .await
+        .map_err(map_routing_error)?;
+        tx.commit().await.map_err(|_| database())?;
+        routing_dismissal_json(response)
+    }
+    .await;
+    mutation_response(result, &headers)
+}
+
+pub(super) async fn approve_approval(
+    Extension(storage): Extension<ProjectReads>,
+    path: Result<Path<ApprovalPath>, PathRejection>,
+    request: Request,
+) -> Response {
+    approval_decision(storage, path, request, true).await
+}
+
+pub(super) async fn dismiss_approval(
+    Extension(storage): Extension<ProjectReads>,
+    path: Result<Path<ApprovalPath>, PathRejection>,
+    request: Request,
+) -> Response {
+    approval_decision(storage, path, request, false).await
+}
+
+async fn approval_decision(
+    storage: ProjectReads,
+    path: Result<Path<ApprovalPath>, PathRejection>,
+    request: Request,
+    approve: bool,
+) -> Response {
+    if request.method() != Method::POST {
+        return method_not_allowed(request.headers(), "POST");
+    }
+    let headers = request.headers().clone();
+    let result = async {
+        let (project, approval_id) = approval_path(path)?;
+        let scope = authorize(&storage, &request, project).await?;
+        let method = request.method().clone();
+        let uri_path = request.uri().path().to_owned();
+        let (headers, bytes, input) = body(request).await?;
+        let expected = revision(&input)?;
+        let reason = if approve {
+            None
+        } else {
+            Some(string(&input, "reason", 1_024).map_err(|_| invalid_query())?)
+        };
+        let key = idempotency_key(&headers)?;
+        let hash = request_hash(&method, &uri_path, &bytes);
+        let mut tx = storage.pool.begin().await.map_err(|_| database())?;
+        require_approval(&mut tx, &scope, approval_id).await?;
+        if approve {
+            let response = cost_approvals::approve_approval(
+                &mut tx,
+                &scope.org,
+                scope.project,
+                approval_id,
+                &scope.actor,
+                expected,
+                &key,
+                &hash,
+            )
+            .await
+            .map_err(map_approval_error)?;
+            tx.commit().await.map_err(|_| database())?;
+            cost_approvals::requeue_approved_start(
+                &storage.pool,
+                &scope.org,
+                scope.project,
+                approval_id,
+            )
+            .await
+            .map_err(map_approval_error)?;
+            approval_decision_json(response)
+        } else {
+            let response = cost_approvals::dismiss_approval(
+                &mut tx,
+                &scope.org,
+                scope.project,
+                approval_id,
+                &scope.actor,
+                expected,
+                reason.ok_or_else(invalid_query)?,
+                &key,
+                &hash,
+            )
+            .await
+            .map_err(map_approval_error)?;
+            tx.commit().await.map_err(|_| database())?;
+            approval_json(&response)
+        }
+    }
+    .await;
+    mutation_response(result, &headers)
+}
+
+fn routing_approval_json(response: RoutingApproval) -> RouteResult<Value> {
+    Ok(json!({
+        "recommendation": recommendation_json(&response.recommendation)?,
+        "routing": routing_json(&response.routing)?,
+        "mappingRevision": response.routing.revision,
+    }))
+}
+
+fn routing_dismissal_json(response: RoutingDismissal) -> RouteResult<Value> {
+    Ok(json!({
+        "recommendation": recommendation_json(&response.recommendation)?,
+        "reason": response.reason,
+    }))
+}
+
+fn approval_decision_json(response: CostApprovalDecision) -> RouteResult<Value> {
+    Ok(json!({
+        "approval": approval_json(&response.approval)?,
+        "budget": response.budget.as_ref().map(super::budget_json),
+    }))
+}
