@@ -18,8 +18,6 @@ pub(super) struct Tenant {
 pub(super) type DbResult<T> = Result<T, Response>;
 pub(super) type Params = HashMap<String, Vec<String>>;
 
-const MAX_KNOWLEDGE_SCAN: usize = 5_000;
-
 #[derive(Clone, Copy)]
 pub(super) struct DbTimestamp(pub(super) Timestamp);
 
@@ -505,65 +503,6 @@ pub(super) fn note(row: &PgRow) -> DbResult<Note> {
     })
 }
 
-#[derive(Clone)]
-pub(super) struct Item {
-    pub(super) id: String,
-    pub(super) occurred_at: Option<Timestamp>,
-    pub(super) position: Option<String>,
-    pub(super) item_type: Option<String>,
-    pub(super) title: Option<String>,
-    pub(super) body: Option<String>,
-    pub(super) links: Value,
-    pub(super) properties: Option<Value>,
-    pub(super) deleted_at: Option<Timestamp>,
-    pub(super) json: Value,
-}
-
-pub(super) fn item(row: &PgRow) -> DbResult<Item> {
-    Ok(Item {
-        id: string(row, "id")?,
-        occurred_at: optional_date(row, "occurred_at")?,
-        position: optional_string(row, "position")?,
-        item_type: optional_string(row, "type")?,
-        title: optional_string(row, "title")?,
-        body: optional_string(row, "body")?,
-        links: json_column(row, "links")?,
-        properties: optional_json(row, "properties")?,
-        deleted_at: optional_date(row, "deleted_at")?,
-        json: item_json(row)?,
-    })
-}
-
-pub(super) async fn fetch_pages(pool: &PgPool, tenant: &Tenant, sql: &str) -> DbResult<Vec<Page>> {
-    let bounded =
-        format!("SELECT * FROM ({sql}) AS knowledge_pages ORDER BY id LIMIT {MAX_KNOWLEDGE_SCAN}");
-    let rows = sqlx::query(&bounded)
-        .bind(&tenant.org)
-        .bind(&tenant.project)
-        .bind(&tenant.key)
-        .fetch_all(pool)
-        .await
-        .map_err(|cause| internal("Error reading Knowledge pages", cause))?;
-    rows.iter().map(page).collect()
-}
-
-pub(super) async fn fetch_notes(pool: &PgPool, tenant: &Tenant, sql: &str) -> DbResult<Vec<Note>> {
-    let bounded =
-        format!("SELECT * FROM ({sql}) AS knowledge_notes ORDER BY id LIMIT {MAX_KNOWLEDGE_SCAN}");
-    let rows = sqlx::query(&bounded)
-        .bind(&tenant.org)
-        .bind(&tenant.project)
-        .bind(&tenant.key)
-        .fetch_all(pool)
-        .await
-        .map_err(|cause| internal("Error reading Knowledge notes", cause))?;
-    rows.iter().map(note).collect()
-}
-
-pub(super) async fn all_pages(pool: &PgPool, tenant: &Tenant) -> DbResult<Vec<Page>> {
-    fetch_pages(pool, tenant, "SELECT * FROM scarlett_knowledge_pages WHERE org_id=$1 AND project_id=$2 AND instance_key=$3 AND deleted_at IS NULL AND merged_into IS NULL").await
-}
-
 pub(super) async fn page_by_id(pool: &PgPool, tenant: &Tenant, id: &str) -> DbResult<Option<Page>> {
     let row = sqlx::query("SELECT * FROM scarlett_knowledge_pages WHERE org_id=$1 AND project_id=$2 AND instance_key=$3 AND id=$4 AND deleted_at IS NULL AND merged_into IS NULL")
         .bind(&tenant.org).bind(&tenant.project).bind(&tenant.key).bind(id)
@@ -601,23 +540,6 @@ pub(super) async fn list_instances(pool: &PgPool, org: &str, project: &str) -> R
         }
         Err(cause) => internal("Error listing Knowledge instances", cause),
     }
-}
-
-pub(super) fn page_cmp(left: &Page, right: &Page) -> std::cmp::Ordering {
-    left.position
-        .cmp(&right.position)
-        .then_with(|| left.id.cmp(&right.id))
-}
-
-pub(super) fn note_newest(left: &Note, right: &Note) -> std::cmp::Ordering {
-    right
-        .created_at
-        .cmp(&left.created_at)
-        .then_with(|| right.id.cmp(&left.id))
-}
-
-pub(super) fn note_oldest(left: &Note, right: &Note) -> std::cmp::Ordering {
-    note_newest(right, left)
 }
 
 pub(super) fn page_value_with_label(mut value: Value, label: Option<String>) -> Value {

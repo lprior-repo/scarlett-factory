@@ -398,3 +398,125 @@ async fn knowledge_events_begin_live_and_filter_unknown_pages() -> TestResult {
     assert_eq!(payload["pageId"], "refunds");
     Ok(())
 }
+
+fn result_ids(body: &Value) -> Vec<&str> {
+    body["results"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|result| result["page"]["id"].as_str())
+        .collect()
+}
+
+#[tokio::test]
+async fn knowledge_search_reads_past_scan_window_and_skips_deleted() -> TestResult {
+    let fixture = fixture().await?;
+    sqlx::query("INSERT INTO scarlett_knowledge_pages (org_id,project_id,instance_key,id,scope_id,is_scope,name,position) SELECT 'local',$1,'main','filler-'||lpad(g::text,5,'0'),'filler-'||lpad(g::text,5,'0'),FALSE,'plain '||g,'10' FROM generate_series(1,5000) AS g")
+        .bind(&fixture.project)
+        .execute(&fixture.pool)
+        .await?;
+    sqlx::query("INSERT INTO scarlett_knowledge_pages (org_id,project_id,instance_key,id,scope_id,is_scope,name,position,deleted_at) VALUES ('local',$1,'main','zzz-needle','zzz-needle',FALSE,'needle','10',NULL),('local',$1,'main','zzz-other','zzz-elsewhere',FALSE,'needle','10',NULL),('local',$1,'main','zzz-gone','zzz-gone',FALSE,'needle two','10',now())")
+        .bind(&fixture.project)
+        .execute(&fixture.pool)
+        .await?;
+    let (status, body) = request(&fixture, "/api/knowledge/main/search?q=needle").await?;
+    assert_eq!(status, 200);
+    let ids = result_ids(&body);
+    assert!(ids.contains(&"zzz-needle"), "{ids:?}");
+    assert!(!ids.contains(&"zzz-gone"), "{ids:?}");
+    let (status, body) = request(
+        &fixture,
+        "/api/knowledge/main/search?q=needle&scopeId=zzz-needle",
+    )
+    .await?;
+    assert_eq!(status, 200);
+    assert_eq!(result_ids(&body), vec!["zzz-needle"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn knowledge_sequence_search_filters_live_typed_items() -> TestResult {
+    let fixture = fixture().await?;
+    page(&fixture, "channel", None, "channel", "Channel").await?;
+    sqlx::query("INSERT INTO scarlett_knowledge_sequences (org_id,project_id,instance_key,page_id,order_by) VALUES ('local',$1,'main','channel','timeline')")
+        .bind(&fixture.project)
+        .execute(&fixture.pool)
+        .await?;
+    sqlx::query("INSERT INTO scarlett_knowledge_sequence_items (org_id,project_id,instance_key,id,sequence_id,external_id,occurred_at,title,type,deleted_at) VALUES ('local',$1,'main','m1','channel','m1','2026-01-01T00:00:00Z','deploy needle','deploy',NULL),('local',$1,'main','m2','channel','m2','2026-01-02T00:00:00Z','needle note',NULL,NULL),('local',$1,'main','m3','channel','m3','2026-01-03T00:00:00Z','needle gone','deploy',now()),('local',$1,'main','m4','channel','m4','2026-01-04T00:00:00Z','unrelated','deploy',NULL)")
+        .bind(&fixture.project)
+        .execute(&fixture.pool)
+        .await?;
+    let (status, body) = request(
+        &fixture,
+        "/api/knowledge/main/pages/channel/sequence?q=needle",
+    )
+    .await?;
+    assert_eq!(status, 200);
+    let ids = body["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["id"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(ids, vec!["m2", "m1"]);
+    let (status, body) = request(
+        &fixture,
+        "/api/knowledge/main/pages/channel/sequence?q=needle&type=deploy",
+    )
+    .await?;
+    assert_eq!(status, 200);
+    assert_eq!(body["items"].as_array().unwrap().len(), 1);
+    assert_eq!(body["items"][0]["id"], "m1");
+    let (status, body) = request(
+        &fixture,
+        "/api/knowledge/main/pages/channel/sequence?q=needle&untyped=true",
+    )
+    .await?;
+    assert_eq!(status, 200);
+    assert_eq!(body["items"].as_array().unwrap().len(), 1);
+    assert_eq!(body["items"][0]["id"], "m2");
+    Ok(())
+}
+
+#[tokio::test]
+async fn knowledge_graph_bounds_walk_and_skips_deleted_children() -> TestResult {
+    let fixture = fixture().await?;
+    scope(&fixture, "support", None, "Support").await?;
+    page(&fixture, "a1", Some("support"), "support", "A1").await?;
+    page(&fixture, "a2", Some("support"), "support", "A2").await?;
+    sqlx::query("INSERT INTO scarlett_knowledge_pages (org_id,project_id,instance_key,id,scope_id,parent_id,is_scope,name,position,deleted_at) VALUES ('local',$1,'main','a3','support','support',FALSE,'A3','10',now())")
+        .bind(&fixture.project)
+        .execute(&fixture.pool)
+        .await?;
+    sqlx::query("INSERT INTO scarlett_knowledge_notes (org_id,project_id,instance_key,id,page_id,mentions) VALUES ('local',$1,'main','n1','a1',ARRAY['a3'])")
+        .bind(&fixture.project)
+        .execute(&fixture.pool)
+        .await?;
+    let (status, body) = request(
+        &fixture,
+        "/api/knowledge/main/graph?rootId=support&maxPages=2",
+    )
+    .await?;
+    assert_eq!(status, 200);
+    assert_eq!(body["truncated"], true);
+    let ids = body["pages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|page| page["id"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(ids, vec!["support", "a1"]);
+    assert!(body["outsideIds"].as_array().unwrap().is_empty());
+    let (status, body) = request(&fixture, "/api/knowledge/main/graph?rootId=support").await?;
+    assert_eq!(status, 200);
+    assert_eq!(body["truncated"], false);
+    let ids = body["pages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|page| page["id"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(ids, vec!["support", "a1", "a2"]);
+    assert!(body["outsideIds"].as_array().unwrap().is_empty());
+    Ok(())
+}

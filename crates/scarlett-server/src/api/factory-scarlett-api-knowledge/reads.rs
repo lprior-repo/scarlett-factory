@@ -1,9 +1,8 @@
 use super::common::*;
 use axum::{http::StatusCode, response::Response};
-use jiff::Timestamp;
 use serde_json::{Map, Value, json};
-use sqlx::{PgPool, Row};
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use sqlx::{PgPool, Postgres, QueryBuilder, Row};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 pub(super) async fn declarations(pool: &PgPool, tenant: &Tenant) -> DbResult<Vec<(String, Value)>> {
     let rows = sqlx::query("SELECT declaration_key,config FROM scarlett_knowledge_scope_declarations WHERE org_id=$1 AND project_id=$2 AND instance_key=$3 ORDER BY declaration_key LIMIT 1000")
@@ -500,6 +499,111 @@ pub(super) async fn graph(pool: &PgPool, tenant: &Tenant, params: &Params) -> Re
     }
 }
 
+const GRAPH_NOTE_LIMIT: usize = 5_000;
+const GRAPH_OUTSIDE_LIMIT: usize = 50;
+
+async fn pages_by_ids(
+    pool: &PgPool,
+    tenant: &Tenant,
+    ids: &[String],
+) -> DbResult<HashMap<String, Page>> {
+    if ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let rows = sqlx::query("SELECT * FROM scarlett_knowledge_pages WHERE org_id=$1 AND project_id=$2 AND instance_key=$3 AND id=ANY($4) AND deleted_at IS NULL AND merged_into IS NULL ORDER BY id")
+        .bind(&tenant.org).bind(&tenant.project).bind(&tenant.key).bind(ids)
+        .fetch_all(pool).await
+        .map_err(|cause| internal("Error reading Knowledge graph", cause))?;
+    let mut pages = HashMap::new();
+    for row in &rows {
+        let page = page(row)?;
+        pages.insert(page.id.clone(), page);
+    }
+    Ok(pages)
+}
+
+async fn pages_by_address(
+    pool: &PgPool,
+    tenant: &Tenant,
+    addresses: &[String],
+) -> DbResult<HashMap<String, Page>> {
+    if addresses.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let rows = sqlx::query("SELECT * FROM scarlett_knowledge_pages WHERE org_id=$1 AND project_id=$2 AND instance_key=$3 AND address=ANY($4) AND deleted_at IS NULL AND merged_into IS NULL ORDER BY id")
+        .bind(&tenant.org).bind(&tenant.project).bind(&tenant.key).bind(addresses)
+        .fetch_all(pool).await
+        .map_err(|cause| internal("Error reading Knowledge scope access", cause))?;
+    let mut pages = HashMap::new();
+    for row in &rows {
+        let page = page(row)?;
+        if let Some(address) = &page.address {
+            pages.entry(address.clone()).or_insert(page);
+        }
+    }
+    Ok(pages)
+}
+
+async fn graph_roots(pool: &PgPool, tenant: &Tenant, maximum: usize) -> DbResult<Vec<String>> {
+    let rows = sqlx::query("SELECT id FROM scarlett_knowledge_pages WHERE org_id=$1 AND project_id=$2 AND instance_key=$3 AND is_scope AND parent_id IS NULL AND deleted_at IS NULL AND merged_into IS NULL ORDER BY position,id LIMIT $4")
+        .bind(&tenant.org).bind(&tenant.project).bind(&tenant.key)
+        .bind(sql_index(maximum.saturating_add(1))?)
+        .fetch_all(pool).await
+        .map_err(|cause| internal("Error reading Knowledge graph", cause))?;
+    rows.iter().map(|row| string(row, "id")).collect()
+}
+
+async fn graph_children(
+    pool: &PgPool,
+    tenant: &Tenant,
+    parents: &[String],
+    excluded: &[String],
+    capacity: usize,
+) -> DbResult<(Vec<(String, String)>, bool)> {
+    if parents.is_empty() {
+        return Ok((Vec::new(), false));
+    }
+    let mut sql = QueryBuilder::<Postgres>::new(
+        "SELECT c.id,c.parent_id FROM scarlett_knowledge_pages c WHERE c.org_id=",
+    );
+    sql.push_bind(&tenant.org);
+    sql.push(" AND c.project_id=");
+    sql.push_bind(&tenant.project);
+    sql.push(" AND c.instance_key=");
+    sql.push_bind(&tenant.key);
+    sql.push(" AND c.parent_id=ANY(");
+    sql.push_bind(parents);
+    sql.push(") AND c.deleted_at IS NULL AND c.merged_into IS NULL AND (NOT c.is_scope OR EXISTS (SELECT 1 FROM scarlett_knowledge_pages p WHERE p.org_id=c.org_id AND p.project_id=c.project_id AND p.instance_key=c.instance_key AND p.id=c.parent_id AND p.is_scope)) AND c.id<>ALL(");
+    sql.push_bind(excluded);
+    sql.push(") ORDER BY array_position(");
+    sql.push_bind(parents);
+    sql.push(",c.parent_id),c.is_scope DESC,c.position,c.id LIMIT ");
+    sql.push_bind(sql_index(capacity.saturating_add(1))?);
+    let rows = sql
+        .build()
+        .fetch_all(pool)
+        .await
+        .map_err(|cause| internal("Error reading Knowledge graph", cause))?;
+    let more = rows.len() > capacity;
+    let mut children = Vec::new();
+    for row in rows.iter().take(capacity) {
+        children.push((string(row, "parent_id")?, string(row, "id")?));
+    }
+    Ok((children, more))
+}
+
+async fn graph_notes(pool: &PgPool, tenant: &Tenant, walked: &[String]) -> DbResult<Vec<Note>> {
+    if walked.is_empty() {
+        return Ok(Vec::new());
+    }
+    let rows = sqlx::query("SELECT * FROM scarlett_knowledge_notes WHERE org_id=$1 AND project_id=$2 AND instance_key=$3 AND page_id=ANY($4) AND deleted_at IS NULL ORDER BY page_id,created_at,id LIMIT $5")
+        .bind(&tenant.org).bind(&tenant.project).bind(&tenant.key).bind(walked)
+        .bind(sql_index(GRAPH_NOTE_LIMIT.saturating_add(1))?)
+        .fetch_all(pool).await
+        .map_err(|cause| internal("Error reading Knowledge graph", cause))?;
+    rows.iter().map(note).collect()
+}
+
 pub(super) async fn graph_result(
     pool: &PgPool,
     tenant: &Tenant,
@@ -517,134 +621,125 @@ pub(super) async fn graph_result(
             None => return Err(bad_query("maxPages", "Expected an integer from 1 to 500")),
         },
     };
-    let all = all_pages(pool, tenant).await?;
-    let by_id: HashMap<String, Page> = all
-        .into_iter()
-        .map(|page| (page.id.clone(), page))
-        .collect();
-    let mut queue = VecDeque::new();
-    let mut walked = Vec::new();
-    let mut walked_set = HashSet::new();
-    if let Some(root) = root {
-        if !by_id.contains_key(root) {
+    let (mut level, mut truncated) = if let Some(root) = root {
+        if page_by_id(pool, tenant, root).await?.is_none() {
             return Err(error(StatusCode::NOT_FOUND, "Knowledge page not found"));
         }
-        queue.push_back(root.to_owned());
+        (vec![root.to_owned()], false)
     } else {
-        let mut roots: Vec<Page> = by_id
-            .values()
-            .filter(|page| page.is_scope && page.parent_id.is_none())
-            .cloned()
-            .collect();
-        roots.sort_by(page_cmp);
-        queue.extend(roots.into_iter().map(|page| page.id));
-    }
+        let roots = graph_roots(pool, tenant, maximum).await?;
+        let truncated = roots.len() > maximum;
+        (roots.into_iter().take(maximum).collect(), truncated)
+    };
+    let mut walked: Vec<String> = Vec::new();
+    let mut walked_set: HashSet<String> = HashSet::new();
     let mut edges = Vec::new();
-    let mut truncated = false;
-    while let Some(id) = queue.pop_front() {
-        if walked_set.contains(&id) {
-            continue;
-        }
-        if walked.len() >= maximum {
-            truncated = true;
-            break;
-        }
-        walked_set.insert(id.clone());
-        walked.push(id.clone());
-        let Some(parent) = by_id.get(&id) else {
-            continue;
-        };
-        let mut children: Vec<Page> = by_id
-            .values()
-            .filter(|page| {
-                page.parent_id.as_deref() == Some(id.as_str())
-                    && (!page.is_scope || parent.is_scope)
-            })
-            .cloned()
-            .collect();
-        children.sort_by(|left, right| {
-            right
-                .is_scope
-                .cmp(&left.is_scope)
-                .then_with(|| page_cmp(left, right))
-        });
-        for child in children {
-            if walked_set.contains(&child.id) {
-                continue;
-            }
-            if walked.len() + queue.len() >= maximum {
+    while !level.is_empty() {
+        let capacity = maximum.saturating_sub(walked.len() + level.len());
+        let mut parents = Vec::new();
+        for id in &level {
+            if walked.len() >= maximum {
                 truncated = true;
                 break;
             }
-            edges.push(json!({"source":id,"target":child.id,"kind":"parent"}));
-            queue.push_back(child.id);
+            if walked_set.insert(id.clone()) {
+                parents.push(id.clone());
+                walked.push(id.clone());
+            }
         }
+        let mut next: Vec<String> = Vec::new();
+        if !parents.is_empty() {
+            let (children, more) =
+                graph_children(pool, tenant, &parents, &walked, capacity).await?;
+            truncated |= more;
+            let mut next_seen = HashSet::new();
+            for (source, target) in children {
+                edges.push(json!({"source":source,"target":target,"kind":"parent"}));
+                if next_seen.insert(target.clone()) {
+                    next.push(target);
+                }
+            }
+        }
+        level = next;
     }
-    let notes=fetch_notes(pool,tenant,"SELECT * FROM scarlett_knowledge_notes WHERE org_id=$1 AND project_id=$2 AND instance_key=$3 AND deleted_at IS NULL").await?;
+    let mut notes = graph_notes(pool, tenant, &walked).await?;
+    let order: HashMap<String, usize> = walked
+        .iter()
+        .cloned()
+        .enumerate()
+        .map(|(index, id)| (id, index))
+        .collect();
+    notes.sort_by(|left, right| {
+        let left_order = order.get(&left.page_id).copied().unwrap_or(usize::MAX);
+        let right_order = order.get(&right.page_id).copied().unwrap_or(usize::MAX);
+        left_order
+            .cmp(&right_order)
+            .then_with(|| left.created_at.cmp(&right.created_at))
+            .then_with(|| left.id.cmp(&right.id))
+    });
+    if notes.len() > GRAPH_NOTE_LIMIT {
+        truncated = true;
+    }
+    notes.truncate(GRAPH_NOTE_LIMIT);
     let mut mention_counts: BTreeMap<(String, String), i64> = BTreeMap::new();
     let mut outside_wanted = Vec::new();
     let mut outside_seen = HashSet::new();
-    let mut notes_read = 0usize;
-    'sources: for source in &walked {
-        let mut notes: Vec<Note> = notes
-            .iter()
-            .filter(|note| note.page_id == *source)
-            .cloned()
-            .collect();
-        notes.sort_by(note_oldest);
-        for note in notes {
-            if notes_read >= 5000 {
-                truncated = true;
-                break 'sources;
+    for source_note in &notes {
+        let mut targets = source_note.mentions.clone();
+        targets.sort();
+        targets.dedup();
+        for target in targets {
+            if target == source_note.page_id {
+                continue;
             }
-            notes_read += 1;
-            let mut targets = note.mentions.clone();
-            targets.sort();
-            targets.dedup();
-            for target in targets {
-                if target == *source {
+            *mention_counts
+                .entry((source_note.page_id.clone(), target.clone()))
+                .or_default() += 1;
+            if !walked_set.contains(&target) && !outside_seen.contains(&target) {
+                if outside_wanted.len() >= GRAPH_NOTE_LIMIT {
+                    truncated = true;
                     continue;
                 }
-                *mention_counts
-                    .entry((source.clone(), target.clone()))
-                    .or_default() += 1;
-                if !walked_set.contains(&target) && outside_seen.insert(target.clone()) {
-                    outside_wanted.push(target);
-                }
+                outside_seen.insert(target.clone());
+                outside_wanted.push(target);
             }
         }
     }
+    let existing = pages_by_ids(pool, tenant, &outside_wanted).await?;
     let mut included = walked.clone();
     let mut outside = Vec::new();
     for id in outside_wanted {
-        if !by_id.contains_key(&id) {
+        if !existing.contains_key(&id) {
             continue;
         }
-        if outside.len() >= 50 {
+        if outside.len() >= GRAPH_OUTSIDE_LIMIT {
             truncated = true;
             break;
         }
         outside.push(id.clone());
         included.push(id);
     }
+    let pages = pages_by_ids(pool, tenant, &included).await?;
+    let included_set: HashSet<String> = included.iter().cloned().collect();
     for ((source, target), count) in mention_counts {
-        if included.contains(&source) && included.contains(&target) {
+        if included_set.contains(&source) && included_set.contains(&target) {
             edges.push(json!({"source":source,"target":target,"kind":"mention","count":count}));
         }
     }
-    let mut pages = Vec::new();
+    let mut page_values = Vec::new();
     for id in &included {
-        if let Some(page) = by_id.get(id) {
+        if let Some(page) = pages.get(id) {
             let mut value = labelled_page(pool, tenant, page).await?;
             if let Some(sequence) = sequence_summary(pool, tenant, page).await? {
                 value["sequence"] = sequence;
             }
-            pages.push(value);
+            page_values.push(value);
         }
     }
-    let pin_rows=sqlx::query("SELECT page_id FROM scarlett_knowledge_pins WHERE org_id=$1 AND project_id=$2 AND instance_key=$3 AND kind='page' ORDER BY page_id LIMIT 1000")
-        .bind(&tenant.org).bind(&tenant.project).bind(&tenant.key).fetch_all(pool).await
-        .map_err(|cause|internal("Error reading Knowledge graph",cause))?;
+    let pin_rows = sqlx::query("SELECT page_id FROM scarlett_knowledge_pins WHERE org_id=$1 AND project_id=$2 AND instance_key=$3 AND kind='page' AND page_id=ANY($4)")
+        .bind(&tenant.org).bind(&tenant.project).bind(&tenant.key).bind(&included)
+        .fetch_all(pool).await
+        .map_err(|cause| internal("Error reading Knowledge graph", cause))?;
     let pinned_ids: HashSet<String> = pin_rows
         .iter()
         .map(|row| string(row, "page_id"))
@@ -654,8 +749,8 @@ pub(super) async fn graph_result(
         .filter(|id| pinned_ids.contains(*id))
         .cloned()
         .collect::<Vec<_>>();
-    let (grants, denials) = scope_access(pool, tenant, &by_id, &included).await?;
-    let mut body = json!({"pages":pages,"outsideIds":outside,"edges":edges,"pinnedIds":pinned,"truncated":truncated,"grants":grants});
+    let (grants, denials) = scope_access(pool, tenant, &pages, &included).await?;
+    let mut body = json!({"pages":page_values,"outsideIds":outside,"edges":edges,"pinnedIds":pinned,"truncated":truncated,"grants":grants});
     if !denials.is_empty() {
         body["denials"] = json!(denials);
     }
@@ -677,8 +772,7 @@ pub(super) async fn scope_access(
     included: &[String],
 ) -> DbResult<(Vec<Value>, Vec<Value>)> {
     let declarations = declarations(pool, tenant).await?;
-    let mut grants = Vec::new();
-    let mut denials = Vec::new();
+    let mut rules: Vec<(String, String, String, String)> = Vec::new();
     for id in included {
         let Some(page) = pages.get(id) else {
             continue;
@@ -708,40 +802,46 @@ pub(super) async fn scope_access(
             if principal == *address {
                 continue;
             }
-            let role = rule.get("role").and_then(Value::as_str).unwrap_or("viewer");
-            let principal_id = pages
-                .values()
-                .find(|page| page.address.as_deref() == Some(principal.as_str()))
-                .map(|page| page.id.clone());
-            if role == "none" {
-                let mut denial = json!({"principal":principal,"target":id,"declaredOn":key});
-                if let Some(principal_id) = principal_id {
-                    denial["principalId"] = json!(principal_id);
-                }
-                if let Some(label) = pages
-                    .values()
-                    .find(|page| page.address.as_deref() == Some(principal.as_str()))
-                    .map(|page| page.id.clone())
-                {
-                    if let Some(scope) = pages.get(&label) {
-                        if let Some(text) = display_label(pool, tenant, scope).await? {
-                            denial["principalLabel"] = json!(text);
-                        }
-                    }
-                }
-                denials.push(denial);
-            } else {
-                let mut grant = json!({"principal":principal,"target":id,"role":role});
-                if let Some(principal_id) = principal_id {
-                    grant["principalId"] = json!(principal_id);
-                }
-                grants.push(grant);
+            let role = rule
+                .get("role")
+                .and_then(Value::as_str)
+                .unwrap_or("viewer")
+                .to_owned();
+            rules.push((id.clone(), key.to_owned(), principal, role));
+        }
+    }
+    let mut addresses: Vec<String> = Vec::new();
+    let mut seen = HashSet::new();
+    for (_, _, principal, _) in &rules {
+        if seen.insert(principal.clone()) {
+            addresses.push(principal.clone());
+        }
+    }
+    let principals = pages_by_address(pool, tenant, &addresses).await?;
+    let mut grants = Vec::new();
+    let mut denials = Vec::new();
+    for (target, key, principal, role) in rules {
+        let principal_page = principals.get(&principal);
+        let principal_id = principal_page.map(|page| page.id.clone());
+        if role == "none" {
+            let mut denial = json!({"principal":principal,"target":target,"declaredOn":key});
+            if let Some(principal_id) = principal_id {
+                denial["principalId"] = json!(principal_id);
             }
+            if let Some(label) = match principal_page {
+                Some(page) => display_label(pool, tenant, page).await?,
+                None => None,
+            } {
+                denial["principalLabel"] = json!(label);
+            }
+            denials.push(denial);
+        } else {
+            let mut grant = json!({"principal":principal,"target":target,"role":role});
+            if let Some(principal_id) = principal_id {
+                grant["principalId"] = json!(principal_id);
+            }
+            grants.push(grant);
         }
     }
     Ok((grants, denials))
-}
-
-pub(super) fn contains_word(text: &str, word: &str) -> bool {
-    text.to_lowercase().contains(word)
 }

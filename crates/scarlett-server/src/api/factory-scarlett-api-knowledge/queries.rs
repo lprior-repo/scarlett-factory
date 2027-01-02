@@ -6,7 +6,7 @@ use axum::{http::StatusCode, response::Response};
 use jiff::Timestamp;
 use scarlett_runtime::knowledge::{
     HitKind, SearchRank, SequenceCursor, SequenceTypeFilter, canonical_name, compare_search_hits,
-    decode_sequence_cursor, encode_sequence_cursor, field_points, search_term_weights, search_words,
+    decode_sequence_cursor, encode_sequence_cursor, search_term_weights, search_words,
     sequence_type_filter,
 };
 use serde_json::{Value, json};
@@ -103,10 +103,7 @@ pub(super) async fn search_result(
         let ord = row
             .try_get::<i64, _>("ord")
             .map_err(|cause| decode_error("Knowledge row could not be decoded", cause))?;
-        let Some(index) = usize::try_from(ord)
-            .ok()
-            .and_then(|ord| ord.checked_sub(1))
-        else {
+        let Some(index) = usize::try_from(ord).ok().and_then(|ord| ord.checked_sub(1)) else {
             continue;
         };
         if index >= df.len() {
@@ -131,7 +128,8 @@ pub(super) async fn search_result(
     page_sql.push(PAGE_WORD_MATCH);
     page_sql.push(") AS search_matched,(SELECT coalesce(sum(CASE WHEN strpos(lower(p.name),w.word)>0 THEN 3 WHEN strpos(lower(coalesce(p.description,'')),w.word)>0 THEN 2 ELSE 1 END),0)::bigint FROM words w WHERE ");
     page_sql.push(PAGE_WORD_MATCH);
-    page_sql.push(") AS search_points FROM live_pages p WHERE EXISTS (SELECT 1 FROM words w WHERE ");
+    page_sql
+        .push(") AS search_points FROM live_pages p WHERE EXISTS (SELECT 1 FROM words w WHERE ");
     page_sql.push(PAGE_WORD_MATCH);
     page_sql.push(") ORDER BY search_tier,search_score DESC,search_matched DESC,search_points DESC,updated_at DESC,id ASC LIMIT ");
     page_sql.push_bind(sql_index(size)?);
@@ -149,7 +147,8 @@ pub(super) async fn search_result(
     note_sql.push(NOTE_WORD_MATCH);
     note_sql.push(") AS search_matched,(SELECT count(*) FROM words w WHERE ");
     note_sql.push(NOTE_WORD_MATCH);
-    note_sql.push(") AS search_points FROM live_notes n WHERE EXISTS (SELECT 1 FROM words w WHERE ");
+    note_sql
+        .push(") AS search_points FROM live_notes n WHERE EXISTS (SELECT 1 FROM words w WHERE ");
     note_sql.push(NOTE_WORD_MATCH);
     note_sql.push(") ORDER BY search_score DESC,search_matched DESC,search_points DESC,updated_at DESC,id ASC LIMIT ");
     note_sql.push_bind(sql_index(size)?);
@@ -288,10 +287,7 @@ pub(super) async fn sequence(
     }
 }
 
-fn push_type_filter<'a>(
-    sql: &mut QueryBuilder<'a, Postgres>,
-    filter: &'a SequenceTypeFilter,
-) {
+fn push_type_filter<'a>(sql: &mut QueryBuilder<'a, Postgres>, filter: &'a SequenceTypeFilter) {
     sql.push(" AND (");
     if !filter.types.is_empty() {
         sql.push("type = ANY(");
@@ -341,7 +337,9 @@ async fn search_sequence<'a>(
         return Ok(json!({"items":[],"nextCursor":null}));
     }
     let text = sequence_search_text();
-    let mut sql = QueryBuilder::<Postgres>::new("SELECT * FROM scarlett_knowledge_sequence_items WHERE org_id=");
+    let mut sql = QueryBuilder::<Postgres>::new(
+        "SELECT * FROM scarlett_knowledge_sequence_items WHERE org_id=",
+    );
     sql.push_bind(&tenant.org);
     sql.push(" AND project_id=");
     sql.push_bind(&tenant.project);
@@ -472,9 +470,22 @@ pub(super) async fn sequence_result(
             return Err(bad_query("q", "Expected 1 to 200 characters"));
         }
         let words = search_words(query).map_err(|cause| error(StatusCode::BAD_REQUEST, cause.0))?;
-        return search_sequence(pool, tenant, id, position, since, until, filter.as_ref(), &words, size).await;
+        return search_sequence(
+            pool,
+            tenant,
+            id,
+            position,
+            since,
+            until,
+            filter.as_ref(),
+            &words,
+            size,
+        )
+        .await;
     }
-    let mut sql = QueryBuilder::<Postgres>::new("SELECT * FROM scarlett_knowledge_sequence_items WHERE org_id=");
+    let mut sql = QueryBuilder::<Postgres>::new(
+        "SELECT * FROM scarlett_knowledge_sequence_items WHERE org_id=",
+    );
     sql.push_bind(&tenant.org);
     sql.push(" AND project_id=");
     sql.push_bind(&tenant.project);
@@ -492,7 +503,10 @@ pub(super) async fn sequence_result(
     if let Some(cursor) = cursor {
         let operator = if ascending { ">" } else { "<" };
         match cursor {
-            SequenceCursor::Timeline { occurred_at, id: cursor_id } if !position => {
+            SequenceCursor::Timeline {
+                occurred_at,
+                id: cursor_id,
+            } if !position => {
                 let occurred_at = Timestamp::from_millisecond(occurred_at)
                     .map_err(|_| error(StatusCode::BAD_REQUEST, "Invalid sequence cursor"))?;
                 sql.push(" AND (occurred_at,id)");
@@ -503,7 +517,10 @@ pub(super) async fn sequence_result(
                 sql.push_bind(cursor_id);
                 sql.push(")");
             }
-            SequenceCursor::Position { position: cursor_position, id: cursor_id } if position => {
+            SequenceCursor::Position {
+                position: cursor_position,
+                id: cursor_id,
+            } if position => {
                 sql.push(" AND (position,id)");
                 sql.push(operator);
                 sql.push("(");
