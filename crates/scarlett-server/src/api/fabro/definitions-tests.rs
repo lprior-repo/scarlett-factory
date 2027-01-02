@@ -149,7 +149,7 @@ async fn db_pool() -> PgPool {
     .await
     .unwrap();
     sqlx::raw_sql(include_str!(
-        "../../../../../migrations/0470-run-configuration-revisions.sql"
+        "../../../../../migrations/0472-run-configuration-revisions.sql"
     ))
     .execute(&pool)
     .await

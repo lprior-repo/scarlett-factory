@@ -10,7 +10,7 @@ const RUN_STREAM_RECORD_FK_SQL: &str =
     include_str!("../../../../../migrations/0321-run-stream-record-fk.sql");
 const EFFECT_RECEIPT_SQL: &str = include_str!("../../../../../migrations/0380-effect-receipt.sql");
 const CONFIGURATION_REVISIONS_SQL: &str =
-    include_str!("../../../../../migrations/0470-run-configuration-revisions.sql");
+    include_str!("../../../../../migrations/0472-run-configuration-revisions.sql");
 
 fn migrations() -> [&'static str; 8] {
     let migrations = [
