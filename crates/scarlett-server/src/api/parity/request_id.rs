@@ -68,7 +68,12 @@ fn is_json(response: &Response) -> bool {
 }
 
 async fn inject_request_id(response: Response, request_id: RequestId) -> Response {
-    if response.body().size_hint().upper().is_none_or(|size| size > BODY_REWRITE_LIMIT as u64) {
+    if response
+        .body()
+        .size_hint()
+        .upper()
+        .is_none_or(|size| size > BODY_REWRITE_LIMIT as u64)
+    {
         return response;
     }
     let (mut parts, body) = response.into_parts();
@@ -114,16 +119,35 @@ mod tests {
     #[tokio::test]
     async fn middleware_adds_header_and_fabro_body_ids() {
         let app = Router::new()
-            .route("/", get(|| async {
-                (StatusCode::BAD_REQUEST, Json(json!({"errors": [{"status": "400"}]})))
-            }))
+            .route(
+                "/",
+                get(|| async {
+                    (
+                        StatusCode::BAD_REQUEST,
+                        Json(json!({"errors": [{"status": "400"}]})),
+                    )
+                }),
+            )
             .layer(middleware::from_fn(layer));
-        let response = app.oneshot(Request::builder().uri("/").body(Body::empty()).unwrap_or_else(|error| panic!("request: {error}"))).await
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .uri("/")
+                    .body(Body::empty())
+                    .unwrap_or_else(|error| panic!("request: {error}")),
+            )
+            .await
             .unwrap_or_else(|error| panic!("response: {error}"));
-        let id = response.headers().get(HEADER).and_then(|value| value.to_str().ok()).map(str::to_owned);
-        let bytes = to_bytes(response.into_body(), BODY_REWRITE_LIMIT).await
+        let id = response
+            .headers()
+            .get(HEADER)
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_owned);
+        let bytes = to_bytes(response.into_body(), BODY_REWRITE_LIMIT)
+            .await
             .unwrap_or_else(|error| panic!("body: {error}"));
-        let value: Value = serde_json::from_slice(&bytes).unwrap_or_else(|error| panic!("json: {error}"));
+        let value: Value =
+            serde_json::from_slice(&bytes).unwrap_or_else(|error| panic!("json: {error}"));
         let id = id.unwrap_or_else(|| panic!("missing request id"));
         assert_eq!(value["request_id"], json!(id));
         assert_eq!(value["errors"][0]["request_id"], json!(id));

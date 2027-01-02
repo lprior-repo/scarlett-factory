@@ -30,6 +30,8 @@ mod factory_scarlett_api_conversations;
 mod factory_scarlett_api_conversations_mounted_tests;
 #[path = "factory-observability-analytics/mod.rs"]
 mod observability_analytics;
+#[path = "parity/mod.rs"]
+pub mod parity;
 
 #[path = "factory-scarlett-api-responses.rs"]
 mod factory_scarlett_api_responses;
@@ -46,8 +48,6 @@ mod factory_api_reference;
 mod factory_api_root;
 #[path = "factory-public-origin.rs"]
 mod factory_public_origin;
-#[path = "parity/mod.rs"]
-pub(crate) mod parity;
 
 #[path = "factory-agent-skills.rs"]
 mod factory_agent_skills;
@@ -259,7 +259,7 @@ pub(crate) use factory_scarlett_api_datasets::targeted_scoring::ScoringRuntime;
 #[path = "factory-observability-trace-aggregate.rs"]
 mod factory_observability_trace_aggregate;
 #[path = "factory-scarlett-api-gate.rs"]
-mod factory_scarlett_api_gate;
+pub(crate) mod factory_scarlett_api_gate;
 #[path = "factory-scarlett-api-knowledge.rs"]
 mod factory_scarlett_api_knowledge;
 #[path = "factory-scarlett-api-logs.rs"]
@@ -798,17 +798,35 @@ struct BoardPath {
 }
 
 fn local_auth_host(request: &Request) -> bool {
-    factory_request_gate::local_host(request)
+    request
+        .extensions()
+        .get::<parity::principal::ApiPrincipal>()
+        .is_some()
+        || crate::connection_metadata::local_operator(request)
+            && factory_request_gate::local_host(request)
 }
 
 fn plain_loopback_request(request: &Request) -> bool {
+    if request
+        .extensions()
+        .get::<parity::principal::ApiPrincipal>()
+        .is_some()
+    {
+        return true;
+    }
     let path = request.uri().path();
     matches!(path, "/web/config/features" | "/web/linear/status")
-        || factory_request_gate::local_read(request)
+        || crate::connection_metadata::local_operator(request)
+            && factory_request_gate::local_request(request)
 }
 
 fn local_mutation_request(request: &Request) -> bool {
-    factory_request_gate::local_request(request)
+    request
+        .extensions()
+        .get::<parity::principal::ApiPrincipal>()
+        .is_some()
+        || crate::connection_metadata::local_operator(request)
+            && factory_request_gate::local_request(request)
 }
 fn native_json(status: StatusCode, body: Value, headers: &HeaderMap) -> Response {
     let mut response = (status, axum::Json(body)).into_response();
