@@ -323,8 +323,6 @@ pub(super) fn build_span_query(
     cursor: Option<&Cursor>,
     planned: Option<&Planned>,
 ) -> Sql {
-    let org = scope.organization_id();
-    let user_id = scope.user_id();
     let mut sql = Sql::new();
     sql.push_str("WITH candidate_ids AS MATERIALIZED (
     SELECT DISTINCT \"organizationId\", \"resourceId\", \"traceId\", \"spanId\" FROM public.scarlett_ai_spans
@@ -333,12 +331,9 @@ pub(super) fn build_span_query(
     sql.push_str(&format!("{from_ph}::timestamptz AND \"startedAtZ\" < "));
     let to_ph = sql.ph(Param::Text(super::planner::to_iso_exact(request.to_dt)));
     sql.push_str(&format!("{to_ph}::timestamptz AND \"endedAt\" IS NOT NULL AND \"endedAtZ\" >= {from_ph}::timestamptz
-      AND \"organizationId\" = "));
-    let org_ph = sql.ph(Param::Text(org.to_owned()));
-    sql.push_str(&format!("{org_ph} AND \"userId\" = "));
-    let user_ph = sql.ph(Param::Text(user_id.to_owned()));
+      AND "));
     let span_scope = scope.span_predicate("");
-    sql.push_str(&format!("{user_ph} AND {span_scope}
+    sql.push_str(&format!("{span_scope}
   ), current_spans AS MATERIALIZED (
     SELECT DISTINCT ON (\"organizationId\", \"resourceId\", \"traceId\", \"spanId\")
       \"organizationId\", \"resourceId\", \"traceId\", \"spanId\", \"parentSpanId\", name, \"spanType\",
@@ -359,7 +354,7 @@ pub(super) fn build_span_query(
            COALESCE(\"resourceId\", ''), \"traceId\", \"spanId\") IN (
          SELECT \"organizationId\" IS NULL, COALESCE(\"organizationId\", ''), \"resourceId\" IS NULL,
                COALESCE(\"resourceId\", ''), \"traceId\", \"spanId\" FROM candidate_ids)
-      AND \"organizationId\" = {org_ph} AND \"userId\" = {user_ph} AND {span_scope}
+      AND {span_scope}
     ORDER BY \"organizationId\", \"resourceId\", \"traceId\", \"spanId\", \"endedAtZ\" DESC, \"spanId\" DESC
   ), selected AS (
     SELECT * FROM current_spans s WHERE s.\"startedAt\" >= {from_ph}::timestamptz AND s.\"startedAt\" < {to_ph}::timestamptz"));
@@ -403,7 +398,7 @@ pub(super) fn build_span_query(
         }
         for key in IDENTITIES {
             let value: Option<String> = match key {
-                "organizationId" => Some(org.to_owned()),
+                "organizationId" => cursor.organization_id.clone(),
                 "resourceId" => cursor.resource_id.clone(),
                 "traceId" => Some(cursor.trace_id.clone()),
                 _ => Some(cursor.span_id.clone()),

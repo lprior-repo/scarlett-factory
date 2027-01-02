@@ -231,11 +231,14 @@ async fn retained_start_inbox_and_result_are_included_in_reclaimed_bytes() -> Te
         .bind(&result)
         .execute(&pool)
         .await?;
-    let inbox_bytes: i32 =
-        sqlx::query_scalar("SELECT pg_column_size(body) FROM flow.inbox WHERE run_id = $1")
-            .bind(run)
-            .fetch_one(&pool)
-            .await?;
+    let (logical_bytes, stored_bytes, result_bytes): (i32, i32, i32) = sqlx::query_as(
+        "SELECT octet_length(i.body), pg_column_size(i.body), pg_column_size(r.result)
+         FROM flow.inbox i JOIN flow.run r USING (run_id)
+         WHERE i.run_id = $1 AND i.dedupe_key = 'start'",
+    )
+    .bind(run)
+    .fetch_one(&pool)
+    .await?;
     let other_payload_rows: i64 = sqlx::query_scalar(
         "SELECT (SELECT count(*) FROM flow.record WHERE run_id = $1)
               + (SELECT count(*) FROM flow.step WHERE run_id = $1)
@@ -245,15 +248,25 @@ async fn retained_start_inbox_and_result_are_included_in_reclaimed_bytes() -> Te
     .fetch_one(&pool)
     .await?;
     assert_eq!(other_payload_rows, 0);
-    let inbox_bytes = u64::try_from(inbox_bytes)?;
-    assert!(inbox_bytes >= 16 * 1024);
+    assert!(logical_bytes >= 16 * 1024);
+    assert!(stored_bytes > 0 && result_bytes > 0);
 
     let planned = project_runs(&pool, "acme", "demo").await?;
     let planned = planned
         .iter()
         .find(|candidate| candidate.id() == run)
         .ok_or("retained-input run missing")?;
-    let minimum_bytes = inbox_bytes + u64::try_from(result.len())?;
+    let minimum_bytes = u64::try_from(stored_bytes)? + u64::try_from(result_bytes)?;
+    let accounted: i32 = sqlx::query_scalar(
+        "SELECT pg_column_size(r) + pg_column_size(i) + pg_column_size(m)
+         FROM flow.run r JOIN flow.inbox i USING (run_id)
+         JOIN public.scarlett_api_runs m USING (run_id)
+         WHERE r.run_id = $1 AND i.dedupe_key = 'start'",
+    )
+    .bind(run)
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(planned.size_bytes(), u64::try_from(accounted)?);
     assert!(planned.size_bytes() >= minimum_bytes);
     let pruned = prune_runs(&pool, "acme", "demo", &[run]).await?;
     assert_eq!(pruned.len(), 1);

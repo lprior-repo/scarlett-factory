@@ -406,6 +406,9 @@ const fn model_tier_as_str(model_tier: ModelTier) -> &'static str {
     match model_tier {
         ModelTier::Auto => "auto",
         ModelTier::SolLow => "sol_low",
+        ModelTier::LocalGpu => "local_gpu",
+        ModelTier::Mid => "mid",
+        ModelTier::Smart => "smart",
     }
 }
 

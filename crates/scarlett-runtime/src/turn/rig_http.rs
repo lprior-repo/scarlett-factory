@@ -13,11 +13,12 @@ use crate::turn::http_endpoint::redacted_reqwest_error;
 pub use crate::turn::provider::BodyStream;
 
 mod bounded;
+pub use bounded::{BoundedError, read_bounded};
 pub mod once;
 use crate::turn::provider::{
     Provider, ProviderReply, StreamedReply, StreamingProvider, WireRequest,
 };
-use bounded::{BoundedError, BoundedStream, MAX_BODY_BYTES, classify, oversize};
+use bounded::{BoundedStream, MAX_BODY_BYTES, classify, oversize};
 use once::read_bounded_receipt;
 pub use once::{OnceError, OnceResponse, RESPONSES_PATH, ResponsesOnce};
 
@@ -280,6 +281,31 @@ impl RigHttp {
         )
     }
 
+    pub(crate) fn with_pinned_pool_scope(
+        base_url: &str,
+        tenant: &str,
+        credential: &str,
+        policy: &str,
+        pinned: &crate::outbound_http::PinnedEndpoint,
+    ) -> Result<Self, FactoryError> {
+        let transport_policy = format!("rig-http-pinned-v1:{}", pinned.address_scope());
+        let client = pooled_client(base_url, tenant, credential, policy, &transport_policy, || {
+            pinned.apply(base_client_builder())
+                .default_headers(fetch_default_headers())
+                .connect_timeout(DEFAULT_CONNECT_TIMEOUT)
+                .build()
+                .map_err(|error| FactoryError::new(format!("rig http client: {error}")))
+        })?;
+        Ok(Self {
+            base_url: base_url.to_owned(),
+            client,
+            stream_headers_timeout: DEFAULT_STREAM_HEADERS_TIMEOUT,
+            buffered_headers_timeout: DEFAULT_BUFFERED_HEADERS_TIMEOUT,
+            body_timeout: DEFAULT_BODY_TIMEOUT,
+            funding: None,
+        })
+    }
+
     /// One explicit header deadline for both buffered and streaming sends.
     pub fn with_timeouts(
         base_url: impl Into<String>,
@@ -371,9 +397,21 @@ impl RigHttp {
         self
     }
 
+    pub fn funded_round(&self) -> u32 {
+        self.funding.as_ref().map_or(0, super::funded_http::CallFunding::round)
+    }
+
+    pub fn advance_funded_call(&self) -> Result<(), FactoryError> {
+        self.funding.as_ref().map_or(Ok(()), super::funded_http::CallFunding::advance)
+    }
+
     pub async fn send_raw(&self, request: &WireRequest) -> Result<RawReply, FactoryError> {
+        self.send_raw_with_admission(request).await?
+    }
+
+    pub(crate) async fn send_raw_with_admission(&self, request: &WireRequest) -> Result<Result<RawReply, FactoryError>, FactoryError> {
         let Some(funding) = self.funding.clone() else {
-            return self.send_raw_unfunded(request).await;
+            return Ok(self.send_raw_unfunded(request).await);
         };
         let call_id = funding.admit(request).await?;
         let settlement = super::funded_http::Settlement::new(funding, call_id);
@@ -385,8 +423,14 @@ impl RigHttp {
             ),
             Err(_) => (0, None),
         };
-        settlement.settle_buffered(status, parsed.as_ref());
-        reply
+        if status == 429 {
+            if let Err(error) = settlement.record_rate_limit().await {
+                return Ok(Err(error));
+            }
+        } else {
+            settlement.settle_buffered(status, parsed.as_ref());
+        }
+        Ok(reply)
     }
 
     async fn send_raw_unfunded(&self, request: &WireRequest) -> Result<RawReply, FactoryError> {
@@ -418,6 +462,10 @@ impl RigHttp {
             Err(error) => return Err(error),
         };
         let body = match settlement {
+            Some(settlement) if status == 429 => {
+                settlement.record_rate_limit().await?;
+                body
+            }
             Some(settlement) => Box::pin(super::funded_http::FundedBody::from_settlement(
                 settlement, status, body,
             )) as BodyStream,

@@ -6,7 +6,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
-use super::super::intake_init::run_serializable;
+use super::super::contract::ApiPrincipal;
 use super::super::intake_sources::add_sources_in;
 use super::super::project_delete::remove_connection;
 use super::super::projects::is_uuid;
@@ -20,8 +20,7 @@ use super::input::{
 const LOCAL: &str = "local";
 const BODY_LIMIT: usize = 4_718_592;
 const CONNECTION_COLUMNS: &str = "c.id::text AS id, c.factory_project_id, c.integration_id, \
-     c.installation_id, i.external_id AS installation_external_id, \
-     i.provider_metadata->>'host' AS installation_host";
+     c.installation_id, i.external_id AS installation_external_id";
 const LINK_COLUMNS: &str = "pr.id::text AS id, pr.connection_id, pr.repository_id, pr.branch, \
      pr.setup_command, pr.teardown_command, pr.position, pr.in_environment, pr.last_build_status, \
      pr.last_build_error, pr.created_at, pr.updated_at";
@@ -35,7 +34,6 @@ struct ConnectionRow {
     integration_id: String,
     installation_id: String,
     installation_external_id: String,
-    installation_host: Option<String>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -162,6 +160,7 @@ fn no_content(headers: &HeaderMap) -> Response {
 
 async fn get_connection(
     pool: &PgPool,
+    org: &str,
     integration_id: &str,
     id: &str,
 ) -> Result<Option<ConnectionRow>, sqlx::Error> {
@@ -175,7 +174,7 @@ async fn get_connection(
     ))
     .bind(id)
     .bind(integration_id)
-    .bind(LOCAL)
+    .bind(org)
     .fetch_optional(pool)
     .await
 }
@@ -192,11 +191,12 @@ async fn get_link(pool: &PgPool, id: &str) -> Result<Option<LinkRow>, sqlx::Erro
 async fn find_connection(
     pool: &PgPool,
     integrations: &[&'static str],
+    org: &str,
     project_id: &str,
     connection_id: &str,
 ) -> Result<Option<Found>, sqlx::Error> {
     for integration in integrations {
-        if let Some(connection) = get_connection(pool, integration, connection_id).await?
+        if let Some(connection) = get_connection(pool, org, integration, connection_id).await?
             && connection.factory_project_id == project_id
         {
             return Ok(Some(Found {
@@ -218,7 +218,7 @@ async fn find_link(
         let Some(link) = get_link(pool, link_id).await? else {
             continue;
         };
-        let Some(connection) = get_connection(pool, integration, &link.connection_id).await? else {
+        let Some(connection) = get_connection(pool, LOCAL, integration, &link.connection_id).await? else {
             continue;
         };
         if connection.factory_project_id == project_id {
@@ -230,6 +230,7 @@ async fn find_link(
 
 async fn get_repository(
     pool: &PgPool,
+    org: &str,
     integration_id: &str,
     id: &str,
 ) -> Result<Option<RepositoryRow>, sqlx::Error> {
@@ -241,7 +242,7 @@ async fn get_repository(
                        AND i.org_id = $2 AND i.integration_id = $3)",
     )
     .bind(id)
-    .bind(LOCAL)
+    .bind(org)
     .bind(integration_id)
     .fetch_optional(pool)
     .await
@@ -270,14 +271,32 @@ pub(super) async fn delete_connection(
     storage: &ProjectReads,
     project_id: &str,
     connection_id: &str,
-    headers: &HeaderMap,
+    request: Request,
 ) -> Response {
-    if !is_uuid(project_id) || !is_uuid(connection_id) {
+    let (parts, _) = request.into_parts();
+    let headers = &parts.headers;
+    let Ok(project) = uuid::Uuid::parse_str(project_id) else {
+        return error(StatusCode::NOT_FOUND, CONNECTION_NOT_FOUND, headers);
+    };
+    if !is_uuid(connection_id) {
         return error(StatusCode::NOT_FOUND, CONNECTION_NOT_FOUND, headers);
     }
+    let scope = match parts.extensions.get::<ApiPrincipal>() {
+        Some(principal) => match crate::units::contract::ProjectScope::from_headers(&storage.pool, principal, headers).await {
+            Ok(scope) if scope.project_id() == project => Some(scope),
+            Ok(_) => return error(StatusCode::NOT_FOUND, CONNECTION_NOT_FOUND, headers),
+            Err(err) if err.status() == StatusCode::NOT_FOUND => {
+                return error(StatusCode::NOT_FOUND, CONNECTION_NOT_FOUND, headers);
+            }
+            Err(err) => return err.encode_agent_api(),
+        },
+        None => None,
+    };
+    let org = scope.as_ref().map_or(LOCAL, crate::units::contract::ProjectScope::org_id);
     let found = find_connection(
         &storage.pool,
         storage.integrations,
+        org,
         project_id,
         connection_id,
     )
@@ -298,7 +317,7 @@ pub(super) async fn delete_connection(
         Err(e) => return internal("project source-control connection delete", &e, headers),
     };
     for link in &links {
-        if let Err(e) = retire_link_sessions(storage, &link.id).await {
+        if let Err(e) = retire_link_sessions(storage, org, &link.id).await {
             return internal("project source-control connection delete", &e, headers);
         }
     }
@@ -314,14 +333,14 @@ const RETIRABLE_SESSIONS: &str = "\
     WHERE s.project_repository_id = $1 AND s.org_id = $2
     ORDER BY s.created_at, s.id";
 
-async fn retire_link_sessions(storage: &ProjectReads, link_id: &str) -> Result<(), sqlx::Error> {
+async fn retire_link_sessions(storage: &ProjectReads, org: &str, link_id: &str) -> Result<(), sqlx::Error> {
     let sessions = sqlx::query_as::<_, (String, String)>(RETIRABLE_SESSIONS)
         .bind(link_id)
-        .bind(LOCAL)
+        .bind(org)
         .fetch_all(&storage.pool)
         .await?;
     for (id, session_id) in &sessions {
-        retire_session(storage, LOCAL, id, session_id).await?;
+        retire_session(storage, org, id, session_id).await?;
     }
     Ok(())
 }
@@ -369,9 +388,23 @@ pub(super) async fn link_repository(
     if !is_uuid(project_id) || !is_uuid(connection_id) {
         return error(StatusCode::NOT_FOUND, CONNECTION_NOT_FOUND, headers);
     }
+    let principal = request.extensions().get::<ApiPrincipal>().cloned();
+    let principal = match principal {
+        Some(principal) => principal,
+        None => match ApiPrincipal::resolve(&storage.pool, &request, jiff::Timestamp::now()).await {
+            Ok(principal) => principal,
+            Err(_) => return error(StatusCode::UNAUTHORIZED, "unauthorized", headers),
+        },
+    };
+    if principal.confine_worker_dispatch(request.method(), request.uri().path()).is_err()
+        || !uuid::Uuid::parse_str(project_id).is_ok_and(|id| principal.allows_project(id))
+    {
+        return error(StatusCode::NOT_FOUND, CONNECTION_NOT_FOUND, headers);
+    }
     let found = match find_connection(
         &storage.pool,
         storage.integrations,
+        principal.org_id(),
         project_id,
         connection_id,
     )
@@ -393,17 +426,18 @@ pub(super) async fn link_repository(
             &headers,
         );
     };
-    let repository = match &input.repository {
-        _ if found.integration_id == "gitlab"
-            && found.connection.installation_external_id == "direct"
-            && storage.gitlab.as_ref().is_some_and(|client| {
-                found.connection.installation_host.as_deref() != Some(client.endpoint_host())
-            }) =>
-        {
-            None
+    let gitlab = if found.integration_id == "gitlab" {
+        match storage.gitlab_for(principal.org_id(), project_id, connection_id).await {
+            Ok(Some(client)) => Some(client),
+            Ok(None) => return error(StatusCode::NOT_FOUND, CONNECTION_NOT_FOUND, &headers),
+            Err(e) => return internal("GitLab repository credential", &e, &headers),
         }
+    } else {
+        None
+    };
+    let repository = match &input.repository {
         RepositorySelector::Id(id) => {
-            match get_repository(&storage.pool, found.integration_id, id).await {
+            match get_repository(&storage.pool, principal.org_id(), found.integration_id, id).await {
                 Ok(repository) => {
                     repository.filter(|row| row.installation_id == found.connection.installation_id)
                 }
@@ -411,7 +445,7 @@ pub(super) async fn link_repository(
             }
         }
         RepositorySelector::BySlug { external_id, slug } => {
-            match resolve_repository(storage, &found.connection, external_id, slug).await {
+            match resolve_repository(storage, principal.org_id(), &found.connection, gitlab.as_deref(), external_id, slug).await {
                 Ok(repository) => repository,
                 Err(message) => {
                     return native_json(
@@ -430,24 +464,12 @@ pub(super) async fn link_repository(
             &headers,
         );
     };
-    let link = insert_link(&storage.pool, &found.connection, &repository, &input).await;
-    let link = match link {
-        Ok(link) => link,
-        Err(e) => return internal("project repository link", &e, &headers),
-    };
-    if input.select_intake && found.connection.integration_id == "github" {
-        let added = run_serializable(|| {
-            let slug = repository.slug.clone();
-            async move { add_intake_source(&storage.pool, &slug).await }
-        })
-        .await;
-        if let Err(e) = added {
-            tracing::error!("[factory] Failed to add a linked repository to issue intake: {e}");
+    match insert_link(&storage.pool, &principal, &found.connection, &repository, &input).await {
+        Ok(link) => {
+            let mut payload = link_dto(&link);
+            payload["repository"] = repository_dto(&repository);
+            project_repository_response(StatusCode::CREATED, payload, &headers)
         }
-    }
-    let payload = repository_payload(&storage.pool, found.integration_id, &link).await;
-    match payload {
-        Ok(payload) => project_repository_response(StatusCode::CREATED, payload, &headers),
         Err(e) => internal("project repository link", &e, &headers),
     }
 }
@@ -469,6 +491,7 @@ async fn github_response<T: serde::de::DeserializeOwned>(
 
 async fn github_repository(
     storage: &ProjectReads,
+    org: &str,
     connection: &ConnectionRow,
     expected_external_id: &str,
     expected_slug: &str,
@@ -491,7 +514,7 @@ async fn github_repository(
     let Ok(installation_number) = connection.installation_external_id.parse::<u64>() else {
         return Ok(None);
     };
-    let stored = storage.stored_github_auth(LOCAL, false).await?;
+    let stored = storage.stored_github_auth(org, false).await?;
     let pat = stored.as_ref().or(storage.github_token.as_deref());
     if let Some(app) = &storage.github_app {
         let grant = github_response::<Value>(app.repository_installation(&path).await).await?;
@@ -520,13 +543,15 @@ async fn github_repository(
 
 async fn resolve_repository(
     storage: &ProjectReads,
+    org: &str,
     connection: &ConnectionRow,
+    gitlab: Option<&crate::units::gitlab::DirectGitLab>,
     external_id: &str,
     slug: &str,
 ) -> Result<Option<RepositoryRow>, String> {
     let (slug, branch, provider_metadata) = match connection.integration_id.as_str() {
         "github" => {
-            let Some(repo) = github_repository(storage, connection, external_id, slug)
+            let Some(repo) = github_repository(storage, org, connection, external_id, slug)
                 .await
                 .map_err(|error| {
                     tracing::error!("Native GitHub repository lookup failed: {error}");
@@ -542,13 +567,12 @@ async fn resolve_repository(
             )
         }
         "gitlab" => {
-            let Some(client) = &storage.gitlab else {
+            let Some(client) = gitlab else {
                 return Ok(None);
             };
             let Some(mut source) = client.list_sources().await?.into_iter().find(|s| {
                 s.get("name").is_some_and(|name| name == slug)
                     && s["metadata"]["projectId"] == external_id
-                    && s["metadata"]["connectionId"] == connection.installation_external_id
             }) else {
                 return Ok(None);
             };
@@ -592,27 +616,47 @@ async fn resolve_repository(
     })
 }
 
-async fn add_intake_source(pool: &PgPool, slug: &str) -> Result<(), sqlx::Error> {
-    let mut transaction = pool.begin().await?;
-    sqlx::query("SET TRANSACTION ISOLATION LEVEL SERIALIZABLE")
-        .execute(&mut *transaction)
-        .await?;
-    add_sources_in(&mut transaction, LOCAL, "github", &[slug.to_owned()]).await?;
-    transaction.commit().await
+async fn subscribe_github_repository(
+    tx: &mut sqlx::PgConnection,
+    principal: &ApiPrincipal,
+    project: &str,
+    slug: &str,
+) -> Result<(), sqlx::Error> {
+    let org = principal.org_id();
+    add_sources_in(tx, org, "github", &[slug.to_owned()]).await?;
+    sqlx::query(
+        "INSERT INTO intake_source_subscriptions (
+            id, org_id, integration_id, source_id, factory_project_id,
+            created_by_user_id, created_at, updated_at
+         ) VALUES (gen_random_uuid(), $1, 'github', $2, $3, $4, now(), now())
+         ON CONFLICT (org_id, integration_id, source_id, factory_project_id) DO NOTHING",
+    )
+    .bind(org)
+    .bind(slug)
+    .bind(project)
+    .bind(principal.user_id())
+    .execute(tx)
+    .await?;
+    Ok(())
 }
 
 async fn insert_link(
     pool: &PgPool,
+    principal: &ApiPrincipal,
     connection: &ConnectionRow,
     repository: &RepositoryRow,
     input: &RepositoryLinkInput,
 ) -> Result<LinkRow, sqlx::Error> {
     let mut tx = pool.begin().await?;
+    let select_intake = input.select_intake && connection.integration_id == "github";
+    if select_intake {
+        sqlx::query("SET TRANSACTION ISOLATION LEVEL SERIALIZABLE").execute(&mut *tx).await?;
+    }
     sqlx::query_scalar::<_, bool>(
         "SELECT true FROM projects WHERE id::text = $1 AND org_id = $2 FOR UPDATE",
     )
     .bind(&connection.factory_project_id)
-    .bind(LOCAL)
+    .bind(principal.org_id())
     .fetch_one(&mut *tx)
     .await?;
     let siblings = sqlx::query_as::<_, (Option<i32>, bool, Option<String>)>(
@@ -651,6 +695,9 @@ async fn insert_link(
     .bind(in_environment)
     .fetch_one(&mut *tx)
     .await?;
+    if select_intake {
+        subscribe_github_repository(&mut tx, principal, &connection.factory_project_id, &repository.slug).await?;
+    }
     tx.commit().await?;
     Ok(link)
 }
@@ -660,7 +707,7 @@ async fn repository_payload(
     integration_id: &str,
     link: &LinkRow,
 ) -> Result<Value, sqlx::Error> {
-    let repository = get_repository(pool, integration_id, &link.repository_id).await?;
+    let repository = get_repository(pool, LOCAL, integration_id, &link.repository_id).await?;
     let repository = repository.map(|repository| repository_dto(&repository));
     let mut payload = link_dto(link);
     payload["repository"] = repository.into();
@@ -759,7 +806,7 @@ pub(super) async fn delete_repository(
         Ok(None) => return error(StatusCode::NOT_FOUND, REPOSITORY_NOT_FOUND, headers),
         Err(e) => return internal("project repository delete", &e, headers),
     }
-    if let Err(e) = retire_link_sessions(storage, link_id).await {
+    if let Err(e) = retire_link_sessions(storage, LOCAL, link_id).await {
         return internal("project repository delete", &e, headers);
     }
     match unlink(storage, link_id).await {

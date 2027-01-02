@@ -501,7 +501,7 @@ mod tests {
             ResourceCard { href: None, ..RESOURCE_CARDS[2] },
             ResourceCard { href: Some("javascript:alert(1)"), ..RESOURCE_CARDS[3] },
         ];
-        let text = super::super::components::render(resource_cards(&cards, rsx! {}));
+        let text = dioxus_ssr::render_element(resource_cards(&cards, rsx! {}));
         assert!(text.contains("href=\"/swagger-ui\""));
         assert!(text.contains("href=\"https://docs.example.test\""));
         assert!(text.contains("target=\"_blank\""));

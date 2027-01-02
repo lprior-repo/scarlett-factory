@@ -98,6 +98,46 @@ pub(crate) async fn release_unused_journal(
     Ok(())
 }
 
+pub(super) async fn activate(
+    pool: &PgPool,
+    scope: &MemoryScope,
+    run_id: &str,
+    attempt_id: Uuid,
+    lease_seconds: i64,
+) -> Result<bool, sqlx::Error> {
+    let result = sqlx::query(
+        "UPDATE public.scarlett_agent_queue SET updated_at=clock_timestamp(), \
+         lease_until=clock_timestamp()+make_interval(secs => $5::bigint) \
+         WHERE org_id=$1 AND project_id=$2 AND run_id=$3 AND attempt_id=$4 \
+           AND status='running' AND lease_until>clock_timestamp()",
+    )
+    .bind(scope.org_id())
+    .bind(scope.project_id())
+    .bind(run_id)
+    .bind(attempt_id)
+    .bind(lease_seconds)
+    .execute(pool)
+    .await?;
+    Ok(result.rows_affected() == 1)
+}
+
+pub(super) async fn terminal_status(
+    pool: &PgPool,
+    scope: &MemoryScope,
+    run_id: &str,
+) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT snapshot->>'status' FROM public.scarlett_workflow_snapshot \
+         WHERE workflow_name='native-agent-stream' AND run_id=$1 \
+           AND snapshot->>'orgId'=$2 AND snapshot->>'projectId'=$3",
+    )
+    .bind(run_id)
+    .bind(scope.org_id())
+    .bind(scope.project_id().to_string())
+    .fetch_optional(pool)
+    .await
+}
+
 pub(crate) async fn journal_present(
     pool: &PgPool,
     scope: &MemoryScope,

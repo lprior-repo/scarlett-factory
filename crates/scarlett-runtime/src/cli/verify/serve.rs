@@ -17,7 +17,8 @@ use tokio::signal::unix::{Signal, SignalKind, signal};
 use tokio::sync::watch;
 
 use super::{
-    Candidate, Rejected, Result, Verification, load_signing_key, run_git, validate_required_tests,
+    Candidate, Rejected, Result, Verification, load_signing_key, report_detailed_rejection,
+    run_git, validate_required_tests,
     verify_patch,
 };
 
@@ -71,6 +72,7 @@ struct Verifier {
     receipts: PathBuf,
     scratch: PathBuf,
     policy: VerifierPolicy,
+    contract_pool: Option<sqlx::PgPool>,
 }
 
 /// A request that was refused before or during verification.
@@ -183,12 +185,14 @@ impl Verifier {
                 );
             }
         }
+        let contract_pool = super::test_integrity::open_contract_pool()?;
         Ok(Self {
             options,
             requests,
             receipts,
             scratch,
             policy,
+            contract_pool,
         })
     }
 
@@ -404,6 +408,21 @@ impl Verifier {
         })
     }
 
+    async fn contract_evidence(
+        &self,
+        request: &VerificationRequest,
+        approved: &Approved<'_>,
+    ) -> Result<(Vec<super::ApprovedTestChange>, Option<crate::run_start::checkout::exchange::Holdout>)> {
+        let result = match &self.contract_pool {
+            Some(pool) => super::test_integrity::load_approvals(pool, &approved.access, request).await,
+            None if request.contract_test.is_none() => Ok((Vec::new(), None)),
+            None => Err("locked contract verification requires the verifier database"),
+        };
+        result.map_err(|error| report_detailed_rejection(
+            &self.options.store, RejectionCode::Authority, Some(error.to_owned()),
+        ))
+    }
+
     async fn run_candidate(
         &self,
         request: &VerificationRequest,
@@ -428,15 +447,21 @@ impl Verifier {
             Some(toolchain) => (toolchain.cargo.clone(), toolchain.rustc.clone()),
             None => (self.options.cargo.clone(), self.options.rustc.clone()),
         };
-        let mut holdouts = approved.package.read_holdouts()?;
-        if let Some(digest) = &request.contract_test {
-            let store = ArtifactStore::open(&self.options.store)?;
-            let source = store.get_scoped(digest, &approved.access)?;
-            holdouts.push(crate::run_start::checkout::exchange::Holdout {
-                clause: format!("contract:{digest}"),
-                source,
-            });
-        }
+        let (approved_test_changes, contract_test) = self.contract_evidence(request, approved).await?;
+        let (org, project) = approved.repository.project_scope();
+        let recorder = self.contract_pool.as_ref().map(|pool| super::observations::Recorder {
+            pool, org, project, request,
+        });
+        if let Some(recorder) = &recorder { recorder.expected_clauses().await?; }
+        let regressions = match &recorder {
+            Some(recorder) => recorder.regressions().await?,
+            None => Vec::new(),
+        };
+        let private = approved.package.rotated_cases(&regressions)?;
+        let mut holdouts = Vec::with_capacity(private.len() + regressions.len() + 1);
+        holdouts.extend(contract_test);
+        holdouts.extend(regressions);
+        holdouts.extend(private);
         verify_patch(
             Verification {
                 checkout,
@@ -463,7 +488,11 @@ impl Verifier {
                 access: &approved.access,
                 expected_passed: Some(request.passed),
                 holdouts,
+                recorder,
+                policy_package: Some(approved.package),
                 cache_authority: None,
+                approved_test_changes,
+                moon_ci: approved.repository.moon_ci(),
             },
             &work,
             cancel,

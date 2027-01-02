@@ -179,7 +179,9 @@ pub(super) fn OverviewScreen(project_id: String) -> Element {
                     applied.set(Range::default());
                 }, "Reset range" }
             }
+            crate::clarity::Conversation { key: "{project_id}", project: project_id.clone() }
             crate::goals::GoalsPanel { project_id: project_id.clone() }
+            crate::budget_center::BudgetCenter { key: "budget-{project_id}", project: project_id.clone() }
             crate::daily::DailyPanel { project_id: project_id.clone() }
             form { class: "overview-range", "aria-label": "Operations date range",
                 onsubmit: move |event| {

@@ -160,6 +160,7 @@ pub(super) struct Engine<'a> {
     pub services: Services<'a>,
     pub scope: &'a StoredScope,
     pub run_id: &'a str,
+    pub checkpoint_seq: i32,
     pub context: &'a Value,
 }
 impl Engine<'_> {
@@ -172,12 +173,13 @@ impl Engine<'_> {
         if prompt.len() > 2 * 1024 * 1024 {
             return Err(RuntimeError::InvalidInput("project context too large"));
         }
+        let step = format!("{step}:{}", self.checkpoint_seq);
         invoke::invoke_agent(
             &self.services,
             "workflow-builder",
             "workflow-builder",
             self.run_id,
-            step,
+            &step,
             &json!({"prompt":prompt}),
             Some(&schema),
             self.context,
@@ -307,16 +309,15 @@ impl Engine<'_> {
         let mut definition = self
             .generate("task-execution", prompt, definition_schema())
             .await?;
-        prepare_generated_definition(
+        let (definition, id) = prepare_generated_definition(
             &mut definition,
             input["workflowName"].as_str(),
             existing.as_ref(),
         )?;
-        let id = definition["id"].as_str().expect("validated workflow id");
         let (status, result) = save_workflow_definition_if_unchanged(
             &self.services.storage.pool,
             self.scope,
-            &definition,
+            definition,
             existing.as_ref(),
         )
         .await;
@@ -622,11 +623,11 @@ fn validate_plan(plan: &Plan) -> Result<(), RuntimeError> {
     Ok(())
 }
 
-fn prepare_generated_definition(
-    definition: &mut Value,
+fn prepare_generated_definition<'a>(
+    definition: &'a mut Value,
     workflow_name: Option<&str>,
     existing: Option<&Value>,
-) -> Result<(), RuntimeError> {
+) -> Result<(&'a Value, &'a str), RuntimeError> {
     let object = definition
         .as_object_mut()
         .ok_or_else(|| RuntimeError::InvalidDefinition("root".into()))?;
@@ -646,21 +647,22 @@ fn prepare_generated_definition(
             }
         }
     }
-    if !object
-        .get("id")
-        .and_then(Value::as_str)
-        .is_some_and(|id| !id.is_empty() && id.len() <= 160 && !id.contains(['/', '\\', '\0']))
-    {
+    let Some(id) = definition["id"]
+        .as_str()
+        .filter(|id| !id.is_empty() && id.len() <= 160 && !id.contains(['/', '\\', '\0']))
+    else {
         return Err(RuntimeError::InvalidDefinition("id".into()));
-    }
-    if object.contains_key("dependencies") {
+    };
+    if definition.get("dependencies").is_some() {
         return Err(RuntimeError::InvalidDefinition(
             "expected a single workflow definition".into(),
         ));
     }
-    scarlett_core::workflows::prepare(definition)
-        .map(|_| ())
-        .map_err(RuntimeError::InvalidDefinition)
+    if !crate::units::json_schema::matches_schema(definition, &definition_schema()) {
+        return Err(RuntimeError::InvalidDefinition("definition does not match the builder schema".into()));
+    }
+    scarlett_core::workflows::prepare(definition).map_err(RuntimeError::InvalidDefinition)?;
+    Ok((definition, id))
 }
 
 fn project_text(project: &ProjectDiscovery) -> Result<String, RuntimeError> {
@@ -875,8 +877,12 @@ mod tests {
             "requestContextSchema":{"type":"object"}
         });
 
-        prepare_generated_definition(&mut definition, Some("approved-name"), Some(&existing))
-            .expect("valid approved workflow definition");
+        assert_eq!(
+            prepare_generated_definition(&mut definition, Some("approved-name"), Some(&existing))
+                .expect("valid approved workflow definition")
+                .1,
+            "approved-name"
+        );
 
         assert_eq!(definition["id"], "approved-name");
         assert_eq!(definition["graph"], graph);

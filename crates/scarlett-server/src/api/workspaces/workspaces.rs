@@ -20,7 +20,7 @@ const BODY_LIMIT: usize = 4_718_592;
 mod filesystem;
 #[cfg(all(target_os = "linux", test))]
 #[path = "workspace-tests.rs"]
-mod mounted_tests;
+pub(in crate::units) mod mounted_tests;
 #[cfg(target_os = "linux")]
 #[path = "workspace-registrations.rs"]
 pub(super) mod registrations;

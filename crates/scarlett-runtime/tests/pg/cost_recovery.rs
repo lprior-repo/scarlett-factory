@@ -303,6 +303,8 @@ async fn cost_schema(pool: &PgPool) -> TestResult {
     sqlx::raw_sql(include_str!("../../../../migrations/0462-cost-dispatch-approval.sql"))
         .execute(pool)
         .await?;
+    sqlx::raw_sql(include_str!("../../../../migrations/0620-budget-nodes.sql")).execute(pool).await?;
+    sqlx::raw_sql("CREATE TABLE factory_board_items (id uuid,org_id text,factory_project_id text,work_item_id text,metadata jsonb)").execute(pool).await?;
     Ok(())
 }
 

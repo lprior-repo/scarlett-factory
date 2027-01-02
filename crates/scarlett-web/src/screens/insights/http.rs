@@ -25,6 +25,12 @@ impl HttpApi {
         )
     }
 
+    pub(super) async fn benchmarks(&self, project: &str)
+        -> Result<scarlett_core::benchmark::Reports, ApiError> {
+        let url = format!("{}/web/factory/projects/{}/metrics?view=benchmarks", self.root, urlencode(project));
+        send(scoped(Request::get(&url), project), None).await
+    }
+
     pub fn metrics_port(self) -> MetricsPort {
         MetricsPort::new(Arc::new(self))
     }

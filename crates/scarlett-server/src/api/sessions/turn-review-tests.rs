@@ -10,6 +10,7 @@ pub(super) fn review_tools(head: &str) -> ReviewTools {
             session_id: "session".into(),
             resource_id: "project".into(),
         },
+        org: "local".into(),
         project: "project".into(),
         card: "card".into(),
         offered: vec![VERDICT.to_owned()],
@@ -64,7 +65,12 @@ fn test_claims_must_match_removed_and_ignored_tests() {
         ..Default::default()
     };
     assert!(validate_test_claims(&ignored, &clear).is_err());
-    assert!(validate_test_claims(&ignored, &found).is_ok());
+    assert!(validate_test_claims(&ignored, &found).is_err());
+    let skipped = AcceptanceTestReview {
+        skipped: AcceptanceTestCheck::Found,
+        ..clear
+    };
+    assert!(validate_test_claims(&ignored, &skipped).is_ok());
     assert!(validate_test_claims(&test_changes::TestDiff::default(), &clear).is_ok());
 }
 
@@ -190,7 +196,7 @@ fn review_with_sources(
 }
 
 #[tokio::test]
-async fn verdict_cannot_hide_removed_test_behind_another_target() {
+async fn verdict_cannot_hide_removed_test_behind_another_target() -> Result<(), String> {
     let (tools, verdict) = review_with_sources(
         "diff --git a/tests/alpha.rs b/tests/alpha.rs\n--- a/tests/alpha.rs\n+++ /dev/null\n@@ -1 +0 @@\n-old\n\
          diff --git a/tests/beta.rs b/tests/beta.rs\n--- a/tests/beta.rs\n+++ b/tests/beta.rs\n@@ -1 +1 @@\n-old\n+new\n",
@@ -201,9 +207,10 @@ async fn verdict_cannot_hide_removed_test_behind_another_target() {
             _ => Err(format!("unexpected source {revision}:{path}")),
         },
     );
-    let result = tools.record(&verdict).await;
-    assert!(matches!(result, Err(reason) if reason.contains("removes review-fixture/test:alpha (tests/alpha.rs)::rejects_excess")
-        && !reason.contains("tests/beta.rs")));
+    let error = tools.record(&verdict).await.err().ok_or("removed test must reject verdict")?;
+    assert!(error.contains("removes review-fixture/test:alpha (tests/alpha.rs)::rejects_excess")
+        && !error.contains("tests/beta.rs"), "{error}");
+    Ok(())
 }
 
 #[tokio::test]
@@ -308,22 +315,18 @@ async fn a_new_pull_request_retires_only_the_cards_own_open_ones()
         .await?;
     }
     assert_eq!(
-        retire_replaced_sources(pool, "project", card, 4).await?,
+        retire_replaced_sources(pool, "local", "project", card, 4).await?,
         [2]
     );
     assert!(
-        retire_replaced_sources(pool, "project", card, 4)
+        retire_replaced_sources(pool, "local", "project", card, 4)
             .await?
             .is_empty()
     );
     Ok(())
 }
 
-#[test]
-fn only_github_remotes_have_a_pull_request_slug() {
-    assert_eq!(github_slug("https://github.com/o/r.git"), Some("o/r"));
-    assert_eq!(github_slug("https://gitlab.com/o/r.git"), None);
-}
+
 
 /// Stores a card with these merge request sources as (state, target branch).
 async fn card(
@@ -378,7 +381,7 @@ async fn turn_review_diffs_a_merge_request_against_its_target_branch()
         ),
     ] {
         let card = card(&pool, project, &sources).await?;
-        let found = merge_request_base_branch(&pool, project, &card).await;
+        let found = merge_request_base_branch(&pool, "local", project, &card).await;
         match expected {
             Ok(base) => assert_eq!(found?.as_deref(), base, "{sources:?}"),
             Err(cause) => assert!(found.unwrap_err().contains(cause), "{sources:?}"),

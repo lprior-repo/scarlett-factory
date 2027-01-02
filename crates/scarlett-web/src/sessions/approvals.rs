@@ -4,6 +4,28 @@ use serde_json::{Value, json};
 
 use crate::{api, feed};
 
+pub(crate) fn decision_controls(
+    disabled: bool,
+    decline: &'static str,
+    choose: impl Fn(bool) + Clone + 'static,
+) -> Element {
+    rsx! {
+        div { class: "session-page-nav",
+            for (approved, label) in [(false, decline), (true, "Approve once")] {
+                button {
+                    r#type: "button",
+                    disabled,
+                    onclick: {
+                        let choose = choose.clone();
+                        move |_| choose(approved)
+                    },
+                    "{label}"
+                }
+            }
+        }
+    }
+}
+
 const INTERRUPTED: &str = "The previous tool request was interrupted by a server restart and cannot be resumed. Send your message again.";
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -159,7 +181,7 @@ struct ApprovalState {
     on_failure: EventHandler<Option<TurnFailure>>,
 }
 impl ApprovalState {
-    fn use_stream(self, url: &str, thread_id: String, approval_key: &str) {
+    fn use_stream(self, url: &str, project: String, thread_id: String, approval_key: &str) -> Signal<Option<String>> {
         let Self {
             mut pending,
             mut failure,
@@ -170,12 +192,12 @@ impl ApprovalState {
             on_binding,
             ..
         } = self;
-        feed::use_events(&format!("{url}/stream?approvalInstance=true"), |events| {
-            let mut opened = false;
-            let key_on_instance = approval_key.to_owned();
-            let key_on_message = approval_key.to_owned();
-            let mut own_turn = false;
-            events.listen("open", move |_| {
+        let mut opened = false;
+        let approval_key = approval_key.to_owned();
+        let mut own_turn = false;
+        feed::use_project_events(format!("{url}/stream?approvalInstance=true"), project, move |event| match event {
+            feed::StreamEvent::Open => {
+                own_turn = false;
                 if opened {
                     settle_live(live);
                     running.set(false);
@@ -183,40 +205,41 @@ impl ApprovalState {
                 }
                 opened = true;
                 on_end.call(());
-            })?;
-            events.listen("approval-instance", move |event| {
-                let Some(instance) = feed::decode::<String>(event) else {
+            }
+            feed::StreamEvent::Frame("approval-instance", data) => {
+                let Ok(instance) = serde_json::from_str::<String>(data) else {
                     return;
                 };
                 if let Some(call) = pending.peek().as_ref() {
-                    remember_approval(&key_on_instance, Some((&instance, &call.tool_call_id)));
-                } else if let Some(previous) = remembered_approval(&key_on_instance) {
+                    remember_approval(&approval_key, Some((&instance, &call.tool_call_id)));
+                } else if let Some(previous) = remembered_approval(&approval_key) {
                     if previous
                         .split_once(':')
                         .is_some_and(|(seen, _)| seen != instance)
                     {
                         failure.set(Some(INTERRUPTED.into()));
                     } else {
-                        remember_approval(&key_on_instance, None);
+                        remember_approval(&approval_key, None);
                     }
                 }
                 approval_instance.set(Some(instance));
-            })?;
-            events.listen("message", move |event| {
-                let frame = feed::decode(event);
+            }
+            feed::StreamEvent::Frame("message", data) => {
+                let frame = serde_json::from_str(data).ok();
                 match frame {
                     Some(
                         Frame::AgentStart { .. }
                         | Frame::TranscriptCommitted { .. }
                         | Frame::AgentEnd { .. }
                         | Frame::Error { .. },
-                    ) => self.turn(frame, &thread_id, &key_on_message, &mut own_turn),
-                    _ => self.message(frame, &thread_id, &key_on_message, own_turn),
+                    ) => self.turn(frame, &thread_id, &approval_key, &mut own_turn),
+                    _ => self.message(frame, &thread_id, &approval_key, own_turn),
                 }
-            })
-        });
+            }
+            feed::StreamEvent::Frame(_, _) => {}
+        })
     }
-    fn message(self, frame: Option<Frame>, thread_id: &str, key_on_message: &str, own_turn: bool) {
+    fn message(self, frame: Option<Frame>, thread_id: &str, approval_key: &str, own_turn: bool) {
         let Self {
             mut pending,
             mut submitted,
@@ -258,7 +281,7 @@ impl ApprovalState {
                 if request.thread_id == thread_id =>
             {
                 if let Some(instance) = approval_instance.peek().as_deref() {
-                    remember_approval(key_on_message, Some((instance, &request.tool_call_id)));
+                    remember_approval(approval_key, Some((instance, &request.tool_call_id)));
                 }
                 submitted.set(None);
                 if !matches_id(pending, &request.tool_call_id) {
@@ -271,10 +294,10 @@ impl ApprovalState {
                 on_end.call(());
             }
             Some(Frame::ToolEnd { id }) => {
-                if remembered_approval(key_on_message)
+                if remembered_approval(approval_key)
                     .is_some_and(|value| value.split_once(':').is_some_and(|(_, call)| call == id))
                 {
-                    remember_approval(key_on_message, None);
+                    remember_approval(approval_key, None);
                     failure.set(None);
                 }
                 clear_matching(pending, &id);
@@ -305,7 +328,7 @@ impl ApprovalState {
         self,
         frame: Option<Frame>,
         thread_id: &str,
-        key_on_message: &str,
+        approval_key: &str,
         own_turn: &mut bool,
     ) {
         let Self {
@@ -323,7 +346,7 @@ impl ApprovalState {
             }) => {
                 *own_turn = event_thread.as_deref() == Some(thread_id);
                 if *own_turn {
-                    remember_approval(key_on_message, None);
+                    remember_approval(approval_key, None);
                     failure.set(None);
                     settle_live(live);
                     running.set(true);
@@ -344,7 +367,7 @@ impl ApprovalState {
                 reason,
                 persisted_error_message_id,
             }) if event_thread.as_deref() == Some(thread_id) => {
-                remember_approval(key_on_message, None);
+                remember_approval(approval_key, None);
                 pending.set(None);
                 settle_live(live);
                 running.set(false);
@@ -356,7 +379,7 @@ impl ApprovalState {
             Some(Frame::Error {
                 thread_id: event_thread,
             }) if event_thread.as_deref() == Some(thread_id) => {
-                remember_approval(key_on_message, None);
+                remember_approval(approval_key, None);
                 pending.set(None);
                 settle_live(live);
                 running.set(false);
@@ -368,6 +391,7 @@ impl ApprovalState {
     fn use_answer(
         self,
         url: String,
+        project: String,
         answer_thread: String,
         approval_key: String,
     ) -> Callback<Decision> {
@@ -408,8 +432,9 @@ impl ApprovalState {
                 let path = format!("{url}/{route}");
                 let approval_key = approval_key.clone();
                 let answer_thread = answer_thread.clone();
+                let project = project.clone();
                 spawn(async move {
-                    self.send_decision(path, answer_thread, input, approval_key, id, approved)
+                    self.send_decision(path, project, answer_thread, input, approval_key, id, approved)
                         .await;
                 });
             },
@@ -418,6 +443,7 @@ impl ApprovalState {
     async fn send_decision(
         self,
         path: String,
+        project: String,
         answer_thread: String,
         input: Value,
         approval_key: String,
@@ -433,6 +459,7 @@ impl ApprovalState {
         } = self;
         match api::thread_request::<Answer>(
             gloo_net::http::Request::post(&path),
+            &project,
             &answer_thread,
             Some(&input),
         )
@@ -622,19 +649,10 @@ impl ApprovalState {
                                 p { "Approving will push the verified commit to the remote branch shown below." }
                             }
                             pre { "data-tool-args": "true", "{call.args:#}" }
-                            div { class: "session-page-nav",
-                                for (approved, label) in [(false, "Deny"), (true, "Approve once")] {
-                                    button {
-                                        r#type: "button",
-                                        disabled: submitting(),
-                                        onclick: {
-                                            let id = call.tool_call_id.clone();
-                                            move |_| answer.call((id.clone(), None, approved, None))
-                                        },
-                                        "{label}"
-                                    }
-                                }
-                            }
+                            {decision_controls(submitting(), "Deny", {
+                                let id = call.tool_call_id.clone();
+                                move |approved| answer.call((id.clone(), None, approved, None))
+                            })}
                         }
                     }
                 }
@@ -643,6 +661,7 @@ impl ApprovalState {
 }
 #[component]
 pub(super) fn ToolApprovals(
+    project_id: String,
     session_id: String,
     thread_id: String,
     on_end: EventHandler<()>,
@@ -676,9 +695,14 @@ pub(super) fn ToolApprovals(
         on_binding,
         on_failure,
     };
-    state.use_stream(&url, thread_id.clone(), &approval_key);
-    let answer = state.use_answer(url, thread_id, approval_key);
-    state.view(answer)
+    let stream_error = state.use_stream(&url, project_id.clone(), thread_id.clone(), &approval_key);
+    let answer = state.use_answer(url, project_id, thread_id, approval_key);
+    rsx! {
+        if let Some(message) = stream_error() {
+            crate::shell::ErrorNotice { message }
+        }
+        {state.view(answer)}
+    }
 }
 
 fn approval_storage() -> Option<web_sys::Storage> {

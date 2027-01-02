@@ -1,6 +1,25 @@
 use super::*;
 
 #[test]
+fn funded_cloud_only_model_steps_are_refused_before_dispatch() {
+    let policy = ServerPolicy {
+        standard: StandardPolicy { model_cost: 1, approve_publish: false },
+        model_refusal: ModelAvailability::CloudRequiresRunScope.refusal(),
+    };
+    let view = PolicyView { project: "approved-project".into(), approved: true, remaining: 100, capacity: 1 };
+    let request = AdmitRequest {
+        firing: Some(scarlett_flow::ids::FiringId::new(1)),
+        attempt: 1,
+        node: None,
+        kind: Some("model".into()),
+    };
+    let Reply::Now { event: Event::Admitted { decision: Admission::Block(reason), .. }, reserve } =
+        policy.admit(&view, &request) else { panic!("cloud-only model was not refused") };
+    assert_eq!(reserve, 0);
+    assert_eq!(reason, "cloud workflow models require per-run destination authorization");
+}
+
+#[test]
 fn restarts_are_bounded_and_back_off() {
     assert_eq!(restart_delay(1, "db".into()), Ok(RESTART_BASE));
     assert_eq!(restart_delay(2, "db".into()), Ok(RESTART_BASE * 2));

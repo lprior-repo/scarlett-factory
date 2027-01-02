@@ -1941,7 +1941,6 @@ fn slotted(decisions: &[ClaimedDecision]) -> Vec<(Slot, String)> {
 #[ignore = "requires SCARLETT_TEST_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
 async fn cycle_claims_each_lane_in_contract_order() -> TestResult {
     let (pool, schema) = factory_schema::fresh_factory_pool("cycle-order").await?;
-    sqlx::raw_sql(include_str!("support/dispatch_capacity_schema.sql")).execute(&pool).await?;
     seed_pending_start(&pool, 1, T0).await?;
     seed_decision(
         &pool,
@@ -2073,7 +2072,7 @@ async fn supported_claims_are_scoped_and_exclude_other_workers() -> TestResult {
             lease: claim("owner-a", T0, 10),
             lane: None,
         },
-        ORG,
+        Some(ORG),
     )
     .await?;
     assert_eq!(ids(&rows), vec![uuid(1), uuid(6), uuid(7)]);
@@ -2178,7 +2177,7 @@ async fn gitlab_authoring_claim_is_isolated_and_reclaims_retry() -> TestResult {
     }
     sqlx::query("UPDATE factory_deferred_decisions SET attempts=2, last_error='temporary controller loss', failure_code='session_unavailable' WHERE id=$1::uuid")
         .bind(uuid(1)).execute(&pool).await?;
-    let rows = claim_gitlab_authoring(&pool, claim("gitlab-owner", T0, 10), ORG).await?;
+    let rows = claim_gitlab_authoring(&pool, claim("gitlab-owner", T0, 10), Some(ORG)).await?;
     assert_eq!(ids(&rows), vec![uuid(1), uuid(9)]);
     assert_eq!(rows[0].status, "leased");
     assert_eq!(rows[0].attempts, 3);
@@ -2204,7 +2203,6 @@ async fn gitlab_authoring_claim_is_isolated_and_reclaims_retry() -> TestResult {
 #[ignore = "requires SCARLETT_TEST_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
 async fn interactive_reserve_is_taken_before_run_slots() -> TestResult {
     let (pool, schema) = factory_schema::fresh_factory_pool("cycle-reserve").await?;
-    sqlx::raw_sql(include_str!("support/dispatch_capacity_schema.sql")).execute(&pool).await?;
     for n in 1..=3 {
         seed_decision(
             &pool,
@@ -2245,7 +2243,6 @@ async fn interactive_reserve_is_taken_before_run_slots() -> TestResult {
 #[ignore = "requires SCARLETT_TEST_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
 async fn run_capacity_holds_across_cycles_without_double_claims() -> TestResult {
     let (pool, schema) = factory_schema::fresh_factory_pool("cycle-capacity").await?;
-    sqlx::raw_sql(include_str!("support/dispatch_capacity_schema.sql")).execute(&pool).await?;
     for n in 1..=12 {
         seed_decision(
             &pool,

@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use crate::session_runtime::{LiveSession, SessionError, SessionRegistry, SessionSpec};
 use serde_json::{Map, Value, json};
-use sqlx::{PgConnection, PgPool};
+use sqlx::PgConnection;
 
 pub struct CreateSession<'a> {
     pub owner: &'a str,
@@ -47,38 +47,26 @@ pub fn plugin_instructions(session: &LiveSession) -> Vec<String> {
     }
 }
 
-pub async fn rename_thread(
-    pool: &PgPool,
-    thread: &str,
-    title: &str,
-    pin: bool,
-) -> Result<(), sqlx::Error> {
-    sqlx::query(RENAME_THREAD)
-        .bind(thread)
-        .bind(title)
-        .bind(pin)
-        .execute(pool)
-        .await?;
-    Ok(())
-}
-
 pub async fn bind_work_item(
     tx: &mut PgConnection,
-    session: &str,
-    resource: &str,
+    request: &CreateSession<'_>,
     item: &str,
     worker_model: Option<&str>,
+    title: &str,
 ) -> Result<(), sqlx::Error> {
-    let mut fields = json!({"factorySessionId":session, "factoryWorkItemId":item});
+    let mut fields = json!({"factorySessionId":request.session, "factoryWorkItemId":item, "titlePinned":false});
     if let Some(model) = worker_model {
         fields["currentModelId"] = json!(model);
         fields["factoryModelSelection"] = json!({"kind":"model"});
         fields["modelPersistenceVersion"] = json!(2);
     }
     let written = sqlx::query(BIND_WORK_ITEM)
-        .bind(session)
-        .bind(resource)
+        .bind(request.session)
+        .bind(request.resource)
         .bind(fields)
+        .bind(request.org)
+        .bind(request.project)
+        .bind(title)
         .execute(tx)
         .await?;
     if written.rows_affected() == 0 {
@@ -87,15 +75,14 @@ pub async fn bind_work_item(
     Ok(())
 }
 
-const RENAME_THREAD: &str = r#"UPDATE scarlett_threads SET title = $2,
-    metadata = COALESCE(metadata, '{}'::jsonb) || jsonb_build_object('titlePinned', $3::boolean),
-    "updatedAt" = NOW(), "updatedAtZ" = NOW()
-    WHERE id = $1"#;
-
 const BIND_WORK_ITEM: &str = r#"UPDATE scarlett_threads SET
     metadata = COALESCE(metadata, '{}'::jsonb) || $3::jsonb,
+    title = $6, org_id = $4, project_id = $5::text::uuid,
     "updatedAt" = NOW(), "updatedAtZ" = NOW()
-    WHERE id = $1 AND "resourceId" = $2"#;
+    WHERE id = $1 AND "resourceId" = $2 AND (
+        (org_id = $4 AND project_id = $5::text::uuid) OR (org_id IS NULL AND project_id IS NULL
+        AND EXISTS (SELECT 1 FROM source_control_sessions s WHERE s.session_id = $1
+            AND s.org_id = $4 AND s.factory_project_id::text = $5)))"#;
 
 #[cfg(test)]
 mod tests {

@@ -15,13 +15,6 @@ pub struct Violation {
     pub detail: String,
 }
 
-pub struct Checkout<'a> {
-    pub name: &'static str,
-    pub head: String,
-    pub clean: bool,
-    pub pin: &'a str,
-}
-
 pub struct CheckInput<'a> {
     pub rows: &'a [Row],
     pub manifest: &'a Manifest,
@@ -45,36 +38,10 @@ pub fn check(input: &CheckInput) -> Vec<Violation> {
     duplicate_ids(input.rows, &mut found);
     manifest_counts(input, &mut found);
     live_sources(input, &mut found);
+    found.extend(registry_sources(input.live));
     unknown_exclusions(input, &mut found);
     for row in input.rows {
         row_rules(row, input, &mut found);
-    }
-    found
-}
-
-pub fn check_checkouts(checkouts: &[Checkout]) -> Vec<Violation> {
-    let mut found = Vec::new();
-    for Checkout {
-        name,
-        head,
-        clean,
-        pin,
-    } in checkouts
-    {
-        if head != pin {
-            found.push(violation(
-                "source-pin",
-                name,
-                format!("checkout is at {head}, manifest pins {pin}"),
-            ));
-        }
-        if !clean {
-            found.push(violation(
-                "dirty-checkout",
-                name,
-                "checkout has uncommitted files",
-            ));
-        }
     }
     found
 }
@@ -135,6 +102,9 @@ fn manifest_counts(input: &CheckInput, found: &mut Vec<Violation>) {
             ),
         ));
     }
+    if input.manifest.catalog_sha256 != input.live.catalog_sha256 {
+        found.push(violation("catalog-checksum", "catalog", "requirement catalog digest changed"));
+    }
     let mut actual: BTreeMap<_, usize> = BTreeMap::new();
     for row in input.rows {
         *actual.entry(row.source).or_default() += 1;
@@ -154,7 +124,7 @@ fn manifest_counts(input: &CheckInput, found: &mut Vec<Violation>) {
 
 fn live_sources(input: &CheckInput, found: &mut Vec<Violation>) {
     let ledger: HashSet<&str> = input.rows.iter().map(|row| row.id.as_str()).collect();
-    for set in input.live.rows.iter().chain(&input.live.witnesses) {
+    for set in &input.live.rows {
         let expected = count_in(&input.manifest.counts, &set.source);
         if set.rows.len() != expected {
             found.push(violation(
@@ -166,30 +136,45 @@ fn live_sources(input: &CheckInput, found: &mut Vec<Violation>) {
                 ),
             ));
         }
-        let upstream: HashSet<String> = set
+        let declared: HashSet<String> = set
             .rows
             .iter()
             .map(|row| format!("{}:{}", set.source.name(), row.key))
             .collect();
-        for id in upstream.iter().filter(|id| !ledger.contains(id.as_str())) {
+        for id in declared.iter().filter(|id| !ledger.contains(id.as_str())) {
             found.push(violation(
                 "missing-row",
                 id,
-                "upstream row has no ledger row",
+                "declared requirement has no ledger row",
             ));
         }
         for row in input
             .rows
             .iter()
-            .filter(|row| row.source == set.source && !upstream.contains(&row.id))
+            .filter(|row| row.source == set.source && !declared.contains(&row.id))
         {
             found.push(violation(
-                "removed-upstream",
+                "removed-source",
                 &row.id,
-                "ledger row has no upstream row",
+                "ledger row has no declared requirement",
             ));
         }
     }
+}
+
+pub fn registry_sources(sources: &Extraction) -> Vec<Violation> {
+    let mut found = Vec::new();
+    for set in &sources.witnesses {
+        let declared: HashSet<&str> = sources.rows.iter()
+            .filter(|rows| rows.source == set.source)
+            .flat_map(|rows| rows.rows.iter().map(|row| row.key.as_str()))
+            .collect();
+        for row in set.rows.iter().filter(|row| !declared.contains(row.key.as_str())) {
+            let id = format!("{}:{}", set.source.name(), row.key);
+            found.push(violation("undeclared-operation", &id, "registered operation has no requirement"));
+        }
+    }
+    found
 }
 
 fn row_rules(row: &Row, input: &CheckInput, found: &mut Vec<Violation>) {

@@ -1,160 +1,136 @@
-use rig_reqwest::reqwest;
-use std::sync::Arc;
-use std::time::Duration;
-
-use scarlett_core::contracts::js_json::write_js_value;
+use futures_util::{StreamExt as _, TryStreamExt as _};
 use scarlett_runtime::github::js::{js_number_string, json_number};
 use serde_json::{Map, Value, json};
-use sqlx::PgPool;
+use sqlx::{FromRow, PgPool};
 
-use super::{Page, ordered};
-use crate::units::github_collaborator::GithubAppAuth;
+use super::{IntakeCaller, Page, ProjectReads, ordered};
+use crate::units::github_collaborator::{has_next_page, read_json};
 
-const API_BASE: &str = "https://api.github.com";
 const PAGE_SIZE: usize = 30;
-const READ_TIMEOUT: Duration = Duration::from_secs(15);
+const MAX_PAGES: i64 = 100;
+const MAX_SOURCES: usize = 200;
+const REPOSITORIES: &str = "FROM source_control_repositories r
+    JOIN source_control_installations i ON i.id::text=r.installation_id
+    WHERE i.integration_id='github' AND i.org_id=$1
+      AND ($2::text IS NULL OR EXISTS (
+        SELECT 1 FROM factory_project_repositories pr
+        JOIN factory_project_source_control_connections c ON c.id::text=pr.connection_id
+        WHERE pr.repository_id=r.id::text AND c.installation_id=r.installation_id
+          AND c.integration_id=i.integration_id AND c.factory_project_id=$2))";
 
-pub(super) async fn list_sources(pool: &PgPool) -> Result<Vec<Map<String, Value>>, String> {
-    let installations: Vec<(String,)> = sqlx::query_as(
-        "SELECT id::text FROM source_control_installations WHERE integration_id = 'github' AND org_id = 'local' ORDER BY ctid",
-    )
-    .fetch_all(pool)
-    .await
-    .map_err(|error| error.to_string())?;
-    let mut sources = Vec::new();
-    for (installation_id,) in installations {
-        let rows: Vec<(String, String, Option<String>)> = sqlx::query_as(
-            "SELECT id::text, slug, default_branch FROM source_control_repositories WHERE installation_id = $1 ORDER BY ctid",
-        )
-        .bind(&installation_id)
-        .fetch_all(pool)
-        .await
+pub(super) async fn list_sources(pool: &PgPool, caller: &IntakeCaller) -> Result<Vec<Map<String, Value>>, String> {
+    let query = format!("SELECT r.id::text, r.slug, r.default_branch {REPOSITORIES} ORDER BY i.ctid, r.ctid LIMIT 2001");
+    let rows: Vec<(String, String, Option<String>)> = sqlx::query_as(&query)
+        .bind(caller.org()).bind(caller.project()).fetch_all(pool).await
         .map_err(|error| error.to_string())?;
-        sources.extend(rows.into_iter().map(|(id, slug, default_branch)| {
-            ordered(&[
-                ("id", Value::String(id)),
-                ("name", Value::String(slug)),
-                ("type", json!("repository")),
-                (
-                    "metadata",
-                    Value::Object(ordered(&[(
-                        "defaultBranch",
-                        default_branch.map_or(Value::Null, Value::String),
-                    )])),
-                ),
-            ])
-        }));
+    if rows.len() > 2000 {
+        return Err("GitHub repository catalog exceeds its limit".to_owned());
     }
-    Ok(sources)
+    Ok(rows.into_iter().map(|(id, slug, default_branch)| ordered(&[
+        ("id", Value::String(id)),
+        ("name", Value::String(slug)),
+        ("type", json!("repository")),
+        ("metadata", json!({"defaultBranch":default_branch})),
+    ])).collect())
 }
 
-#[derive(Clone)]
-enum Auth {
-    Token(String),
-    App(Arc<GithubAppAuth>),
+#[derive(FromRow)]
+pub(in crate::units) struct Repository {
+    pub(in crate::units) id: String,
+    pub(in crate::units) slug: String,
+    pub(in crate::units) external_id: String,
+    pub(in crate::units) installation: String,
+}
+
+impl Repository {
+    pub(in crate::units) fn installation_id(&self) -> Option<u64> {
+        self.installation.parse().ok().filter(|id| (1..=9_007_199_254_740_991).contains(id))
+    }
+}
+
+pub(in crate::units) async fn repository(
+    pool: &PgPool, caller: &IntakeCaller, source: &str,
+) -> sqlx::Result<Option<Repository>> {
+    let query = format!("SELECT r.id::text AS id, r.slug, r.external_id, i.external_id AS installation
+        {REPOSITORIES} AND (r.id::text=$3 OR lower(r.slug)=lower($3))
+        ORDER BY (r.id::text=$3) DESC, r.id LIMIT 2");
+    let mut matched: Vec<Repository> = sqlx::query_as(&query)
+        .bind(caller.org()).bind(caller.project()).bind(source).fetch_all(pool).await?;
+    Ok(if matched.len() == 1 { matched.pop() } else { None })
+}
+
+pub(in crate::units) async fn may_select(pool: &PgPool, caller: &IntakeCaller, source: &str) -> Result<bool, String> {
+    if caller.scope().is_none() {
+        return Ok(true);
+    }
+    repository(pool, caller, source).await.map(|row| row.is_some()).map_err(|error| error.to_string())
 }
 
 pub(super) async fn list_items(
-    pool: &PgPool,
-    app: Option<&Arc<GithubAppAuth>>,
-    source_ids: &[Value],
-    cursor: Option<&str>,
+    storage: &ProjectReads, caller: &IntakeCaller, source_ids: &[Value], cursor: Option<&str>,
 ) -> Result<Page, String> {
-    let auth = match token_from_env() {
-        Some(token) => Auth::Token(token),
-        None => Auth::App(app.ok_or("GitHub integration is not configured")?.clone()),
-    };
-    let page = requested_page(cursor);
-    let client = reqwest_client()?;
-    let reads = source_ids
-        .iter()
-        .filter_map(|source_id| source_id.as_str())
-        .map(|source_id| {
-            let client = client.clone();
-            let auth = auth.clone();
-            async move {
-                let (external_id, slug, installation_row) =
-                    match repository(pool, source_id).await? {
-                        Some(row) => row,
-                        None => return Ok(SourcePage::default()),
-                    };
-                let Ok(installation_id) = js_parse_int(&installation_row) else {
-                    return Ok(SourcePage::default());
-                };
-                let token = match &auth {
-                    Auth::Token(token) => token.clone(),
-                    Auth::App(app) => app
-                        .installation_access_token(installation_id as f64)
-                        .await
-                        .ok_or("GitHub installation token is unavailable")?,
-                };
-                let Some(parts) = scarlett_runtime::github::rest::split_repo_full_name(&slug)
-                else {
-                    return Ok(SourcePage::default());
-                };
-                let issues_url = format!(
-                    "{API_BASE}/repos/{}/{}/issues?state=open&per_page={PAGE_SIZE}&page={page}",
-                    parts.owner, parts.repo
-                );
-                let pulls_url = format!(
-                    "{API_BASE}/repos/{}/{}/pulls?state=open&per_page={PAGE_SIZE}&page={page}",
-                    parts.owner, parts.repo
-                );
-                let (issues, pulls) = tokio::join!(
-                    fetch(&client, &token, &issues_url),
-                    fetch(&client, &token, &pulls_url)
-                );
-                let issues = issues?;
-                let pulls = pulls?;
-                let mut items: Vec<Map<String, Value>> = Vec::new();
-                if let Value::Array(issues) = &issues {
-                    items.extend(
-                        issues
-                            .iter()
-                            .filter(|issue| {
-                                !issue.get("pull_request").is_some_and(Value::is_object)
-                            })
-                            .map(|issue| issue_item(source_id, external_id.clone(), &slug, issue)),
-                    );
-                }
-                if let Value::Array(pulls) = &pulls {
-                    items.extend(
-                        pulls
-                            .iter()
-                            .filter(|pull| pull.get("draft").and_then(Value::as_bool) != Some(true))
-                            .map(|pull| pull_item(source_id, external_id.clone(), &slug, pull)),
-                    );
-                }
-                Ok(SourcePage {
-                    items,
-                    has_next: raw_len(&issues) == PAGE_SIZE || raw_len(&pulls) == PAGE_SIZE,
-                })
-            }
-        });
-    let pages: Vec<Result<SourcePage, String>> = futures_util::future::join_all(reads).await;
-    let mut items = Vec::new();
-    let mut has_next = false;
-    for page in pages {
-        let page = page?;
-        has_next |= page.has_next;
-        items.extend(page.items);
+    if source_ids.len() > MAX_SOURCES {
+        return Err("GitHub source selection exceeds its limit".to_owned());
     }
-    Ok(Page {
-        items,
-        next_cursor: has_next.then(|| js_number_string(page as f64 + 1.0)),
-    })
+    let page = requested_page(cursor);
+    if page > MAX_PAGES {
+        return Err("GitHub issue page exceeds its limit".to_owned());
+    }
+    let pages: Vec<_> = source_ids.iter().filter_map(Value::as_str)
+        .map(|source| source_page(storage, caller, source, page)).collect();
+    let mut reads = futures_util::stream::iter(pages).buffered(8);
+    let mut items = Vec::new();
+    let mut more = false;
+    while let Some((next, mut listed)) = reads.try_next().await? {
+        more |= next;
+        items.append(&mut listed);
+    }
+    Ok(Page { items, next_cursor: (more && page < MAX_PAGES).then(|| (page + 1).to_string()) })
 }
 
-#[derive(Default)]
-struct SourcePage {
-    items: Vec<Map<String, Value>>,
-    has_next: bool,
+async fn source_page(
+    storage: &ProjectReads, caller: &IntakeCaller, source: &str, page: i64,
+) -> Result<(bool, Vec<Map<String, Value>>), String> {
+    let Some(repo) = repository(&storage.pool, caller, source).await.map_err(|error| error.to_string())? else {
+        return Ok((false, Vec::new()));
+    };
+    if let Some(project) = caller.project() {
+        let selected = super::super::webhooks::github_issue_subscribed(
+            &storage.pool, caller.org(), project, &repo.installation, &repo.external_id, &repo.slug,
+        ).await.map_err(|error| error.to_string())?;
+        if !selected {
+            return Ok((false, Vec::new()));
+        }
+    }
+    let installation = repo.installation_id().ok_or("Invalid GitHub installation")?;
+    let parts = scarlett_runtime::github::rest::split_repo_full_name(&repo.slug)
+        .ok_or("Invalid GitHub repository")?;
+    use scarlett_runtime::github::rest::encode_path_segment;
+    let base = format!("/repos/{}/{}", encode_path_segment(parts.owner), encode_path_segment(parts.repo));
+    let issues = format!("{base}/issues?state=open&per_page={PAGE_SIZE}&page={page}");
+    let pulls = format!("{base}/pulls?state=open&per_page={PAGE_SIZE}&page={page}");
+    let ((more_issues, issues), (more_pulls, pulls)) = tokio::try_join!(
+        fetch_page(storage, caller.org(), installation, &issues),
+        fetch_page(storage, caller.org(), installation, &pulls),
+    )?;
+    let items = issues.iter().filter(|issue| !issue.get("pull_request").is_some_and(Value::is_object))
+        .map(|issue| issue_item(&repo.id, &repo.external_id, &repo.slug, issue))
+        .chain(pulls.iter().filter(|pull| pull.get("draft").and_then(Value::as_bool) != Some(true))
+            .map(|pull| pull_item(&repo.id, &repo.external_id, &repo.slug, pull)))
+        .collect();
+    Ok((more_issues || more_pulls, items))
 }
 
-fn token_from_env() -> Option<String> {
-    std::env::var("GITHUB_ACCESS_TOKEN")
-        .ok()
-        .filter(|token| !token.trim().is_empty())
+async fn fetch_page(storage: &ProjectReads, org: &str, installation: u64, path: &str) -> Result<(bool, Vec<Value>), String> {
+    let response = storage.github_get(org, installation as f64, path).await
+        .ok_or("GitHub credentials or response are unavailable")?;
+    let response = response.error_for_status().map_err(|error| error.to_string())?;
+    let more = has_next_page(&response);
+    let rows: Vec<Value> = read_json(response).await.ok_or("Invalid GitHub response body")?;
+    if rows.len() > PAGE_SIZE {
+        return Err("GitHub returned too many items".to_owned());
+    }
+    Ok((more, rows))
 }
 
 pub(super) fn requested_page(cursor: Option<&str>) -> i64 {
@@ -185,98 +161,9 @@ fn js_trim(value: &str) -> &str {
     value.trim_matches(crate::units::factory_js_text::is_whitespace)
 }
 
-async fn repository(
-    pool: &PgPool,
-    source_id: &str,
-) -> Result<Option<(String, String, String)>, String> {
-    let row: Option<(String, String, String)> = sqlx::query_as(
-        "SELECT r.external_id, r.slug, i.external_id FROM source_control_repositories r JOIN source_control_installations i ON i.id::text = r.installation_id WHERE r.id::text = $1::text AND i.integration_id = 'github' AND i.org_id = 'local'",
-    )
-    .bind(source_id)
-    .fetch_optional(pool)
-    .await
-    .map_err(|error| error.to_string())?;
-    Ok(row)
-}
-
-fn reqwest_client() -> Result<reqwest::Client, String> {
-    let mut builder = reqwest::Client::builder().timeout(READ_TIMEOUT);
-    if let Ok(path) = std::env::var("SCARLETT_GITHUB_CA_FILE") {
-        let pem = std::fs::read(&path).map_err(|error| error.to_string())?;
-        let root = reqwest::Certificate::from_pem(&pem).map_err(|error| error.to_string())?;
-        builder = builder.add_root_certificate(root);
-    }
-    builder.build().map_err(|error| error.to_string())
-}
-
-async fn fetch(client: &reqwest::Client, token: &str, url: &str) -> Result<Value, String> {
-    let response = client
-        .get(url)
-        .header("authorization", format!("token {token}"))
-        .header("accept", "application/vnd.github+json")
-        .header("user-agent", "octokit-rest.js/22.0.0")
-        .send()
-        .await
-        .map_err(|error| error.to_string())?;
-    let status = response.status();
-    let body = response.bytes().await.map_err(|error| error.to_string())?;
-    if !status.is_success() {
-        return Err(octokit_error_message(status.as_u16(), &body));
-    }
-    serde_json::from_slice::<Value>(&body).map_err(|error| error.to_string())
-}
-
-pub(super) fn octokit_error_message(status: u16, body: &[u8]) -> String {
-    let parsed = serde_json::from_slice::<Value>(body).ok();
-    let suffix = |fields: &Map<String, Value>| {
-        fields
-            .get("documentation_url")
-            .map(|url| format!(" - {}", js_to_string(url)))
-            .unwrap_or_default()
-    };
-    match parsed {
-        Some(Value::Object(ref fields)) if fields.contains_key("message") => {
-            match fields.get("errors") {
-                Some(Value::Array(errors)) => format!(
-                    "{}: {}{}",
-                    js_to_string(fields.get("message").unwrap_or(&Value::Null)),
-                    errors
-                        .iter()
-                        .map(js_to_string)
-                        .collect::<Vec<_>>()
-                        .join(", "),
-                    suffix(fields)
-                ),
-                _ => format!(
-                    "{}{}",
-                    js_to_string(fields.get("message").unwrap_or(&Value::Null)),
-                    suffix(fields)
-                ),
-            }
-        }
-        Some(Value::String(text)) => text,
-        _ => format!("HTTP {status}"),
-    }
-}
-
-fn js_to_string(value: &Value) -> String {
-    let mut out = String::new();
-    match value {
-        Value::String(text) => out.push_str(text),
-        Value::Null => out.push_str("null"),
-        Value::Array(_) | Value::Object(_) => write_js_value(value, &mut out),
-        other => write_js_value(other, &mut out),
-    }
-    out
-}
-
-fn raw_len(value: &Value) -> usize {
-    value.as_array().map(Vec::len).unwrap_or(0)
-}
-
 pub(super) fn issue_item(
     source_id: &str,
-    external_id: String,
+    external_id: &str,
     slug: &str,
     issue: &Value,
 ) -> Map<String, Value> {
@@ -314,7 +201,7 @@ pub(super) fn issue_item(
 
 pub(super) fn pull_item(
     source_id: &str,
-    external_id: String,
+    external_id: &str,
     slug: &str,
     pull: &Value,
 ) -> Map<String, Value> {

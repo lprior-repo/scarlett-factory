@@ -471,25 +471,15 @@ async fn assert_skips(on: &Router, off: &Router, model: &Loopback) -> Result<(),
     assert_eq!(model.judge_calls(), 1);
     let (status, live) = send(on, Method::GET, "/api/scores/scorers/judge-live", None).await?;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(live["source"], "stored");
-    assert_eq!(live["isRegistered"], true);
-    assert_eq!(live["scorer"]["config"]["id"], JUDGE);
-    assert_eq!(live["scorer"]["config"]["name"], JUDGE_NAME);
-    assert_eq!(live["scorer"]["config"]["type"], "agent");
-    assert_eq!(
-        live["scorer"]["config"]["description"],
-        format!("Custom LLM judge scorer: {JUDGE_NAME}")
-    );
-    assert_eq!(live["agentIds"], json!([]));
-    assert_eq!(live["agentNames"], json!([]));
-    assert_eq!(live["workflowIds"], json!([]));
-    assert_eq!(
-        live["scorer"]["config"]["judge"],
-        json!({
-            "model":format!("openai/{JUDGE_MODEL}"),
-            "instructions":INSTRUCTIONS,
-        })
-    );
+    assert_eq!(live, Value::Null);
+    let (status, live) = send(on, Method::GET, "/api/stored/scorers/judge-live", None).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(live["id"], JUDGE);
+    assert_eq!(live["status"], "published");
+    assert_eq!(live["name"], JUDGE_NAME);
+    assert_eq!(live["type"], "llm-judge");
+    assert_eq!(live["model"], json!({"provider":"openai","name":JUDGE_MODEL}));
+    assert_eq!(live["instructions"], INSTRUCTIONS);
     let (status, registry) = send(on, Method::GET, "/api/scores/scorers", None).await?;
     assert_eq!(registry["answer-relevancy"]["isRegistered"], true);
     assert_eq!(registry["answer-similarity"]["scorer"]["config"]["hasJudge"], false);
@@ -500,11 +490,7 @@ async fn assert_skips(on: &Router, off: &Router, model: &Loopback) -> Result<(),
         .values()
         .filter(|entry| entry["source"] == "stored")
         .collect::<Vec<_>>();
-    assert_eq!(stored.len(), 3, "{registry}");
-    for id in [JUDGE, "judge-draft", "judge-retired"] {
-        assert_eq!(registry[id]["source"], "stored", "{registry}");
-        assert_eq!(registry[id]["isRegistered"], true, "{registry}");
-    }
+    assert!(stored.is_empty(), "{registry}");
     for id in [
         "judge-foreign",
         "judge-project",
@@ -675,6 +661,23 @@ async fn mounted_generate_scopes_judge_cache_and_scores_by_project() -> Result<(
         (LOCAL_PROJECT_ID, "project-scope-local"),
         (OTHER_PROJECT_ID, "project-scope-other"),
     ] {
+        if project_id == OTHER_PROJECT_ID {
+            let (status, body) = send_for_project(
+                &on,
+                Method::POST,
+                GENERATE,
+                Some(request("foreign-judge-probe", live_override())),
+                project_id,
+            )
+            .await?;
+            assert_eq!(status, StatusCode::OK, "{body}");
+            assert_eq!(read_run_for_project(&on, project_id, "foreign-judge-probe").await?, json!([]));
+            sqlx::query(r#"UPDATE scarlett_scorer_definitions SET "projectId"=$1 WHERE id=$2"#)
+                .bind(project_id)
+                .bind(JUDGE)
+                .execute(&pool)
+                .await?;
+        }
         let (status, body) = send_for_project(
             &on,
             Method::POST,

@@ -142,6 +142,7 @@ pub fn ProcessorScreen(context: ScreenContext, processor_id: String) -> Element 
         async move { client.processor(&id).await }
     });
     let loaded = processor.read().clone();
+    let can_execute = context.can_execute_tools();
     let action_client = context.client.clone();
     let run_processor = use_callback(move |request: ProcessorRunRequest| {
         running.set(true);
@@ -232,7 +233,8 @@ pub fn ProcessorScreen(context: ScreenContext, processor_id: String) -> Element 
                 textarea { id: "processor-context", value: "{request_context()}", oninput: move |event| request_context.set(event.value()) }
                 label { r#for: "processor-config", "Processor configuration (optional JSON object)" }
                 textarea { id: "processor-config", value: "{config()}", oninput: move |event| config.set(event.value()) }
-                button { r#type: "button", disabled: running() || warning.is_some() || unsupported, onclick: move |_| {
+                if !can_execute { p { role: "alert", "You don't have permission to run processors." } }
+                button { r#type: "button", disabled: !can_execute || running() || warning.is_some() || unsupported, onclick: move |_| {
                     let parameters = optional_object(&request_context()).and_then(|context| {
                         optional_object(&config()).map(|config| (context, config))
                     });

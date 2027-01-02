@@ -18,6 +18,9 @@ pub(super) fn create_experiment_version(value: &Value, legacy_trial: bool) -> Re
         ]);
     }
     let mut issues = Vec::new();
+    if let Some(issue) = scorer_version_issue(value) {
+        issues.push(issue);
+    }
     let protocol = value.pointer("/metadata/trialProtocol");
     let trial = value.pointer("/grouping/trialIndex").and_then(Value::as_i64)
         .and_then(|index| i32::try_from(index).ok()).is_some_and(|index| index >= 0);
@@ -88,6 +91,18 @@ pub(super) fn create_experiment_version(value: &Value, legacy_trial: bool) -> Re
     } else {
         Err(issues)
     }
+}
+
+fn scorer_version_issue(value: &Value) -> Option<Value> {
+    let pins = value.get("scorerVersions").filter(|pins| !pins.is_null())?;
+    let valid = pins.as_object().is_some_and(|pins| {
+        pins.len() <= 8 && pins.iter().all(|(id, version)| {
+            !id.is_empty() && id.len() <= 256 && !id.contains('\0')
+                && version.as_str().is_some_and(|v| !v.is_empty() && v.len() <= 256 && !v.contains('\0'))
+                && value["scorerIds"].as_array().is_some_and(|ids| ids.iter().any(|entry| entry.as_str() == Some(id.as_str())))
+        })
+    });
+    (!valid).then(|| json!({"field":"scorerVersions","message":"Expected up to eight scorer version IDs keyed by scorerIds"}))
 }
 
 fn agent_model_issues(model: &Value, input: &Value) -> Vec<Value> {

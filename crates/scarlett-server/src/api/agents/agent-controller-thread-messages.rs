@@ -717,7 +717,8 @@ mod tests {
             .await?;
         }
 
-        sqlx::query("UPDATE scarlett_threads SET org_id='local', project_id='00000000-0000-4000-8000-000000000001' WHERE id=$1").bind(thread_id).execute(&pool).await?;
+        sqlx::query("UPDATE scarlett_threads SET org_id='local', project_id='00000000-0000-4000-8000-000000000001', metadata=jsonb_build_object('factorySessionId', $2::text) WHERE id=$1")
+            .bind(thread_id).bind(session_id).execute(&pool).await?;
         let router = crate::units::test_app(storage);
         let base = format!(
             "/api/agent-controller/code/sessions/{session_id}/threads/{thread_id}/messages"

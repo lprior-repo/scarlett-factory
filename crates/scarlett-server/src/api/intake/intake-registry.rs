@@ -402,6 +402,12 @@ pub(super) async fn insert_custom_board(
     Ok(created)
 }
 
+pub(super) async fn load_board_definition(
+    connection: &mut PgConnection, org: &str, project: &str, key: &str,
+) -> Result<Option<StoredBoard>, RegistryError> {
+    Ok(load_boards(connection, Scope { org, project }, Some(key)).await?.pop())
+}
+
 pub(super) async fn lock_board_definition(
     connection: &mut PgConnection,
     org: &str,

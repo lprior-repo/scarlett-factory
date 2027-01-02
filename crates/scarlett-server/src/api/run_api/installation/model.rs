@@ -4,12 +4,12 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use url::Url;
 
-#[derive(Debug, Deserialize)]
+#[derive(Deserialize)]
 pub(super) struct TokenQuery {
     pub token: Option<String>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Deserialize)]
 pub(super) struct RedirectQuery {
     pub code: Option<String>,
     pub state: Option<String>,
@@ -20,13 +20,13 @@ pub(super) struct ServerInput {
     pub canonical_url: String,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Deserialize)]
 pub(super) struct LlmTestInput {
     pub provider: String,
     pub api_key: String,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Deserialize)]
 pub(super) struct LlmProviderInput {
     pub provider: String,
     pub api_key: String,
@@ -60,7 +60,7 @@ impl CredentialMode {
     }
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Deserialize)]
 pub(super) struct ObjectStoreInput {
     pub provider: ObjectProvider,
     pub root: Option<String>,
@@ -79,22 +79,64 @@ pub(super) enum SandboxProvider {
     Daytona,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Deserialize)]
 pub(super) struct SandboxInput {
     pub provider: SandboxProvider,
     pub api_key: Option<String>,
     pub allow_local: Option<bool>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Deserialize)]
 pub(super) struct GithubTokenInput {
     pub token: String,
     pub username: String,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Deserialize)]
 pub(super) struct GithubTokenTestInput {
     pub token: String,
+}
+
+macro_rules! redacted_input_debug {
+    ($($name:ident => [$($field:ident),*]),+ $(,)?) => {$(
+        impl std::fmt::Debug for $name {
+            fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.debug_struct(stringify!($name))
+                    $(.field(stringify!($field), &self.$field))*
+                    .finish_non_exhaustive()
+            }
+        }
+    )+};
+}
+
+redacted_input_debug!(
+    TokenQuery => [],
+    RedirectQuery => [],
+    LlmTestInput => [provider],
+    LlmProviderInput => [provider],
+    ObjectStoreInput => [provider, credential_mode],
+    SandboxInput => [provider, allow_local],
+    GithubTokenInput => [username],
+    GithubTokenTestInput => [],
+);
+
+#[cfg(test)]
+#[test]
+fn installation_inputs_never_format_credentials() {
+    fn check<T: serde::de::DeserializeOwned + std::fmt::Debug>(body: Value) {
+        let request: T = serde_json::from_value(body).expect("credential input");
+        assert!(!format!("{request:?} {request:#?}").contains("private-fixture"));
+    }
+    check::<TokenQuery>(json!({"token":"private-fixture"}));
+    check::<RedirectQuery>(json!({"code":"private-fixture-code","state":"private-fixture-state"}));
+    let llm = json!({"provider":"openai","api_key":"private-fixture"});
+    check::<LlmTestInput>(llm.clone());
+    check::<LlmProviderInput>(llm.clone());
+    check::<LlmInput>(json!({"providers":[llm]}));
+    check::<ObjectStoreInput>(json!({"provider":"s3","access_key_id":"private-fixture-id","secret_access_key":"private-fixture-key"}));
+    check::<SandboxInput>(json!({"provider":"daytona","api_key":"private-fixture"}));
+    check::<GithubTokenInput>(json!({"username":"octocat","token":"private-fixture"}));
+    check::<GithubTokenTestInput>(json!({"token":"private-fixture"}));
 }
 
 #[derive(Debug, Deserialize)]

@@ -2,6 +2,15 @@ use scarlett_core::contract_clauses::{ClauseContract, ContractState};
 use sqlx::{PgPool, Row};
 use thiserror::Error;
 
+#[path = "contract_test_matrix.rs"]
+mod test_matrix;
+pub use test_matrix::validate_test_matrix;
+pub(crate) use test_matrix::verify_matrix;
+#[path = "contract_trace.rs"]
+pub mod trace;
+#[cfg(target_os = "linux")]
+pub(crate) use test_matrix::passing_matrix;
+
 #[derive(Clone, Debug, serde::Deserialize, serde::Serialize, PartialEq)]
 pub struct LockedContract {
     pub version: i32,
@@ -26,7 +35,7 @@ pub async fn lock_for_dispatch(
     ).bind(org).bind(project).bind(card).fetch_one(&mut *connection).await?;
     let (work_item, metadata, phase_skill) = row;
     if metadata["language"] != "rust"
-        || !matches!(skill.or(phase_skill.as_deref()), Some("factory-build" | "factory-review"))
+        || !matches!(skill.or(phase_skill.as_deref()), Some("factory-build" | "factory-review" | "factory-rereview" | "factory-gitlab-review" | "factory-gitlab-rereview"))
     {
         return Ok(Ok(None));
     }
@@ -47,7 +56,9 @@ pub async fn lock_for_dispatch(
     let Some((version, clauses, draft)) = storage else {
         return Ok(Err("Rust bead requires an accepted contract containing its clause"));
     };
-    if metadata.get("contractVersion").is_some_and(|n| n.as_i64() != Some(i64::from(version)))
+    if metadata["contractVersion"].as_i64() != Some(i64::from(version))
+        || !matches!(metadata["flowItem"].as_str(), Some("feature" | "defect" | "risk" | "debt" | "improvement"))
+        || !matches!(metadata["startTier"].as_str(), Some("cheap" | "mid" | "smart"))
         || draft["contract"]["version"].as_i64() != Some(i64::from(version))
         || draft["contract"]["clauses"] != clauses
         || !clauses.as_array().is_some_and(|entries| entries.iter().any(|entry| entry["number"].as_u64() == Some(u64::from(clause))))
@@ -57,28 +68,55 @@ pub async fn lock_for_dispatch(
     Ok(Ok(Some(LockedContract { version, clause, hypothesis: hypothesis.to_owned(), draft })))
 }
 
-pub async fn approved_test_changes(
+pub(crate) async fn approved_test_changes(
     pool: &PgPool,
+    access: &crate::artifacts::access::AuthorizedAccess,
     task: &str,
-    generation: i64,
-) -> Result<Vec<scarlett_core::contract_clauses::ApprovedTestChange>, sqlx::Error> {
-    let changes: Option<sqlx::types::Json<Vec<scarlett_core::contract_clauses::ApprovedTestChange>>> = sqlx::query_scalar(
-        "SELECT c.approved_test_changes FROM factory_pending_starts p
-          JOIN factory_run_bindings r ON r.id::text=p.binding_id AND r.org_id=p.org_id AND r.factory_project_id=p.factory_project_id
-          JOIN factory_board_items b ON b.id::text=r.work_item_id AND b.org_id=r.org_id AND b.factory_project_id=r.factory_project_id
-          JOIN factory_clause_contracts c ON c.org_id=b.org_id AND c.factory_project_id=b.factory_project_id
-             AND c.work_item_id=b.work_item_id AND to_jsonb(c.version)=r.locked_contract->'version'
-          JOIN factory_contract_submissions s ON s.org_id=c.org_id AND s.factory_project_id=c.factory_project_id
-             AND s.work_item_id=c.work_item_id AND s.version=c.version
-          WHERE p.id::text=$1 AND p.claim_generation=$2 AND p.lease_expires_at>now()
-            AND p.status='leased' AND r.role='work' AND r.status='active' AND c.state='accepted'
-            AND s.decision='approved' AND s.draft=r.locked_contract->'draft'"
-    ).bind(task).bind(generation).fetch_optional(pool).await?;
-    let changes = changes.map_or_else(Vec::new, |value| value.0);
-    if !scarlett_core::contract_clauses::valid_test_changes(&changes) {
-        return Err(sqlx::Error::Protocol("Invalid locked test exceptions".into()));
+    generation: u64,
+    worker: &str,
+    repository: &str,
+    base: &str,
+) -> Result<(Vec<scarlett_core::contract_clauses::ApprovedTestChange>, Option<String>), sqlx::Error> {
+    use scarlett_core::contract_clauses::{ApprovedTestChange, valid_test_changes};
+    let scope = access.scope();
+    let generation = i64::try_from(generation)
+        .map_err(|_| sqlx::Error::Protocol("Invalid verification lease generation".into()))?;
+    type LeaseContract = (String, Option<String>, bool, Option<sqlx::types::Json<Vec<ApprovedTestChange>>>, Option<String>);
+    let row: Option<LeaseContract> = sqlx::query_as(
+        "SELECT p.factory_project_id, t.metadata->>'factoryProjectRepositoryId',
+                r.locked_contract IS NOT NULL, c.approved_test_changes, s.draft->>'acceptance_test'
+           FROM factory_pending_starts p
+           JOIN factory_run_bindings r ON r.id::text=p.binding_id
+             AND r.org_id=p.org_id AND r.factory_project_id=p.factory_project_id
+           JOIN scarlett_threads t ON t.id=r.thread_id AND t.\"resourceId\"=r.resource_id
+           JOIN factory_board_items b ON b.id::text=r.work_item_id
+             AND b.org_id=r.org_id AND b.factory_project_id=r.factory_project_id
+           LEFT JOIN factory_contract_submissions s ON s.org_id=b.org_id
+             AND s.factory_project_id=b.factory_project_id AND s.work_item_id=b.work_item_id
+             AND to_jsonb(s.version)=r.locked_contract->'version'
+             AND s.decision='approved' AND s.draft=r.locked_contract->'draft'
+           LEFT JOIN factory_clause_contracts c ON c.org_id=s.org_id
+             AND c.factory_project_id=s.factory_project_id AND c.work_item_id=s.work_item_id
+             AND c.version=s.version AND c.state='accepted'
+          WHERE p.id::text=$1 AND p.claim_generation=$2 AND p.org_id=$3 AND p.lease_owner=$4
+            AND p.verification_repository=$5 AND p.verification_base=$6
+            AND p.lease_expires_at>clock_timestamp() AND p.status='leased'
+            AND r.role='work' AND r.status='active'"
+    ).bind(task).bind(generation).bind(scope.tenant()).bind(worker).bind(repository).bind(base)
+        .fetch_optional(pool).await?;
+    let Some((_, _, locked, changes, acceptance)) = row.filter(|(project, link, _, _, _)| {
+        scope.resource() == crate::run_start::checkout::artifact_resource(project, link.as_deref().filter(|id| !id.is_empty()))
+    }) else {
+        return Err(sqlx::Error::Protocol("Verification request does not match the active scoped lease".into()));
+    };
+    match (locked, changes, acceptance) {
+        (false, None, None) => Ok((Vec::new(), None)),
+        (true, Some(changes), Some(source)) if valid_test_changes(&changes.0)
+            && !source.trim().is_empty() && source.len() <= crate::artifacts::MAX_ARTIFACT_BYTES => {
+            Ok((changes.0, Some(source)))
+        }
+        _ => Err(sqlx::Error::Protocol("Invalid or superseded locked test exemptions".into())),
     }
-    Ok(changes)
 }
 
 #[derive(Debug, Error)]
@@ -110,6 +148,9 @@ pub(crate) async fn task_contract(
     let result: Option<(Option<sqlx::types::Json<LockedContract>>, bool)> = sqlx::query_as(
         "SELECT r.locked_contract, EXISTS (SELECT 1 FROM factory_board_items b
            JOIN factory_clause_contracts c ON c.org_id=b.org_id AND c.factory_project_id=b.factory_project_id AND c.work_item_id=b.work_item_id
+           JOIN factory_contract_submissions s ON s.org_id=c.org_id AND s.factory_project_id=c.factory_project_id
+             AND s.work_item_id=c.work_item_id AND s.version=c.version AND s.decision='approved'
+             AND s.draft=r.locked_contract->'draft' AND c.clauses=s.draft#>'{contract,clauses}'
           WHERE b.id::text=r.work_item_id AND b.org_id=r.org_id AND b.factory_project_id=r.factory_project_id
             AND c.state='accepted' AND to_jsonb(c.version)=r.locked_contract->'version')
           FROM factory_pending_starts p JOIN factory_run_bindings r ON r.id::text=p.binding_id

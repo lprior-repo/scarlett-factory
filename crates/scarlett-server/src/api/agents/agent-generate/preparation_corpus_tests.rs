@@ -1,5 +1,5 @@
 use super::*;
-use crate::units::contract::agent_api::stored_scope::test_support::{ORG, PROJECT};
+use crate::units::contract::agent_api::stored_scope::test_support::PROJECT;
 
 #[tokio::test]
 async fn preparation_preserves_tool_metadata_and_nested_schema() -> Result<(), Box<dyn Error>> {
@@ -18,7 +18,7 @@ async fn preparation_preserves_tool_metadata_and_nested_schema() -> Result<(), B
         "suspendSchema":suspend_schema,"resumeSchema":resume_schema}});
     sqlx::query("UPDATE scarlett_agent_versions SET tools=$1 WHERE id='ver-stored-native' AND org_id=$2 AND project_id=$3")
         .bind(tools)
-        .bind(ORG)
+        .bind("local")
         .bind(PROJECT)
         .execute(&pool).await?;
     let provider = Loopback::start().await?;
@@ -47,7 +47,7 @@ async fn preparation_preserves_tool_metadata_and_nested_schema() -> Result<(), B
     let invalid = json!({"tasks":{"id":"catalog_lookup","description":"Save tasks",
         "inputSchema":json!({"json":{"type":"string"}}).to_string()}});
     sqlx::query("UPDATE scarlett_agent_versions SET tools=$1 WHERE id='ver-stored-native' AND org_id=$2 AND project_id=$3")
-        .bind(invalid).bind(ORG).bind(PROJECT).execute(&pool).await?;
+        .bind(invalid).bind("local").bind(PROJECT).execute(&pool).await?;
     let (status, _) = send(&router, Method::POST,
         "/api/agents/stored-native-agent/prepare", Some(json!({"messages":PROMPT}))).await?;
     assert!(!status.is_success());
@@ -68,7 +68,7 @@ async fn preparation_propagates_memory_thread_and_resource() -> Result<(), Box<d
             "description": "Look up meetings.",
             "inputSchema": json!({"json":{"type":"object","properties":{}}}).to_string()
         }}))
-        .bind(ORG)
+        .bind("local")
         .bind(PROJECT)
         .execute(&pool).await?;
     let (status, response) = send(
@@ -153,7 +153,7 @@ async fn preparation_uses_nested_context_in_instructions() -> Result<(), Box<dyn
     seed(&pool).await?;
     sqlx::query("UPDATE scarlett_agent_versions SET instructions=$1 WHERE id='ver-stored-native' AND org_id=$2 AND project_id=$3")
         .bind(json!([{"type":"prompt_block","content":"Serve {{customer.name}} in {{customer.region}}."}]))
-        .bind(ORG).bind(PROJECT).execute(&pool).await?;
+        .bind("local").bind(PROJECT).execute(&pool).await?;
     let (status, response) = send(&router, Method::POST, "/api/agents/stored-native-agent/prepare", Some(json!({
         "messages":PROMPT,"requestContext":{"customer":{"name":"Ada","region":"west"}}
     }))).await?;
@@ -170,7 +170,7 @@ async fn preparation_uses_context_with_memory_scope() -> Result<(), Box<dyn Erro
     seed(&pool).await?;
     sqlx::query("UPDATE scarlett_agent_versions SET instructions=$1 WHERE id='ver-stored-native' AND org_id=$2 AND project_id=$3")
         .bind(json!([{"type":"prompt_block","content":"Region {{region}}."}]))
-        .bind(ORG).bind(PROJECT).execute(&pool).await?;
+        .bind("local").bind(PROJECT).execute(&pool).await?;
     let (status, response) = send(&router, Method::POST, "/api/agents/stored-native-agent/prepare", Some(json!({
         "messages":PROMPT,"requestContext":{"region":"north"},"memory":{"thread":"context-thread","resource":"context-resource"}
     }))).await?;
@@ -188,11 +188,11 @@ async fn preparation_selects_context_version_model() -> Result<(), Box<dyn Error
     seed(&pool).await?;
     sqlx::query(r#"INSERT INTO scarlett_agent_versions (id,"agentId","versionNumber",name,instructions,model,"createdAt",org_id,project_id) VALUES ('ver-prepared-context','stored-native-agent',2,'Selected agent','Selected revision',$1,now(),$2,$3)"#)
         .bind(json!({"provider":"openai","name":PUBLIC_MODEL}))
-        .bind(ORG)
+        .bind("local")
         .bind(PROJECT)
         .execute(&pool).await?;
     sqlx::query(r#"UPDATE scarlett_agents SET "activeVersionId"='ver-prepared-context' WHERE id='stored-native-agent' AND org_id=$1 AND project_id=$2"#)
-        .bind(ORG).bind(PROJECT).execute(&pool).await?;
+        .bind("local").bind(PROJECT).execute(&pool).await?;
     let (status, response) = send(
         &router,
         Method::POST,

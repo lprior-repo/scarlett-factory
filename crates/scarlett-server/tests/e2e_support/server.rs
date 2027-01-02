@@ -324,7 +324,7 @@ impl Stack {
             .await
     }
 
-    fn build_request(
+    pub(crate) fn build_request(
         &self,
         caller: &Caller,
         method: &str,

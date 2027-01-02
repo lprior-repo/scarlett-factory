@@ -336,6 +336,40 @@ fn apply_source_mutation(workspace: &Path, mutation: SourceMutation) -> Result<(
     fs::write(&resolved, mutation.replacement).map_err(|error| staging_error(&resolved, error))
 }
 
+async fn stage_moon_history(source: &Path, workspace: &Path, base: &str) -> Result<(), SandboxError> {
+    if !matches!(base.len(), 40 | 64) || !base.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err(SandboxError::Staging { message: "invalid Moon verifier base".into() });
+    }
+    let git = workspace.join(".git");
+    let mut init = moon_git(workspace);
+    init.args(["init", "--quiet", "--template=", "--initial-branch=main"]);
+    if base.len() == 64 { init.arg("--object-format=sha256"); }
+    bounded_git(init, workspace).await?;
+    let mut fetch = moon_git(workspace);
+    fetch.args(["-c", "core.hooksPath=/dev/null", "fetch", "--quiet", "--no-tags", "--depth=1", "--"])
+        .arg(source).arg(base);
+    bounded_git(fetch, workspace).await?;
+    let mut reset = moon_git(workspace);
+    reset.args(["reset", "--mixed", "--quiet", base]);
+    bounded_git(reset, &git).await
+}
+
+fn moon_git(workspace: &Path) -> tokio::process::Command {
+    let mut git = tokio::process::Command::new("/usr/bin/git");
+    git.env_clear().env("PATH", "/usr/bin:/bin").env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null").current_dir(workspace).kill_on_drop(true)
+        .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    git
+}
+
+async fn bounded_git(mut git: tokio::process::Command, workspace: &Path) -> Result<(), SandboxError> {
+    match tokio::time::timeout(Duration::from_secs(30), git.status()).await {
+        Ok(Ok(status)) if status.success() => Ok(()),
+        Ok(Err(error)) => Err(staging_error(workspace, error)),
+        _ => Err(SandboxError::Staging { message: "cannot stage trusted Moon base".into() }),
+    }
+}
+
 async fn run_with_toolchain_store(
     spec: JobSpec,
     mut cancel: watch::Receiver<bool>,
@@ -356,6 +390,21 @@ async fn run_with_toolchain_store(
     let workspace = job.path().join("workspace");
     let source_digest =
         snapshot_workspace(configured.worktree(), &workspace, spec.staging_limit_bytes)?;
+    let history = match &spec.request {
+        crate::sandbox::JobRequest::MoonCi { executable, base } => {
+            ensure_file(executable)?;
+            Some(base.as_str())
+        }
+        crate::sandbox::JobRequest::RustGate { check, .. } => check.base(),
+        _ => None,
+    };
+    if let Some(base) = history {
+        tokio::select! {
+            biased;
+            _ = cancel_watched(&mut cancel) => return Ok(cancelled_outcome(started)),
+            result = stage_moon_history(configured.worktree(), &workspace, base) => result?,
+        }
+    }
     if let Some(mutation) = mutation {
         apply_source_mutation(&workspace, mutation)?;
     }
@@ -387,9 +436,15 @@ async fn run_with_toolchain_store(
     isolated_roots.worktree = workspace;
     isolated_roots.temp = temp_root.clone();
     let scope = Scope::new(isolated_roots)?;
-    if matches!(spec.request, crate::sandbox::JobRequest::CargoFmt) {
+    let required_tools: &[&str] = match &spec.request {
+        crate::sandbox::JobRequest::RustGate { check, .. } => check.tools(),
+        crate::sandbox::JobRequest::CargoFmt => &["cargo-fmt", "rustfmt"],
+        crate::sandbox::JobRequest::CargoClippy { .. } => &["cargo-clippy", "clippy-driver"],
+        _ => &[],
+    };
+    if !required_tools.is_empty() {
         let bin = toolchain_root(&spec.toolchain)?.join("bin");
-        for tool in ["cargo-fmt", "rustfmt"] {
+        for tool in required_tools {
             ensure_file(&bin.join(tool))?;
         }
     }
@@ -457,6 +512,15 @@ async fn run_with_toolchain_store(
     fs::set_permissions(&target_dir, fs::Permissions::from_mode(0o700))
         .map_err(|error| staging_error(&target_dir, error))?;
 
+    if let crate::sandbox::JobRequest::RustGate { check, .. } = &spec.request {
+        use super::rust_gate::RustCheck;
+        if matches!(check, RustCheck::Fuzz { .. }) {
+            create_dir_all(&target_dir.join("corpus"))?;
+        }
+        if matches!(check, RustCheck::Audit) {
+            ensure_dir(&toolchain_root(&spec.toolchain)?.join("lib/rustlib/advisory-db"))?;
+        }
+    }
     let mut command = if let Some(cpu) = spec.cpu_seconds {
         ensure_file(Path::new("/usr/bin/prlimit"))?;
         let mut command = tokio::process::Command::new("/usr/bin/prlimit");
@@ -877,14 +941,9 @@ fn stage_toolchain_to(toolchain: &Toolchain, staged_root: &Path) -> Result<(), S
     create_dir_all(&staged_bin)?;
     create_dir_all(&staged_lib)?;
     let mut budget = StageBudget::new(TOOLCHAIN_STAGE_LIMIT_BYTES);
-    let tools = [
-        ("cargo", false),
-        ("rustc", false),
-        ("rustdoc", false),
-        ("cargo-fmt", true),
-        ("rustfmt", true),
-    ];
-    for (name, optional) in tools {
+    let required = ["cargo", "rustc", "rustdoc"].into_iter().map(|tool| (tool, false));
+    let optional = super::rust_gate::OPTIONAL_TOOLS.iter().map(|&tool| (tool, true));
+    for (name, optional) in required.chain(optional) {
         let source = bin.join(name);
         if optional && !source.exists() {
             continue;

@@ -434,6 +434,15 @@ async fn check_project_limit(
     Ok(())
 }
 
+pub(super) async fn finish_reservation<T>(
+    tx: Transaction<'_,Postgres>, result: Result<T,FundingError>,
+) -> Result<T,FundingError> {
+    match &result {
+        Ok(_) | Err(FundingError::CostControl(super::cost_control::CostError::LimitExceeded)) => tx.commit().await?,
+        Err(_) => tx.rollback().await?,
+    }
+    result
+}
 pub async fn reserve_call(
     pool: &PgPool,
     identity: &AttemptIdentity,
@@ -453,9 +462,8 @@ pub async fn reserve_call(
         model,
         scope,
     )
-    .await?;
-    tx.commit().await?;
-    Ok(ticket)
+    .await;
+    finish_reservation(tx,ticket).await
 }
 
 pub async fn reserve_next_call(
@@ -468,9 +476,8 @@ pub async fn reserve_next_call(
 ) -> Result<CallTicket, FundingError> {
     let mut tx = pool.begin().await?;
     let ticket =
-        reserve_next_call_in(&mut tx, identity, max_microusd, provider, model, scope).await?;
-    tx.commit().await?;
-    Ok(ticket)
+        reserve_next_call_in(&mut tx, identity, max_microusd, provider, model, scope).await;
+    finish_reservation(tx,ticket).await
 }
 
 pub async fn adopt_current_retry(
@@ -710,51 +717,20 @@ async fn reserve_call_number_in(
             }
             return Err(FundingError::TicketConflict);
         }
-        if reservation.remaining_microusd < max_microusd {
-            return Err(FundingError::AttemptAllowanceExceeded);
-        }
-        let changed = sqlx::query(
-            "UPDATE factory_work_item_funding_reservations \
-             SET remaining_microusd = remaining_microusd - $4, \
-                 next_call_number = GREATEST(next_call_number, $5), updated_at = clock_timestamp() \
-             WHERE pending_start_id = $1::uuid AND work_item_generation = $2 \
-               AND attempt_ordinal = $3 AND status = 'reserved' AND remaining_microusd >= $4",
-        )
-        .bind(&identity.pending_start_id)
-        .bind(identity.work_item_generation)
-        .bind(identity.attempt_ordinal)
-        .bind(max_microusd)
-        .bind(call_number.saturating_add(1))
-        .execute(&mut **tx)
-        .await?
-        .rows_affected();
-        if changed != 1 {
-            return Err(FundingError::AttemptAllowanceExceeded);
-        }
         call_number
     } else {
-        sqlx::query_scalar(
-            "UPDATE factory_work_item_funding_reservations r \
-             SET remaining_microusd = r.remaining_microusd - $4, \
-                 next_call_number = GREATEST(r.next_call_number, \
-                     COALESCE((SELECT MAX(t.call_number) + 1 FROM factory_work_item_funding_tickets t \
-                               WHERE t.pending_start_id = r.pending_start_id \
-                                 AND t.work_item_generation = r.work_item_generation \
-                                 AND t.attempt_ordinal = r.attempt_ordinal), 1)) + 1, \
-                 updated_at = clock_timestamp() \
-             WHERE r.pending_start_id = $1::uuid AND r.work_item_generation = $2 \
-               AND r.attempt_ordinal = $3 AND r.status = 'reserved' \
-               AND r.remaining_microusd >= $4 \
-             RETURNING r.next_call_number - 1",
-        )
-        .bind(&identity.pending_start_id)
-        .bind(identity.work_item_generation)
-        .bind(identity.attempt_ordinal)
-        .bind(max_microusd)
-        .fetch_optional(&mut **tx)
-        .await?
-        .ok_or(FundingError::AttemptAllowanceExceeded)?
+        sqlx::query_scalar::<_,i64>("SELECT GREATEST(r.next_call_number,
+            coalesce((SELECT max(t.call_number)+1 FROM factory_work_item_funding_tickets t
+              WHERE t.pending_start_id=r.pending_start_id AND t.work_item_generation=r.work_item_generation
+                AND t.attempt_ordinal=r.attempt_ordinal),1))
+            FROM factory_work_item_funding_reservations r WHERE pending_start_id=$1::uuid
+            AND work_item_generation=$2 AND attempt_ordinal=$3 AND org_id=$4 AND factory_project_id=$5")
+            .bind(&identity.pending_start_id).bind(identity.work_item_generation).bind(identity.attempt_ordinal)
+            .bind(&identity.org_id).bind(&identity.factory_project_id).fetch_one(&mut **tx).await?
     };
+    if reservation.remaining_microusd < max_microusd || call_number == i64::MAX {
+        return Err(FundingError::AttemptAllowanceExceeded);
+    }
     let ticket_id = Uuid::new_v4().to_string();
     crate::pg::cost_provider_calls::reserve_provider_call_in(
         tx,
@@ -765,6 +741,14 @@ async fn reserve_call_number_in(
         jiff::Timestamp::now(),
     )
     .await?;
+    let changed = sqlx::query("UPDATE factory_work_item_funding_reservations
+        SET remaining_microusd=remaining_microusd-$4,next_call_number=greatest(next_call_number,$5),updated_at=clock_timestamp()
+        WHERE pending_start_id=$1::uuid AND work_item_generation=$2 AND attempt_ordinal=$3
+          AND org_id=$6 AND factory_project_id=$7 AND status='reserved' AND remaining_microusd>=$4")
+        .bind(&identity.pending_start_id).bind(identity.work_item_generation).bind(identity.attempt_ordinal)
+        .bind(max_microusd).bind(call_number+1).bind(&identity.org_id).bind(&identity.factory_project_id)
+        .execute(&mut **tx).await?.rows_affected();
+    if changed!=1 { return Err(FundingError::AttemptAllowanceExceeded); }
     sqlx::query(
         "INSERT INTO factory_work_item_funding_tickets \
          (ticket_id, pending_start_id, org_id, factory_project_id, work_item_id, \

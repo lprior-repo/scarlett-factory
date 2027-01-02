@@ -129,6 +129,8 @@ fn error_response(error: PortError) -> Response {
             (StatusCode::NOT_FOUND, message)
         }
         PortError::Conflict(message) => (StatusCode::CONFLICT, message),
+        PortError::Capacity(message) => (StatusCode::TOO_MANY_REQUESTS, message),
+        PortError::Unsupported(message) => (StatusCode::NOT_IMPLEMENTED, message),
         PortError::Internal(_) => (
             StatusCode::INTERNAL_SERVER_ERROR,
             "Internal server error".to_owned(),
@@ -652,7 +654,7 @@ fn create_body(fields: Map<String, Value>) -> Result<CreateSchedule, Response> {
     let resource_id = string_field(&fields, "resourceId", false, &mut issues);
     let target = if report {
         let kind = string_field(&fields, "reportKind", true, &mut issues).unwrap_or_default();
-        if !matches!(kind.as_str(), "daily" | "weekly") { issues.push(issue("reportKind", "Expected daily or weekly")); }
+        if !matches!(kind.as_str(), "hourly" | "daily" | "weekly" | "monthly" | "quarterly") { issues.push(issue("reportKind", "Expected hourly, daily, weekly, monthly or quarterly")); }
         Target::Report(kind)
     } else if agent {
         let agent_id = string_field(&fields, "agentId", true, &mut issues).unwrap_or_default();

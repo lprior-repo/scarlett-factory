@@ -1,2 +1,2 @@
-agent-api-playground:/mcps | pending | mcps | packages/playground/src/App.tsx:420 | - | - | built, needs test: Assert navigation opens the /mcps equivalent and renders its data and controls.
-agent-api-playground:/mcps/:serverId | pending | mcps | packages/playground/src/App.tsx:422 | - | - | built, needs test: Assert navigation opens the /mcps/:serverId equivalent and renders its data and controls.
+agent-api-playground:/mcps | pending | mcps | docs/requirements/source/agent-and-screen-behaviors.txt:28 | Open /mcps | - | built, needs test: Assert navigation opens the /mcps equivalent and renders its data and controls.
+agent-api-playground:/mcps/:serverId | pending | mcps | docs/requirements/source/agent-and-screen-behaviors.txt:29 | Open /mcps/:serverId | - | built, needs test: Assert navigation opens the /mcps/:serverId equivalent and renders its data and controls.

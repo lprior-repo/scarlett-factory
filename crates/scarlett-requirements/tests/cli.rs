@@ -9,55 +9,7 @@ type Checked<T = ()> = Result<T, Box<dyn Error>>;
 const WORKS: &str = "demo::demo$works";
 const API_ROWS: &str = "docs/requirements/run-api-api/runs.txt";
 
-const RUN_API_FILES: [(&str, &str); 9] = [
-    (
-        "docs/public/api-reference/run-api-api.yaml",
-        "paths:\n  /a:\n    get:\n      operationId: getA\n      tags: [Runs]\n  /b:\n    get:\n      operationId: getB\n      tags: [Runs]\n",
-    ),
-    ("apps/run-api-web/app/router.tsx", "route(\"runs\", Runs),\n"),
-    ("apps/run-api-web/app/install-router.tsx", "index: true,\n"),
-    (
-        "apps/run-api-web-v2/src/shell/pages.ts",
-        "export const routes = [\n\"home\",\n] as const;\n",
-    ),
-    ("apps/run-api-web-v2/src/app.tsx", "\n"),
-    (
-        "lib/components/run-api-checkpoint/src/lib.rs",
-        "#[test]\nfn fires() {}\n",
-    ),
-    ("lib/components/run-api-interview/src/lib.rs", "\n"),
-    ("lib/components/run-api-workflow/src/operations/a.rs", "\n"),
-    ("lib/components/run-api-workflow/src/error.rs", "\n"),
-];
-
-const AGENT_API_FILES: [(&str, &str); 9] = [
-    (
-        "packages/server/src/server/handlers/agents.ts",
-        "export const A = createRoute({\n  method: 'GET',\n  path: '/agents',\n});\n",
-    ),
-    (
-        "packages/server/src/server/mcp/config.ts",
-        "export const BASE = '/mcp';\n",
-    ),
-    ("packages/_internals/voice/src/routes/index.ts", "\n"),
-    ("packages/server/src/server/mcp/route.ts", "\n"),
-    ("packages/server/src/server/mcp/descriptor.ts", "\n"),
-    (
-        "packages/playground/src/App.tsx",
-        "{ path: '/agents', x }\n",
-    ),
-    (
-        "docs/src/content/en/reference/sidebars.js",
-        "{ type: 'doc', id: 'acp/agent', label: 'Agent' }\n",
-    ),
-    ("docs/src/content/en/reference/acp/agent.mdx", "\n"),
-    (
-        "workflows/_test-utils/src/domains/abort.ts",
-        "it('aborts', f);\n",
-    ),
-];
-
-const REPO_FILES: [(&str, &str); 7] = [
+const REPO_FILES: [(&str, &str); 8] = [
     (
         "docs/superpowers/specs/2026-12-24-scarlett-factory-design.md",
         "# Design\n## 1. One\nrule\n",
@@ -71,12 +23,16 @@ const REPO_FILES: [(&str, &str); 7] = [
         "ruling U-3 user 2027-01-01 out of scope\nexclude U-3 run-api-api:GET /b\n",
     ),
     (
-        "docs/workflow-corpus-agent-api.md",
-        "## Rows\n| `abort.ts:1` | aborts | abort | pending | pending |\n",
+        "docs/requirements/source/api-operations.txt",
+        "run-api-api:GET /a | runs | Read run A\nrun-api-api:GET /b | runs | Read run B\nagent-api-routes:GET /agents | agents | List agents\n",
     ),
     (
-        "docs/workflow-corpus-run-api.md",
-        "## Rows\n| `lib/components/run-api-checkpoint/src/lib.rs:2` | fires | engine | pending | pending |\n",
+        "docs/requirements/source/agent-and-screen-behaviors.txt",
+        "run-api-web:home | home | Open run home\n",
+    ),
+    (
+        "docs/requirements/source/workflow-behaviors.txt",
+        "agent-api-corpus:cancel | workflow | Cancel active run\nrun-api-corpus:launch | engine | Launch an admitted run\n",
     ),
     (
         "crates/demo/src/lib.rs",
@@ -142,10 +98,8 @@ impl Fixture {
         let fixture = Fixture {
             dir: tempfile::tempdir()?,
         };
-        create(&fixture.path("run_api"), &RUN_API_FILES)?;
-        create(&fixture.path("agent_api"), &AGENT_API_FILES)?;
         create(&fixture.repo(), &REPO_FILES)?;
-        let generated = fixture.parity("generate", &fixture.sources())?;
+        let generated = fixture.invoke("generate", &[])?;
         assert_eq!(
             generated.status.code(),
             Some(0),
@@ -167,17 +121,7 @@ impl Fixture {
         self.path("repo")
     }
 
-    fn sources(&self) -> Vec<String> {
-        let path = |name| self.path(name).display().to_string();
-        vec![
-            "--run-api-src".into(),
-            path("run_api"),
-            "--agent-api-src".into(),
-            path("agent_api"),
-        ]
-    }
-
-    fn parity(&self, command: &str, args: &[String]) -> Checked<Output> {
+    fn invoke(&self, command: &str, args: &[String]) -> Checked<Output> {
         Ok(Command::new(env!("CARGO_BIN_EXE_scarlett-requirements"))
             .arg(command)
             .arg("--repo")
@@ -232,12 +176,8 @@ impl Fixture {
     }
 
     fn check(&self) -> Checked<(Option<i32>, Vec<String>)> {
-        let mut args = self.sources();
-        args.extend([
-            "--results".into(),
-            self.path("run.jsonl").display().to_string(),
-        ]);
-        let output = self.parity("check", &args)?;
+        let args = ["--results".into(), self.path("run.jsonl").display().to_string()];
+        let output = self.invoke("check", &args)?;
         let kinds = String::from_utf8(output.stdout)?
             .lines()
             .filter_map(|line| line.split_once(": ").map(|(kind, _)| kind.to_string()))
@@ -263,15 +203,14 @@ fn a_complete_ledger_exits_zero() -> Checked {
 fn check_reports_proven_density_and_only_credits_green_deletions() -> Checked {
     let fixture = Fixture::complete()?;
     fixture.edit("crates/demo/src/lib.rs", |text| text.replace("#[test]\nfn lonely() {}\n", ""))?;
-    let mut args = fixture.sources();
-    args.extend(["--results".into(), fixture.path("run.jsonl").display().to_string()]);
-    let green = fixture.parity("check", &args)?;
+    let args = ["--results".into(), fixture.path("run.jsonl").display().to_string()];
+    let green = fixture.invoke("check", &args)?;
     assert!(green.status.success());
     let text = String::from_utf8(green.stdout)?;
     assert!(text.contains("proven clauses per 1000 non-test lines = "));
     assert!(text.contains("green deleted lines = 2"));
     fixture.record_all(&[(WORKS, "failed")])?;
-    let failed = fixture.parity("check", &args)?;
+    let failed = fixture.invoke("check", &args)?;
     assert_eq!(failed.status.code(), Some(1));
     assert!(String::from_utf8(failed.stdout)?.contains("green deleted lines = unavailable"));
     Ok(())
@@ -404,16 +343,27 @@ fn a_wrong_count_exits_nonzero() -> Checked {
 }
 
 #[test]
-fn an_upstream_checkout_off_its_pin_exits_nonzero() -> Checked {
+fn check_rejects_a_changed_workflow_contract_even_when_its_id_is_unchanged() -> Checked {
     let fixture = Fixture::complete()?;
-    commit(&fixture.path("agent_api"))?;
-    fixture.assert_fails_with(&["source-pin"])
+    fixture.edit("docs/requirements/source/workflow-behaviors.txt", |text| {
+        text.replace("Cancel active run", "Cancel only a suspended run")
+    })?;
+    fixture.assert_fails_with(&["catalog-checksum"])
+}
+
+#[test]
+fn check_rejects_a_registered_operation_without_a_requirement() -> Checked {
+    let fixture = Fixture::complete()?;
+    fixture.edit("crates/scarlett-server/src/api/contract/operations.rs", |text| {
+        format!("{text}Operation {{\n family: Family::RunApi,\n operation: \"getC\",\n method: \"GET\",\n path: \"/c\",\n slice: \"FB01\",\n}},\n")
+    })?;
+    fixture.assert_fails_with(&["undeclared-operation"])
 }
 
 #[test]
 fn checking_without_a_recorded_run_is_an_error() -> Checked {
     let fixture = Fixture::complete()?;
-    let output = fixture.parity("check", &fixture.sources())?;
+    let output = fixture.invoke("check", &[])?;
     assert_eq!(output.status.code(), Some(2));
     Ok(())
 }
@@ -437,7 +387,7 @@ fn record_keeps_complete_runs_only() -> Checked {
         ]
         .map(str::to_string);
         fixture
-            .parity("record", &args)
+            .invoke("record", &args)
             .map(|output| (output.status.code(), out.is_file()))
     };
     assert_eq!(record(101)?, (Some(2), false));

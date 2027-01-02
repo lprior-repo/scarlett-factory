@@ -72,6 +72,8 @@ fn local_mirror_resolves_branch_tag_and_packages_workflow() -> Result<(), Box<dy
         let output = std::process::Command::new("git")
             .args(args)
             .current_dir(&seed)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .output()?;
         assert!(
             output.status.success(),
@@ -91,12 +93,8 @@ fn local_mirror_resolves_branch_tag_and_packages_workflow() -> Result<(), Box<dy
     run(&["add", "-A"])?;
     run(&["commit", "-q", "-m", "workflow"])?;
     run(&["tag", "v1"])?;
-    let output = std::process::Command::new("git")
-        .args(["clone", "-q", "--bare"])
-        .arg(&seed)
-        .arg(&mirror)
-        .output()?;
-    assert!(output.status.success());
+    let mirror_path = mirror.to_str().ok_or("fixture mirror path is not UTF-8")?;
+    run(&["clone", "-q", "--bare", ".", mirror_path])?;
     let trusted = TrustedMirror::new(
         AuthorizedRepository {
             link_id: "test".to_owned(),

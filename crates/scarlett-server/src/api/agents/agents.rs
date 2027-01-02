@@ -22,6 +22,12 @@ mod provider_listing;
 mod save_workflow;
 #[path = "agent-tool-calls.rs"]
 mod tool_calls;
+#[path = "agent-tool-catalog.rs"]
+mod tool_catalog;
+#[path = "agent-tool-direct.rs"]
+mod tool_direct;
+#[path = "agent-tool-direct-store.rs"]
+pub(super) mod tool_direct_store;
 #[path = "agent-workflow-management.rs"]
 mod workflow_management;
 #[cfg(target_os = "linux")]

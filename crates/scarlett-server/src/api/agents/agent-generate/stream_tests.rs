@@ -414,7 +414,7 @@ async fn openai_eof_after_text_emits_error_not_finish() -> TestResult {
     let events = events(&bytes)?;
     assert_eq!(
         events.last().ok_or("missing terminal event")?["payload"]["error"]["message"],
-        "Invalid streaming response from model provider"
+        "Model provider response failed"
     );
     assert!(events.iter().all(|event| event["type"] != "finish"));
     assert!(bytes.ends_with(DONE.as_bytes()));
@@ -423,7 +423,13 @@ async fn openai_eof_after_text_emits_error_not_finish() -> TestResult {
 
 #[tokio::test]
 async fn openai_eof_before_output_preserves_bad_gateway() -> TestResult {
-    check_invalid(WireKind::OpenAi.into(), ": heartbeat\n\n").await
+    let (upstream, release, _server) = gated_provider(": heartbeat\n\n", "", false).await?;
+    release.notify_one();
+    let response = test_relay(WireKind::OpenAi.into(), upstream).await?;
+    assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
+    let bytes = to_bytes(response.into_body(), 1024).await?;
+    assert_eq!(serde_json::from_slice::<Value>(&bytes)?, json!({"error":"Model provider response failed"}));
+    Ok(())
 }
 
 #[tokio::test]

@@ -255,9 +255,8 @@ fn visit(
     next_ancestors.insert(entry.id.clone());
     for step in nested {
         let child_path = format!("{path}/{step}");
-        match index.get(&step).and_then(|key| catalog.get(key)) {
-            Some(info) => {
-                let key = index.get(&step).expect("registry index contains the child");
+        match index.get(&step).and_then(|key| catalog.get(key).map(|info| (key, info))) {
+            Some((key, info)) => {
                 let child = WorkflowEntry {
                     id: key.clone(),
                     info: info.clone(),

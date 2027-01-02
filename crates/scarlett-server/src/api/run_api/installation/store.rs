@@ -219,11 +219,11 @@ async fn deployment_present(connection: &mut sqlx::PgConnection) -> Result<bool,
         "scarlett_auth_sessions",
         "scarlett_api_secrets",
     ] {
-        let relation: Option<String> = sqlx::query_scalar("SELECT to_regclass($1)")
+        let relation_exists: bool = sqlx::query_scalar("SELECT to_regclass($1) IS NOT NULL")
             .bind(format!("public.{table}"))
             .fetch_one(&mut *connection)
             .await?;
-        if relation.is_none() {
+        if !relation_exists {
             continue;
         }
         let rows: bool =
@@ -389,10 +389,6 @@ pub(super) async fn ensure(state: &InstallState) -> Result<(), StoreError> {
         .bind(INSTALL_LOCK)
         .execute(&mut *transaction)
         .await?;
-    if deployment_present(&mut *transaction).await? {
-        transaction.rollback().await?;
-        return Err(StoreError::Closed);
-    }
     let finished = sqlx::query_scalar::<_, bool>(
         "SELECT finished_at IS NOT NULL FROM public.scarlett_install_session
          WHERE org_id = $1 AND project_id = $2 AND id = $3 FOR UPDATE",
@@ -402,7 +398,7 @@ pub(super) async fn ensure(state: &InstallState) -> Result<(), StoreError> {
     .bind(SESSION)
     .fetch_optional(&mut *transaction)
     .await?;
-    if finished != Some(false) && finished.is_some() {
+    if finished == Some(true) || (finished.is_none() && deployment_present(&mut *transaction).await?) {
         transaction.rollback().await?;
         return Err(StoreError::Closed);
     }

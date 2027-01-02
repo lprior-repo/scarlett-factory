@@ -173,10 +173,12 @@ fn route_registry_accepts_only_exact_case_sensitive_provider_model_pairs() {
         let expected_provider = match expected_tier {
             ModelTier::Auto => "ai-deals",
             ModelTier::SolLow => "openai-codex",
+            unexpected => panic!("unexpected legacy tier {unexpected:?}"),
         };
         let expected_model = match expected_tier {
             ModelTier::Auto => "auto",
             ModelTier::SolLow => "gpt-6.2-sol",
+            unexpected => panic!("unexpected legacy tier {unexpected:?}"),
         };
         assert_eq!(identity.provider(), expected_provider);
         assert_eq!(identity.model(), expected_model);

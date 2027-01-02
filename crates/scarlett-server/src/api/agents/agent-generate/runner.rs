@@ -326,10 +326,18 @@ pub(super) async fn execute(
                 .and_then(super::super::agents::builder_name)
                 .is_some()
         });
+    let listing_stream = is_stream
+        && input.get("memory").is_none()
+        && provider == AgentProvider::Native(WireKind::OpenAi)
+        && !tools.is_empty()
+        && tools.iter().all(|tool| {
+            tool["name"].as_str().and_then(super::super::agents::listing_name).is_some()
+        });
     if !task_stream
         && !code_agent_generate
         && !(is_stream && code_agent_task_tools)
         && !builder_stream
+        && !listing_stream
         && !browser_only
         && !tools.is_empty()
         && (is_stream
@@ -348,7 +356,7 @@ pub(super) async fn execute(
     }
     let (thread_guard, queued_signal) = match (reservation, scheduled) {
         (Some(reservation), _) => (reservation.start(), None),
-        (None, Some(work)) => match work.start(&headers, &run_id).await {
+        (None, Some(work)) => match work.start(&storage.pool, &scope, &headers, &run_id).await {
             Ok((guard, signal)) => (guard, Some(signal)),
             Err(response) => return response,
         },
@@ -372,6 +380,7 @@ pub(super) async fn execute(
             tenant: &scope,
             headers: &headers,
             journal: None,
+            cancellation: thread_guard.cancellation_signal(),
         };
         if input.get("memory").is_some() {
             if let Err(response) = claim.take().await {
@@ -406,8 +415,14 @@ pub(super) async fn execute(
             {
                 Ok(Some(memory)) => Some((memory, call)),
                 Ok(None) if agent_id == "code-agent" => None,
-                Ok(None) => return unavailable(&headers),
-                Err(response) => return response,
+                Ok(None) => {
+                    claim.release_unused().await;
+                    return unavailable(&headers);
+                }
+                Err(response) => {
+                    claim.release_unused().await;
+                    return response;
+                }
             }
         } else {
             None
@@ -471,14 +486,19 @@ pub(super) async fn execute(
             is_stream,
             key_override.is_some(),
         );
-        let funding = call_funding::for_call(
+        let funding = match call_funding::for_call(
             &storage.pool,
             funding_scope.as_ref(),
             provider,
             model,
             agent_id,
             &run_id,
-        );
+        ) {
+            Ok(funding) => funding,
+            Err(error) => return provider_transport_error(&scarlett_runtime::turn::FactoryError::new(error.to_string()), &headers),
+        };
+        let funding_round = resume.as_ref().and_then(|state| state.funding_round).unwrap_or_default();
+        let funding = funding.map(|funding| funding.with_position(&auth.user_id, funding_round));
         #[cfg(not(test))]
         let endpoint = route.http(&mut wire, &tenant, &transport_policy, funding);
         #[cfg(test)]
@@ -494,7 +514,12 @@ pub(super) async fn execute(
                     }
                     AgentProvider::Chat(_) => {}
                 }
-                Some(provider::loopback_http(&fixture.base, &mut wire))
+                Some(provider::loopback_http(&fixture.base, &mut wire).map(|http| {
+                    match funding {
+                        Some(funding) => http.with_funding(funding),
+                        None => http,
+                    }
+                }))
             }
             None => route.http(&mut wire, &tenant, &transport_policy, funding),
         };
@@ -533,6 +558,7 @@ pub(super) async fn execute(
                         Err(memory::StreamStartError::Claim(response)) => return *response,
                         Err(error) => {
                             tracing::warn!(%error, "native agent stream memory preparation failed");
+                            claim.release_unused().await;
                             return memory::storage_failure(&headers);
                         }
                     }
@@ -591,6 +617,11 @@ pub(super) async fn execute(
                             let retryable = response.status == 429;
                             (retryable, provider_status_error(response.status, &headers))
                         }
+                        Err(error) if error.agent_goal_approval().is_some() && attempt == 0 && selected_model_id == model_id => {
+                            journal.release().await;
+                            thread_guard.finish("failed");
+                            return provider_transport_error(&error, &headers);
+                        }
                         Err(error) => (false, provider_transport_error(&error, &headers)),
                     };
                     if failure.0 && attempt < retries {
@@ -640,13 +671,22 @@ pub(super) async fn execute(
                     }
                     selected_model_id = next_model;
                     let qualified = format!("{next_provider}/{next_model}");
-                    let funding = call_funding::for_call(&storage.pool, funding_scope.as_ref(), selected_provider, &qualified, agent_id, &run_id);
+                    let funding = match call_funding::for_call(&storage.pool, funding_scope.as_ref(), selected_provider, &qualified, agent_id, &run_id) {
+                        Ok(funding) => funding.map(|funding| funding.with_position(&auth.user_id, 0)),
+                        Err(error) => {
+                            journal.settle("failed").await;
+                            return provider_transport_error(&scarlett_runtime::turn::FactoryError::new(error.to_string()), &headers);
+                        }
+                    };
                     let policy = format!("agent-generation:{}:{}:{}:{}", selected_provider.name(), next_model, is_stream, key_override.is_some());
                     #[cfg(not(test))]
                     let endpoint = next_route.http(&mut wire, &tenant, &policy, funding);
                     #[cfg(test)]
                     let endpoint = match endpoint_override {
-                        Some(fixture) => Some(provider::loopback_http(&fixture.base, &mut wire)),
+                        Some(fixture) => Some(provider::loopback_http(&fixture.base, &mut wire).map(|http| match funding {
+                            Some(funding) => http.with_funding(funding),
+                            None => http,
+                        })),
                         None => next_route.http(&mut wire, &tenant, &policy, funding),
                     };
                     http = match endpoint {
@@ -677,7 +717,7 @@ pub(super) async fn execute(
                 memory,
                 subscription: Some(thread_guard),
                 journal: Some(journal),
-                builder: ((builder_stream && !tools.is_empty()) || browser.is_some()).then(|| {
+                builder: (listing_stream || (builder_stream && !tools.is_empty()) || browser.is_some()).then(|| {
                     BuilderStore {
                         browser,
                         pool: storage.pool.clone(),
@@ -708,6 +748,7 @@ pub(super) async fn execute(
         }
         tool_policy.apply(&mut wire.body);
         let mut stored = stored.map(|(run, _)| run);
+
         let thread_scope = stored.as_ref().map(memory::Run::thread_scope);
         let warnings = match provider {
             AgentProvider::Native(kind) => request::apply_cache(
@@ -742,6 +783,11 @@ pub(super) async fn execute(
         } else {
             match response_text::send(&http, &wire, &headers).await {
                 Ok(response) => response,
+                Err(response) if response.status() == StatusCode::PAYMENT_REQUIRED => {
+                    journal.release().await;
+                    thread_guard.finish("failed");
+                    return response;
+                }
                 Err(response) => {
                     journal.settle("failed").await;
                     thread_guard.finish("failed");
@@ -856,6 +902,8 @@ pub(super) async fn execute(
                 &knowledge,
                 &headers,
                 &run_id,
+                Some(&thread_guard),
+                resume.as_mut().map_or_else(Vec::new, |state| std::mem::take(&mut state.delivered)),
             )
             .await
         } else if let Some(run) = stored {

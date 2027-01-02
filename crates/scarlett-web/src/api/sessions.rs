@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use super::transport::{ApiError, encode, get_project, post, post_bare, project_path};
+use super::transport::{ApiError, encode, get_project, post_bare_for_project, post_project, project_header, project_path};
 
 #[derive(Deserialize)]
 pub(crate) struct ActiveThreads {
@@ -25,11 +25,12 @@ pub(crate) async fn active_threads(project: &str) -> Result<ActiveThreads, ApiEr
     get_project("/api/agent-controller/code/active-runs", project).await
 }
 
-pub(crate) async fn stop_session(session_id: &str) -> Result<(), ApiError> {
-    post_bare::<serde::de::IgnoredAny>(&format!(
+pub(crate) async fn stop_session(project: &str, session_id: &str) -> Result<(), ApiError> {
+    project_header(project)?;
+    post_bare_for_project::<serde::de::IgnoredAny>(&format!(
         "/api/agent-controller/code/sessions/{}/abort",
         encode(session_id)
-    ))
+    ), Some(project))
     .await
     .map(|_| ())
 }
@@ -61,14 +62,16 @@ pub(crate) struct CreatedSession {
 const CREATE_SESSION_PATH: &str = "/api/agent-controller/code/sessions";
 
 pub(crate) async fn create_session(
+    project: &str,
     session_id: &str,
     thread_id: &str,
     resource_id: Option<&str>,
     factory_project_id: Option<&str>,
     factory_work_item_id: Option<&str>,
 ) -> Result<CreatedSession, ApiError> {
-    post(
+    post_project(
         CREATE_SESSION_PATH,
+        project,
         &CreateSession {
             resource_id,
             factory_project_id,

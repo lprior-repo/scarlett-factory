@@ -428,10 +428,14 @@ async fn mounted_create_retries_serialization_failure_at_commit() -> Result<(), 
 #[tokio::test]
 async fn discovered_child_keeps_origin_and_is_unplanned() -> Result<(), Box<dyn Error>> {
     let (router, pool, _db, project) = mounted("discovered-child").await?;
+    scarlett_runtime::events::ensure_schema(&pool).await?;
     let parent = post(&router, &format!("/web/factory/projects/{project}/work-items"), json!({"title":"Parent","board":"work"})).await?;
     assert_eq!(parent.status(), StatusCode::OK);
     let parent: Value = serde_json::from_slice(&timeout(REQUEST_LIMIT, to_bytes(parent.into_body(), 64 * 1024)).await??)?;
     let parent_id = parent["workItem"]["id"].as_str().ok_or("missing parent id")?;
+    let backlog_tags: (String, String) = sqlx::query_as("SELECT metadata->>'flowItem',metadata->>'planType' FROM factory_board_items WHERE id=$1::uuid")
+        .bind(parent_id).fetch_one(&pool).await?;
+    assert_eq!(backlog_tags, ("triage".into(), "unplanned".into()));
     let planned = post(&router, &format!("/web/factory/projects/{project}/work-items"), json!({"title":"Planned child","board":"work","parentWorkItemId":parent_id,"metadata":{"flowItem":"feature","planType":"planned"}})).await?;
     assert_eq!(planned.status(), StatusCode::OK);
     sqlx::query("UPDATE factory_board_items SET stage_history=$1 WHERE id=$2::uuid")

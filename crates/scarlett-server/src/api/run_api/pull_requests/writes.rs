@@ -1,6 +1,8 @@
 use super::*;
 use crate::units::contract::ApiPrincipal;
 use scarlett_runtime::api_runs::run_lineage::pull_request_lineage;
+use scarlett_runtime::pg::source_control_target::SourceControlTarget;
+use scarlett_runtime::run_api::store::CreationOutcome;
 use scarlett_runtime::run_api::{
     create::perform_creation,
     github::ReqwestGithubClient,
@@ -19,6 +21,7 @@ struct ScopedRun {
     projects: ProjectReads,
     scope: ProjectScope,
     user: String,
+    approved_target: Option<SourceControlTarget>,
 }
 
 impl ScopedRun {
@@ -34,7 +37,7 @@ impl ScopedRun {
         Ok(PullRequestService::new(self.clone(),self.store.clone(),Some(client)))
     }
 
-    async fn creation_client(&self) -> Result<ReqwestGithubClient,ApiError> {
+    async fn creation_coordinates(&self) -> Result<(String, String, String),ApiError> {
         let (origin,base,sha): (String,String,String) = sqlx::query_as(
             "SELECT l.repository,l.base_branch,c.final_sha FROM public.scarlett_api_run_lineage l
              JOIN public.scarlett_api_run_changes c ON (c.org,c.project_id,c.run_id)=(l.org_id,l.project_id,l.run_id)
@@ -44,7 +47,28 @@ impl ScopedRun {
             .ok_or_else(|| ApiError::bad_request("A completed run with captured git changes is required."))?;
         let path = origin.strip_prefix("https://github.com/").ok_or_else(|| ApiError::bad_request("Expected a GitHub repository."))?.trim_end_matches('/');
         let slug = path.strip_suffix(".git").unwrap_or(path);
-        self.client(slug.to_owned(),None,"create",Some((base,sha))).await
+        let (owner, repo) = slug.split_once('/').filter(|(owner, repo)| github::valid_slug(owner, repo)).ok_or_else(ApiError::forbidden)?;
+        Ok((format!("{owner}/{repo}"),base,sha))
+    }
+
+    async fn capture_creation_target(&self, slug: &str) -> Result<SourceControlTarget,ApiError> {
+        let mut db = self.store.pool().acquire().await.map_err(internal)?;
+        SourceControlTarget::capture(&mut db, (&self.run.org_id, &self.run.project_id), "github", "github.com", slug)
+            .await.map_err(internal)?.ok_or_else(ApiError::forbidden)
+    }
+
+    async fn pending_target(&self, id: &str, db: &mut sqlx::PgConnection) -> Result<Option<SourceControlTarget>,ApiError> {
+        let value: Option<Option<serde_json::Value>> = sqlx::query_scalar("SELECT approved_target
+            FROM public.scarlett_api_run_pull_requests WHERE org_id=$1 AND project_id=$2 AND run_id=$3
+            AND state='creation' AND status='pending' AND creation_id=$4 AND requested_by=$5")
+            .bind(&self.run.org_id).bind(&self.run.project_id).bind(self.run.run_id).bind(id).bind(&self.user)
+            .fetch_optional(db).await.map_err(internal)?;
+        Ok(value.flatten().and_then(|value| serde_json::from_value(value).ok()))
+    }
+
+    async fn fail_publication(&self, id: &str, reason: &str) -> Result<(),ApiError> {
+        self.store.complete_creation(&self.run, id, CreationOutcome::Failed(reason.to_owned()), Timestamp::now())
+            .await.map(|_| ()).map_err(internal)
     }
 
     async fn resume(self, creation: &PullRequestCreation) -> Result<bool, ApiError> {
@@ -69,7 +93,26 @@ impl ScopedRun {
         let held: bool = sqlx::query_scalar("SELECT pg_try_advisory_xact_lock(hashtextextended($1,1))")
             .bind(id).fetch_one(&mut *guard).await.map_err(internal)?;
         if !held { return Ok(()); }
-        let client = self.creation_client().await?;
+        let Some(pin) = self.pending_target(id, &mut guard).await? else {
+            return self.fail_publication(id, "Pull request not opened: no source-control connection was pinned when it was requested.").await;
+        };
+        let Ok((slug, base, sha)) = self.creation_coordinates().await else {
+            return self.fail_publication(id, "Pull request not opened: the approved repository is unavailable.").await;
+        };
+        let current = if pin.host == "github.com" && pin.repository.eq_ignore_ascii_case(&slug) {
+            pin.lock(&mut guard, (&self.run.org_id, &self.run.project_id), "github").await.map_err(internal)?
+        } else { None };
+        let installation = current.and_then(|value| value.parse::<u64>().ok())
+            .filter(|n| (1..=9_007_199_254_740_991).contains(n));
+        let Some(installation) = installation else {
+            return self.fail_publication(id, "Pull request not opened: the approved source-control connection changed or was removed.").await;
+        };
+        let access = self.projects.github_write_access(self.scope.org_id(), Some(installation), false)
+            .await.map_err(internal)?;
+        let Some(access) = access else {
+            return self.fail_publication(id, "Pull request not opened: the approved source-control credential is unavailable.").await;
+        };
+        let client = access.run_client().for_run(self.store.pool().clone(), &self.run, slug, None, "create", Some((base, sha)));
         perform_creation(&self.store,&client,self,&self.run,id).await.map_err(internal)?;
         guard.commit().await.map_err(internal)
     }
@@ -110,6 +153,7 @@ impl RunFacade for ScopedRun {
     }
 
     fn creation_requester(&self) -> Option<&str> { Some(&self.user) }
+    fn approved_creation_target(&self) -> Option<&SourceControlTarget> { self.approved_target.as_ref() }
 
     async fn description(&self, inputs: &RunPullRequestInputs, model: &str) -> Result<String, scarlett_runtime::run_api::store::StoreError> {
         use scarlett_runtime::run_api::store::StoreError;
@@ -157,7 +201,7 @@ fn translate(error: api::ApiError) -> ApiError {
 
 pub(super) async fn recover(projects: ProjectReads, scope: ProjectScope, run: RunScope, creation: &PullRequestCreation, user: &str) -> Result<(), ApiError> {
     let store = PullRequestStore::new(projects.pool.clone());
-    let _ = ScopedRun { store, projects, scope, run, user: user.to_owned() }.resume(creation).await?;
+    let _ = ScopedRun { store, projects, scope, run, user: user.to_owned(), approved_target: None }.resume(creation).await?;
     Ok(())
 }
 
@@ -170,7 +214,7 @@ pub(super) async fn create(
         principal.require_user()?;
         let run = run(&store,&scope,id.clone()).await?;
         let Json(input) = body.map_err(|_| ApiError::bad_request("Expected force and optional model."))?;
-        let runs = ScopedRun { store: store.clone(), projects, scope, run, user: principal.user_id().to_owned() };
+        let mut runs = ScopedRun { store: store.clone(), projects, scope, run, user: principal.user_id().to_owned(), approved_target: None };
         if let Some(link) = store.link(&runs.run).await.map_err(internal)? {
             return Err(ApiError::with_code(StatusCode::CONFLICT,format!("Pull request already exists at {}",link.html_url()),"pull_request_exists"));
         }
@@ -179,8 +223,9 @@ pub(super) async fn create(
             if !runs.resume(&pending).await? { return Err(ApiError::forbidden()); }
             pending
         } else {
-            let client = runs.creation_client().await?;
-            let service = PullRequestService::new(runs,store,Some(client));
+            let (slug, _, _) = runs.creation_coordinates().await?;
+            runs.approved_target = Some(runs.capture_creation_target(&slug).await?);
+            let service = PullRequestService::<_, ReqwestGithubClient>::new(runs, store, None);
             service.create(&id,input).await.map_err(translate)?.1
         };
         Ok((StatusCode::ACCEPTED,[("location",format!("/api/v1/runs/{id}/pull_request/creation")),("retry-after","1".to_string())],Json(creation)))
@@ -196,7 +241,7 @@ pub(super) async fn merge(
         principal.require_user()?;
         let run = run(&store,&scope,id.clone()).await?;
         let Json(input) = body.map_err(|_| ApiError::bad_request("Expected a valid merge method."))?;
-        let runs = ScopedRun { store, projects, scope, run, user: principal.user_id().to_owned() };
+        let runs = ScopedRun { store, projects, scope, run, user: principal.user_id().to_owned(), approved_target: None };
         runs.service("merge").await?.merge(&id,input).await.map(Json).map_err(translate)
     }.await)
 }
@@ -208,7 +253,7 @@ pub(super) async fn close(
     finish(request,async {
         principal.require_user()?;
         let run = run(&store,&scope,id.clone()).await?;
-        let runs = ScopedRun { store, projects, scope, run, user: principal.user_id().to_owned() };
+        let runs = ScopedRun { store, projects, scope, run, user: principal.user_id().to_owned(), approved_target: None };
         runs.service("close").await?.close(&id).await.map(Json).map_err(translate)
     }.await)
 }

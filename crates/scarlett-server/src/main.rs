@@ -1,6 +1,7 @@
 use rig_reqwest::reqwest;
 mod catalog_environment;
 mod connection_metadata;
+mod github_endpoint;
 mod gitlab_group_review;
 mod gitlab_pacing;
 mod health_mode;
@@ -59,16 +60,6 @@ use scarlett_runtime::workspace::local_sandbox::{LocalFactorySandbox, SandboxEnv
 use spa::UiDist;
 use sqlx::{PgPool, postgres::PgPoolOptions};
 use tokio::sync::watch;
-
-#[cfg(feature = "e2e-lab")]
-fn github_lab_token_result()
--> Result<Option<units::github_collaborator::GithubTokenAuth>, Box<dyn Error>> {
-    let api_base = units::github_collaborator::github_lab_base()
-        .map_err(|error| -> Box<dyn Error> { error.into() })?;
-    Ok(Some(units::github_collaborator::github_lab_client(
-        &api_base,
-    )?))
-}
 
 fn github_test_root() -> Result<Option<reqwest::Certificate>, Box<dyn Error>> {
     if !launch_root::lab_mode() {

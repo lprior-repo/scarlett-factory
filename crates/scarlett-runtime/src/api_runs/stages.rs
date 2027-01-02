@@ -659,7 +659,8 @@ pub fn slice_bytes(value: &str, offset: usize, limit: usize) -> (&str, bool) {
     while slice_end > slice_start && !value.is_char_boundary(slice_end) {
         slice_end -= 1;
     }
-    (&value[slice_start..slice_end], end < bytes.len())
+    let slice = if slice_start == slice_end { "" } else { &value[slice_start..slice_end] };
+    (slice, end < bytes.len())
 }
 
 #[cfg(test)]
@@ -690,7 +691,9 @@ mod tests {
         assert_eq!(slice_bytes("abcdef", 2, 3), ("cde", true));
         assert_eq!(slice_bytes("abcdef", 99, 3), ("", false));
         assert_eq!(slice_bytes("aéb", 1, 1), ("", true));
-        assert_eq!(slice_bytes("aéb", 1, 2), ("é", false));
+        assert_eq!(slice_bytes("aéb", 1, 2), ("é", true));
+        assert_eq!(slice_bytes("aéb", 1, 3), ("éb", false));
+        assert_eq!(slice_bytes("aéb", 2, 0), ("", true));
     }
 
     #[test]

@@ -97,6 +97,47 @@ async fn seed_source_control(fx: &Fixture) -> TestResult<()> {
 }
 
 #[tokio::test]
+async fn github_repository_link_subscribes_only_the_authenticated_tenant_project() -> TestResult {
+    use crate::units::contract::{ApiPrincipal, PrincipalKind};
+
+    let fx = fixture().await?;
+    crate::units::intake_init::ensure_schema(&fx.pool).await.map_err(|error| error.to_string())?;
+    seed_source_control(&fx).await?;
+    sqlx::query("UPDATE source_control_installations SET org_id='other-org' WHERE id::text=$1")
+        .bind(INSTALLATION).execute(&fx.pool).await?;
+    sqlx::query("UPDATE factory_project_source_control_connections SET factory_project_id=$1 WHERE id::text=$2")
+        .bind(FOREIGN_PROJECT).bind(CONNECTION).execute(&fx.pool).await?;
+
+    let router = integration_router(&fx, &["github"]);
+    let path = format!("/web/factory/projects/{FOREIGN_PROJECT}/source-control-connections/{CONNECTION}/repositories");
+    let select = json!({"repositoryId": REPOSITORY, "selectIntake": true});
+    let (status, body) = send(&router, Method::POST, &path, Some(select.clone())).await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    let wrong_project = uuid::Uuid::parse_str(OTHER_PROJECT)?;
+    let project = uuid::Uuid::parse_str(FOREIGN_PROJECT)?;
+    let member = |id| ApiPrincipal::new("other-org", "alice", vec![id], Some(id),
+        PrincipalKind::Session { credential_id: uuid::Uuid::new_v4() });
+    let denied = router.clone().layer(axum::Extension(member(wrong_project)));
+    let (status, body) = send(&denied, Method::POST, &path, Some(select.clone())).await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    let owner = router.layer(axum::Extension(member(project)));
+    for _ in 0..2 {
+        let (status, body) = send(&owner, Method::POST, &path, Some(select.clone())).await?;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+        assert_eq!(body["projectRepository"]["repository"]["id"], REPOSITORY);
+    }
+    let config: Vec<(String, Value)> = sqlx::query_as(
+        "SELECT org_id, config FROM intake_org_settings WHERE config->'github'->'enabled' = 'true'::jsonb",
+    ).fetch_all(&fx.pool).await?;
+    assert_eq!(config, vec![("other-org".to_owned(), json!({"github":{"enabled":true,"sourceIds":["local-fixture/project-sources"]}}))]);
+    let subscriptions: Vec<(String, String, String, String)> = sqlx::query_as(
+        "SELECT org_id, factory_project_id, source_id, created_by_user_id FROM intake_source_subscriptions WHERE integration_id='github' AND source_id='local-fixture/project-sources'",
+    ).fetch_all(&fx.pool).await?;
+    assert_eq!(subscriptions, vec![("other-org".to_owned(), FOREIGN_PROJECT.to_owned(), "local-fixture/project-sources".to_owned(), "alice".to_owned())]);
+    Ok(())
+}
+
+#[tokio::test]
 async fn source_control_catalog_connections_and_repository_routes_use_local_persisted_state()
 -> TestResult {
     let fx = fixture().await?;

@@ -12,7 +12,7 @@ use super::work_item_funding::AttemptIdentity;
 pub use super::cost_dispatch_approval::{DispatchAuthorization, authorize_or_request_dispatch_in};
 
 const MAX_LIMIT: i64 = 100;
-pub(super) const APPROVAL_COLUMNS: &str = "a.id,a.budget_id,b.goal_id,b.tier,b.unit,b.period,\
+pub(super) const APPROVAL_COLUMNS: &str = "a.id,a.budget_id,coalesce(a.blocked_goal_id,b.goal_id) AS goal_id,b.tier,b.unit,b.period,\
     a.current_limit,a.requested_limit,a.spent,a.blocked_work_item_ids,a.reason,\
     a.requested_by,a.status,a.revision,a.pending_start_id,a.created_at,a.expires_at,\
     a.decided_at,a.decided_by,a.consumed_at,a.provider,a.model,a.grant_microusd";
@@ -208,7 +208,7 @@ pub(super) async fn retire_stale_approvals(
 
 pub(super) async fn lock_approval(tx: &mut Transaction<'_, Postgres>, org: &str, project: Uuid, id: Uuid) -> Result<ApprovalRow, CostError> {
     let sql = format!("SELECT {APPROVAL_COLUMNS} FROM factory_cost_approvals a JOIN factory_cost_budgets b ON b.id=a.budget_id \
-        WHERE a.org_id=$1 AND a.project_id=$2 AND a.id=$3 AND b.org_id=$1 AND b.project_id=$2 FOR UPDATE OF a");
+        WHERE a.org_id=$1 AND a.project_id=$2 AND a.id=$3 AND b.org_id=$1 AND (b.project_id=$2 OR (b.owner_scope AND b.owner_id=a.owner_id)) FOR UPDATE OF a");
     sqlx::query_as(&sql).bind(org).bind(project).bind(id).fetch_optional(&mut **tx).await?.ok_or(CostError::NotFound)
 }
 
@@ -261,8 +261,8 @@ pub async fn list_approvals(
     }
     lock_project(tx, org, project).await?;
     if let Some(before) = before {
-        let found: Option<i64> = sqlx::query_scalar(
-            "SELECT 1 FROM factory_cost_approvals WHERE org_id=$1 AND project_id=$2 AND id=$3 \
+        let found: Option<bool> = sqlx::query_scalar(
+            "SELECT true FROM factory_cost_approvals WHERE org_id=$1 AND project_id=$2 AND id=$3 \
              AND ($4::text IS NULL OR (status=$4 AND NOT (status='pending' AND expires_at<=clock_timestamp()) \
                OR $4='expired' AND status='pending' AND expires_at<=clock_timestamp()))",
         )
@@ -271,7 +271,7 @@ pub async fn list_approvals(
     }
     let sql = format!(
         "SELECT {APPROVAL_COLUMNS} FROM factory_cost_approvals a JOIN factory_cost_budgets b ON b.id=a.budget_id \
-         WHERE a.org_id=$1 AND a.project_id=$2 AND b.org_id=$1 AND b.project_id=$2 \
+         WHERE a.org_id=$1 AND a.project_id=$2 AND b.org_id=$1 AND (b.project_id=$2 OR (b.owner_scope AND b.owner_id=a.owner_id)) \
            AND ($3::text IS NULL OR (a.status=$3 AND NOT (a.status='pending' AND a.expires_at<=clock_timestamp()) \
              OR $3='expired' AND a.status='pending' AND a.expires_at<=clock_timestamp())) \
            AND ($5::uuid IS NULL OR (a.created_at,a.id) < \
@@ -308,20 +308,15 @@ pub async fn request_increase(
     }
     let owner = lock_project(tx, &identity.org_id, project).await?;
     if owner != context.owner_id { return Err(CostError::NotOwner); }
-    let budgets = sqlx::query_as::<_, (Uuid, String, String, i64)>(
-        "SELECT id,unit,period,limit_amount FROM factory_cost_budgets \
-         WHERE org_id=$1 AND project_id=$2 AND tier=$3 AND (goal_id IS NULL OR goal_id IN \
-         (SELECT metadata->>'objectiveId' FROM factory_board_items WHERE org_id=$1 AND factory_project_id=$2::text AND work_item_id=$4)) ORDER BY id FOR UPDATE",
-    )
-    .bind(&identity.org_id).bind(project).bind(context.tier).bind(&identity.work_item_id).fetch_all(&mut **tx).await?;
-    for (budget, unit, period, current_limit) in budgets {
-        let unit = match unit.as_str() {
-            "microUsd" => Unit::Money,
-            "calls" => Unit::Calls,
-            _ => return Err(CostError::EnforcementUnavailable),
-        };
-        let (from, to) = period_bounds(&period, context.at)?;
-        let current = usage(tx, MatchingBudget { id: budget, unit, period_from: from, period_to: to, limit: current_limit }).await?;
+    if let Some((id,start,_)) = super::cost_goal_budget::blocker(tx,&identity.org_id,project,&identity.work_item_id,context.at).await?
+        && start != Some(pending_start)
+    {
+        return approval_dto(lock_approval(tx,&identity.org_id,project,id).await?,context.at);
+    }
+    let budgets = super::cost_control::matching_budgets(tx,identity,context).await?;
+    for matched in budgets {
+        let MatchingBudget { id: budget, unit, limit: current_limit, .. } = matched;
+        let current = usage(tx,matched).await?;
         let amount = if unit == Unit::Money { context.grant_microusd } else { 1 };
         let required = current.spent.saturating_add(current.reserved).saturating_add(amount);
         if required <= current_limit { continue; }
@@ -340,7 +335,7 @@ pub async fn request_increase(
             "SELECT {APPROVAL_COLUMNS} FROM factory_cost_approvals a \
              JOIN factory_cost_budgets b ON b.id=a.budget_id WHERE a.org_id=$1 AND a.project_id=$2 AND a.budget_id=$3 \
              AND a.pending_start_id=$4 AND a.status='pending' AND a.expires_at>$5 \
-               AND b.org_id=$1 AND b.project_id=$2 \
+               AND b.org_id=$1 AND (b.project_id=$2 OR (b.owner_scope AND b.owner_id=a.owner_id)) \
              ORDER BY a.created_at DESC,a.id DESC LIMIT 1 FOR UPDATE OF a"
         ))
         .bind(&identity.org_id).bind(project).bind(budget).bind(pending_start).bind(to_db(context.at)?)
@@ -379,6 +374,7 @@ pub async fn request_increase(
             .bind(pending_start).bind(to_db(context.at)?).bind(to_db(expires_at)?)
             .bind(context.provider).bind(context.model).bind(context.grant_microusd).fetch_one(&mut **tx).await?;
         bump_project(tx, &identity.org_id, project).await?;
+        super::cost_goal_budget::pause(tx,&identity.org_id,project,budget,inserted,&identity.work_item_id).await?;
         return approval_dto(lock_approval(tx, &identity.org_id, project, inserted).await?, context.at);
     }
     Err(CostError::LimitExceeded)
@@ -447,7 +443,7 @@ pub async fn approve_approval(
     let row = lock_approval(tx, org, project, id).await?;
     authorize(&row, &owner, actor, expected_revision, at_db)?;
     let budget = sqlx::query_as::<_, (i64, i64)>(
-        "SELECT limit_amount,revision FROM factory_cost_budgets WHERE id=$1 AND org_id=$2 AND project_id=$3 FOR UPDATE",
+        "SELECT limit_amount,revision FROM factory_cost_budgets WHERE id=$1 AND org_id=$2 AND (project_id=$3 OR (owner_scope AND owner_id=(SELECT created_by FROM projects WHERE org_id=$2 AND id=$3))) FOR UPDATE",
     )
     .bind(row.budget_id).bind(org).bind(project).fetch_one(&mut **tx).await?;
     if budget.0 != row.current_limit { return Err(CostError::RevisionConflict); }
@@ -471,7 +467,7 @@ pub async fn requeue_approved_start(
     id: Uuid,
 ) -> Result<(), CostError> {
     let (pending_start, agent_call, consumed): (Option<Uuid>, Option<Uuid>, bool) = sqlx::query_as(
-        "SELECT pending_start_id,agent_call_id,consumed_at IS NOT NULL FROM factory_cost_approvals \
+        "SELECT pending_start_id,agent_call_id,consumed_at IS NOT NULL OR provider_call FROM factory_cost_approvals \
          WHERE org_id=$1 AND project_id=$2 AND id=$3 AND status='approved'",
     )
     .bind(org)

@@ -181,11 +181,12 @@ pub(super) async fn consume_approval(
         return Err(CostError::NotFound);
     }
     let budget = sqlx::query_as::<_, (String, String, String, i64)>(
-        "SELECT org_id,project_id::text,tier,limit_amount FROM factory_cost_budgets WHERE id=$1 FOR UPDATE",
+        "SELECT org_id,$2::uuid::text,tier,limit_amount FROM factory_cost_budgets
+         WHERE id=$1 AND org_id=$3 AND (project_id=$2 OR (owner_scope AND owner_id=$4)) FOR UPDATE",
     )
-    .bind(row.0)
-    .fetch_one(&mut **tx)
-    .await?;
+    .bind(row.0).bind(context.project_id).bind(&identity.org_id).bind(context.owner_id)
+    .fetch_optional(&mut **tx)
+    .await?.ok_or(CostError::NotFound)?;
     if budget.0 != identity.org_id
         || budget.1 != context.project_id.to_string()
         || budget.2 != context.tier
@@ -540,6 +541,10 @@ pub async fn list_budgets(
         let unit = match row.unit.as_str() {
             "microUsd" => Unit::Money,
             "calls" => Unit::Calls,
+            "milliGpuHours" => {
+                result.push(budget_window_dto(row, Usage { spent: 0, reserved: 0, unknown: 1 }, period_from, period_to)?);
+                continue;
+            }
             _ => return Err(CostError::EnforcementUnavailable),
         };
         let limit = row.limit_amount;
@@ -691,7 +696,7 @@ pub async fn get_budget(
 ) -> Result<CostBudget, CostError> {
     let row = sqlx::query_as::<_, BudgetRow>(
         "SELECT id,goal_id,tier,unit,period,limit_amount,revision,updated_at FROM factory_cost_budgets \
-         WHERE id=$1 AND org_id=$2 AND project_id=$3",
+         WHERE id=$1 AND org_id=$2 AND (project_id=$3 OR (owner_scope AND owner_id=(SELECT created_by FROM projects WHERE org_id=$2 AND id=$3)))",
     )
     .bind(id)
     .bind(org_id)
@@ -768,32 +773,10 @@ pub(super) async fn matching_budgets(
     identity: &AttemptIdentity,
     context: DispatchCostContext<'_>,
 ) -> Result<Vec<MatchingBudget>, CostError> {
-    let missing_scope: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM factory_cost_budgets WHERE org_id=$1 AND project_id=$2 AND tier=$3 AND goal_id IS NOT NULL) AND NOT EXISTS (SELECT 1 FROM factory_board_items WHERE org_id=$1 AND factory_project_id=$2::text AND work_item_id=$4 AND NULLIF(metadata->>'objectiveId','') IS NOT NULL)")
-        .bind(&identity.org_id).bind(context.project_id).bind(context.tier).bind(&identity.work_item_id)
-        .fetch_one(&mut **tx).await?;
-    if missing_scope { return Err(CostError::EnforcementUnavailable); }
-    let rows = sqlx::query_as::<_, (Uuid, String, String, i64)>(
-        "SELECT id,unit,period,limit_amount FROM factory_cost_budgets \
-         WHERE org_id=$1 AND project_id=$2 AND tier=$3 AND (goal_id IS NULL OR goal_id IN \
-           (SELECT metadata->>'objectiveId' FROM factory_board_items WHERE org_id=$1 AND factory_project_id=$2::text AND work_item_id=$4)) ORDER BY id FOR UPDATE",
-    )
-    .bind(&identity.org_id)
-    .bind(context.project_id)
-    .bind(context.tier)
-    .bind(&identity.work_item_id)
-    .fetch_all(&mut **tx)
-    .await?;
-    let mut result = Vec::with_capacity(rows.len());
-    for (id, unit, period, limit) in rows {
-        let unit = match unit.as_str() {
-            "microUsd" => Unit::Money,
-            "calls" => Unit::Calls,
-            _ => return Err(CostError::EnforcementUnavailable),
-        };
-        let (period_from, period_to) = period_bounds(&period, context.at)?;
-        result.push(MatchingBudget { id, unit, period_from, period_to, limit });
-    }
-    Ok(result)
+    let link = super::cost_nodes::item_scope(tx, &identity.org_id, context.project_id, &identity.work_item_id).await?;
+    let (item, goal) = link.as_ref().map_or((identity.work_item_id.as_str(), None),
+        |(item, goal)| (item.as_str(),goal.as_deref()));
+    super::cost_nodes::matching(tx,&identity.org_id,context.project_id,context.tier,goal,Some(item),context.at).await
 }
 
 pub async fn authorize_dispatch_in(
@@ -802,7 +785,11 @@ pub async fn authorize_dispatch_in(
     context: DispatchCostContext<'_>,
 ) -> Result<(), CostError> {
     let approval = consume_approval(tx, identity, context).await?;
-    authorize_dispatch_with_approvals_in(tx, identity, context, approval.into_iter().collect()).await
+    authorize_dispatch_with_approvals_in(tx, identity, context, approval.into_iter().collect()).await?;
+    if !context.approval_id.is_nil() {
+        super::cost_goal_budget::resume(tx, &identity.org_id, context.project_id, &[context.approval_id], context.at).await?;
+    }
+    Ok(())
 }
 
 pub(super) async fn authorize_dispatch_with_approvals_in(
@@ -833,11 +820,11 @@ pub(super) async fn authorize_dispatch_with_approvals_in(
     if !context.approval_id.is_nil() {
         let controlled: bool = sqlx::query_scalar(
             "SELECT EXISTS(SELECT 1 FROM factory_cost_budgets \
-             WHERE org_id=$1 AND project_id=$2 AND tier=$3)",
+             WHERE org_id=$1 AND tier=$3 AND (project_id=$2 OR (owner_scope AND owner_id=$4)))",
         )
         .bind(&identity.org_id)
         .bind(context.project_id)
-        .bind(context.tier)
+        .bind(context.tier).bind(context.owner_id)
         .fetch_one(&mut **tx)
         .await?;
         if !controlled {
@@ -852,9 +839,7 @@ pub(super) async fn authorize_dispatch_with_approvals_in(
         }
         budget.limit = approval.requested_limit;
     }
-    if budgets.is_empty() {
-        return Ok(());
-    }
+
     for budget in &budgets {
         let current = usage(tx, *budget).await?;
         let amount = if budget.unit == Unit::Money { context.grant_microusd } else { 1 };
@@ -864,8 +849,10 @@ pub(super) async fn authorize_dispatch_with_approvals_in(
     }
     sqlx::query(
         "INSERT INTO factory_cost_dispatch_context \
-         (pending_start_id,work_item_generation,attempt_ordinal,org_id,project_id,work_item_id,role,tier,requested_by,owner_id,approval_id,provider,model,grant_microusd,admitted_at) \
-         VALUES ($1::uuid,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)",
+         (pending_start_id,work_item_generation,attempt_ordinal,org_id,project_id,work_item_id,role,tier,requested_by,owner_id,approval_id,provider,model,grant_microusd,admitted_at,goal_id) \
+         VALUES ($1::uuid,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,
+           (SELECT nullif(metadata->>'objectiveId','') FROM factory_board_items WHERE org_id=$4 AND factory_project_id=$5::uuid::text
+            AND (work_item_id=$6 OR id::text=$6) ORDER BY (id::text=$6) DESC,id LIMIT 1))",
     )
     .bind(&identity.pending_start_id)
     .bind(identity.work_item_generation)

@@ -125,9 +125,10 @@ async fn models() -> axum::Json<Value> {
     axum::Json(json!({"object":"list","data":[{"id":"scripted","object":"model"}]}))
 }
 
-async fn complete(State(script): State<Arc<Mutex<Script>>>, body: axum::Json<Value>) -> Response {
+async fn complete(State(script): State<Arc<Mutex<Script>>>, headers: axum::http::HeaderMap, body: axum::Json<Value>) -> Response {
     let request = body.0;
     let streaming = request["stream"].as_bool().unwrap_or(false);
+    let metered = headers.get(axum::http::header::AUTHORIZATION).is_some_and(|auth| auth == "Bearer journey-metered");
     let (reply, closed) = {
         let mut guard = script.lock().unwrap_or_else(|e| e.into_inner());
         guard.requests.push(request);
@@ -150,8 +151,12 @@ async fn complete(State(script): State<Arc<Mutex<Script>>>, body: axum::Json<Val
             .into_response(),
         Reply::Cut(text) => broken(&text, None),
         Reply::Stall(text) => broken(&text, Some(CloseGuard(closed))),
-        reply if streaming => stream(&reply),
-        reply => axum::Json(whole(&reply)).into_response(),
+        reply if streaming => stream(&reply, metered),
+        reply => {
+            let mut value = whole(&reply);
+            if metered { value["usage"]["cost"] = json!(0.012345); value["usage"]["buyer_cost_micro"] = json!(12345); }
+            axum::Json(value).into_response()
+        }
     }
 }
 
@@ -160,7 +165,7 @@ fn whole(reply: &Reply) -> Value {
         Reply::Text(text) => (json!({"role":"assistant","content":text}), "stop"),
         Reply::Tool { name, arguments } => (
             json!({"role":"assistant","content":null,"tool_calls":[{
-                "id":"call_scripted","type":"function",
+                "id":format!("call_{name}"),"type":"function",
                 "function":{"name":name,"arguments":arguments.to_string()}}]}),
             "tool_calls",
         ),
@@ -175,7 +180,7 @@ fn whole(reply: &Reply) -> Value {
     })
 }
 
-fn stream(reply: &Reply) -> Response {
+fn stream(reply: &Reply, metered: bool) -> Response {
     let chunk = |delta: Value, finish: Value| {
         json!({"id":"chatcmpl-scripted","object":"chat.completion.chunk","created":0,
             "model":"scripted","choices":[{"index":0,"delta":delta,"finish_reason":finish}]})
@@ -190,7 +195,7 @@ fn stream(reply: &Reply) -> Response {
         }
         Reply::Tool { name, arguments } => {
             frames.push(chunk(
-                json!({"tool_calls":[{"index":0,"id":"call_scripted","type":"function",
+                json!({"tool_calls":[{"index":0,"id":format!("call_{name}"),"type":"function",
                     "function":{"name":name,"arguments":arguments.to_string()}}]}),
                 Value::Null,
             ));
@@ -198,7 +203,9 @@ fn stream(reply: &Reply) -> Response {
         }
         Reply::Status(_) | Reply::Cut(_) | Reply::Stall(_) => {}
     }
-    frames.push(json!({"id":"chatcmpl-scripted","object":"chat.completion.chunk","created":0,"model":"scripted","choices":[],"usage":{"prompt_tokens":11,"completion_tokens":7,"total_tokens":18}}));
+    let mut usage = json!({"prompt_tokens":11,"completion_tokens":7,"total_tokens":18});
+    if metered { usage["cost"] = json!(0.012345); usage["buyer_cost_micro"] = json!(12345); }
+    frames.push(json!({"id":"chatcmpl-scripted","object":"chat.completion.chunk","created":0,"model":"scripted","choices":[],"usage":usage}));
     let mut body = String::new();
     for frame in frames {
         body.push_str(&format!("data: {frame}\n\n"));

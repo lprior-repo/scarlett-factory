@@ -49,6 +49,10 @@ pub(super) fn router(integration_readiness: Arc<IntegrationReadiness>) -> Router
             integration_readiness.guard("github", any(github_pat::handle)),
         )
         .route(
+            "/web/github/pat/test",
+            integration_readiness.guard("github", axum::routing::post(github_pat::test_connection)),
+        )
+        .route(
             "/web/github/subscriptions",
             integration_readiness.guard("github", get(github_subscriptions::handle)),
         )

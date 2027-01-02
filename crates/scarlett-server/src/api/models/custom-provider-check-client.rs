@@ -39,6 +39,10 @@ pub(super) struct Failure {
     detail: Option<String>,
 }
 
+pub(super) fn network_failure(message: String) -> Failure {
+    Failure { kind: "network", message, status: None, detail: None }
+}
+
 #[derive(Serialize)]
 pub(super) struct Outcome<T> {
     ok: bool,
@@ -260,7 +264,7 @@ pub(super) fn request_headers(connection: &Resolved<'_>, chat: bool) -> Option<H
 pub(super) fn validate_url(url: &str) -> Result<Url, String> {
     let parsed = Url::parse(url).map_err(|_| "Invalid provider endpoint URL".to_owned())?;
     if bad_port(&parsed) {
-        return Err(format!("Could not reach {url}: bad port"));
+        return Err("Could not reach provider endpoint: bad port".to_owned());
     }
     if !parsed.username().is_empty() || parsed.password().is_some() {
         return Err("Provider endpoint URLs cannot contain credentials".to_owned());

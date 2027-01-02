@@ -319,6 +319,50 @@ async fn targeted_run_rechecks_experiment_pin_even_if_the_same_item_is_visible()
 }
 
 #[tokio::test]
+async fn scoped_manual_scorer_records_its_output_without_a_provider() -> TestResult {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let (router, _) = mounted_fixture(&db, true).await?;
+    let item = add(&router, json!({"input":{"output":"雪月","groundTruth":"雪日"}})).await?;
+    ok(&router, Method::POST, "/api/datasets/ds/experiments", json!({
+        "id":"targeted","start":false,"targetType":"scorer","targetId":"textual-difference"
+    })).await?;
+    let path = item_run(&item);
+    let (status, _) = request_project(&router, Method::POST, &path, json!({}), FOREIGN_PROJECT_ID).await?;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(results(&router).await?["results"], json!([]));
+    let response = ok(&router, Method::POST, &path, json!({})).await?;
+    let result = &response["result"];
+    assert_eq!(result["targetType"], "scorer");
+    assert_eq!(result["output"]["score"], 0.5);
+    assert_eq!(results(&router).await?["results"], json!([result]));
+    Ok(())
+}
+
+#[tokio::test]
+async fn scoped_manual_workflow_returns_the_pinned_processor_output() -> TestResult {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let (router, _) = mounted_fixture(&db, true).await?;
+    let item = add(&router, json!({"input":{"phase":"input","messages":[{"role":"user","content":"pinned"}]}})).await?;
+    ok(&router, Method::POST, "/api/datasets/ds/experiments", json!({
+        "id":"targeted","start":false,"targetType":"workflow","targetId":"code-agent-input-processor"
+    })).await?;
+    ok(&router, Method::PATCH, &format!("/api/datasets/ds/items/{item}"), json!({
+        "input":{"phase":"input","messages":[{"role":"user","content":"edited"}]}
+    })).await?;
+    let path = item_run(&item);
+    let (status, _) = request_project(&router, Method::POST, &path, json!({}), FOREIGN_PROJECT_ID).await?;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(results(&router).await?["results"], json!([]));
+    let response = ok(&router, Method::POST, &path, json!({})).await?;
+    let result = &response["result"];
+    assert_eq!(result["targetType"], "workflow");
+    assert_eq!(result["output"]["messages"][0]["content"], "pinned");
+    assert!(result["output"]["messageList"].is_object());
+    assert_eq!(results(&router).await?["results"], json!([result]));
+    Ok(())
+}
+
+#[tokio::test]
 async fn targeted_run_older_null_pin_uses_only_the_live_revision() -> TestResult {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let (router, pool) = mounted_fixture(&db, true).await?;
@@ -395,8 +439,11 @@ async fn targeted_run_rejects_bad_requests_and_records_processor_failure() -> Te
     .await?;
     let system = add(
         &router,
-        json!({"input":{"phase":"outputStep","stepNumber":7,"messages":[],
-        "systemMessages":[{"role":"system","content":"Pinned system instruction"}]}}),
+        json!({"input":{"phase":"outputStep","stepNumber":7,"messages":[
+            {"role":"user","content":"Pinned question"},
+            {"role":"assistant","content":{"parts":[{"type":"text","text":"Pinned answer"}],
+                "metadata":{"provider":"openai.chat","credentialLabel":"Existing credential"}}}
+        ],"systemMessages":[{"role":"system","content":"Pinned system instruction"}]}}),
     )
     .await?;
     assert_eq!(create(&router).await?["datasetVersion"], 4);
@@ -409,14 +456,28 @@ async fn targeted_run_rejects_bad_requests_and_records_processor_failure() -> Te
         }),
     )
     .await?;
-    assert_eq!(
-        send(&router, Method::POST, &item_run(&system), "{}", None).await?,
-        (
-            StatusCode::NOT_IMPLEMENTED,
-            json!({"error":"Native output processor requires outputStep with empty messages and systemMessages"})
-        )
-    );
-    assert_eq!(results(&router).await?["results"], json!([]));
+    let (processed, context) = REPLY_CONTEXT.scope(RefCell::default(), async {
+        let outcome = ok(&router, Method::POST, &item_run(&system), json!({
+            "requestContext":{"marker":"manual processor invocation"}
+        })).await;
+        let context = REPLY_CONTEXT.with(|observation| observation.borrow_mut().take());
+        (outcome, context)
+    }).await;
+    let processed = processed?;
+    let context = context.ok_or("reply credential stage was not called")?;
+    assert_eq!(context.data.as_ref().and_then(|data| data.get("marker")), Some(&json!("manual processor invocation")));
+    assert!(!context.has_controller);
+    assert!(!context.has_user);
+    let output = &processed["result"]["output"];
+    assert_eq!(output["systemMessages"], json!([{"role":"system","content":"Pinned system instruction"}]));
+    assert_eq!(output["messageList"]["systemMessages"], output["systemMessages"]);
+    assert_eq!(output["messageList"]["messages"], output["messages"]);
+    assert_eq!(output["messages"], json!([
+        {"role":"user","content":"Pinned question"},
+        {"role":"assistant","content":{"parts":[{"type":"text","text":"Pinned answer"}],
+            "metadata":{"provider":"openai.chat","credentialLabel":"Existing credential"}}}
+    ]));
+    assert_eq!(results(&router).await?["results"], json!([processed["result"]]));
     let future = add(
         &router,
         json!({"input":{"phase":"outputStep","messages":[]}}),
@@ -478,11 +539,6 @@ async fn targeted_run_rejects_bad_requests_and_records_processor_failure() -> Te
             StatusCode::NOT_FOUND,
             "Target not found: workflow \"ghost-processor\"",
         ),
-        (
-            "code-agent-input-processor",
-            StatusCode::NOT_IMPLEMENTED,
-            "native_route_unavailable",
-        ),
     ] {
         sqlx::query(r#"UPDATE scarlett_experiments SET "targetId"=$1 WHERE id='targeted'"#)
             .bind(target)
@@ -493,18 +549,10 @@ async fn targeted_run_rejects_bad_requests_and_records_processor_failure() -> Te
             (status, json!({"error":error}))
         );
     }
-    for (target_id, status, error) in [
-        (
-            "code",
-            StatusCode::NOT_IMPLEMENTED,
-            "native_route_unavailable",
-        ),
-        (
-            "missing-controller",
-            StatusCode::NOT_FOUND,
-            "Target not found: agent-controller \"missing-controller\"",
-        ),
-    ] {
+    {
+        let target_id = "missing-controller";
+        let status = StatusCode::NOT_FOUND;
+        let error = "Target not found: agent-controller \"missing-controller\"";
         sqlx::query(r#"UPDATE scarlett_experiments SET "targetType"='agent-controller',"targetId"=$1 WHERE id='targeted'"#)
             .bind(target_id)
             .execute(&pool)
@@ -530,7 +578,7 @@ async fn targeted_run_rejects_bad_requests_and_records_processor_failure() -> Te
             json!({"error":"Native targeted experiment scoring is not supported"})
         )
     );
-    assert_unscored_effects(&pool, 0).await?;
+    assert_unscored_effects(&pool, 1).await?;
     let explicit_empty = ok(&router, Method::POST, &item_run(&unscored), json!({})).await?;
     assert!(explicit_empty["result"]["output"].is_object());
     assert_eq!(explicit_empty["scores"], json!([]));
@@ -556,7 +604,7 @@ async fn targeted_run_rejects_bad_requests_and_records_processor_failure() -> Te
                 .contains(&failed["result"])
         );
     }
-    assert_unscored_effects(&pool, 3).await?;
+    assert_unscored_effects(&pool, 4).await?;
 
     let before = results(&router).await?;
     sqlx::raw_sql(
@@ -580,6 +628,6 @@ async fn targeted_run_rejects_bad_requests_and_records_processor_failure() -> Te
         )
     );
     assert_eq!(results(&router).await?, before);
-    assert_unscored_effects(&pool, 3).await?;
+    assert_unscored_effects(&pool, 4).await?;
     Ok(())
 }

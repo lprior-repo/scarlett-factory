@@ -8,7 +8,7 @@ async fn malformed_stored_context_schema_is_rejected_before_execution() -> TestR
     fixture.seed(config(agent)).await?;
     sqlx::query(
         r#"UPDATE scarlett_agent_versions SET "requestContextSchema"=$1
-           WHERE org_id='local' AND project_id=$2 AND "agentId"=$3"#,
+           WHERE org_id='local' AND project_id=$2::uuid AND "agentId"=$3"#,
     )
     .bind(json!("invalid"))
     .bind(PROJECT)

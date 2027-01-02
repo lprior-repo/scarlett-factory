@@ -327,17 +327,25 @@ async fn mounted_memory_branch_errors_match_upstream_messages() -> TestResult {
 async fn thread_subscription_returns_only_the_selected_history() -> TestResult {
     use futures_util::StreamExt as _;
     let fx = fixture().await?;
-    let router = memory_router(&fx).await?;
+    let router = router_for(&fx).await?;
+    let scope = scarlett_runtime::pg::memory_api::MemoryScope::new(
+        "local", uuid::Uuid::parse_str(MEMORY_TEST_PROJECT)?,
+    );
     for (thread, message) in [("selected", "visible"), ("neighbor", "private")] {
-        seed_thread_with_metadata(&fx.pool, thread, "local", json!({})).await?;
-        seed_point(&fx.pool, message, thread, "local").await?;
+        assert!(scarlett_runtime::pg::memory_api::ensure_thread(&fx.pool, &scope, thread, "local").await?);
+        scarlett_runtime::pg::memory_api::save_messages(&fx.pool, &scope, &[
+            scarlett_runtime::pg::scarlett_memory::NewMessage {
+                id: message,
+                thread_id: thread,
+                resource_id: "local",
+                role: "user",
+                content: &json!({"format":2,"parts":[{"type":"text","text":message}]}).to_string(),
+                created_at: Some("2026-01-01T00:00:00Z"),
+            },
+        ]).await?;
     }
     let request = Request::builder()
         .extension(crate::connection_metadata::loopback())
-        .extension(crate::units::contract::ProjectScope::new(
-            MEMORY_TEST_ORG,
-            uuid::Uuid::parse_str(MEMORY_TEST_PROJECT)?,
-        ))
         .method(Method::POST)
         .uri("/api/agents/code-agent/threads/subscribe")
         .header(header::HOST, "localhost")

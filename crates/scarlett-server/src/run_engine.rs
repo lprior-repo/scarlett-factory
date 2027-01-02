@@ -116,11 +116,28 @@ fn restart_delay(restarts: u8, error: String) -> Result<Duration, String> {
 }
 
 #[derive(Clone, Debug)]
+pub(crate) enum ModelAvailability {
+    Unavailable,
+    Local(String),
+    CloudRequiresRunScope,
+}
+
+impl ModelAvailability {
+    fn refusal(&self) -> Option<&'static str> {
+        match self {
+            Self::Local(_) => None,
+            Self::Unavailable => Some("model unavailable"),
+            Self::CloudRequiresRunScope => Some("cloud workflow models require per-run destination authorization"),
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
 struct Settings {
     identity: Arc<RunIdentity>,
     jobs: u8,
     model_cost: i64,
-    model: Option<(String, String)>,
+    model: ModelAvailability,
 }
 
 fn read(name: &str) -> Option<String> {
@@ -163,7 +180,7 @@ pub(crate) fn configured_machine() -> Option<String> {
 
 fn settings(
     identity: Arc<RunIdentity>,
-    model: Option<(String, String)>,
+    model: ModelAvailability,
 ) -> Result<Settings, String> {
     let jobs = number("SCARLETT_RUN_ENGINE_JOBS", 2, 1, 16)? as u8;
     let model_cost = number(
@@ -183,7 +200,7 @@ fn settings(
 #[derive(Clone)]
 struct ServerPolicy {
     standard: StandardPolicy,
-    model: bool,
+    model_refusal: Option<&'static str>,
 }
 
 impl ServerPolicy {
@@ -213,8 +230,10 @@ impl Policy for ServerPolicy {
         }
         match request.kind.as_deref().unwrap_or("noop") {
             "noop" | "ask" | "workflow" | "process" => self.decided(request, Admission::Admit, 0),
-            "model" if !self.model => self.blocked(request, "model unavailable"),
-            "model" => self.standard.admit(view, request),
+            "model" => match self.model_refusal {
+                Some(reason) => self.blocked(request, reason),
+                None => self.standard.admit(view, request),
+            },
             "judge" => self.blocked(request, "judge unavailable"),
             "publish" => self.blocked(request, "publish unavailable"),
             _ => self.blocked(request, "unsupported step"),
@@ -321,7 +340,7 @@ async fn run(settings: Settings, pool: PgPool, stop: CancellationToken) -> Resul
             model_cost: settings.model_cost,
             approve_publish: false,
         },
-        model: settings.model.is_some(),
+        model_refusal: settings.model.refusal(),
     };
     let spaces = Rc::new(
         Workspaces::new(
@@ -334,7 +353,7 @@ async fn run(settings: Settings, pool: PgPool, stop: CancellationToken) -> Resul
         .await
         .map_err(|error| format!("run engine workspaces: {error}"))?
         .with_capabilities(Capabilities {
-            model: settings.model.is_some(),
+            model: policy.model_refusal.is_none(),
             judge: false,
         }),
     );
@@ -343,11 +362,11 @@ async fn run(settings: Settings, pool: PgPool, stop: CancellationToken) -> Resul
         .await
         .map_err(|error| format!("run engine heartbeat: {error}"))?;
     let model = match &settings.model {
-        Some((base, bearer)) => Some(
-            Model::new(base, bearer.clone(), pool.clone())
+        ModelAvailability::Local(base) => Some(
+            Model::new(base, "local".to_owned(), pool.clone())
                 .map_err(|error| format!("run engine model: {error}"))?,
         ),
-        None => None,
+        ModelAvailability::CloudRequiresRunScope | ModelAvailability::Unavailable => None,
     };
     let local_enabled = SettingsHostProcessPolicy::from_environment().local_provider_enabled();
     let resolver: Arc<dyn RunEnvironmentResolver> = Arc::new(PgConfigurationStore::new(
@@ -471,7 +490,7 @@ async fn worker_child(
 pub(crate) async fn start(
     pool: &PgPool,
     identity: Arc<RunIdentity>,
-    model: Option<(String, String)>,
+    model: ModelAvailability,
 ) -> Result<Option<Engine>, std::io::Error> {
     if !enabled(read) {
         set_shared(

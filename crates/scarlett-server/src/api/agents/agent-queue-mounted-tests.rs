@@ -736,9 +736,11 @@ async fn mounted_queue_recovery_redispatches_expired_work() -> TestResult {
     assert_eq!(project_id, PROJECT);
     assert_eq!(stored_status, "running");
     let scope = scope();
-
-    let crashed = crate::units::agent_controller::test_support::storage_at(&fixture.url);
     crate::units::agent_generate::expire_agent_queue(&fixture.pool, &scope, &durable_run).await?;
+    drop(first_request);
+    sqlx::query("UPDATE public.scarlett_agent_thread_leases SET expires_at=now() WHERE org_id=$1 AND project_id=$2 AND thread_id=$3 AND run_id=$4")
+        .bind(ORG).bind(PROJECT).bind(thread).bind(first_run).execute(&fixture.pool).await?;
+    let crashed = crate::units::agent_controller::test_support::storage_at(&fixture.url);
     let claimed = crate::units::agent_generate::recover_agent_queue_due(
         &crashed,
         Some(Extension(ProviderEndpointOverride {
@@ -778,7 +780,6 @@ async fn mounted_queue_recovery_redispatches_expired_work() -> TestResult {
         crate::units::agent_generate::recover_agent_queue_due(&crashed, None).await?,
         0
     );
-    drop(first_request);
     Ok(())
 }
 
@@ -841,8 +842,11 @@ async fn mounted_queue_recovery_rotates_run_id_with_a_suspended_approval() -> Te
     .execute(&fixture.pool)
     .await?;
 
-    let crashed = crate::units::agent_controller::test_support::storage_at(&fixture.url);
     crate::units::agent_generate::expire_agent_queue(&fixture.pool, &scope(), &durable_run).await?;
+    drop(first_request);
+    sqlx::query("UPDATE public.scarlett_agent_thread_leases SET expires_at=now() WHERE org_id=$1 AND project_id=$2 AND thread_id=$3 AND run_id=$4")
+        .bind(ORG).bind(PROJECT).bind(thread).bind(first_run).execute(&fixture.pool).await?;
+    let crashed = crate::units::agent_controller::test_support::storage_at(&fixture.url);
     let claimed = crate::units::agent_generate::recover_agent_queue_due(
         &crashed,
         Some(Extension(ProviderEndpointOverride {
@@ -885,7 +889,6 @@ async fn mounted_queue_recovery_rotates_run_id_with_a_suspended_approval() -> Te
             .await?,
         None
     );
-    drop(first_request);
     Ok(())
 }
 

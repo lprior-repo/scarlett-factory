@@ -451,7 +451,7 @@ exclude U-4 agent-api-routes:POST /workflows/:workflowId/resume
 exclude U-4 agent-api-routes:POST /workflows/:workflowId/resume-async
 exclude U-4 agent-api-routes:POST /workflows/:workflowId/resume-no-wait
 exclude U-4 agent-api-routes:POST /workflows/:workflowId/resume-stream
-ruling O-5 user 2027-01-02 Not applicable: policy statements and reference internals with no behaviour to build
+ruling O-5 user 2027-01-02 Not applicable: policy statements and implementation details with no standalone product behaviour
 exclude O-5 design:1.1
 exclude O-5 design:1.2
 exclude O-5 design:1.3

@@ -70,6 +70,11 @@ async fn receive(
     Ok(([("content-type", content_type)], body).into_response())
 }
 
+fn fixture_pull_url(headers: &HeaderMap, slug: &str, number: u64) -> Result<String, StatusCode> {
+    let host = headers.get("host").and_then(|value| value.to_str().ok()).ok_or(StatusCode::BAD_REQUEST)?;
+    Ok(format!("http://{host}/{slug}/pull/{number}"))
+}
+
 async fn create(
     State(root): State<PathBuf>,
     headers: HeaderMap,
@@ -94,7 +99,7 @@ async fn create(
     fs::write(root.join("accepted-head"), &oid).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     if !root.join("lose-response").exists() {
         return Ok(Json(
-            json!({"head":{"sha":oid},"number":43,"html_url":"https://github.com/example/replay-repo/pull/43"}),
+            json!({"head":{"sha":oid},"number":43,"html_url":fixture_pull_url(&headers, "example/replay-repo", 43)?}),
         ));
     }
     // The provider accepts the request, but its response is lost.
@@ -104,6 +109,7 @@ async fn create(
 async fn existing_pulls(
     State(root): State<PathBuf>,
     Query(query): Query<HashMap<String, String>>,
+    headers: HeaderMap,
 ) -> Result<Json<Value>, StatusCode> {
     let requested_state = query.get("state").map(String::as_str);
     if requested_state != Some("open") {
@@ -118,19 +124,19 @@ async fn existing_pulls(
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     let pulls = [
         json!({"number":43, "state":"open",
-            "html_url":"https://github.com/example/replay-repo/pull/43",
+            "html_url":fixture_pull_url(&headers, "example/replay-repo", 43)?,
             "head":{"ref":"work","sha":oid,"repo":{"full_name":"example/replay-repo"}},
             "base":{"ref":"main"}}),
         json!({"number":44, "state":"open",
-            "html_url":"https://github.com/example/replay-repo/pull/44",
+            "html_url":fixture_pull_url(&headers, "example/replay-repo", 44)?,
             "head":{"ref":"work","sha":oid,"repo":{"full_name":"example/replay-repo"}},
             "base":{"ref":"release"}}),
         json!({"number":45, "state":"open",
-            "html_url":"https://github.com/example/replay-repo/pull/45",
+            "html_url":fixture_pull_url(&headers, "example/replay-repo", 45)?,
             "head":{"ref":"preview","sha":oid,"repo":{"full_name":"example/replay-repo"}},
             "base":{"ref":"main"}}),
         json!({"number":46, "state":"closed",
-            "html_url":"https://github.com/example/replay-repo/pull/46",
+            "html_url":fixture_pull_url(&headers, "example/replay-repo", 46)?,
             "head":{"ref":"work","sha":oid,"repo":{"full_name":"example/replay-repo"}},
             "base":{"ref":"main"}}),
     ];
@@ -209,6 +215,45 @@ async fn pull_receipt_boot_migration_preserves_existing_receipts() -> TestResult
 }
 
 #[tokio::test]
+async fn mounted_gitlab_session_publishes_only_the_bound_head() -> TestResult {
+    let mut native = Native::new().await?;
+    let (mirror, pin) = seed_git(native.temp.path())?;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let address = listener.local_addr()?;
+    native.storage.integrations = &["gitlab"];
+    native.storage.gitlab = Some(Arc::new(crate::units::gitlab::DirectGitLab::new(
+        &format!("http://{address}/self-managed"), "fixture-token",
+    )?));
+    sqlx::query("UPDATE source_control_installations SET integration_id='gitlab',external_id='direct',provider_metadata=$1
+        WHERE id='7b000000-0000-4000-8000-000000000005'")
+        .bind(json!({"host":address.to_string(),"connection":{"type":"oauth","accessToken":"synthetic"}}))
+        .execute(&native.storage.pool).await?;
+    sqlx::query("UPDATE factory_project_source_control_connections SET integration_id='gitlab' WHERE installation_id='7b000000-0000-4000-8000-000000000005'")
+        .execute(&native.storage.pool).await?;
+    sqlx::query("UPDATE source_control_repositories SET slug='group/sub/repo',external_id='9901' WHERE id=$1::uuid")
+        .bind(REPOSITORY).execute(&native.storage.pool).await?;
+    native.mapping_repo_with_write(&mirror, &pin, ROW, "group/sub/repo", true)?;
+    let remote = native.temp.path().join("gitlab.git");
+    git(native.temp.path(), &["init", "--bare", "--template=", "gitlab.git"])?;
+    let server = Router::new()
+        .route("/self-managed/group/sub/repo.git/info/refs", get(receive))
+        .route("/self-managed/group/sub/repo.git/git-receive-pack", post(receive))
+        .with_state(remote.clone());
+    let task = tokio::spawn(async move { axum::serve(listener, server).await });
+    let router = native.router();
+    assert_eq!(start(&router).await?.0, StatusCode::OK);
+    let path = format!("/web/gitlab/projects/{LINK}/push");
+    let push = async |branch: &str| request(&router, Method::POST, &path,
+        Some(json!({"sessionId":PUBLIC,"branch":branch}))).await;
+    assert_eq!(push("main").await?.0, StatusCode::BAD_REQUEST);
+    assert_eq!(push("work").await?, (StatusCode::OK, json!({"pushed":true,"branch":"work"})));
+    assert_eq!(git(&remote, &["rev-parse", "refs/heads/work"])?, pin);
+    assert_eq!(git(&remote, &["branch", "--format=%(refname:short)"])?, "work");
+    task.abort();
+    Ok(())
+}
+
+#[tokio::test]
 async fn mounted_github_owned_session_commits_pushes_opens_and_subscribes() -> TestResult {
     publish_session(PublishFault::None).await
 }
@@ -266,6 +311,7 @@ async fn publish_session(fault: PublishFault) -> TestResult {
             listener.local_addr()?,
         )?,
     ));
+    let pull_url = format!("http://{}/example/replay-repo/pull/43", listener.local_addr()?);
     let upstream = Router::new()
         .route("/example/replay-repo.git/info/refs", get(receive))
         .route("/example/replay-repo.git/git-receive-pack", post(receive))
@@ -446,7 +492,7 @@ async fn publish_session(fault: PublishFault) -> TestResult {
         post("pr", pr.clone()).await?,
         (
             StatusCode::OK,
-            json!({"url":"https://github.com/example/replay-repo/pull/43"})
+            json!({"url":pull_url})
         )
     );
     // Replaying after a local response loss reuses the same PR and audit id.
@@ -475,7 +521,7 @@ async fn publish_session(fault: PublishFault) -> TestResult {
         .await?;
         assert_eq!(
             result,
-            json!({"number":43,"url":"https://github.com/example/replay-repo/pull/43"})
+            json!({"number":43,"url":pull_url})
         );
         assert!(completed);
         assert_eq!(receipt_audit, audit_id);
@@ -595,12 +641,15 @@ async fn recorded_actions_checkout_create(
     if root.join("lose-response").exists() {
         return Err(StatusCode::BAD_GATEWAY);
     }
-    Ok(Json(recorded_actions_checkout_reply("detailReply", &oid)))
+    let mut reply = recorded_actions_checkout_reply("detailReply", &oid);
+    reply["html_url"] = json!(fixture_pull_url(&headers, "actions/checkout", 2622)?);
+    Ok(Json(reply))
 }
 
 async fn recorded_actions_checkout_pulls(
     State(root): State<PathBuf>,
     Query(query): Query<HashMap<String, String>>,
+    headers: HeaderMap,
 ) -> Result<Json<Value>, StatusCode> {
     if query.get("state").map(String::as_str) != Some("open")
         || query.get("head").map(String::as_str) != Some("actions:fix-workflow-run-pin-check-v2")
@@ -615,7 +664,9 @@ async fn recorded_actions_checkout_pulls(
         .open(root.join("lookup-log"))
         .and_then(|mut log| writeln!(log, "{} {}", query["head"], query["base"]))
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    Ok(Json(recorded_actions_checkout_reply("listReply", &oid)))
+    let mut reply = recorded_actions_checkout_reply("listReply", &oid);
+    reply[0]["html_url"] = json!(fixture_pull_url(&headers, "actions/checkout", 2622)?);
+    Ok(Json(reply))
 }
 
 #[tokio::test]
@@ -644,6 +695,7 @@ async fn authentic_recorded_github_reply_reconciles_without_duplicate_post() -> 
             listener.local_addr()?,
         )?,
     ));
+    let pull_url = format!("http://{}/actions/checkout/pull/2622", listener.local_addr()?);
     let upstream = Router::new()
         .route("/actions/checkout.git/info/refs", get(receive))
         .route("/actions/checkout.git/git-receive-pack", post(receive))
@@ -713,7 +765,7 @@ async fn authentic_recorded_github_reply_reconciles_without_duplicate_post() -> 
             .await?;
     assert_eq!(
         saved.ok_or("missing reconciled result")?,
-        json!({"number":2622,"url":"https://github.com/actions/checkout/pull/2622"})
+        json!({"number":2622,"url":pull_url})
     );
     sqlx::query("ALTER TABLE audit_events DROP CONSTRAINT fixture_break_audit")
         .execute(&native.storage.pool)
@@ -723,7 +775,7 @@ async fn authentic_recorded_github_reply_reconciles_without_duplicate_post() -> 
             post("pr", pr.clone()).await?,
             (
                 StatusCode::OK,
-                json!({"url":"https://github.com/actions/checkout/pull/2622"})
+                json!({"url":pull_url})
             )
         );
     }
@@ -742,7 +794,7 @@ async fn authentic_recorded_github_reply_reconciles_without_duplicate_post() -> 
             .await?;
     assert_eq!(
         result,
-        json!({"number":2622,"url":"https://github.com/actions/checkout/pull/2622"})
+        json!({"number":2622,"url":pull_url})
     );
     assert!(completed);
     let actions: Vec<String> = sqlx::query_scalar(

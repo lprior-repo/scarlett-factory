@@ -128,6 +128,9 @@ async fn skill_detail(
         return error_parts(&parts, StatusCode::BAD_REQUEST, "Invalid skill name");
     };
     let identifier = query_value(&parts, "path").unwrap_or(name);
+    if !safe_relative_path(&identifier) {
+        return error_parts(&parts, StatusCode::BAD_REQUEST, "Invalid skill path");
+    }
     let lookup = identifier.clone();
     let outcome = registrations::read(storage, auth, id, move |checkout| {
         let catalog = catalog(checkout)?;
@@ -198,7 +201,13 @@ async fn reference_read(
     if !safe_relative_path(&reference) {
         return error_parts(&parts, StatusCode::BAD_REQUEST, "Invalid reference path");
     }
-    let identifier = query_value(&parts, "path").unwrap_or(name.clone());
+    let identifier = match query_value(&parts, "path") {
+        Some(path) => path,
+        None => name.clone(),
+    };
+    if !safe_relative_path(&identifier) {
+        return error_parts(&parts, StatusCode::BAD_REQUEST, "Invalid skill path");
+    }
     let requested_reference = reference.clone();
     let lookup = identifier.clone();
     let outcome = registrations::read(storage, auth, id, move |checkout| {

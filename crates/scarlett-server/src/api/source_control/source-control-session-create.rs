@@ -1,5 +1,5 @@
 use super::projects::is_uuid;
-use super::source_control_sessions::{LOCAL_TENANT, SESSION_COLUMNS, Session};
+use super::source_control_sessions::{SESSION_COLUMNS, Session};
 use chrono::{DateTime, Utc};
 use serde_json::{Map, Value};
 use sqlx::{PgConnection, PgExecutor, PgPool, Postgres, Transaction};
@@ -236,6 +236,8 @@ pub(super) enum DraftBinding {
 
 pub(super) async fn bind_draft(
     tx: &mut Transaction<'_, Postgres>,
+    org: &str,
+    user: &str,
     project: &str,
     session_id: &str,
     integrations: &[&str],
@@ -256,13 +258,13 @@ pub(super) async fn bind_draft(
         "SELECT 1 FROM projects WHERE id = $1::uuid AND org_id = $2 FOR SHARE",
     )
     .bind(project)
-    .bind(LOCAL_TENANT.org)
+    .bind(org)
     .fetch_optional(&mut **tx)
     .await?;
     if exists.is_none() {
         return Ok(DraftBinding::ProjectNotFound);
     }
-    let Some((repository_id, default_branch)) = draft_repository(tx, project, integrations).await?
+    let Some((repository_id, default_branch)) = draft_repository(tx, org, project, integrations).await?
     else {
         return Ok(DraftBinding::RepositoryMissing);
     };
@@ -270,8 +272,8 @@ pub(super) async fn bind_draft(
         session_id,
         project_repository_id: &repository_id,
         factory_project_id: project,
-        org_id: LOCAL_TENANT.org,
-        user_id: LOCAL_TENANT.user,
+        org_id: org,
+        user_id: user,
         branch: &branch,
         base_branch: &default_branch,
         title: None,
@@ -289,6 +291,7 @@ pub(super) async fn bind_draft(
 
 async fn draft_repository(
     conn: &mut PgConnection,
+    org: &str,
     project: &str,
     integrations: &[&str],
 ) -> sqlx::Result<Option<(String, String)>> {
@@ -306,7 +309,7 @@ async fn draft_repository(
          LIMIT 1 FOR SHARE OF pr, c, i, r",
     )
     .bind(project)
-    .bind(LOCAL_TENANT.org)
+    .bind(org)
     .bind(integrations)
     .fetch_optional(conn)
     .await

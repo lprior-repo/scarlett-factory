@@ -55,6 +55,7 @@ pub(super) async fn patch(
     pool: &PgPool,
     org: &str,
     user: &str,
+    project: Option<&str>,
     id: &str,
     patch: &Map<String, Value>,
     expected: Option<(u64, u64)>,
@@ -69,10 +70,12 @@ pub(super) async fn patch(
               ORDER BY s.role IS NOT DISTINCT FROM 'attached', s.created_at, s.id LIMIT 1) AS source_type \
              FROM factory_board_items b \
              JOIN projects p ON p.org_id = b.org_id AND p.id::text = b.factory_project_id \
-             WHERE b.org_id = $1 AND b.id = $2::uuid",
+             WHERE b.org_id = $1 AND b.id = $2::uuid
+               AND ($3::text IS NULL OR b.factory_project_id = $3)",
         )
         .bind(org)
         .bind(id)
+        .bind(project)
         .fetch_optional(pool)
         .await?;
         let Some(row) = row else {
@@ -114,7 +117,7 @@ pub(super) async fn patch(
         None
     };
     let parent_patch = patch.get("parentWorkItemId");
-    let relation_project = if parent_patch.is_some() && assignment.is_none() {
+    let relation_project = if parent_patch.is_some() && assignment.is_none() && project.is_none() {
         relation_scope(pool, org, id).await?
     } else {
         None
@@ -122,6 +125,7 @@ pub(super) async fn patch(
     let scope = assignment
         .as_ref()
         .map(|assignment| assignment.project.as_str())
+        .or(project)
         .or(relation_project.as_deref());
     let (_project_guard, mut tx) = if parent_patch.is_some() {
         let Some(project) = scope else {
@@ -536,6 +540,7 @@ mod tests {
                     pool,
                     "local",
                     "local",
+                    None,
                     CARD,
                     &fields,
                     Some(version),
@@ -596,6 +601,7 @@ mod tests {
                 &lab.pool,
                 "local",
                 "lewis",
+                None,
                 CARD,
                 &fields,
                 None,
@@ -618,6 +624,7 @@ mod tests {
                 &lab.pool,
                 "local",
                 "lewis",
+                None,
                 CARD,
                 &fields,
                 None,
@@ -645,7 +652,7 @@ mod tests {
         let Value::Object(map) = json!({"sessions": sessions}) else {
             return Err("patch must be a JSON object".into());
         };
-        Ok(patch(pool, "local", "lewis", CARD, &map, None, &HeaderMap::new()).await?)
+        Ok(patch(pool, "local", "lewis", None, CARD, &map, None, &HeaderMap::new()).await?)
     }
 
     #[tokio::test]

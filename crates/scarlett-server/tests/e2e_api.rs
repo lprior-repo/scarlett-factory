@@ -88,7 +88,7 @@ mod webfs;
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
-use e2e_support::{Call, Caller, Stack};
+use e2e_support::{Call, Caller, Reply, Stack};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -166,6 +166,10 @@ pub fn registered_operations() -> BTreeMap<(String, String), String> {
     found
 }
 
+fn operation_cases() -> impl Iterator<Item = &'static (&'static str, &'static str, Kind)> {
+    cases::CASES.iter().chain(bodies::ADDITIONAL_CASES)
+}
+
 #[test]
 fn every_registered_operation_has_a_case() {
     let registered = registered_operations();
@@ -174,8 +178,7 @@ fn every_registered_operation_has_a_case() {
         "registry parsed: {}",
         registered.len()
     );
-    let covered: BTreeSet<(String, String)> = cases::CASES
-        .iter()
+    let covered: BTreeSet<(String, String)> = operation_cases()
         .map(|(method, path, _)| ((*method).to_owned(), normalize(path)))
         .collect();
     let missing: Vec<&String> = registered
@@ -223,13 +226,13 @@ fn write_body(method: &str, template: &str) -> Option<Value> {
 }
 
 pub fn still_empty() -> Vec<String> {
-    cases::CASES
-        .iter()
+    operation_cases()
         .filter(|(method, path, kind)| {
             matches!(method, &"POST" | &"PUT" | &"PATCH")
                 && matches!(kind, Kind::Write | Kind::Stream)
                 && bodies::body(method, &normalize(path)).is_none()
                 && flows::body(method, &normalize(path)).is_none()
+                && bodies::raw_body(method, &normalize(path)).is_none()
         })
         .map(|(method, path, _)| format!("{method} {path}"))
         .collect()
@@ -241,7 +244,8 @@ fn every_write_has_a_real_body_or_an_explicit_empty_body_step() {
         .into_iter()
         .filter(|label| {
             let (method, path) = label.split_once(' ').unwrap_or_default();
-            !flows::no_body(method, path) && !flows::empty_json(method, path)
+            !bodies::no_body(method, &normalize(path))
+                && !flows::no_body(method, path) && !flows::empty_json(method, path)
         })
         .collect();
     assert!(
@@ -256,6 +260,7 @@ enum Expected {
     Json(u16),
     Html,
     Event,
+    Empty,
     Error(u16, &'static str, String),
 }
 
@@ -266,7 +271,33 @@ fn expected(method: &str, path: &str, id: &str) -> anyhow::Result<Expected> {
     Ok(match (method, path) {
         ("GET", "/swagger-ui") => Html,
         ("POST", "/web/factory/projects") => Json(201),
+        ("GET", "/web/factory/projects/*/cost-approvals" | "/web/factory/projects/*/cost-budgets"
+            | "/web/factory/projects/*/cost-routing" | "/web/factory/projects/*/events"
+            | "/web/factory/projects/*/routing-recommendations") => Json(200),
+        ("POST", "/web/factory/projects/*/cost-approvals/*/approve" | "/web/factory/projects/*/cost-approvals/*/dismiss") => not_found("approval_not_found"),
+        ("POST", "/web/factory/projects/*/routing-recommendations/*/approve" | "/web/factory/projects/*/routing-recommendations/*/dismiss") => not_found("recommendation_not_found"),
+        ("POST" | "PUT" | "DELETE", "/web/factory/projects/*/cost-budgets" | "/web/factory/projects/*/cost-budgets/*") => Json(200),
         (_, route) if route.starts_with("/web/factory/projects/*") => not_found("Project not found"),
+        ("GET", "/api/v1/classifiers" | "/api/v1/classifiers/*" | "/api/v1/classifiers/by-name/*"
+            | "/api/v1/gateways" | "/api/memory/configurations") => Json(200),
+        ("POST", "/api/v1/classifiers") => Json(201),
+        ("POST", "/api/v1/classifiers/*/classify" | "/api/agents/*/prepare") => Json(200),
+        ("DELETE", "/api/v1/classifiers/*") => Expected::Empty,
+        ("POST", "/api/background-tasks/*/resume") => not_found("Background task not found"),
+        ("POST", "/api/v1/responses") => not_found("Agent with id missing-sweep-agent not found"),
+        ("PUT", "/api/v1/insights/queries/*") => run_api_missing("Saved query not found."),
+        ("POST", "/api/datasets/*/experiments/*/cancel") => not_found(&format!("Experiment not found: {id}")),
+        ("POST", "/api/tool-providers/*/tools/*/execute") => not_found("Provider not found"),
+        ("POST", "/api/editor/builder/registries/*/install") => not_found("Registry not found"),
+        ("POST", "/api/editor/workflow-builder/stream") => not_found("Workflow builder is not enabled"),
+        ("POST", "/api/processors/*/execute") => not_found("Processor not found"),
+        ("POST", "/api/tools/*/execute") => not_found("Tool not found"),
+        ("POST", "/api/v1/completions") => Error(400, "/errors/0/detail", "unknown model provider 'missing-provider'".into()),
+        ("POST", "/api/v1/conversations" | "/api/scores" | "/api/v1/insights/execute"
+            | "/api/v1/health/diagnostics" | "/api/v1/models/*/test" | "/api/v1/providers/test") => Json(200),
+        ("POST", "/api/v1/insights/queries") => Json(201),
+        ("PUT", "/api/v1/mcp-servers/*") => run_api_missing(&format!("mcp server not found: {id}")),
+        ("PUT", "/web/user-sessions/*/visibility") => not_found("Session not found"),
         ("DELETE", "/api/v1/auth/sessions/*") => run_api_missing("Auth session not found."),
         ("POST", "/api/v1/providers/*/credentials/test") => run_api_missing(&format!("Provider not found: {id}")),
         ("GET" | "DELETE", "/api/v1/environments/*") => run_api_missing(&format!("environment not found: {id}")),
@@ -324,10 +355,15 @@ fn expected(method: &str, path: &str, id: &str) -> anyhow::Result<Expected> {
 
 impl Expected {
     fn check_headers(&self, response: &rig_reqwest::reqwest::Response) -> anyhow::Result<()> {
+        if matches!(self, Self::Empty) {
+            anyhow::ensure!(response.status().as_u16() == 204, "expected 204, got {}", response.status());
+            return Ok(());
+        }
         let (status, mime) = match self {
             Self::Json(status) | Self::Error(status, _, _) => (*status, "application/json"),
             Self::Html => (200, "text/html"),
             Self::Event => (200, "text/event-stream"),
+            Self::Empty => return Ok(()),
         };
         let actual = response.status().as_u16();
         anyhow::ensure!(actual == status, "expected {status}, got {actual}");
@@ -357,8 +393,17 @@ impl Expected {
                     && event["type"] != "error", "invalid SSE event");
             }
             Self::Html => anyhow::ensure!(call.text.contains("<html"), "missing HTML document"),
+            Self::Empty => anyhow::ensure!(call.bytes.is_empty(), "expected empty response"),
             Self::Json(_) => {
                 anyhow::ensure!(!call.json.is_null() && call.json.get("error").is_none(), "expected JSON success");
+                match path {
+                    "/api/v1/classifiers" | "/api/v1/gateways" => anyhow::ensure!(call.json["data"].is_array(), "missing data array"),
+                    "/api/memory/configurations" => anyhow::ensure!(call.json["configurations"][0]["agentId"] == "code-agent", "missing built-in memory configuration"),
+                    _ => {}
+                }
+                if path == "/api/v1/classifiers" && matches!(self, Self::Json(201)) {
+                    anyhow::ensure!(call.json["name"] == "sweep-priority" && call.json["labels"] == json!(["normal", "urgent"]), "wrong classifier: {}", call.text);
+                }
                 if path == "/api/v1/health" {
                     anyhow::ensure!(call.json == json!({"status":"ok"}), "invalid health response");
                 }
@@ -368,23 +413,86 @@ impl Expected {
     }
 }
 
-async fn sweep_one(stack: &Stack, caller: &Caller, method: &str, template: &str, kind: Kind) -> anyhow::Result<()> {
+#[derive(Default)]
+struct SweepState {
+    classifier_id: Option<String>,
+    budget_id: Option<String>,
+    budget_revision: Option<i64>,
+}
+
+async fn sweep_one(stack: &Stack, project: Uuid, state: &mut SweepState, method: &str, template: &str, kind: Kind) -> anyhow::Result<()> {
+    let caller = &Caller::project(project);
     let normalized = normalize(template);
     let id = if normalized.starts_with("/api/v1/runs/*") || normalized.starts_with("/api/v1/sessions/*") {
         "00000000000000000000000000".to_owned()
     } else {
         Uuid::new_v4().to_string()
     };
-    let path = fill(template, &id);
-    let body = match (method, normalized.as_str()) {
+    let mut path = match normalized.as_str() {
+        "/api/v1/classifiers/by-name/*" => fill(template, "sweep-priority"),
+        "/api/v1/classifiers/*" | "/api/v1/classifiers/*/classify" => {
+            fill(template, state.classifier_id.as_deref().ok_or_else(|| anyhow::anyhow!("classifier fixture was not created"))?)
+        }
+        "/api/agents/*/prepare" => fill(template, "sweep"),
+        "/web/factory/projects/*/cost-budgets/*" => {
+            let budget = state.budget_id.as_deref().ok_or_else(|| anyhow::anyhow!("budget fixture was not created"))?;
+            format!("/web/factory/projects/{project}/cost-budgets/{budget}")
+        }
+        _ if bodies::project_case(method, &normalized) => {
+            let project = project.to_string();
+            let mut values = [project.as_str(), id.as_str()].into_iter();
+            template.split('/').map(|segment| {
+                if segment.starts_with(':') { values.next().unwrap_or(segment) } else { segment }
+            }).collect::<Vec<_>>().join("/")
+        }
+        _ => fill(template, &id),
+    };
+    let raw = bodies::raw_body(method, &normalized);
+    if normalized == "/api/v1/runs/*/sandbox/file" && raw.is_some() {
+        path.push_str("?path=sweep.txt");
+    }
+    let capture = normalized == "/api/v1/runs/*/artifacts/content/*" && raw.is_some();
+    if capture {
+        path = format!("/api/v1/runs/{id}/artifacts/content/{}", "0".repeat(64));
+    }
+    let mut body = match (method, normalized.as_str()) {
         ("POST", "/api/v1/environments" | "/api/v1/automations") => flows::created_body(method, &normalized),
         _ => write_body(method, template).or_else(|| flows::empty_json(method, template).then(|| json!({}))),
     };
-    let want = expected(method, &normalized, &id)?;
-    let signed = stack.stream_response(caller, method, &path, body.as_ref());
+    if normalized == "/web/factory/projects/*/cost-budgets/*" {
+        let revision = state.budget_revision.ok_or_else(|| anyhow::anyhow!("budget revision missing"))?;
+        if let Some(input) = body.as_mut() {
+            input["expectedRevision"] = json!(revision);
+        }
+    }
+    if normalized == "/api/v1/classifiers/*/classify" {
+        stack.provider().script([Reply::text(r#"{"label":"urgent"}"#)]);
+    }
+    let want = if normalized == "/api/stored/skills/*/publish" {
+        let skill = stack.home().join("sweep-skill");
+        Expected::Error(400, "/error", format!("skillPath does not exist on the server filesystem: {}. Create the skill directory (with a SKILL.md) before publishing, or use a skill that was materialized to disk.", skill.display()))
+    } else if capture {
+        Expected::Error(403, "/errors/0/detail", "Access denied.".into())
+    } else {
+        expected(method, &normalized, &id)?
+    };
+    let signed = async {
+        if let Some(bytes) = raw {
+            return Ok(stack.build_request(caller, method, &path, Some(bytes.to_vec()), "application/octet-stream", &[])?.send().await?);
+        }
+        if method != "GET" && bodies::project_case(method, &normalized) {
+            let bytes = body.as_ref().map(serde_json::to_vec).transpose()?;
+            return Ok(stack.build_request(caller, method, &path, bytes, "application/json", &[("idempotency-key", &id)])?.send().await?);
+        }
+        stack.stream_response(caller, method, &path, body.as_ref()).await
+    };
     let anonymous = async {
         if matches!(kind, Kind::Read | Kind::Write | Kind::Stream | Kind::Upstream501(_)) {
-            let (status, _) = stack.probe_headers(&Caller::Anonymous, method, &path, body.as_ref()).await?;
+            let status = if let Some(bytes) = raw {
+                stack.build_request(&Caller::Anonymous, method, &path, Some(bytes.to_vec()), "application/octet-stream", &[])?.send().await?.status().as_u16()
+            } else {
+                stack.probe_headers(&Caller::Anonymous, method, &path, body.as_ref()).await?.0
+            };
             anyhow::ensure!(matches!(status, 401 | 403), "anonymous response {status}");
         }
         Ok::<_, anyhow::Error>(())
@@ -404,6 +512,54 @@ async fn sweep_one(stack: &Stack, caller: &Caller, method: &str, template: &str,
         stack.complete_response(method, &path, response).await?
     };
     want.check_body(&call, &path)?;
+    match (method, normalized.as_str()) {
+        ("POST", "/api/v1/classifiers") => {
+            let id = call.json["id"].as_str().ok_or_else(|| anyhow::anyhow!("missing classifier id"))?;
+            state.classifier_id = Some(Uuid::parse_str(id)?.to_string());
+        }
+        ("GET", "/api/v1/classifiers/*" | "/api/v1/classifiers/by-name/*") => {
+            anyhow::ensure!(call.json["id"].as_str() == state.classifier_id.as_deref(), "wrong classifier: {}", call.text);
+        }
+        ("POST", "/api/v1/classifiers/*/classify") => {
+            anyhow::ensure!(call.json["classifier_id"].as_str() == state.classifier_id.as_deref()
+                && call.json["label"] == "urgent", "wrong classification: {}", call.text);
+        }
+        ("DELETE", "/api/v1/classifiers/*") => {
+            let missing = stack.get(caller, &path).await?;
+            anyhow::ensure!(missing.status == 404 && missing.json["errors"][0]["detail"] == "Classifier not found", "deleted classifier still available: {}", missing.text);
+        }
+        ("POST", "/web/factory/projects/*/cost-budgets") => {
+            let budget = &call.json["budgets"][0];
+            anyhow::ensure!(budget["limit"] == "3000", "wrong created budget: {}", call.text);
+            let id = budget["budgetId"].as_str().ok_or_else(|| anyhow::anyhow!("missing budget id"))?;
+            state.budget_id = Some(Uuid::parse_str(id)?.to_string());
+            state.budget_revision = call.json["revision"].as_i64();
+        }
+        ("PUT", "/web/factory/projects/*/cost-budgets/*") => {
+            let budget = &call.json["budgets"][0];
+            anyhow::ensure!(budget["budgetId"].as_str() == state.budget_id.as_deref()
+                && budget["limit"] == "4000", "wrong updated budget: {}", call.text);
+            state.budget_revision = call.json["revision"].as_i64();
+        }
+        ("DELETE", "/web/factory/projects/*/cost-budgets/*") => {
+            anyhow::ensure!(call.json["budgets"].as_array().is_some_and(Vec::is_empty), "deleted budget is still visible: {}", call.text);
+        }
+        ("GET", route) if bodies::project_case(method, route) => {
+            let field = match route.rsplit('/').next() {
+                Some("cost-approvals") => "approvals",
+                Some("cost-budgets") => "budgets",
+                Some("cost-routing") => "entries",
+                Some("events") => "events",
+                _ => "recommendations",
+            };
+            anyhow::ensure!(call.json[field].is_array(), "missing {field} array: {}", call.text);
+        }
+        ("POST", "/api/agents/*/prepare") => {
+            anyhow::ensure!(call.json["runId"].is_string()
+                && call.json["workflowInput"]["messages"] == "Summarize this work item", "wrong prepared turn: {}", call.text);
+        }
+        _ => {}
+    }
     if !matches!(want, Expected::Error(..)) {
         call.confirm();
     }
@@ -433,10 +589,11 @@ async fn every_operation_answers_signed_in_and_signed_out() -> anyhow::Result<()
     .execute(stack.pool())
     .await?;
     let mut failures = Vec::new();
-    let environment = ("POST", "/api/v1/environments", Kind::Write);
-    let ordered = std::iter::once(&environment).chain(cases::CASES.iter().filter(|case| **case != environment));
+    static ENVIRONMENT: (&str, &str, Kind) = ("POST", "/api/v1/environments", Kind::Write);
+    let ordered = std::iter::once(&ENVIRONMENT).chain(operation_cases().filter(|case| **case != ENVIRONMENT));
+    let mut state = SweepState::default();
     for &(method, template, kind) in ordered {
-        let attempt = sweep_one(&stack, &signed_in, method, template, kind);
+        let attempt = sweep_one(&stack, project, &mut state, method, template, kind);
         match tokio::time::timeout(STREAM_WINDOW, attempt).await {
             Ok(Ok(())) => {}
             Ok(Err(error)) => failures.push(format!("{method} {template}: {error}")),

@@ -34,8 +34,7 @@ impl ModelDirectory for StaticModels {
     }
 }
 use super::runtime::{
-    ReserveTurnError, StartTurnWriterError, TurnRuntimes, TurnWriter, forward_turn_events, replay,
-    writer_sink,
+    ReserveTurnError, StartTurnWriterError, TurnRuntimes, TurnWriter, forward_turn_events, writer_sink,
 };
 use super::{
     ApiError, RunDirectory, Scope, SessionDetail, SessionEvent, SessionStore, Ulid,
@@ -291,10 +290,7 @@ impl SessionService {
         let (sender, receiver) = mpsc::channel(1024);
         let store = self.store.clone();
         crate::queue_workers::QUEUE.track("session event forwarding", async move {
-            let mut next = start;
-            if replay(&scope, &session_id, None, &store, &sender, &mut next).await {
-                super::runtime::forward_events(scope, session_id, store, live, sender, next).await;
-            }
+            super::runtime::forward_events(scope, session_id, store, live, sender, start).await;
         });
         Ok(axum::response::sse::Sse::new(ReceiverStream::new(receiver))
             .keep_alive(axum::response::sse::KeepAlive::default())
@@ -401,20 +397,8 @@ impl SessionService {
         let store = self.store.clone();
         let stream_turn_id = turn_id.clone();
         crate::queue_workers::QUEUE.track("session event forwarding", async move {
-            let mut next = replay_from;
-            if replay(
-                &scope,
-                &session_id,
-                Some(&stream_turn_id),
-                &store,
-                &sender,
-                &mut next,
-            )
-            .await
-            {
-                forward_turn_events(scope, session_id, stream_turn_id, store, live, sender, next)
-                    .await;
-            }
+            forward_turn_events(scope, session_id, stream_turn_id, store, live, sender, replay_from)
+                .await;
         });
         let mut response = axum::response::sse::Sse::new(ReceiverStream::new(receiver))
             .keep_alive(axum::response::sse::KeepAlive::default())

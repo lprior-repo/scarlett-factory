@@ -26,9 +26,9 @@ pub(crate) fn test_request(method: &'static str, url: &str, body: Option<serde_j
 }
 
 #[cfg(test)]
-pub(crate) fn test_stream(url: &str, body: serde_json::Value, project: &str) -> Option<impl Future<Output = Result<Vec<crate::screens::agent_builder::StreamEvent>, crate::screens::agent_builder::ClientError>>> {
+pub(crate) fn test_stream(url: &str, body: serde_json::Value, project: Option<&str>) -> Option<impl Future<Output = Result<Vec<crate::screens::agent_builder::StreamEvent>, crate::screens::agent_builder::ClientError>>> {
     let transport = TEST_TRANSPORT.with(|slot| slot.borrow().clone())?;
-    Some(transport.stream(crate::screens::agent_builder::RequestSpec { method: "POST", url: url.to_owned(), body: Some(body), project_id: Some(project.to_owned()) }))
+    Some(transport.stream(crate::screens::agent_builder::RequestSpec { method: "POST", url: url.to_owned(), body: Some(body), project_id: project.map(str::to_owned) }))
 }
 
 #[cfg(test)]
@@ -200,10 +200,13 @@ pub(crate) async fn post_for_project<T: DeserializeOwned>(
 
 pub(crate) async fn thread_request<T: DeserializeOwned>(
     request: gloo_net::http::RequestBuilder,
+    project: &str,
     thread: &str,
     body: Option<&serde_json::Value>,
 ) -> Result<T, ApiError> {
+    let (name, project) = project_header(project)?;
     let request = request
+        .header(name, project)
         .header("accept", "application/json")
         .header("x-scarlett-thread", thread);
     let response = match body {
@@ -228,8 +231,20 @@ pub(crate) async fn put<T: DeserializeOwned>(
     url: &str,
     data: &impl Serialize,
 ) -> Result<T, ApiError> {
+    put_for_project(url, data, None).await
+}
+
+pub(crate) async fn put_for_project<T: DeserializeOwned>(
+    url: &str,
+    data: &impl Serialize,
+    project: Option<&str>,
+) -> Result<T, ApiError> {
+    #[cfg(test)]
+    if let Some(response) = test_request("PUT", url, serde_json::to_value(data).ok(), project) {
+        return test_decode(response).await;
+    }
     decode(
-        Request::put(url)
+        scoped(Request::put(url), project)
             .header("accept", "application/json")
             .json(data)?
             .send()

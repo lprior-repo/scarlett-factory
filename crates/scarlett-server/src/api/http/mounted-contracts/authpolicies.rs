@@ -160,6 +160,7 @@ async fn post_json_text(
         .header(header::HOST, "localhost")
         .header(header::ORIGIN, "http://localhost")
         .header(header::CONTENT_TYPE, "application/json")
+        .header("x-scarlett-project", V1_PROJECT)
         .body(Body::from(body))?;
     let response = timeout(Duration::from_secs(30), router.clone().oneshot(request)).await??;
     let status = response.status();
@@ -257,7 +258,7 @@ async fn mounted_permission_patterns_and_roles_require_loopback() -> TestResult 
         let bytes = to_bytes(response.into_body(), 16 * 1024 * 1024).await?;
         assert_eq!(
             serde_json::from_slice::<Value>(&bytes)?,
-            json!({"error": "unauthorized"}),
+            json!({"error": "Authentication required."}),
             "{method} {path}"
         );
     }
@@ -632,7 +633,8 @@ async fn mounted_credentials_schema_errors_never_quote_values() -> TestResult {
 
 #[tokio::test]
 async fn mounted_responses_keep_the_upstream_parser_text() -> TestResult {
-    let router = databaseless_app();
+    let fx = fixture().await?;
+    let router = router_for(&fx).await?;
     let (status, text) =
         post_json_text(&router, "/api/v1/responses", b"{\"input\":hello}".to_vec()).await?;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{text}");

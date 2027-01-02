@@ -770,6 +770,7 @@ pub(super) async fn prepare_signal_binding_in(
 pub(in crate::units) enum TurnAccess {
     Controller,
     RunApiInteractive,
+    ExperimentTrial,
 }
 
 #[derive(Clone, Copy)]
@@ -802,7 +803,8 @@ async fn resolve_binding_for(
 ) -> Result<Option<SignalBinding>, CreateError> {
     let pool = &storage.pool;
     let integrations = storage.integrations;
-    let resource = if identity.project == LOCAL {
+    let controller = identity.access == TurnAccess::Controller;
+    let resource = if controller {
         authorize(
             pool,
             integrations,
@@ -830,6 +832,7 @@ async fn resolve_binding_for(
         }
         project
     };
+    let live_thread = live.is_some();
     let thread = match live {
         Some(binding) => binding.thread,
         None => {
@@ -846,40 +849,30 @@ async fn resolve_binding_for(
             row.id
         }
     };
-    if identity.project != LOCAL && (thread != session_id || resource != identity.project) {
+    if !controller && (thread != session_id || resource != identity.project) {
         return Err(CreateError::Denied);
     }
-    if identity.project == LOCAL {
-        model_context::check_authority(
-            pool,
-            LOCAL,
-            model_context::Address {
-                session: session_id,
-                resource: &resource,
-                thread: &thread,
-            },
-            integrations,
-        )
-        .await??;
-    } else {
-        let ownership = match identity.access {
-            TurnAccess::Controller => model_context::BindingOwnership::WorkItem,
-            TurnAccess::RunApiInteractive => model_context::BindingOwnership::RunApiInteractive,
-        };
-        model_context::check_run_api_authority_for(
-            pool,
-            identity.org,
-            identity.principal,
-            model_context::Address {
-                session: session_id,
-                resource: &resource,
-                thread: &thread,
-            },
-            integrations,
-            ownership,
-        )
-        .await??;
+    if let Some(scope) = scope.filter(|_| live_thread)
+        && !crate::units::session_reads::thread_row_in(pool, &thread, scope)
+            .await?
+            .is_some_and(|row| row.resource_id.as_deref() == Some(resource.as_str()))
+    {
+        return Err(CreateError::Denied);
     }
+    let ownership = match identity.access {
+        TurnAccess::Controller => model_context::BindingOwnership::WorkItem,
+        TurnAccess::RunApiInteractive => model_context::BindingOwnership::RunApiInteractive,
+        TurnAccess::ExperimentTrial => model_context::BindingOwnership::ExperimentTrial,
+    };
+    model_context::check_run_api_authority_for(
+        pool,
+        identity.org,
+        identity.principal,
+        model_context::Address { session: session_id, resource: &resource, thread: &thread },
+        integrations,
+        ownership,
+    )
+    .await??;
     Ok(Some(SignalBinding { resource, thread }))
 }
 
@@ -906,7 +899,13 @@ pub(in crate::units) async fn resume_session_for<'a>(
     session_id: &str,
     identity: TurnIdentity<'_>,
 ) -> Result<Option<&'a mut Session>, CreateError> {
-    resume_bound_session(sessions, storage, session_id, identity, None).await
+    let scope = if identity.access == TurnAccess::Controller && identity.project != LOCAL {
+        let project = uuid::Uuid::parse_str(identity.project).map_err(|_| CreateError::Denied)?;
+        Some(ProjectScope::new(identity.org, project))
+    } else {
+        None
+    };
+    resume_bound_session(sessions, storage, session_id, identity, scope.as_ref()).await
 }
 
 async fn resume_bound_session<'a>(
@@ -1194,6 +1193,7 @@ fn error_response(error: CreateError, headers: &HeaderMap) -> Response {
     native_json(status, json!({"error":message}), headers)
 }
 
+#[cfg(test)]
 pub(in crate::units) async fn handle(
     registry: &Registry,
     storage: &ProjectReads,
@@ -1202,6 +1202,23 @@ pub(in crate::units) async fn handle(
     removed_scope: bool,
     headers: &HeaderMap,
     scope: Option<&ProjectScope>,
+) -> Response {
+    let auth = crate::units::request_auth::RequestAuth {
+        org_id: LOCAL.to_owned(), user_id: LOCAL.to_owned(), project_id: None,
+    };
+    handle_as(registry, storage, controller, body, removed_scope, headers, scope, &auth, None).await
+}
+
+pub(in crate::units) async fn handle_as(
+    registry: &Registry,
+    storage: &ProjectReads,
+    controller: &str,
+    body: Option<&Value>,
+    removed_scope: bool,
+    headers: &HeaderMap,
+    scope: Option<&ProjectScope>,
+    auth: &crate::units::request_auth::RequestAuth,
+    principal: Option<&crate::units::contract::ApiPrincipal>,
 ) -> Response {
     if removed_scope {
         return native_json(
@@ -1218,6 +1235,21 @@ pub(in crate::units) async fn handle(
         Ok(create) => create,
         Err(issues) => return super::invalid_body_response(issues, headers),
     };
+    let draft_scope = match create.factory_project {
+        Some(project) => {
+            let Ok(project_id) = uuid::Uuid::parse_str(project) else {
+                return error_response(CreateError::ProjectNotFound, headers);
+            };
+            if scope.is_some_and(|scope| scope.project_id() != project_id)
+                || principal.is_some_and(|principal| !principal.allows_project(project_id))
+            {
+                return error_response(CreateError::ProjectNotFound, headers);
+            }
+            Some(ProjectScope::new(&auth.org_id, project_id))
+        }
+        None => None,
+    };
+    let scope = draft_scope.as_ref().or(scope);
     let requested_resource = create.resource.filter(|resource| !resource.is_empty());
     let addressed = (!create.id.is_empty())
         .then_some(create.id)
@@ -1241,18 +1273,29 @@ pub(in crate::units) async fn handle(
                 .flatten()
                 .map(|session| session.resource.clone())
         };
-        let resolved = match authorize(
-            &storage.pool,
-            integrations,
-            addressed,
-            requested_resource,
-            live_resource.as_deref(),
-            scope,
-        )
-        .await
-        {
-            Ok(resolved) => resolved,
-            Err(error) => return error_response(error, headers),
+        let resolved = if let (Some(scope), Some(id)) = (scope, addressed) {
+            match authorize_scoped_create(
+                &storage.pool,
+                integrations,
+                id,
+                requested_resource,
+                live_resource.as_deref(),
+                scope,
+                &auth.user_id,
+                create.factory_project.is_some(),
+            )
+            .await
+            {
+                Ok(resolved) => resolved,
+                Err(error) => return error_response(error, headers),
+            }
+        } else {
+            match authorize(
+                &storage.pool, integrations, addressed, requested_resource, live_resource.as_deref(), scope,
+            ).await {
+                Ok(resolved) => resolved,
+                Err(error) => return error_response(error, headers),
+            }
         };
         let sessions = registry.shard(binding_key).lock().await;
         let current_resource = (addressed == Some(binding_key))
@@ -1266,11 +1309,15 @@ pub(in crate::units) async fn handle(
     };
     let id = create.id;
     let live = sessions.get(id);
-    let resource = create
-        .resource
+    let resource = create.resource
         .or_else(|| live.map(|session| session.resource.as_str()))
         .or(resolved.as_deref())
-        .unwrap_or(id);
+        .unwrap_or_else(|| create.factory_project.map_or(id, |_| auth.user_id.as_str()));
+    if let Some(project) = create.factory_project
+        && resource != auth.user_id && resource != project
+    {
+        return error_response(CreateError::Denied, headers);
+    }
     let thread = match attach(
         &storage.pool,
         &create,
@@ -1279,6 +1326,7 @@ pub(in crate::units) async fn handle(
         &registry.build_model,
         integrations,
         scope,
+        auth,
     )
     .await
     {
@@ -1373,6 +1421,39 @@ async fn authorize(
     Ok(resolved)
 }
 
+async fn authorize_scoped_create(
+    pool: &PgPool,
+    integrations: &[&str],
+    session: &str,
+    requested: Option<&str>,
+    live: Option<&str>,
+    scope: &ProjectScope,
+    principal: &str,
+    bind_project: bool,
+) -> Result<Option<String>, CreateError> {
+    use crate::units::session_reads::{guarded_session_resource_for_request, session_scope_allows};
+
+    if !session_scope_allows(pool, session, scope, principal).await? {
+        return Err(CreateError::Denied);
+    }
+    if bind_project {
+        return Ok(None);
+    }
+    let personal_attachment = live.is_none() && requested == Some(LOCAL) && principal == LOCAL;
+    if let Some(resource) =
+        guarded_session_resource_for_request(pool, session, integrations, live, Some(scope)).await?
+    {
+        if requested.is_some_and(|target| target != resource) && !personal_attachment {
+            return Err(CreateError::Denied);
+        }
+        return Ok(Some(resource));
+    }
+    if personal_attachment {
+        return Ok(None);
+    }
+    Err(CreateError::Denied)
+}
+
 async fn authorize_on(
     connection: &mut PgConnection,
     integrations: &[&str],
@@ -1405,14 +1486,14 @@ async fn attach(
     model: &str,
     integrations: &[&str],
     scope: Option<&ProjectScope>,
+    auth: &crate::units::request_auth::RequestAuth,
 ) -> Result<String, CreateError> {
     if let Some(session) = live {
-        session_attach::check_session_resource(&session.resource, create.id, create.resource)?;
+        session_attach::check_session_resource(&session.resource, create.id, Some(resource))?;
     }
     let mut tx = pool.begin().await?;
-    let thread = attach_thread(&mut tx, create, live, resource, model, scope).await?;
     if let Some(project) = create.factory_project {
-        match bind_draft(&mut tx, project, create.id, integrations).await? {
+        match bind_draft(&mut tx, &auth.org_id, &auth.user_id, project, create.id, integrations).await? {
             DraftBinding::Bound => {}
             DraftBinding::ProjectNotFound => return Err(CreateError::ProjectNotFound),
             DraftBinding::RepositoryMissing => return Err(CreateError::ProjectRepositoryMissing),
@@ -1420,12 +1501,14 @@ async fn attach(
             DraftBinding::InvalidSessionId => return Err(CreateError::InvalidDraftSessionId),
         }
     }
+    let thread = attach_thread(&mut tx, create, live, resource, model, scope, auth).await?;
     if create.factory_project.is_some()
         || (live.is_none() && !create.id.is_empty() && !resource.is_empty())
     {
-        model_context::check_authority_on(
+        model_context::check_authority_for_on(
             &mut tx,
-            LOCAL,
+            &auth.org_id,
+            &auth.user_id,
             model_context::Address {
                 session: create.id,
                 resource,
@@ -1446,6 +1529,7 @@ async fn attach_thread(
     resource: &str,
     model: &str,
     scope: Option<&ProjectScope>,
+    auth: &crate::units::request_auth::RequestAuth,
 ) -> Result<String, CreateError> {
     let tags = live.map_or(&create.tags, |session| &session.tags);
     let requested = create
@@ -1459,10 +1543,11 @@ async fn attach_thread(
     if let Some(item) = create.work_item {
         let found = sqlx::query_scalar::<_, bool>(
             "SELECT true FROM factory_work_items
-             WHERE org_id = 'local' AND factory_project_id = $1 AND id::text = $2 FOR SHARE",
+             WHERE org_id = $3 AND factory_project_id = $1 AND id::text = $2 FOR SHARE",
         )
         .bind(create.factory_project)
         .bind(item)
+        .bind(&auth.org_id)
         .fetch_optional(&mut *conn)
         .await?;
         if found.is_none() {
@@ -1479,15 +1564,27 @@ async fn attach_thread(
             return Err(CreateError::Conflict);
         }
     }
+    if let Some(row) = candidate.as_ref().filter(|_| scope.is_some())
+        && row.metadata.get("factorySessionId").and_then(Value::as_str)
+            .is_some_and(|session| session != create.id)
+    {
+        return Err(CreateError::Denied);
+    }
     let (thread, create_thread) = plan_thread(candidate, requested, live, resource)?;
     if !create_thread {
         return thread.ok_or(CreateError::Denied);
     }
-    let mut metadata = thread_metadata(tags.clone(), "scarlett-code", model);
+    let owner = if create.factory_project.is_none() && auth.org_id == LOCAL && auth.user_id == LOCAL {
+        "scarlett-code"
+    } else {
+        &auth.user_id
+    };
+    let mut metadata = thread_metadata(tags.clone(), owner, model);
     if let Some(item) = create.work_item {
         metadata.insert("factoryWorkItemId".to_owned(), json!(item));
     }
-    if live.is_some()
+    if scope.is_some()
+        || live.is_some()
         || create.factory_project.is_some()
         || super::super::projects::is_uuid(resource)
     {
@@ -1603,6 +1700,28 @@ pub(in crate::units) async fn bind_run_api_session(
     provider: &str,
     model: &str,
 ) -> Result<(), CreateError> {
+    let selected = format!("{provider}/{model}");
+    bind_scoped_turn(pool, org, principal, project, session, Some(&selected), "run_api").await
+}
+
+pub(in crate::units) async fn bind_experiment_trial(
+    pool: &PgPool,
+    identity: TurnIdentity<'_>,
+    session: &str,
+    model: Option<&str>,
+) -> Result<(), CreateError> {
+    bind_scoped_turn(pool, identity.org, identity.principal, identity.project, session, model, "experiment_trial").await
+}
+
+async fn bind_scoped_turn(
+    pool: &PgPool,
+    org: &str,
+    principal: &str,
+    project: &str,
+    session: &str,
+    model: Option<&str>,
+    binding_role: &str,
+) -> Result<(), CreateError> {
     let mut tx = pool.begin().await?;
     sqlx::query("SELECT pg_advisory_xact_lock(hashtext($1))")
         .bind(session)
@@ -1624,7 +1743,6 @@ pub(in crate::units) async fn bind_run_api_session(
     .bind(session)
     .fetch_optional(&mut *tx)
     .await?;
-    let selected = format!("{provider}/{model}");
     if let Some((resource, metadata)) = existing {
         let metadata = metadata.unwrap_or_else(|| Value::Object(Map::new()));
         if resource != project
@@ -1634,20 +1752,24 @@ pub(in crate::units) async fn bind_run_api_session(
             return Err(CreateError::ForeignThread(session.to_owned()));
         }
     } else {
-        let mut metadata = thread_metadata(Map::new(), principal, &selected);
+        let mut metadata = thread_metadata(Map::new(), principal, model.map_or("", |value| value));
         metadata.insert("factorySessionId".to_owned(), json!(session));
-        metadata.insert("factoryModelSelection".to_owned(), json!({"kind":"model"}));
+        if model.is_some() {
+            metadata.insert("factoryModelSelection".to_owned(), json!({"kind":"model"}));
+        }
         let project_scope = uuid::Uuid::parse_str(project)
             .map(|project_id| ProjectScope::new(org, project_id))
             .map_err(|_| CreateError::ProjectNotFound)?;
         insert_thread(&mut tx, Some(session), project, metadata, Some(&project_scope))
             .await
             .map_err(thread_error)?;
-        sqlx::query(super::permissions_write::HYDRATE_THRESHOLDS_SQL)
-            .bind(session)
-            .bind(project)
-            .execute(&mut *tx)
-            .await?;
+        if binding_role == "run_api" {
+            sqlx::query(super::permissions_write::HYDRATE_THRESHOLDS_SQL)
+                .bind(session)
+                .bind(project)
+                .execute(&mut *tx)
+                .await?;
+        }
     }
     let bindings = sqlx::query_as::<
         _,
@@ -1674,18 +1796,19 @@ pub(in crate::units) async fn bind_run_api_session(
         sqlx::query(
             "INSERT INTO factory_run_bindings \
              (id,org_id,factory_project_id,work_item_id,role,thread_id,resource_id,session_id,branch,status,created_at) \
-             VALUES (gen_random_uuid(),$1,$2,$3,'run_api',$3,$2,$3,'', 'active',now())",
+             VALUES (gen_random_uuid(),$1,$2,$3,$4,$3,$2,$3,'', 'active',now())",
         )
         .bind(org)
         .bind(project)
         .bind(session)
+        .bind(binding_role)
         .execute(&mut *tx)
         .await?;
     } else if bindings.len() != 1
         || bindings[0].1 != org
         || bindings[0].2 != project
         || bindings[0].3 != session
-        || bindings[0].4 != "run_api"
+        || bindings[0].4 != binding_role
         || bindings[0].5 != session
         || bindings[0].6 != project
         || bindings[0].7 != session
@@ -1703,25 +1826,25 @@ pub(in crate::units) async fn ensure_thread(
     resource: &str,
     repository: &str,
 ) -> Result<(), sqlx::Error> {
-    ensure_thread_in(pool, id, resource, repository, None).await
+    ensure_thread_on(&mut *pool.acquire().await?, id, resource, repository, "scarlett-code", None).await
 }
 
-pub(in crate::units) async fn ensure_thread_in(
-    pool: &PgPool,
+pub(in crate::units) async fn ensure_thread_on(
+    conn: &mut PgConnection,
     id: &str,
     resource: &str,
     repository: &str,
+    owner: &str,
     scope: Option<&ProjectScope>,
 ) -> Result<(), sqlx::Error> {
     let mut metadata = Map::new();
-    metadata.insert("ownerId".to_owned(), json!("scarlett-code"));
-    metadata.insert("createdBy".to_owned(), json!("scarlett-code"));
+    metadata.insert("ownerId".to_owned(), json!(owner));
+    metadata.insert("createdBy".to_owned(), json!(owner));
     metadata.insert("factorySessionId".to_owned(), json!(id));
     if !repository.is_empty() {
         metadata.insert("factoryProjectRepositoryId".into(), json!(repository));
     }
-    let mut conn = pool.acquire().await?;
-    insert_thread(&mut conn, Some(id), resource, metadata, scope)
+    insert_thread(conn, Some(id), resource, metadata, scope)
         .await
         .map_err(thread_error)?;
     Ok(())

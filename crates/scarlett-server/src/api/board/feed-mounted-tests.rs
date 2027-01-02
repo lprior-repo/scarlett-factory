@@ -435,6 +435,8 @@ async fn busy_move(case: BusyMove) -> Result<(), Box<dyn Error>> {
         .await?;
     assert_eq!(moved["status"], "accepted");
     let (_, _, revision) = f.placement().await?;
+    sqlx::query("UPDATE factory_board_items SET metadata=metadata || '{\"flowItem\":\"feature\",\"planType\":\"planned\"}'::jsonb WHERE id=$1::uuid")
+        .bind(&f.card).execute(&f.pool).await?;
     let binding = uuid::Uuid::new_v4().to_string();
     sqlx::query(
         "WITH b AS (

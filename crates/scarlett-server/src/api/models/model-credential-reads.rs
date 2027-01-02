@@ -151,12 +151,33 @@ async fn read_initialized_credentials(
 /// Decrypted provider credentials for one project, with personal rows first so
 /// callers can apply personal-over-organization precedence. `issue` marks a
 /// credential that cannot be used for provider HTTP calls yet.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub(super) struct ProjectCredential {
     pub(super) provider: String,
     pub(super) personal: bool,
     pub(super) api_key: Option<String>,
     pub(super) issue: Option<String>,
+}
+
+impl std::fmt::Debug for ProjectCredential {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.debug_struct("ProjectCredential")
+            .field("provider", &self.provider).field("personal", &self.personal).finish_non_exhaustive()
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn project_credential_debug_omits_secret_and_provider_diagnostic() {
+    let credential = ProjectCredential {
+        provider: "test-provider".to_owned(), personal: true,
+        api_key: Some("secret-project-fixture".to_owned()),
+        issue: Some("diagnostic-echoed-secret-fixture".to_owned()),
+    };
+    let debug = format!("{credential:?} {credential:#?}");
+    assert!(debug.contains("test-provider"));
+    assert!(!debug.contains("secret-project-fixture"));
+    assert!(!debug.contains("diagnostic-echoed-secret-fixture"));
 }
 
 pub(super) async fn project_credentials(

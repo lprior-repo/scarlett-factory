@@ -1,10 +1,11 @@
 use std::cell::OnceCell;
 use std::collections::HashSet;
 
-mod approvals;
+pub(crate) mod approvals;
 mod composer;
 mod filters;
 mod model_picker;
+pub(crate) mod observatory;
 mod prose;
 mod thread_actions;
 mod title;
@@ -544,8 +545,14 @@ fn transcript_body(feed: &Feed, on_older: EventHandler<()>, has_live_message: bo
     }
 }
 
+#[cfg(target_arch = "wasm32")]
 fn sidebar_updated_time(updated: &str, now: &OnceCell<js_sys::Date>) -> String {
     crate::dates::updated_time(updated, now.get_or_init(js_sys::Date::new_0))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn sidebar_updated_time(updated: &str, _: &OnceCell<js_sys::Date>) -> String {
+    updated.to_owned()
 }
 
 fn session_row(project_id: &str, row: &SessionRow, now: &OnceCell<js_sys::Date>) -> Element {
@@ -618,12 +625,13 @@ fn sidebar_body(project_id: &str, response: &RowsResponse, query: SessionQuery) 
 }
 
 async fn load_page(
+    project: &str,
     session_id: &str,
     thread_id: &str,
     pages: u32,
 ) -> Result<MessagesResponse, ApiError> {
     let per_page = u64::from(TRANSCRIPT_PAGE_SIZE) * u64::from(pages);
-    api::get::<MessagesResponse>(&messages_url(session_id, thread_id, 0, per_page)).await
+    api::get_project::<MessagesResponse>(&messages_url(session_id, thread_id, 0, per_page), project).await
 }
 
 fn covers_loaded_history(snapshot: &MessagesResponse, loaded: &[Message]) -> bool {
@@ -650,6 +658,7 @@ fn refresh_transcript(
     mut feed: Signal<Option<Result<Feed, String>>>,
     mut live: Signal<Vec<approvals::LiveMessage>>,
     mut generation: Signal<u64>,
+    project: String,
     session_id: String,
     thread_id: String,
     older: bool,
@@ -667,7 +676,7 @@ fn refresh_transcript(
     spawn(async move {
         let max = pages.saturating_add(MAX_EXTRA_REFRESH_PAGES);
         let result = loop {
-            let result = load_page(&session_id, &thread_id, pages).await;
+            let result = load_page(&project, &session_id, &thread_id, pages).await;
             if *generation.peek() != token {
                 return;
             }
@@ -768,6 +777,7 @@ pub(super) fn SessionPage(
     workspace_id: Option<String>,
     session_id_override: Option<String>,
     thread_id: String,
+    #[props(default)] embedded: bool,
 ) -> Element {
     let feed = use_signal(|| None::<Result<Feed, String>>);
     let generation = use_signal(|| 0_u64);
@@ -778,7 +788,9 @@ pub(super) fn SessionPage(
     let mut threads_revision = use_signal(|| 0_u64);
     let mut retry = use_signal(|| 0_u64);
 
-    use_effect(use_reactive!(|workspace_id,
+    let transcript_project = project_id.clone();
+    use_effect(use_reactive!(|transcript_project,
+                              workspace_id,
                               session_id_override,
                               thread_id| {
         revision.read();
@@ -789,7 +801,7 @@ pub(super) fn SessionPage(
             &thread_id,
         )
         .to_owned();
-        refresh_transcript(feed, live, generation, session_id, thread_id, false);
+        refresh_transcript(feed, live, generation, transcript_project, session_id, thread_id, false);
     }));
 
     let session_id = transcript_session(
@@ -799,13 +811,15 @@ pub(super) fn SessionPage(
     )
     .to_owned();
     let controller = session_id.clone();
-    let mut models = model_picker::use_session_models(&controller, &thread_id);
+    let mut models = model_picker::use_session_models(&project_id, &controller, &thread_id);
     let older_thread = thread_id.clone();
+    let older_project = project_id.clone();
     let on_older = EventHandler::new(move |()| {
         refresh_transcript(
             feed,
             live,
             generation,
+            older_project.clone(),
             session_id.clone(),
             older_thread.clone(),
             true,
@@ -847,7 +861,7 @@ pub(super) fn SessionPage(
         (None, None) => format!("/factories/{project_id}/user/threads/{thread_id}"),
     };
     rsx! {
-        main { class: "session-page",
+        main { class: "session-page", role: embedded.then_some("region"), aria_label: embedded.then_some("Conversation"),
             header { class: "session-page-header",
                 nav { class: "session-page-nav",
                     Link { to: Route::FactoryHome { project_id: project_id.clone() }, "← Back to factory" }
@@ -874,11 +888,13 @@ pub(super) fn SessionPage(
                 }
                 model_picker::SessionModelPicker {
                     key: "{controller}-{thread_id}",
+                    project_id: project_id.clone(),
                     data: models,
                 }
             }
             approvals::ToolApprovals {
                 key: "{share_url}",
+                project_id: project_id.clone(),
                 session_id: controller.clone(),
                 thread_id: thread_id.clone(),
                 on_end: move |()| revision += 1,
@@ -912,6 +928,7 @@ pub(super) fn SessionPage(
             if matches!(&*state, Some(Ok(_))) {
                 composer::Composer {
                     key: "{share_url}",
+                    project_id,
                     session_id: controller,
                     thread_id,
                     active: model_picker::can_send(models),

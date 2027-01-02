@@ -2,6 +2,7 @@ use serde_json::{Value, json};
 
 use crate::turn::FactoryError;
 use crate::turn::provider::WireRequest;
+use super::rig_agent_loop::MAX_CALLS_PER_ROUND;
 pub use super::rig_agent_loop::{PendingCall, RoundError, ToolRun};
 
 pub const MAX_STEPS: usize = 5;
@@ -22,6 +23,7 @@ pub enum Error {
     Suspended {
         step: Box<Step>,
         round: usize,
+        completed: Vec<Step>,
     },
 }
 
@@ -42,7 +44,7 @@ impl From<Error> for FactoryError {
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ToolCall {
     pub item_id: String,
     pub call_id: String,
@@ -51,7 +53,7 @@ pub struct ToolCall {
     pub result: Result<Value, String>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Step {
     pub request_body: Value,
     pub response: Value,
@@ -85,6 +87,14 @@ impl Steps {
 
     pub fn count(&self) -> usize {
         1 + self.rest.len()
+    }
+
+    pub fn prepend(&mut self, prefix: Vec<Step>) {
+        let mut prefix = prefix.into_iter();
+        if let Some(head) = prefix.next() {
+            let prior_head = std::mem::replace(&mut self.head, head);
+            self.rest.splice(..0, prefix.chain(std::iter::once(prior_head)));
+        }
     }
 
     pub fn head(&self) -> &Step {
@@ -128,24 +138,33 @@ pub trait Resolver: Sync {
         self.resolve(name, arguments)
     }
 
+    fn checkpoint_result(
+        &self,
+        _round: usize,
+        _call: &PendingCall,
+        _result: &Result<Value, String>,
+    ) -> impl Future<Output = Result<(), FactoryError>> + Send {
+        std::future::ready(Ok(()))
+    }
+
     fn first_round(&self) -> usize {
         1
     }
 
-    fn decision(&self, _round: usize, _id: &str, _name: &str) -> Decision<'_> {
+    fn decision(&self, _round: usize, _id: &str, _name: &str, _arguments: &str) -> Decision<'_> {
         Decision::Execute
     }
 }
 
 pub async fn run_classified<F>(
-    send: impl Fn(WireRequest) -> F + Send,
+    mut send: impl FnMut(WireRequest) -> F + Send,
     wire: &WireRequest,
     first: (Value, Value),
     resolve: &impl Resolver,
     available: &[&str],
 ) -> Result<Steps, Error>
 where
-    F: Future<Output = Result<(Value, Value), FactoryError>> + Send,
+    F: Future<Output = Result<(WireRequest, (Value, Value)), FactoryError>> + Send,
 {
     let model = wire.body["model"].as_str().ok_or_else(|| FactoryError::new("Missing model"))?;
     let defs = wire.body["tools"].as_array().map_or(&[][..], Vec::as_slice);
@@ -157,16 +176,13 @@ where
     for round in start..=MAX_STEPS {
         let step = Step { request_body: body, response: response.0, headers: response.1, calls: Vec::new() };
         let (step, continued) = settle_round(&mut run, step, resolve, round, &mut completed).await?;
-        let next = if continued { Some(append_turn(&step.request_body, &step.calls)?) } else { None };
+        let next = continued.then(|| append_turn(&step.request_body, &step.calls)).transpose();
         completed.push(step);
-        let Some(next) = next else { break };
-        body = next;
-        response = match send(WireRequest { path: wire.path.clone(), headers: wire.headers.clone(), body: body.clone() }).await {
-            Ok(response) => response,
-            Err(error) => return Err(match finish_steps(completed) {
-                Some(completed) => Error::Continuation { error, completed: Box::new(completed) },
-                None => Error::Step(error),
-            }),
+        let Some(next) = next.map_err(|error| provider_failure(error, &mut completed))? else { break };
+        let request = WireRequest { path: wire.path.clone(), headers: wire.headers.clone(), body: next };
+        (body, response) = match send(request).await {
+            Ok((sent, response)) => (sent.body, response),
+            Err(error) => return Err(provider_failure(error, &mut completed)),
         };
     }
     finish_steps(completed).ok_or_else(|| FactoryError::new("Provider loop produced no steps").into())
@@ -177,6 +193,44 @@ fn finish_steps(completed: Vec<Step>) -> Option<Steps> {
     Some(Steps::new(iter.next()?, iter.collect()))
 }
 
+fn provider_failure(error: FactoryError, completed: &mut Vec<Step>) -> Error {
+    match finish_steps(std::mem::take(completed)) {
+        Some(completed) => Error::Continuation { error, completed: Box::new(completed) },
+        None => Error::Step(error),
+    }
+}
+
+fn completion_status(item: &Value) -> bool {
+    item.get("status").is_none_or(|status| status == "completed")
+}
+
+fn completed_calls(response: &Value) -> Result<Vec<PendingCall>, FactoryError> {
+    let incomplete = || FactoryError::new("Provider did not complete the tool round");
+    if !completion_status(response)
+        || response.get("incomplete_details").is_some_and(|details| !details.is_null())
+    {
+        return Err(incomplete());
+    }
+    let mut calls = Vec::new();
+    for item in function_calls(response) {
+        if calls.len() == MAX_CALLS_PER_ROUND {
+            return Err(FactoryError::new("Too many provider tool calls"));
+        }
+        if !completion_status(item) {
+            return Err(incomplete());
+        }
+        calls.push(parse_call(item)?);
+    }
+    Ok(calls)
+}
+
+fn keep_settled(run: &mut ToolRun, mut step: Step, completed: &mut Vec<Step>) {
+    step.calls = run.take_settled_calls();
+    if !step.calls.is_empty() {
+        completed.push(step);
+    }
+}
+
 async fn settle_round(
     run: &mut ToolRun,
     mut step: Step,
@@ -184,7 +238,7 @@ async fn settle_round(
     round: usize,
     completed: &mut Vec<Step>,
 ) -> Result<(Step, bool), Error> {
-    let calls = function_calls(&step.response).map(parse_call).collect::<Result<Vec<_>, _>>()?;
+    let calls = completed_calls(&step.response).map_err(|error| provider_failure(error, completed))?;
     let text = step.response["output"].as_array().into_iter().flatten()
         .flat_map(|item| item["content"].as_array().into_iter().flatten())
         .filter_map(|part| part["text"].as_str()).collect::<String>();
@@ -193,12 +247,20 @@ async fn settle_round(
             step.calls = result.calls;
             Ok((step, result.continued))
         }
-        Err(RoundError::Suspended) => Err(Error::Suspended { step: Box::new(step), round }),
-        Err(RoundError::Invalid(error)) => Err(Error::Step(error)),
-        Err(RoundError::Resolve(error)) => Err(Error::Resolve {
-            error,
-            completed: finish_steps(std::mem::take(completed)).map(Box::new),
+        Err(RoundError::Suspended) => Err(Error::Suspended {
+            step: Box::new(step), round, completed: std::mem::take(completed),
         }),
+        Err(RoundError::Invalid(error)) => {
+            keep_settled(run, step, completed);
+            Err(provider_failure(error, completed))
+        }
+        Err(RoundError::Resolve(error)) => {
+            keep_settled(run, step, completed);
+            Err(Error::Resolve {
+                error,
+                completed: finish_steps(std::mem::take(completed)).map(Box::new),
+            })
+        }
     }
 }
 
@@ -257,7 +319,7 @@ mod tests {
     }
 
     impl Scripted {
-        async fn send(&self, request: WireRequest) -> Result<(Value, Value), FactoryError> {
+        async fn send(&self, request: WireRequest) -> Result<(WireRequest, (Value, Value)), FactoryError> {
             let mut sent = self
                 .sent
                 .lock()
@@ -269,6 +331,7 @@ mod tests {
                 .map_err(|_| FactoryError::new("poisoned"))?;
             replies
                 .pop_front()
+                .map(|reply| (request, reply))
                 .ok_or_else(|| FactoryError::new("no scripted reply"))
         }
     }
@@ -299,55 +362,35 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn unknown_tool_is_answered_with_not_found_and_the_loop_resends()
-    -> Result<(), FactoryError> {
+    async fn unknown_tool_skips_valid_peers_and_resends_ordered_diagnostics() -> Result<(), FactoryError> {
         let provider = Scripted {
-            replies: Mutex::new(VecDeque::from([
-                ok(call_reply("c1")),
-                ok(json!({"id":"r2","output":[]})),
-            ])),
+            replies: Mutex::new(VecDeque::from([ok(json!({"id":"recovered","output":[]}))])),
             sent: Mutex::new(Vec::new()),
         };
-        let mut wire = wire();
-        wire.body["input"] = json!([{"role":"user", "content":"hi"}]);
-        let first = provider.send(wire.clone()).await?;
-        let steps = run_classified(
-            |wire| provider.send(wire),
-            &wire,
-            first,
-            &|_: &str, _: &str| Ok(None),
-            &["ghost_tool"],
-        )
-        .await?;
-        let all: Vec<&Step> = steps.iter().collect();
-        let [first, second] = all.as_slice() else {
-            return Err(FactoryError::new("expected two steps"));
-        };
-        let call = first
-            .calls
-            .first()
-            .ok_or_else(|| FactoryError::new("no call"))?;
-        assert_eq!(
-            call.result.as_ref().err().map(String::as_str),
-            Some(
-                "Tool \"ghost_tool\" not found. Available tools: ghost_tool. Call tools by their exact name only — never add prefixes, namespaces, or colons."
-            )
-        );
-        assert!(second.calls.is_empty());
-        let sent = provider
-            .sent
-            .lock()
-            .map_err(|_| FactoryError::new("poisoned"))?;
-        let [initial, resent] = sent.as_slice() else {
-            return Err(FactoryError::new("expected initial request and one resend"));
-        };
-        assert_eq!(initial["input"], json!([{"role":"user", "content":"hi"}]));
-        let input = resent["input"]
-            .as_array()
-            .ok_or_else(|| FactoryError::new("no input"))?;
-        assert_eq!(input.len(), 3);
-        assert_eq!(input[2]["type"], "function_call_output");
-        assert_eq!(input[2]["call_id"], "c1");
+        let mut first = call_reply("unknown");
+        first["output"].as_array_mut().ok_or_else(|| FactoryError::new("missing fixture tool calls"))?.insert(0, json!({
+            "type":"function_call","id":"fc_valid","call_id":"valid","name":"known","arguments":"{}"
+        }));
+        let invoked = Mutex::new(Vec::new());
+        run_classified(
+            |wire| provider.send(wire), &wire(), ok(first),
+            &|name: &str, _: &str| {
+                invoked.lock().map_err(|error| FactoryError::new(error.to_string()))?.push(name.to_owned());
+                Ok(Some(Ok(json!({"ran":true}))))
+            },
+            &["known"],
+        ).await?;
+        assert!(invoked.lock().map_err(|error| FactoryError::new(error.to_string()))?.is_empty());
+        let sent = provider.sent.lock().map_err(|error| FactoryError::new(error.to_string()))?;
+        assert_eq!(sent.len(), 1);
+        let outputs: Vec<_> = sent[0]["input"].as_array().ok_or_else(|| FactoryError::new("missing input array"))?.iter()
+            .filter(|item| item["type"] == "function_call_output").collect();
+        assert_eq!(outputs, [
+            &json!({"type":"function_call_output","call_id":"valid","output":
+                json!({"error":"Tool not executed because another tool call in the same assistant turn was invalid."}).to_string()}),
+            &json!({"type":"function_call_output","call_id":"unknown","output":
+                json!({"error":"Tool \"ghost_tool\" not found. Available tools: known. Call tools by their exact name only — never add prefixes, namespaces, or colons."}).to_string()}),
+        ]);
         Ok(())
     }
 
@@ -421,23 +464,82 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn malformed_batch_does_not_execute_an_earlier_tool() {
+    async fn malformed_batch_does_not_execute_an_earlier_tool() -> Result<(), Box<dyn std::error::Error>> {
         let invoked = Mutex::new(Vec::new());
         let first = json!({"output":[
             {"type":"function_call","id":"item1","call_id":"call1","name":"good","arguments":"{}"},
             {"type":"function_call","id":"item2","call_id":"call2","name":"bad"}
         ]});
         let result = run_classified(
-            |_| async { Ok((json!({"output":[]}), json!({}))) },
+            |wire| async move { Ok((wire, (json!({"output":[]}), json!({})))) },
             &wire(), ok(first),
             &|name: &str, _: &str| {
-                invoked.lock().unwrap().push(name.to_owned());
+                invoked.lock().map_err(|error| FactoryError::new(error.to_string()))?.push(name.to_owned());
                 Ok(Some(Ok(json!({"done":true}))))
             },
             &["good", "bad"],
         ).await;
         assert!(result.is_err());
-        assert!(invoked.lock().unwrap().is_empty());
+        assert!(invoked.lock().map_err(|error| FactoryError::new(error.to_string()))?.is_empty());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn malformed_arguments_are_answered_without_executing_the_tool() -> Result<(), FactoryError> {
+        let provider = Scripted {
+            replies: Mutex::new(VecDeque::from([ok(json!({"id":"final","output":[{"type":"message","content":[{"type":"output_text","text":"Recovered"}]}]}))])),
+            sent: Mutex::new(Vec::new()),
+        };
+        let mut first = call_reply("invalid");
+        first["output"][0]["arguments"] = json!("{broken");
+        let invoked = std::sync::atomic::AtomicBool::new(false);
+        let steps = run_classified(
+            |wire| provider.send(wire),
+            &wire(),
+            ok(first),
+            &|_: &str, _: &str| {
+                invoked.store(true, std::sync::atomic::Ordering::SeqCst);
+                Ok(Some(Ok(json!({"unsafe":true}))))
+            },
+            &["ghost_tool"],
+        ).await?;
+        assert!(!invoked.load(std::sync::atomic::Ordering::SeqCst));
+        let sent = provider.sent.lock().map_err(|error| FactoryError::new(error.to_string()))?;
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0]["input"][2], json!({
+            "type":"function_call_output","call_id":"invalid","output":"{\"error\":\"Invalid JSON tool arguments\"}"
+        }));
+        let projected = crate::turn::responses_tool_projection::project(&steps,
+            &crate::turn::responses_tool_projection::Context {
+                model_id: "gpt-4o-mini", user_text: "hi", created_at: "2027-01-01T00:00:00Z",
+                timestamp: 0, run_id: "run-fixture", message_id: "message-fixture", estimate: None,
+            })?;
+        assert_eq!(projected["text"], "Recovered");
+        let invocation = &projected["messages"][1]["content"]["parts"][0]["toolInvocation"];
+        assert_eq!(invocation["toolCallId"], "invalid");
+        assert_eq!(invocation["state"], "output-error");
+        assert_eq!(invocation["errorText"], "Invalid JSON tool arguments");
+        assert_eq!(invocation.get("args"), Some(&Value::Null));
+        assert_eq!(invocation["rawArgs"], "{broken");
+        assert_eq!(projected["steps"][0]["response"]["body"]["output"][0]["arguments"], "{broken");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn streamed_tool_run_settles_the_final_model_response() -> Result<(), String> {
+        let mut run = ToolRun::new("gpt-4o-mini", "openai", "prompt", &[], &["ghost_tool"], 1, true)
+            .map_err(|x| x.to_string())?;
+        let call = PendingCall { item_id:"item".into(), call_id:"call".into(), name:"ghost_tool".into(), arguments:"{}".into() };
+        let resolver = |_: &str, _: &str| Ok(Some(Ok(json!({"done":true}))));
+        let settled = async {
+            let first = run.round(1, vec![call], "", &json!({"id":"first"}), &resolver).await
+                .map_err(|_| "tool round failed".to_owned())?;
+            assert!(first.continued);
+            assert_eq!(first.calls[0].result, Ok(json!({"done":true})));
+            run.finish(2, "Completed", &json!({"id":"final"}), &resolver).await
+                .map_err(|_| "final response did not settle".to_owned())
+        };
+        tokio::time::timeout(std::time::Duration::from_secs(2), settled).await.map_err(|_| "tool run timed out".to_owned())?
     }
 
     #[tokio::test]
@@ -471,7 +573,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn same_name_calls_with_distinct_ids_resolve_per_call_across_rounds() {
+    async fn same_name_calls_with_distinct_ids_resolve_per_call_across_rounds() -> Result<(), Box<dyn std::error::Error>> {
         let provider = Scripted {
             replies: Mutex::new(VecDeque::from([
                 ok(
@@ -497,7 +599,7 @@ mod tests {
                 _name: &str,
                 _arguments: &str,
             ) -> Resolution {
-                self.seen.lock().unwrap().push(call_id.to_owned());
+                self.seen.lock().map_err(|error| FactoryError::new(error.to_string()))?.push(call_id.to_owned());
                 Ok(Some(Ok(json!({"seen": call_id}))))
             }
         }
@@ -512,7 +614,7 @@ mod tests {
             &["dup"],
         )
         .await
-        .unwrap();
+        .map_err(|error| format!("tool loop failed: {error:?}"))?;
         let all: Vec<&Step> = steps.iter().collect();
         let mut ids = Vec::new();
         for step in all {
@@ -538,7 +640,7 @@ mod tests {
         );
         let resent = steps.terminal().request_body["input"]
             .as_array()
-            .unwrap()
+            .ok_or("missing terminal request input")?
             .iter()
             .filter(|item| item["type"] == "function_call_output")
             .map(|item| item["call_id"].clone())
@@ -548,8 +650,9 @@ mod tests {
             ["a1", "b2"],
             "each distinct ID is answered and fed back in its own round"
         );
-        let sent = resolver.seen.into_inner().unwrap();
+        let sent = resolver.seen.into_inner().map_err(|error| error.to_string())?;
         assert_eq!(sent, ["a1", "b2"]);
+        Ok(())
     }
 
     #[tokio::test]
@@ -617,64 +720,63 @@ mod tests {
             cases: proptest::test_runner::Config::default().cases.max(1_000),
             ..proptest::test_runner::Config::default()
         })]
-        /// Whichever round the provider or a tool fails in, every earlier
-        /// round comes back with the calls it ran, so their history is kept.
         #[test]
-        fn a_failure_after_tools_ran_keeps_every_completed_round(
-            rounds in 1_usize..=MAX_STEPS,
-            fails_at in 0_usize..=MAX_STEPS,
-            tool_fails in proptest::bool::ANY,
+        fn a_failure_after_tools_ran_keeps_ordered_call_results(
+            fails_at in 1_usize..MAX_STEPS,
+            failure in 0_u8..6,
         ) {
-            use std::sync::atomic::{AtomicUsize, Ordering};
-
-            let runtime = tokio::runtime::Builder::new_current_thread()
-                .build()
+            let runtime = tokio::runtime::Builder::new_current_thread().build()
                 .map_err(|error| proptest::test_runner::TestCaseError::fail(error.to_string()))?;
-            let ran = AtomicUsize::new(0);
-            // Replies for rounds after the first; round `fails_at` never arrives
-            // or its tool cannot be run.
-            let replies: VecDeque<(Value, Value)> = (1..MAX_STEPS)
-                .filter(|round| tool_fails || *round < fails_at)
-                .map(|round| ok(if round < rounds {
-                    call_reply(&format!("c{round}"))
-                } else {
-                    json!({"id":"end","output":[]})
-                }))
-                .collect();
-            let provider = Scripted { replies: Mutex::new(replies), sent: Mutex::new(Vec::new()) };
-            let failing = format!("c{fails_at}");
-            struct Tools<'a> { ran: &'a AtomicUsize, failing: Option<&'a str> }
-            impl Resolver for Tools<'_> {
-                async fn resolve(&self, _: &str, _: &str) -> Resolution {
-                    Ok(None)
+            let mut replies = VecDeque::new();
+            for round in 1..=fails_at {
+                if round == fails_at && failure == 0 { break; }
+                let mut reply = call_reply(&format!("c{round}"));
+                let mut peer = call_reply(&format!("peer{round}"))["output"][0].take();
+                if round == fails_at {
+                    if failure == 1 { peer.as_object_mut().ok_or_else(|| proptest::test_runner::TestCaseError::fail("expected call object"))?.remove("arguments"); }
+                    if failure == 2 { peer["call_id"] = json!(format!("c{round}")); }
+                    if failure == 3 { peer["status"] = json!("incomplete"); }
                 }
-                async fn resolve_for_call(
-                    &self, _: usize, call_id: &str, _: &str, _: &str,
-                ) -> Resolution {
-                    if self.failing == Some(call_id) {
-                        return Err(FactoryError::new("tool backend down"));
-                    }
-                    self.ran.fetch_add(1, Ordering::Relaxed);
-                    Ok(Some(Ok(json!({}))))
+                reply["output"].as_array_mut().ok_or_else(|| proptest::test_runner::TestCaseError::fail("expected output array"))?.push(peer);
+                replies.push_back(ok(reply));
+            }
+            let provider = Scripted { replies: Mutex::new(replies), sent: Mutex::new(Vec::new()) };
+            struct Tools<'a> { ran: &'a Mutex<Vec<String>>, failing: String, failure: u8 }
+            impl Resolver for Tools<'_> {
+                async fn resolve(&self, _: &str, _: &str) -> Resolution { Ok(None) }
+                async fn resolve_for_call(&self, _: usize, id: &str, _: &str, _: &str) -> Resolution {
+                    if self.failure == 4 && self.failing == id { return Err(FactoryError::new("tool backend down")); }
+                    self.ran.lock().map_err(|error| FactoryError::new(error.to_string()))?.push(id.to_owned());
+                    Ok(Some(Ok(json!({"ran":id}))))
+                }
+                async fn checkpoint_result(&self, _: usize, call: &PendingCall, _: &Result<Value, String>) -> Result<(), FactoryError> {
+                    if self.failure == 5 && self.failing == call.call_id { return Err(FactoryError::new("checkpoint unavailable")); }
+                    Ok(())
                 }
             }
-            let tools = Tools { ran: &ran, failing: tool_fails.then_some(failing.as_str()) };
-            let wire = wire();
+            let ran = Mutex::new(Vec::new());
+            let tools = Tools { ran: &ran, failing: format!("peer{fails_at}"), failure };
             let outcome = runtime.block_on(run_classified(
-                |wire| provider.send(wire),
-                &wire,
-                ok(call_reply("c0")),
-                &tools,
-                &["ghost_tool"],
+                |wire| provider.send(wire), &wire(), ok(call_reply("c0")), &tools, &["ghost_tool"],
             ));
-            let kept = match &outcome {
-                Ok(steps) => steps.iter().map(|step| step.calls.len()).sum(),
-                Err(Error::Continuation { completed, .. }
-                    | Error::Resolve { completed: Some(completed), .. }) =>
-                    completed.iter().map(|step| step.calls.len()).sum(),
-                Err(_) => 0,
+            let completed = match outcome {
+                Err(Error::Continuation { completed, .. } | Error::Resolve { completed: Some(completed), .. }) => completed,
+                other => return Err(proptest::test_runner::TestCaseError::fail(format!("lost completed calls: {other:?}"))),
             };
-            proptest::prop_assert_eq!(kept, ran.load(Ordering::Relaxed));
+            let mut ids = vec!["c0".to_owned()];
+            for index in 1..fails_at {
+                ids.extend([format!("c{index}"), format!("peer{index}")]);
+            }
+            if failure >= 4 { ids.push(format!("c{fails_at}")); }
+            if failure == 5 { ids.push(format!("peer{fails_at}")); }
+            let calls: Vec<_> = completed.iter().flat_map(|step| &step.calls).collect();
+            proptest::prop_assert_eq!(&*ran.lock().map_err(|error| proptest::test_runner::TestCaseError::fail(error.to_string()))?, &ids);
+            proptest::prop_assert_eq!(calls.len(), ids.len());
+            for (call, id) in calls.into_iter().zip(ids) {
+                proptest::prop_assert_eq!(&call.call_id, &id);
+                proptest::prop_assert_eq!(&call.result, &Ok(json!({"ran":id})));
+            }
+            proptest::prop_assert_eq!(provider.sent.lock().map_err(|error| proptest::test_runner::TestCaseError::fail(error.to_string()))?.len(), fails_at);
         }
     }
 }

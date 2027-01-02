@@ -38,7 +38,8 @@ const MIGRATION_MARKER_SQL: &str =
 const BINDINGS_SQL: &str = "\
 SELECT integration_id, source_id, factory_project_id, labels, created_at \
 FROM intake_source_subscriptions \
-WHERE org_id = $1";
+WHERE org_id = $1 AND ($2::text IS NULL OR factory_project_id = $2)
+LIMIT 2001";
 
 #[derive(Debug, Clone, PartialEq)]
 struct BindingRow {
@@ -70,16 +71,17 @@ pub async fn get(pool: &PgPool, org_id: &str) -> Result<Option<String>, sqlx::Er
     if !schema_ready(pool).await? {
         return Ok(None);
     }
-    read_subscriptions(pool, org_id).await
+    get_for_project(pool, org_id, None).await
 }
 
 pub async fn get_initialized(pool: &PgPool, org_id: &str) -> Result<Option<String>, sqlx::Error> {
-    read_subscriptions(pool, org_id).await
+    get_for_project(pool, org_id, None).await
 }
 
-async fn read_subscriptions(pool: &PgPool, org_id: &str) -> Result<Option<String>, sqlx::Error> {
+pub async fn get_for_project(pool: &PgPool, org_id: &str, project: Option<&str>) -> Result<Option<String>, sqlx::Error> {
     let rows = sqlx::query(BINDINGS_SQL)
         .bind(org_id)
+        .bind(project)
         .fetch_all(pool)
         .await?
         .into_iter()
@@ -93,6 +95,9 @@ async fn read_subscriptions(pool: &PgPool, org_id: &str) -> Result<Option<String
             })
         })
         .collect::<Result<Vec<_>, sqlx::Error>>()?;
+    if rows.len() > 2000 {
+        return Err(sqlx::Error::Protocol("intake binding limit exceeded".to_owned()));
+    }
     Ok(render(rows))
 }
 
@@ -103,6 +108,7 @@ pub async fn set_binding(
     integration_id: &str,
     source_id: &str,
     factory_project_id: &str,
+    project_scoped: bool,
 ) -> Result<bool, sqlx::Error> {
     let mut tx = pool.begin().await?;
     sqlx::query("SET TRANSACTION ISOLATION LEVEL SERIALIZABLE")
@@ -119,17 +125,15 @@ pub async fn set_binding(
         tx.rollback().await?;
         return Ok(false);
     }
-    sqlx::query(
-        "DELETE FROM intake_source_subscriptions \
-         WHERE org_id = $1 AND integration_id = $2 AND source_id = $3 \
-           AND factory_project_id <> $4",
-    )
-    .bind(org_id)
-    .bind(integration_id)
-    .bind(source_id)
-    .bind(factory_project_id)
-    .execute(&mut *tx)
-    .await?;
+    if !project_scoped {
+        sqlx::query(
+            "DELETE FROM intake_source_subscriptions
+             WHERE org_id = $1 AND integration_id = $2 AND source_id = $3
+               AND factory_project_id <> $4",
+        )
+        .bind(org_id).bind(integration_id).bind(source_id).bind(factory_project_id)
+        .execute(&mut *tx).await?;
+    }
     sqlx::query(
         "INSERT INTO intake_source_subscriptions \
            (id, org_id, integration_id, source_id, factory_project_id, labels, created_by_user_id, created_at, updated_at) \

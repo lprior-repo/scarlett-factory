@@ -9,13 +9,47 @@ pub(super) fn valid_clause(clause: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || b"-_.".contains(&byte))
 }
 
+pub(super) async fn record_diagnostic(
+    checkout: &Checkout,
+    request: &VerificationRequest,
+    code: super::RejectionCode,
+    detail: &str,
+    deadline: tokio::time::Instant,
+) -> Result<(), String> {
+    let lease = checkout.publication_lease().ok_or("Missing publication lease")?;
+    let generation = i64::try_from(request.generation).map_err(|_| "Invalid generation")?;
+    let digest = blake3::hash(detail.trim().as_bytes()).to_hex();
+    let insert = sqlx::query(
+        "WITH active AS (
+             SELECT id,claim_generation,lease_owner FROM factory_pending_starts
+              WHERE id=$1::uuid AND org_id=$2 AND factory_project_id=$3 AND claim_generation=$4
+                AND lease_owner=$5 AND status='leased' AND lease_expires_at>clock_timestamp()
+                AND verification_base=$6 AND verification_repository=$7 FOR UPDATE
+         ) INSERT INTO factory_verification_rejections
+            (id,task_id,generation,worker_id,tree,category,code,message,diagnostic_digest,created_at)
+           SELECT $8::uuid,id,claim_generation,lease_owner,$9,$10,$11,$12,$13,clock_timestamp() FROM active",
+    ).bind(&request.task_id).bind(&checkout.mapping.org_id).bind(&checkout.mapping.factory_project_id)
+        .bind(generation).bind(&request.worker_id).bind(&request.base).bind(&request.repository)
+        .bind(&request.request_id).bind(&request.tree).bind(code.category().as_str())
+        .bind(code.as_str()).bind(code.safe_message()).bind(digest.as_str()).execute(&lease.pool);
+    match tokio::time::timeout_at(deadline.min(tokio::time::Instant::now() + Duration::from_secs(2)), insert).await {
+        Ok(Ok(result)) if result.rows_affected() == 1 => Ok(()),
+        Ok(Ok(_)) => Err("The publication lease is no longer active".into()),
+        _ => Err("Could not record the verification failure".into()),
+    }
+}
+
 pub(super) async fn record(
     checkout: &Checkout,
     request: &VerificationRequest,
     clause: &str,
     deadline: tokio::time::Instant,
 ) -> Result<(), String> {
-    if !valid_clause(clause) {
+    let approved_contract = clause.strip_prefix("contract:").is_some_and(|digest| {
+        digest.len() == 64 && digest.bytes().all(|byte| byte.is_ascii_hexdigit())
+            && request.contract_test.as_deref() == Some(digest)
+    });
+    if !valid_clause(clause) && !approved_contract {
         return Err("The independent verifier returned an invalid holdout clause".into());
     }
     let lease = checkout
@@ -63,7 +97,7 @@ pub(super) async fn record(
             let discovery = crate::pg::factory_review_verdict::ReviewDiscovery {
                 kind: crate::pg::factory_review_verdict::DiscoveryKind::HoldoutFailure,
                 title: format!("Verifier rejected clause {clause}"),
-                evidence: format!("Independent holdout failed for clause {clause} at tree {}", request.tree),
+                evidence: clause.to_owned(),
             };
             crate::pg::factory_review_verdict::discoveries::file(&mut tx, &checkout.mapping.org_id, &checkout.mapping.factory_project_id, &parent, &request.tree, &initial, &[discovery]).await?;
         }

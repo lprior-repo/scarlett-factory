@@ -133,6 +133,7 @@ pub struct SealedPublication {
 }
 
 pub struct Checkout {
+    grant: Option<crate::pg::fleet::scheduler::Grant>,
     pub roots: AllowedRoots,
     workspace: TempDir,
     observed_parent: String,
@@ -193,6 +194,10 @@ impl ProtectedIntegrationAuthorization {
 
     pub fn effect_id(&self) -> &str {
         &self.effect_id
+    }
+
+    pub fn expected_head(&self) -> &str {
+        &self.expected_head
     }
 }
 
@@ -386,6 +391,10 @@ impl Checkout {
         Ok(TrustedTestPolicy::parse(&contents, package)?.required_tests)
     }
 
+    pub fn attach_grant(&mut self, grant: crate::pg::fleet::scheduler::Grant) {
+        self.grant = Some(grant);
+    }
+
     pub fn observed_parent(&self) -> &str {
         &self.observed_parent
     }
@@ -452,6 +461,10 @@ impl Checkout {
         .map_err(|_| "Could not reserve durable publication lease")?;
         if held != Some(true) {
             return Err("Durable worker lease expired or was reclaimed".into());
+        }
+        if let Some(grant) = &self.grant {
+            grant.lock_publication(&mut fence, self.observed_parent()).await
+                .map_err(|_| "The parent or compute grant was superseded")?;
         }
         Ok(fence)
     }
@@ -623,6 +636,24 @@ impl Checkout {
     ) -> Result<(), String> {
         let fixed = candidate::FixedPaths::read(&self.roots.worktree, tracked)?;
         fixed.check(changes)?;
+        if let Some(grant) = &self.grant {
+            grant.claim_paths(&candidate::changed_paths(changes)?).await
+                .map_err(|_| "Another active grant owns these edits or this grant expired")?;
+        }
+        if let Some(lease) = &self.publication_lease
+            && let Some(contract) = crate::pg::clause_contracts::task_contract(
+                &lease.pool, &self.mapping.org_id, &self.mapping.factory_project_id,
+                &lease.task_id, lease.generation,
+            ).await.map_err(|_| "Unable to load the current change contract")?
+            && let Some(plan) = contract.draft.get("verification")
+        {
+            let allowed = plan["editablePaths"].as_array().ok_or("Missing approved file scope")?;
+            for path in candidate::changed_paths(changes)? {
+                if !allowed.iter().any(|item| item.as_str() == Some(path.as_str())) {
+                    return Err(format!("Change outside reviewed editable paths: {path}"));
+                }
+            }
+        }
         let environment = |name| std::env::var_os(name).map(PathBuf::from);
         let toolchain = self.toolchain().or_else(|| {
             Some(Toolchain {
@@ -630,14 +661,26 @@ impl Checkout {
                 rustc: environment("SCARLETT_RUSTC")?,
             })
         });
-        let (Some(policy), Some(Toolchain { cargo, rustc })) =
+        let (Some(policy_path), Some(Toolchain { cargo, rustc })) =
             (environment(exchange::POLICY_ENV), toolchain)
         else {
             return Ok(());
         };
-        let Ok(policy) = exchange::VerifierPolicy::load(&policy) else {
+        let Ok(policy) = exchange::VerifierPolicy::load(&policy_path) else {
             return Ok(());
         };
+        if let Some(lease) = &self.publication_lease
+            && let Some(contract) = crate::pg::clause_contracts::task_contract(
+                &lease.pool, &self.mapping.org_id, &self.mapping.factory_project_id,
+                &lease.task_id, lease.generation,
+            ).await.map_err(|_| "Unable to load the current change contract")?
+            && let Some(gate_config) = contract.draft.get("gate_config")
+        {
+            let frozen = crate::pg::protected_gate_freezes::load_frozen_gate(&lease.pool, &self.mapping.org_id, &self.mapping.factory_project_id, &lease.task_id, contract.version).await.map_err(|error| error.to_string())?;
+            let paths = candidate::changed_paths(changes)?;
+            let signoff: Option<scarlett_core::protected_core::OwnerSignoff> = contract.draft.get("owner_signoff").and_then(|v| serde_json::from_value(v.clone()).ok());
+            scarlett_core::protected_core::recheck(frozen.as_ref(), gate_config, &paths, signoff.as_ref()).map_err(|error| error.to_string())?;
+        }
         let Some(repository) = self.remote_url().and_then(|url| policy.repository(url)) else {
             return Ok(());
         };
@@ -893,18 +936,13 @@ impl Checkout {
             );
         }
         match self.inspect_receipt_with(tree, branch, package, passed, key, toolchain_policy)? {
-            Ok((evidence, toolchain, public_key)) => {
+            Ok((evidence, toolchain, public_key, signature)) => {
                 if let Some(contract) = crate::pg::clause_contracts::task_contract(
                     &lease.pool, &self.mapping.org_id, &self.mapping.factory_project_id,
                     &lease.task_id, lease.generation,
                 ).await.map_err(|error| error.to_string())? {
-                    let source = contract.draft["acceptance_test"].as_str()
-                        .ok_or("Locked acceptance test is missing")?;
-                    let key = format!("contract:{}", blake3::hash(source.as_bytes()).to_hex());
                     let receipt: serde_json::Value = serde_json::from_slice(&evidence).map_err(|_| "Invalid verification receipt")?;
-                    if receipt["clause_evidence"][&key] != "tested" {
-                        return Err("Verification receipt does not cover the approved contract".to_owned());
-                    }
+                    crate::pg::clause_contracts::verify_matrix(&contract.draft, &receipt)?;
                 }
                 let reviewer = crate::pg::worker_keys::active_worker_for_key(
                     &lease.pool,
@@ -948,8 +986,11 @@ impl Checkout {
                 .map_err(|error| {
                     format!("could not publish verification evidence flight: {error}")
                 })?;
-                let trial_verification = serde_json::from_slice(&evidence)
+                let document: serde_json::Value = serde_json::from_slice(&evidence)
                     .map_err(|_| "Invalid verification receipt")?;
+                let trial_verification = serde_json::json!({
+                    "document": document, "bytes": hex::encode(&evidence), "signature": hex::encode(signature),
+                });
                 Ok((reviewer.enrollment_id, trial_verification))
             }
             Err((code, message)) => {
@@ -985,7 +1026,7 @@ impl Checkout {
         passed: u64,
         key: impl FnOnce() -> Option<PathBuf>,
         toolchain_policy: impl FnOnce() -> Option<String>,
-    ) -> Result<Result<(Vec<u8>, String, Vec<u8>), (RejectionCode, &'static str)>, String> {
+    ) -> Result<Result<(Vec<u8>, String, Vec<u8>, Vec<u8>), (RejectionCode, &'static str)>, String> {
         let lease = self
             .publication_lease
             .as_ref()
@@ -1049,7 +1090,7 @@ impl Checkout {
                 now: chrono::Utc::now().timestamp(),
             },
         ) {
-            Ok(()) => Ok(Ok((receipt_bytes, toolchain, public_key))),
+            Ok(()) => Ok(Ok((receipt_bytes, toolchain, public_key, signature))),
             Err(rejection) => {
                 let code = RejectionCode::parse(rejection.code())
                     .ok_or_else(|| "Receipt rejection code is not registered".to_owned())?;
@@ -2239,6 +2280,7 @@ fn provision_workspace(
         artifact_store,
         artifact_access,
         publication_lease,
+        grant: None,
         receipt_root: std::env::var_os(VERIFIED_RECEIPTS_ENV).map(PathBuf::from),
     })
 }

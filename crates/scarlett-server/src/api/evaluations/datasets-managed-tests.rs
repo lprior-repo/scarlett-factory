@@ -3,6 +3,9 @@ use super::*;
 use std::{error::Error, sync::Arc, time::Duration};
 use tokio::{sync::watch, task::JoinHandle, time::timeout};
 
+#[path = "datasets-controller-trial-tests.rs"]
+mod controller_trials;
+
 #[path = "datasets-experiment-await-tests.rs"]
 mod completion;
 
@@ -31,6 +34,13 @@ impl Worker {
             crate::units::agent_controller::test_support::storage_at("postgres://localhost/unused");
         project.pool = pool.clone();
         let runtime = crate::units::datasets::managed::ManagedDatasetRuntime::new(project);
+        Self::start_runtime(runtime, hook)
+    }
+
+    fn start_runtime(
+        runtime: crate::units::datasets::managed::ManagedDatasetRuntime,
+        hook: Option<Arc<crate::units::datasets::managed::ManagedBeforeSettlement>>,
+    ) -> Self {
         let (stop, shutdown) = watch::channel(false);
         let task = match hook {
             Some(hook) => tokio::spawn(
@@ -207,7 +217,7 @@ async fn unsupported_managed_input_rejects_admission_atomically() -> TestResult 
         ),
         (
             "unsupported-system",
-            json!({"phase":"outputStep","messages":[],"systemMessages":[{"role":"system","content":"not supported"}]}),
+            json!({"phase":"outputStep","messages":[],"systemMessages":false}),
         ),
         (
             "unsupported-target",
@@ -391,6 +401,7 @@ async fn agent_fixture(
         "/v1/chat/completions",
         axum::routing::post(move |axum::Json(body): axum::Json<Value>| async move {
             let fails = body["messages"].to_string().contains("fail");
+            let model = body["model"].clone();
             if let Ok(mut seen) = captured.lock() {
                 seen.push(body);
             }
@@ -400,7 +411,7 @@ async fn agent_fixture(
             (
                 StatusCode::OK,
                 axum::Json(json!({
-                    "id":"c1","object":"chat.completion","model":"fixture-model",
+                    "id":"c1","object":"chat.completion","model":model,
                     "choices":[{"index":0,"message":{"role":"assistant","content":"hello back"},"finish_reason":"stop"}],
                     "usage":{"prompt_tokens":2,"completion_tokens":4,"total_tokens":6}
                 })),
@@ -427,6 +438,29 @@ async fn agent_fixture(
     .execute(&pool)
     .await?;
     Ok((router, pool, seen, server))
+}
+
+#[tokio::test]
+async fn managed_scorer_executes_the_locally_registered_metric_in_scope() -> TestResult {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let (router, pool) = setup(&db).await?;
+    let item = add_item(&router, json!({"output":"雪月","groundTruth":"雪日"})).await?;
+    let path = "/api/datasets/ds/experiments";
+    let body = json!({"id":"managed","start":true,"targetType":"scorer","targetId":"textual-difference"});
+    let (status, _) = request_project(&router, Method::POST, path, body.clone(), FOREIGN_PROJECT_ID).await?;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, admission) = create_managed(&router, body).await?;
+    assert_eq!(status, StatusCode::OK, "{admission}");
+    let worker = Worker::start(&pool);
+    wait_for_settlement(&pool, "managed", 1).await?;
+    worker.stop().await?;
+    let (status, body) = path_request(&router, Method::GET, &format!("{EXPERIMENT_PATH}/results"), Value::Null).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["results"][0]["itemId"], item);
+    assert_eq!(body["results"][0]["targetType"], "scorer");
+    assert_eq!(body["results"][0]["output"]["scorerId"], "textual-difference");
+    assert_eq!(body["results"][0]["output"]["score"], 0.5);
+    Ok(())
 }
 
 #[tokio::test]

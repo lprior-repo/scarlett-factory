@@ -1,10 +1,11 @@
 use super::{HeaderMap, Request, Response, StatusCode, header, json, native_json};
 use super::project::{Scope, ScopeError};
-use axum::{body::to_bytes, http::Method};
+use axum::http::Method;
 use rig_reqwest::reqwest;
-use rmcp::{RoleClient, ServiceExt, model::{CallToolRequestParams, CallToolResponse, PaginatedRequestParams, Tool}, service::{RunningService, client::ClientInitializeError}};
+use scarlett_runtime::outbound_http::{self, AddressError, AddressPolicy};
+use rmcp::{RoleClient, ServiceExt, model::{CallToolRequestParams, CallToolResponse, PaginatedRequestParams, Tool}, service::{ClientInitializeError, RunningService}};
 use rmcp::transport::streamable_http_client::{HttpStatusError, StreamableHttpClientTransport, StreamableHttpClientTransportConfig};
-use serde_json::{Map, Value};
+use serde_json::Value;
 use std::{collections::{HashMap, HashSet}, error::Error, time::Duration};
 use tokio::time::{sleep, timeout};
 use url::Url;
@@ -12,6 +13,7 @@ use uuid::Uuid;
 
 #[path = "mcp-remote-approval.rs"]
 mod approval;
+pub(in crate::units) use approval::ApprovedCall;
 
 const MAX_BODY: usize = 1_048_576;
 const MAX_TOOLS: usize = 512;
@@ -32,6 +34,7 @@ enum Failure {
     RateLimited(Option<u64>),
     ApprovalRequired(Uuid),
     ApprovalInvalid,
+    VersionChanged,
     Busy,
 }
 
@@ -56,6 +59,7 @@ impl Failure {
             Self::Authorization => (StatusCode::FAILED_DEPENDENCY, "mcp_provider_authorization_required"),
             Self::RateLimited(_) => (StatusCode::TOO_MANY_REQUESTS, "mcp_provider_rate_limited"),
             Self::ApprovalInvalid => (StatusCode::FORBIDDEN, "mcp_approval_invalid"),
+            Self::VersionChanged => (StatusCode::CONFLICT, "mcp_version_changed"),
             Self::Busy => (StatusCode::SERVICE_UNAVAILABLE, "mcp_approval_capacity"),
         };
         let mut response = native_json(status, json!({"error":code}), headers);
@@ -116,14 +120,15 @@ pub(in crate::units) async fn handle(request: Request) -> Response {
 async fn dispatch(request: Request) -> Result<Value, Failure> {
     let (client, operation) = route(&request).ok_or(Failure::Missing)?;
     let client = decode(client)?;
-    let mut names = query(&request).filter(|(key, _)| key == "server").map(|(_, value)| value);
-    let server = names.next().filter(|server| !server.is_empty() && server.len() <= 256)
-        .ok_or(Failure::Invalid)?;
-    if names.next().is_some() { return Err(Failure::Invalid); }
+    let server = parameter(&request, "server")?.ok_or(Failure::Invalid)?;
+    let version = parameter(&request, "version")?;
     let scope = Scope::requested(&request).map_err(Failure::Scope)?.verify().await.map_err(Failure::Scope)?;
     let principal = scope.principal.as_ref().ok_or(Failure::Scope(ScopeError::AuthRequired))?;
     principal.require_user().map_err(|_| Failure::Scope(ScopeError::AuthRequired))?;
     let endpoint = Endpoint::load(&scope, &client, &server).await?;
+    if version.as_deref().is_some_and(|expected| expected != endpoint.version) {
+        return Err(Failure::VersionChanged);
+    }
     match operation {
         Operation::List => {
             let tools = endpoint.list().await?;
@@ -137,15 +142,23 @@ async fn dispatch(request: Request) -> Result<Value, Failure> {
         }
         Operation::Execute(tool) => {
             let tool = decode(tool)?.into_owned();
-            let intent = approval::Intent::new(&scope, client.as_ref(), &server, &endpoint.version, tool)?;
-            drop(names);
-            drop(server);
-            drop(client);
+            let client = client.into_owned();
+            let server = server.into_owned();
+            let intent = approval::Intent::new(&scope, &client, &server, &endpoint.version, tool);
             let (arguments, id) = approval::admit(request, intent).await?;
             let result = endpoint.call(arguments, id).await?;
             Ok(json!({"result":result}))
         }
     }
+}
+
+fn parameter<'a>(request: &'a Request, name: &str) -> Result<Option<std::borrow::Cow<'a, str>>, Failure> {
+    let mut values = query(request).filter(|(key, _)| key == name).map(|(_, value)| value);
+    let value = values.next();
+    if values.next().is_some() || value.as_ref().is_some_and(|item| item.is_empty() || item.len() > 256) {
+        return Err(Failure::Invalid);
+    }
+    Ok(value)
 }
 
 fn decode(value: &str) -> Result<std::borrow::Cow<'_, str>, Failure> {
@@ -167,7 +180,7 @@ impl Endpoint {
             r#"SELECT v.id, v.servers -> $5::text
                FROM scarlett_mcp_clients p JOIN scarlett_mcp_client_versions v
                  ON v.id=p."activeVersionId" AND v."mcpClientId"=p.id
-               WHERE p."organizationId"=$1 AND p."projectId"=$2 AND p.id=$3
+               WHERE p."organizationId"=$1 AND p."projectId"=$2 AND p.id=$3 AND p.status='published'
                  AND (p."authorId" IS NULL OR p."authorId"=$4)"#,
         )
         .bind(&scope.project.org_id).bind(&scope.project.project_id).bind(client).bind(owner).bind(server)
@@ -203,7 +216,7 @@ impl Endpoint {
     async fn call_inner(&self, call: approval::Call, id: Uuid) -> Result<rmcp::model::CallToolResult, Failure> {
         let mut service = self.connect(Some(id)).await?;
         let params = CallToolRequestParams::new(call.tool).with_arguments(call.arguments);
-        let result = retry(|| service.call_tool_once(params.clone())).await;
+        let result = service.call_tool_once(params).await.map_err(classify_request);
         let _shutdown = service.close_with_timeout(Duration::from_millis(250)).await;
         match result? {
             CallToolResponse::Complete(value) => Ok(value),
@@ -240,37 +253,14 @@ impl Endpoint {
 }
 
 async fn pinned_http(url: &Url, timeout: Duration) -> Result<reqwest::Client, Failure> {
-    let host = url.host_str().ok_or(Failure::Invalid)?;
-    let port = url.port_or_known_default().ok_or(Failure::Invalid)?;
-    let host = host.trim_matches(['[', ']']);
-    let addresses = tokio::net::lookup_host((host, port)).await.map_err(|_| Failure::Provider)?;
-    let mut allowed = Vec::new();
-    for address in addresses.take(16) {
-        let ip = address.ip().to_canonical();
-        if !(public_ip(ip) || cfg!(test) && ip.is_loopback()) { return Err(Failure::Unsupported); }
-        allowed.push(address);
-    }
-    if allowed.is_empty() { return Err(Failure::Provider); }
-    reqwest::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none())
-        .resolve_to_addrs(host, &allowed).timeout(timeout)
-        .build().map_err(|_| Failure::Provider)
-}
-
-fn public_ip(ip: std::net::IpAddr) -> bool {
-    match ip {
-        std::net::IpAddr::V4(ip) => {
-            let [a, b, c, _] = ip.octets();
-            !(a == 0 || a == 10 || a == 127 || a >= 224 || a == 169 && b == 254
-                || a == 172 && (16..=31).contains(&b) || a == 192 && b == 168
-                || a == 100 && (64..=127).contains(&b) || a == 192 && b == 0
-                || a == 198 && (b == 18 || b == 19) || a == 198 && b == 51 && c == 100
-                || a == 203 && b == 0 && c == 113)
-        }
-        std::net::IpAddr::V6(ip) => {
-            let [a,b,_,_,_,_,_,_] = ip.segments();
-            a & 0xe000 == 0x2000 && a != 0x2002 && !(a == 0x2001 && (b < 0x0200 || b == 0x0db8))
-        }
-    }
+    let policy = if cfg!(test) { AddressPolicy::LoopbackFixture } else { AddressPolicy::Public };
+    let pinned = outbound_http::resolve(url, policy).await.map_err(|error| match error {
+        AddressError::Invalid => Failure::Invalid,
+        AddressError::Refused => Failure::Unsupported,
+        AddressError::Resolution => Failure::Provider,
+        AddressError::Timeout => Failure::Timeout,
+    })?;
+    pinned.apply(reqwest::Client::builder()).timeout(timeout).build().map_err(|_| Failure::Provider)
 }
 
 async fn list_tools(service: &RunningService<RoleClient, ()>) -> Result<Vec<Tool>, Failure> {
@@ -295,12 +285,15 @@ where F: Future<Output = Result<T, rmcp::ServiceError>>,
         match send().await {
             Ok(result) => return Ok(result),
             Err(error) => {
-                let failure = if error.is_authorization_required() { Failure::Authorization } else { provider_error(&error) };
-                backoff(failure, attempt).await?;
+                backoff(classify_request(error), attempt).await?;
             }
         }
     }
     Err(Failure::Provider)
+}
+
+fn classify_request(error: rmcp::ServiceError) -> Failure {
+    if error.is_authorization_required() { Failure::Authorization } else { provider_error(&error) }
 }
 
 fn classify_start(error: &ClientInitializeError) -> Failure {

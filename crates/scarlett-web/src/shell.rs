@@ -118,6 +118,7 @@ fn FactoryFrame(
             }
             Sidebar { active, board_context }
             div { id: "factory-content", tabindex: "-1",
+                crate::budget_center::OwnerAlerts { project: project_id.clone() }
                 {child}
             }
         }

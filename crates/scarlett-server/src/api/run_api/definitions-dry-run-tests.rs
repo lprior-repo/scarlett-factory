@@ -1,8 +1,8 @@
 use super::*;
 
 #[tokio::test]
-async fn dry_run_rejects_explicit_nonlocal_environment() {
-    let pool = db_pool().await;
+async fn dry_run_rejects_explicit_nonlocal_environment() -> TestResult {
+    let (_db, pool) = db_pool().await?;
     let project_id = Uuid::new_v4();
     let scope = ProjectScope::new("org-1".to_owned(), project_id);
     seed_environment(&pool, &scope, "remote", "remote-test").await;
@@ -20,11 +20,12 @@ async fn dry_run_rejects_explicit_nonlocal_environment() {
     assert_eq!(status, StatusCode::BAD_REQUEST);
     let body: Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(body["errors"][0]["code"], "dry_run_environment_invalid");
+    Ok(())
 }
 
 #[tokio::test]
-async fn dry_run_records_resolvable_local_settings() {
-    let pool = db_pool().await;
+async fn dry_run_records_resolvable_local_settings() -> TestResult {
+    let (_db, pool) = db_pool().await?;
     let project_id = Uuid::new_v4();
     let scope = ProjectScope::new("org-1".to_owned(), project_id);
     let app = router(AppState {
@@ -77,4 +78,5 @@ async fn dry_run_records_resolvable_local_settings() {
     let valid: i64 = sqlx::query_scalar("SELECT count(*) FROM flow.run r JOIN flow.graph g ON g.digest = r.graph_digest WHERE r.run_id = ANY($1) AND sha256(g.body) = r.graph_digest")
         .bind(vec![run_id, child, grandchild]).fetch_one(&pool).await.unwrap();
     assert_eq!(valid, 3);
+    Ok(())
 }

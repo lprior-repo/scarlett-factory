@@ -123,11 +123,13 @@ async fn answer(body: Value, gate: Arc<Gate>) -> Response {
     if body["stream"] == true {
         return super::workflowbuilder::answer(true, "editor", true);
     }
-    let reply = if input.contains("Research native Scarlett workflow patterns")
-        && input.contains("existing-flow")
-    {
+    let reply = if input.contains("Research native Scarlett workflow patterns") {
         json!({"documentation":{"workflowPatterns":["sleep"],"stepExamples":[],"bestPractices":[]},"webResources":[]})
     } else if input.contains("Plan a native Scarlett workflow as steps") {
+        if input.contains("hold-planning") {
+            gate.entered.notify_one();
+            gate.release.notified().await;
+        }
         let ask = input.contains("clarify-first") && !input.contains("two seconds");
         let complete_empty = input.contains("complete-empty");
         let no_question_empty = input.contains("no-question-empty");
@@ -455,6 +457,7 @@ async fn no_wait_returns_while_provider_is_blocked_and_observer_follows_the_run(
         .extension(crate::connection_metadata::loopback())
         .method(Method::POST)
         .uri(format!("{BASE}/observe?runId=held&offset=3"))
+        .header(super::super::observability_scope::PROJECT_HEADER, V1_PROJECT)
         .header(header::HOST, "localhost")
         .header(header::ORIGIN, "http://localhost")
         .body(Body::empty())?;
@@ -489,11 +492,11 @@ async fn async_routes_return_final_results_after_provider_completion() -> TestRe
     let fx = fixture().await?;
     let ctx = Context::new().await?;
     let router = ctx.router(&fx).await?;
-    post_run(&router, "create-run", "async-start", json!({})).await?;
+
     let worker = tokio::spawn({
         let router = router.clone();
         async move {
-            post_run(&router, "start-async", "async-start", start("hold-model"))
+            post_run(&router, "start-async", "async-start", start("hold-planning"))
                 .await
                 .map_err(|error| error.to_string())
         }
@@ -502,12 +505,11 @@ async fn async_routes_return_final_results_after_provider_completion() -> TestRe
     assert!(!worker.is_finished());
     ctx.gate.release.notify_one();
     let started = timeout(Duration::from_secs(5), worker).await???;
-    assert_eq!(started["status"], "success");
-    assert_eq!(started["result"]["workflowId"], "approved-delay");
-    assert_eq!(started["steps"]["task-execution"]["status"], "success");
+    assert_eq!(started["status"], "suspended");
+    assert_eq!(started["steps"]["planning-and-approval"]["status"], "suspended");
 
     let events = stream(&router, "stream", "async-resume", start("hold-model")).await?;
-    assert_eq!(events[2]["payload"]["status"], "suspended");
+    assert!(events.iter().any(|event| event["payload"]["status"] == "suspended"), "{events:?}");
     let worker = tokio::spawn({
         let router = router.clone();
         async move {
@@ -527,15 +529,16 @@ async fn async_routes_return_final_results_after_provider_completion() -> TestRe
     let resumed = timeout(Duration::from_secs(5), worker).await???;
     assert_eq!(resumed["status"], "success");
     assert_eq!(resumed["result"]["workflowId"], "approved-delay");
+    let mut request = start("wait");
+    request["inputData"]["workflowName"] = json!("generated-run-delay");
     let (status, generated) = send(
         &router,
         Method::POST,
-        format!("{BASE}/start-async").as_str(),
-        Some(start("wait")),
-    )
-    .await?;
+        &format!("{BASE}/start-async"),
+        Some(request),
+    ).await?;
     assert_eq!(status, StatusCode::OK, "{generated}");
-    assert_eq!(generated["status"], "success");
+    assert_eq!(generated["status"], "suspended");
     assert!(generated["runId"].as_str().is_some_and(|id| !id.is_empty()));
     saved(&router).await
 }
@@ -564,10 +567,7 @@ async fn existing_run_start_and_resume_acknowledge_and_reject_foreign_ownership(
     let result = post_run(&router, "start", "own", start("wait")).await?;
     assert_eq!(result["message"], "Workflow run started");
     let observed = stream(&router, "observe", "own", json!({})).await?;
-    assert_eq!(
-        observed[2]["payload"]["status"], "suspended",
-        "{observed:?}"
-    );
+    assert!(observed.iter().any(|event| event["payload"]["status"] == "suspended"), "{observed:?}");
     let result = post_run(
         &router,
         "resume",
@@ -803,7 +803,7 @@ async fn action_guards_reject_invalid_ids_states_and_resume_steps() -> TestResul
     let worker = tokio::spawn({
         let router = router.clone();
         async move {
-            post_run(&router, "start", "running", start("hold-model"))
+            post_run(&router, "start", "running", start("hold-planning"))
                 .await
                 .map_err(|e| Box::<dyn std::error::Error + Send + Sync>::from(format!("{e}")))
         }

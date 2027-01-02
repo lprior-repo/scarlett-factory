@@ -14,6 +14,9 @@ use serde_json::json;
 
 use super::{ProjectReads, native_json};
 
+#[path = "goals-route/roadmap.rs"]
+pub(super) mod roadmap;
+
 #[path = "goals-route/assessment.rs"]
 pub(super) mod assessment;
 
@@ -25,6 +28,9 @@ pub(super) mod improvement;
 
 #[path = "goals-route/bets.rs"]
 pub(super) mod bets;
+
+#[path = "goals-route/review-decisions.rs"]
+pub(super) mod review_decisions;
 
 #[derive(Deserialize)]
 pub(super) struct EventQuery {

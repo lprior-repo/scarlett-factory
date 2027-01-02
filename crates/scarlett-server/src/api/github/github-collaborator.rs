@@ -3,6 +3,8 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use crate::github_endpoint::GithubEndpoint;
+
 use base64::Engine;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use chrono::{DateTime, Utc};
@@ -19,10 +21,11 @@ use serde_json::json;
 #[cfg(target_os = "linux")]
 #[path = "github-publish.rs"]
 mod publish;
-pub(in crate::units) use publish::{PullRequest, WriteAccess};
+#[cfg(target_os = "linux")]
+pub(in crate::units) use publish::{PullRequest, WriteAccess, push_exact};
 
-const API_BASE: &str = "https://api.github.com";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+const MAX_JSON_BODY_BYTES: usize = 4 * 1024 * 1024;
 const JWT_CLOCK_SKEW_SECS: u64 = 60;
 const JWT_LIFETIME_SECS: u64 = 600;
 
@@ -31,49 +34,17 @@ const COLLABORATOR_CACHE_MAX_ENTRIES: usize = 1000;
 const INSTALLATION_TOKEN_CACHE_TTL: Duration = Duration::from_secs(59 * 60);
 const INSTALLATION_TOKEN_CACHE_MAX_ENTRIES: usize = 1000;
 
-fn github_get(client: &reqwest::Client, token: &str, path: &str) -> reqwest::RequestBuilder {
-    github_get_at(client, token, API_BASE, path)
-}
-
-#[cfg(feature = "e2e-lab")]
-pub(crate) fn github_lab_base() -> Result<String, String> {
-    if !crate::launch_root::lab_mode() {
-        return Err("GitHub fixture base requires SCARLETT_LAB_MODE=yes".to_owned());
+fn github_client(endpoint: &GithubEndpoint, root: Option<reqwest::Certificate>) -> Result<reqwest::Client, reqwest::Error> {
+    let mut builder = reqwest::Client::builder()
+        .timeout(REQUEST_TIMEOUT)
+        .redirect(reqwest::redirect::Policy::none());
+    if endpoint.api().starts_with("http://") {
+        builder = builder.no_proxy();
     }
-    let value = std::env::var("SCARLETT_E2E_GITHUB_BASE")
-        .map_err(|_| "SCARLETT_E2E_GITHUB_BASE is required".to_owned())?;
-    let parsed = url::Url::parse(&value).map_err(|error| error.to_string())?;
-    if parsed.scheme() != "http"
-        || !parsed.username().is_empty()
-        || parsed.password().is_some()
-        || parsed.query().is_some()
-        || parsed.fragment().is_some()
-        || !parsed.host().is_some_and(|host| match host {
-            url::Host::Ipv4(address) => address.is_loopback(),
-            url::Host::Ipv6(address) => address.is_loopback(),
-            url::Host::Domain(domain) => domain.eq_ignore_ascii_case("localhost"),
-        })
-    {
-        return Err("SCARLETT_E2E_GITHUB_BASE must be a loopback http URL".to_owned());
+    if let Some(root) = root {
+        builder = builder.add_root_certificate(root);
     }
-    let mut base = parsed.to_string();
-    while base.ends_with('/') {
-        base.pop();
-    }
-    Ok(base)
-}
-
-#[cfg(feature = "e2e-lab")]
-pub(crate) fn github_lab_client(api_base: &str) -> Result<GithubTokenAuth, reqwest::Error> {
-    Ok(GithubTokenAuth {
-        token: "**redacted**".to_owned(),
-        client: reqwest::Client::builder()
-            .timeout(REQUEST_TIMEOUT)
-            .redirect(reqwest::redirect::Policy::none())
-            .no_proxy()
-            .build()?,
-        api_base: api_base.to_owned(),
-    })
+    builder.build()
 }
 
 fn github_get_at(
@@ -96,13 +67,13 @@ pub(crate) struct GithubAppAuth {
     pub(crate) slug: String,
     client: reqwest::Client,
     lookups: Arc<CollaboratorLookups>,
+    endpoint: GithubEndpoint,
 }
 
 pub(crate) struct GithubTokenAuth {
     token: String,
     client: reqwest::Client,
-    #[cfg(any(test, feature = "e2e-lab"))]
-    api_base: String,
+    endpoint: GithubEndpoint,
 }
 
 impl super::ProjectReads {
@@ -114,11 +85,11 @@ impl super::ProjectReads {
             return Ok(Some(GithubTokenAuth {
                 token,
                 client: auth.client.clone(),
-                #[cfg(any(test, feature = "e2e-lab"))]
-                api_base: auth.api_base.clone(),
+                endpoint: auth.endpoint.clone(),
             }));
         }
-        GithubTokenAuth::new(token, None).map(Some).map_err(|_| "Could not initialize GitHub client")
+        GithubTokenAuth::configured(token, None, self.github_endpoint.clone())
+            .map(Some).map_err(|_| "Could not initialize GitHub client")
     }
 
     pub(super) async fn github_get(
@@ -138,44 +109,33 @@ impl super::ProjectReads {
     }
 }
 
+#[cfg(test)]
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum LoopbackFixtureError {
+    #[error(transparent)]
+    Endpoint(#[from] crate::github_endpoint::ConfigurationError),
+    #[error(transparent)]
+    Client(#[from] reqwest::Error),
+}
+
 impl GithubTokenAuth {
-    pub(crate) fn new(
-        token: String,
-        extra_root: Option<reqwest::Certificate>,
-    ) -> Result<Self, reqwest::Error> {
-        let mut builder = reqwest::Client::builder()
-            .timeout(REQUEST_TIMEOUT)
-            .redirect(reqwest::redirect::Policy::none());
-        if let Some(root) = extra_root {
-            builder = builder.add_root_certificate(root);
-        }
-        Ok(Self {
-            token,
-            client: builder.build()?,
-            #[cfg(any(test, feature = "e2e-lab"))]
-            api_base: API_BASE.to_owned(),
-        })
+    #[cfg(test)]
+    pub(crate) fn new(token: String, extra_root: Option<reqwest::Certificate>) -> Result<Self, reqwest::Error> {
+        Self::configured(token, extra_root, GithubEndpoint::default())
+    }
+
+    pub(crate) fn configured(token: String, extra_root: Option<reqwest::Certificate>, endpoint: GithubEndpoint) -> Result<Self, reqwest::Error> {
+        Ok(Self { token, client: github_client(&endpoint, extra_root)?, endpoint })
     }
 
     pub(super) fn get(&self, path: &str) -> reqwest::RequestBuilder {
-        #[cfg(not(any(test, feature = "e2e-lab")))]
-        let api_base = API_BASE;
-        #[cfg(any(test, feature = "e2e-lab"))]
-        let api_base = self.api_base.as_str();
-        github_get_at(&self.client, &self.token, api_base, path)
+        github_get_at(&self.client, &self.token, self.endpoint.api(), path)
     }
 
     #[cfg(test)]
-    pub(super) fn loopback_fixture(address: std::net::SocketAddr) -> Result<Self, reqwest::Error> {
-        Ok(Self {
-            token: "fixture-token".to_owned(),
-            client: reqwest::Client::builder()
-                .timeout(REQUEST_TIMEOUT)
-                .redirect(reqwest::redirect::Policy::none())
-                .no_proxy()
-                .build()?,
-            api_base: format!("http://{address}"),
-        })
+    pub(super) fn loopback_fixture(address: std::net::SocketAddr) -> Result<Self, LoopbackFixtureError> {
+        let endpoint = GithubEndpoint::configured(Some(&format!("http://{address}")), None, true)?;
+        Ok(Self::configured("fixture-token".to_owned(), None, endpoint)?)
     }
 
     pub(super) async fn owner(&self) -> Option<(String, String)> {
@@ -244,25 +204,19 @@ struct CollaboratorPermission {
 }
 
 impl GithubAppAuth {
-    pub(crate) fn new(
-        app_id: String,
-        private_key: String,
-        slug: String,
-        extra_root: Option<reqwest::Certificate>,
-    ) -> Result<Self, reqwest::Error> {
-        let mut builder = reqwest::Client::builder()
-            .timeout(REQUEST_TIMEOUT)
-            .redirect(reqwest::redirect::Policy::none());
-        if let Some(root) = extra_root {
-            builder = builder.add_root_certificate(root);
-        }
-        let client = builder.build()?;
+    #[cfg(test)]
+    pub(crate) fn new(app_id: String, private_key: String, slug: String, extra_root: Option<reqwest::Certificate>) -> Result<Self, reqwest::Error> {
+        Self::configured(app_id, private_key, slug, extra_root, GithubEndpoint::default())
+    }
+
+    pub(crate) fn configured(app_id: String, private_key: String, slug: String, extra_root: Option<reqwest::Certificate>, endpoint: GithubEndpoint) -> Result<Self, reqwest::Error> {
         Ok(Self {
             app_id,
             private_key,
             slug,
-            client,
+            client: github_client(&endpoint, extra_root)?,
             lookups: Arc::default(),
+            endpoint,
         })
     }
 
@@ -429,7 +383,7 @@ impl GithubAppAuth {
     ) -> Option<reqwest::Response> {
         let key = js_number_string(installation_id);
         let token = self.installation_token(installation_id).await?;
-        let response = send_read(github_get(&self.client, &token, path)).await.ok()?;
+        let response = send_read(github_get_at(&self.client, &token, self.endpoint.api(), path)).await.ok()?;
         if response.status() != reqwest::StatusCode::UNAUTHORIZED {
             return Some(response);
         }
@@ -440,7 +394,7 @@ impl GithubAppAuth {
             }
         }
         let refreshed = self.installation_token(installation_id).await?;
-        let response = send_read(github_get(&self.client, &refreshed, path)).await.ok()?;
+        let response = send_read(github_get_at(&self.client, &refreshed, self.endpoint.api(), path)).await.ok()?;
         if response.status() == reqwest::StatusCode::UNAUTHORIZED {
             let mut cache = locked(&self.lookups.tokens);
             if cache.get(&key, Instant::now()).as_deref() == Some(refreshed.as_str()) {
@@ -451,9 +405,10 @@ impl GithubAppAuth {
     }
 
     pub(super) async fn repository_installation(&self, path: &str) -> Option<reqwest::Response> {
-        github_get(
+        github_get_at(
             &self.client,
             &self.app_jwt()?,
+            self.endpoint.api(),
             &format!("{path}/installation"),
         )
         .send()
@@ -473,7 +428,7 @@ impl GithubAppAuth {
         let jwt = self.app_jwt()?;
         let issued: InstallationToken = send_json(
             self.client
-                .post(format!("{API_BASE}/app/installations/{key}/access_tokens"))
+                .post(format!("{}/app/installations/{key}/access_tokens", self.endpoint.api()))
                 .bearer_auth(jwt)
                 .header(reqwest::header::ACCEPT, "application/vnd.github+json")
                 .header(reqwest::header::USER_AGENT, "scarlett-factory"),
@@ -535,15 +490,10 @@ async fn send_json<T: DeserializeOwned>(request: reqwest::RequestBuilder) -> Opt
     read_json(request.send().await.ok()?.error_for_status().ok()?).await
 }
 
-pub(super) async fn read_json<T: DeserializeOwned>(mut response: reqwest::Response) -> Option<T> {
-    const MAX_BODY: usize = 4 * 1024 * 1024;
-    let mut body = Vec::new();
-    while let Some(chunk) = response.chunk().await.ok()? {
-        if chunk.len() > MAX_BODY - body.len() {
-            return None;
-        }
-        body.extend_from_slice(&chunk);
-    }
+pub(super) async fn read_json<T: DeserializeOwned>(response: reqwest::Response) -> Option<T> {
+    let body = scarlett_runtime::turn::rig_http::read_bounded(
+        response, MAX_JSON_BODY_BYTES, REQUEST_TIMEOUT,
+    ).await.ok()?;
     serde_json::from_slice(&body).ok()
 }
 

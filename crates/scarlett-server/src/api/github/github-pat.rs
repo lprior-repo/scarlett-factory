@@ -125,6 +125,36 @@ pub(super) async fn handle(
     )
 }
 
+pub(super) async fn test_connection(
+    Extension(storage): Extension<ProjectReads>,
+    request: Request,
+) -> Response {
+    let headers = request.headers();
+    let auth = match request_auth::resolve_request_auth(&request) {
+        Ok(auth) => auth,
+        Err(error) => return auth_failure(error, headers),
+    };
+    if request.extensions().get::<super::contract::principal::ApiPrincipal>()
+        .is_some_and(|principal| principal.require_user().is_err())
+    {
+        return json_response(StatusCode::FORBIDDEN, json!({"error":"forbidden"}), headers);
+    }
+    let kind = form_urlencoded::parse(request.uri().query().unwrap_or_default().as_bytes())
+        .find_map(|(key, value)| (key == "kind").then_some(value));
+    let reviewer = match field(kind.as_deref()) {
+        Ok(REVIEWER_FIELD) => true,
+        Ok(_) => false,
+        Err(message) => return json_response(StatusCode::BAD_REQUEST, json!({"error":message}), headers),
+    };
+    let status = match storage.stored_github_auth(&auth.org_id, reviewer).await {
+        Ok(Some(client)) if client.owner().await.is_some() => StatusCode::OK,
+        Ok(Some(_)) => StatusCode::BAD_GATEWAY,
+        Ok(None) => StatusCode::NOT_FOUND,
+        Err(_) => StatusCode::SERVICE_UNAVAILABLE,
+    };
+    json_response(status, json!({"connected":status == StatusCode::OK}), headers)
+}
+
 enum SettingsError {
     Storage,
     Secret,

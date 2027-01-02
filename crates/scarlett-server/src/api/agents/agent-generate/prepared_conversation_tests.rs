@@ -191,13 +191,13 @@ async fn preparation_round_trips_image_message() -> Result<(), Box<dyn Error>> {
 
 #[tokio::test]
 async fn preparation_serializes_resolved_model_settings() -> Result<(), Box<dyn Error>> {
-    use crate::units::contract::agent_api::stored_scope::test_support::{ORG, PROJECT};
+    use crate::units::contract::agent_api::stored_scope::test_support::PROJECT;
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let (router, pool) = fixture(&db).await?;
     seed(&pool).await?;
     sqlx::query(r#"UPDATE scarlett_agent_versions SET "defaultOptions"=$1 WHERE id='ver-stored-native' AND org_id=$2 AND project_id=$3"#)
         .bind(json!({"modelSettings":{"temperature":0.2,"topP":0.7}}))
-        .bind(ORG).bind(PROJECT).execute(&pool).await?;
+        .bind("local").bind(PROJECT).execute(&pool).await?;
     let response = prepare(&router, json!({"messages":PROMPT,"modelSettings":{"temperature":0.6}})).await?;
     let serialized = serde_json::to_vec(&response["workflowInput"])?;
     let restored: Value = serde_json::from_slice(&serialized)?;

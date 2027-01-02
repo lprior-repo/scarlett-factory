@@ -269,8 +269,11 @@ async fn a_started_workflow_is_a_task_that_outlives_the_server() -> TestResult {
     assert_eq!(keys(&neighbour, "").await?.0, Vec::<String>::new());
 
     let projectless = mcp_authenticated(&fx, server, PROJECT).await?;
-    let (status, refused) = post(&projectless, "find", json!({"taskId":id})).await?;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _, refused) = raw_project(
+        &projectless, Method::POST, &format!("{TASKS}/find"), None, Some(json!({"taskId":id})),
+    ).await?;
+    let refused: Value = serde_json::from_slice(&refused)?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
     assert_eq!(refused["code"], "project_required");
     let read_only = in_project(
         &fx,
@@ -351,7 +354,7 @@ async fn task_lists_filter_and_page_inside_one_project() -> TestResult {
     router_pool.close().await;
     let (status, failed) = send(&router, Method::GET, TASKS, None).await?;
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
-    assert_eq!(failed, json!({"error":"Project data is unavailable"}));
+    assert_eq!(failed, json!({"error":"Credential lookup failed"}));
     for (path, body) in [
         ("find", json!({"taskId":"any"})),
         ("newest/cancel", json!({})),
@@ -361,7 +364,7 @@ async fn task_lists_filter_and_page_inside_one_project() -> TestResult {
         assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{path}");
         assert_eq!(
             failed,
-            json!({"error":"Project data is unavailable"}),
+            json!({"error":"Credential lookup failed"}),
             "{path}"
         );
     }

@@ -20,6 +20,7 @@ const MAX_WINDOW: usize = 999_999;
 #[path = "board_start.rs"]
 pub(crate) mod board_start;
 mod drag;
+mod spec_trace;
 mod forms;
 use forms::{CreateCardForm, MoveForm};
 
@@ -178,6 +179,7 @@ pub(super) fn BoardScreen(project_id: String, board_id: String, item: Option<Str
             CreateCardForm { project_id: project_id.clone(), board_id: board_id.clone(), open: create_open(), current_item: item.clone(),
                 on_done: move |_| { create_open.set(false); view.restart(); } }
             BoardToolbar { options, columns }
+            spec_trace::SpecTrace { key: "{project_id}", project: project_id.clone() }
             match &*view.read() {
                 Some(Ok(data)) => render_view(board, data, &project_id, &board_id, item.as_deref(), &positions,
                     ViewActions {
@@ -461,6 +463,7 @@ fn CardDetails(
     let mut status = use_signal(|| MoveStatus::Ready);
     let mut deleted = use_signal(|| false);
     let mut expanded = use_signal(|| false);
+    let mut width = use_signal(|| 36_u16);
     let navigator = use_navigator();
     let project = project_id.clone();
     let board = board_id.clone();
@@ -489,14 +492,33 @@ fn CardDetails(
     rsx! {
         article {
             class: "card-detail", "data-testid": "card-detail",
-            style: if expanded() { "position:fixed;inset:0;z-index:100;overflow:auto;margin:0" } else { "position:fixed;right:0;top:0;bottom:0;z-index:100;width:min(36rem, 100vw);min-width:min(20rem, 100vw);max-width:100vw;resize:horizontal;overflow:auto;margin:0" },
+            aria_label: "Work item workspace",
+            style: if expanded() { "position:fixed;inset:0;z-index:100;overflow:auto;margin:0;width:auto;max-width:none;max-height:none;box-sizing:border-box".to_owned() } else { format!("position:fixed;right:0;top:0;bottom:0;z-index:100;width:min({}rem,100vw);max-width:100vw;max-height:none;box-sizing:border-box;overflow:auto;margin:0", width()) },
             button { r#type: "button", title: if expanded() { "Restore side panel" } else { "Expand workspace" },
                 "aria-label": if expanded() { "Restore side panel" } else { "Expand workspace" },
-                onclick: move |_| expanded.toggle(), {Icon::Work.draw()} }
+                aria_expanded: expanded(), autofocus: true,
+                onclick: move |_| expanded.toggle(), {Icon::Work.draw()}
+                if expanded() { "Restore side panel" } else { "Expand workspace" }
+            }
+            if !expanded() {
+                label { "Panel width"
+                    input { r#type: "range", min: 20, max: 96, step: 1, value: "{width}",
+                        oninput: move |event| {
+                            if let Ok(value) = event.value().parse::<u16>() { width.set(value.clamp(20, 96)); }
+                        }
+                    }
+                }
+            }
             Link { to: board_route(&project_id, &board_id, None), "Back to board" }
             h2 { "{card.read().title}" }
             p { class: "muted", "Stage: {stage}" }
+            crate::sessions::observatory::Observatory {
+                key: "{project_id}/{card.read().id}", project: project_id.clone(), card, refresh: card_refresh,
+            }
             CardReview { card }
+            crate::rust_gates::RustGates {
+                project_id: project_id.clone(), card_id: card.read().id.clone(), revision: card_refresh,
+            }
             crate::lane_capacity::CapacityPanel {
                 project_id: project_id.clone(), item: Some(card.read().id.clone()),
                 alternate_item: card.read().work_item_id.clone(), revision: card_refresh,

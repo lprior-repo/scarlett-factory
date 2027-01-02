@@ -50,9 +50,10 @@ pub(super) fn ThreadActions(
     let navigator = use_navigator();
     let url = super::session_url(&session_id);
     let list_url = format!("{url}/threads");
-    let threads = use_resource(use_reactive!(|(list_url, revision)| async move {
+    let list_project = project_id.clone();
+    let threads = use_resource(use_reactive!(|(list_url, list_project, revision)| async move {
         let _ = revision;
-        api::get::<Threads>(&list_url).await
+        api::get_project::<Threads>(&list_url, &list_project).await
     }));
     let mut busy = use_signal(|| false);
     let mut confirming = use_signal(|| false);
@@ -81,7 +82,7 @@ pub(super) fn ThreadActions(
         let url = url.clone();
         let mut threads = threads;
         spawn(async move {
-            match perform(action, &url, &source_thread).await {
+            match perform(action, &project_id, &url, &source_thread).await {
                 Ok((thread, activation_error)) => {
                     let route = session_route(project_id, session_id, thread.id, workspace_id);
                     if let Some(failure) = activation_error {
@@ -153,25 +154,27 @@ pub(super) fn ThreadActions(
 
 async fn perform(
     action: Action,
+    project: &str,
     url: &str,
     source_thread: &str,
 ) -> Result<(Thread, Option<ApiError>), ApiError> {
     match action {
         Action::Clone => {
-            let thread = api::post::<Thread>(
+            let thread = api::post_project::<Thread>(
                 &format!("{url}/threads/clone"),
+                project,
                 &json!({"sourceThreadId": source_thread}),
             )
             .await?;
-            activate(url, thread, None)
+            activate(project, url, thread, None)
                 .await
                 .map(|thread| (thread, None))
         }
-        Action::Switch(id) => activate(url, Thread { id, title: None }, None)
+        Action::Switch(id) => activate(project, url, Thread { id, title: None }, None)
             .await
             .map(|thread| (thread, None)),
         Action::Delete => {
-            let listed = api::get::<Threads>(&format!("{url}/threads")).await?;
+            let listed = api::get_project::<Threads>(&format!("{url}/threads"), project).await?;
             let replacement = listed
                 .threads
                 .into_iter()
@@ -179,15 +182,17 @@ async fn perform(
             let delete_url = format!("{url}/threads/{}", api::encode(source_thread));
             api::thread_request::<Accepted>(
                 gloo_net::http::Request::delete(&delete_url),
+                project,
                 source_thread,
                 None,
             )
             .await?;
             let result = match replacement.as_ref() {
-                Some(next) => activate(url, next.clone(), Some("")).await,
+                Some(next) => activate(project, url, next.clone(), Some("")).await,
                 None => {
                     api::thread_request::<Thread>(
                         gloo_net::http::Request::post(&format!("{url}/threads")),
+                        project,
                         "",
                         Some(&json!({})),
                     )
@@ -197,7 +202,7 @@ async fn perform(
             match result {
                 Ok(thread) => Ok((thread, None)),
                 Err(ApiError::Http { status: 409, .. }) => {
-                    let current = api::get::<CurrentThread>(url).await?;
+                    let current = api::get_project::<CurrentThread>(url, project).await?;
                     Ok((
                         Thread {
                             id: current.thread_id,
@@ -215,14 +220,14 @@ async fn perform(
     }
 }
 
-async fn activate(url: &str, thread: Thread, expected: Option<&str>) -> Result<Thread, ApiError> {
+async fn activate(project: &str, url: &str, thread: Thread, expected: Option<&str>) -> Result<Thread, ApiError> {
     let url = format!("{url}/thread");
     let body = json!({"threadId": thread.id});
     let response: Accepted = match expected {
         Some(expected) => {
-            api::thread_request(gloo_net::http::Request::post(&url), expected, Some(&body)).await?
+            api::thread_request(gloo_net::http::Request::post(&url), project, expected, Some(&body)).await?
         }
-        None => api::post(&url, &body).await?,
+        None => api::post_project(&url, project, &body).await?,
     };
     if response.ok {
         Ok(thread)

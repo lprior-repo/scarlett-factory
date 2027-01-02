@@ -5,10 +5,14 @@ use axum::http::StatusCode;
 use axum::response::Response;
 use scarlett_core::daily::reviews::RecordImprovementDecision;
 use scarlett_runtime::goals::record_improvement_decision;
+use scarlett_runtime::goals::factory_experiment::{self, ExperimentError, FactoryExperiment};
 use serde_json::json;
 
 use super::{ProjectReads, goals_file, missing, native_json};
 use super::super::contract::{PrincipalKind, authorize_request};
+
+#[path = "model-qualification.rs"]
+mod model_qualification;
 
 pub(in super::super) async fn record(
     Extension(storage): Extension<ProjectReads>,
@@ -35,12 +39,39 @@ pub(in super::super) async fn record(
         Ok(false) => return error(StatusCode::FORBIDDEN, "Only the project owner can decide"),
         Err(_) => return error(StatusCode::INTERNAL_SERVER_ERROR, "Owner lookup failed"),
     }
-    let Some(file) = goals_file() else { return missing(&headers) };
-    let Ok(bytes) = to_bytes(request.into_body(), 2048).await else {
+    let controller = request.extensions().get::<std::sync::Arc<crate::units::agent_controller::ControllerTurnRuntime>>().cloned();
+    let Ok(bytes) = to_bytes(request.into_body(), 32768).await else {
         return error(StatusCode::BAD_REQUEST, "Decision body is unreadable or too large");
     };
+    use scarlett_runtime::goals::laboratory::{self, LabError};
+    if let Ok(action) = serde_json::from_slice::<laboratory::Action>(&bytes) {
+        let file = goals_file();
+        return match laboratory::apply(&storage.pool, file.as_deref(), scope.org_id(), scope.project_id(), principal.user_id(), action).await {
+            Ok(value) => native_json(StatusCode::OK, value, &headers),
+            Err(LabError::Invalid(message)) => error(StatusCode::BAD_REQUEST, message),
+            Err(LabError::Conflict(message)) => error(StatusCode::CONFLICT, message),
+            Err(LabError::Missing) => missing(&headers),
+            Err(LabError::Store(_)) => error(StatusCode::INTERNAL_SERVER_ERROR, "Could not save or read experiment evidence"),
+        };
+    }
+    if bytes.len() > 2048 { return error(StatusCode::BAD_REQUEST, "Invalid experiment protocol or oversized decision"); }
+    if let Ok(qualification) = serde_json::from_slice::<model_qualification::Qualification>(&bytes) {
+        return model_qualification::qualify(&storage, &scope, principal.user_id(), controller, &headers, qualification).await;
+    }
+    if let Ok(action) = serde_json::from_slice::<FactoryExperiment>(&bytes) {
+        return match factory_experiment::apply(&storage.pool, scope.org_id(), &id.to_ascii_lowercase(), principal.user_id(), action).await {
+            Ok(record) => native_json(StatusCode::OK, json!(record), &headers),
+            Err(ExperimentError::Invalid) => error(StatusCode::BAD_REQUEST, "Invalid capacity trial"),
+            Err(ExperimentError::Active | ExperimentError::Changed) => error(StatusCode::CONFLICT, "Conflicting factory capacity trial"),
+            Err(err @ (ExperimentError::InsufficientEvidence | ExperimentError::WithinLimits | ExperimentError::SignalUsed | ExperimentError::Oscillating)) =>
+                error(StatusCode::CONFLICT, &err.to_string()),
+            Err(ExperimentError::NotActive) => error(StatusCode::NOT_FOUND, "Active factory experiment not found"),
+            Err(ExperimentError::Store(_)) => error(StatusCode::INTERNAL_SERVER_ERROR, "Could not update the experiment"),
+        };
+    }
+    let Some(file) = goals_file() else { return missing(&headers) };
     let Ok(input) = serde_json::from_slice::<RecordImprovementDecision>(&bytes) else {
-        return error(StatusCode::BAD_REQUEST, "Expected objectiveId and decision");
+        return error(StatusCode::BAD_REQUEST, "Expected an improvement decision or a factory experiment action");
     };
     match record_improvement_decision(&storage.pool, &file, scope.org_id(), &scope.project_id().to_string(), principal.user_id(), &input).await {
         Ok(true) => native_json(StatusCode::OK, json!({"decision": input.decision}), &headers),

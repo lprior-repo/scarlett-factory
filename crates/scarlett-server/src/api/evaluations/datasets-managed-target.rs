@@ -57,9 +57,27 @@ impl ScoringPlan {
     }
 }
 
+pub(in super::super) fn execute_input_workflow(id: &str, input: &Value) -> Result<Value, ProcessorError> {
+    if input["phase"] != "input" {
+        return Err(ProcessorError::Input("Expected the input phase"));
+    }
+    let (_, steps) = workflows::PROCESSORS.into_iter().find(|(name, _)| *name == id)
+        .ok_or(ProcessorError::Input("Workflow target is missing"))?;
+    execute_workflow(id, steps, input)
+}
+
+fn execute_workflow(id: &str, steps: &[&str], input: &Value) -> Result<Value, ProcessorError> {
+    workflows::run_processor_steps(id, steps, Some(input.clone()), || Utc::now().timestamp_millis())
+        .outcome.map_err(|error| ProcessorError::Agent(
+            error["message"].as_str().map_or_else(|| error.to_string(), str::to_owned),
+        ))
+}
+
 pub(super) enum TargetRun<'a> {
     Agent(&'a AgentRun),
+    Controller(&'a AgentRun),
     Output,
+    Scorer(&'a str),
     Workflow(&'a str, &'static [&'static str]),
 }
 
@@ -67,7 +85,9 @@ impl<'a> TargetRun<'a> {
     pub(super) fn resolve(kind: &str, id: &'a str, agent: Option<&'a AgentRun>) -> Option<Self> {
         match (kind, id, agent) {
             ("agent", _, Some(run)) if run.id == id => Some(Self::Agent(run)),
+            ("agent-controller", "code", Some(run)) if run.id == id => Some(Self::Controller(run)),
             ("workflow", output_processor::TARGET_ID, None) => Some(Self::Output),
+            ("scorer", _, None) => Some(Self::Scorer(id)),
             ("workflow", _, None) => workflows::PROCESSORS.into_iter()
                 .find(|(name, _)| *name == id)
                 .map(|(_, steps)| Self::Workflow(id, steps)),
@@ -78,7 +98,10 @@ impl<'a> TargetRun<'a> {
     pub(super) fn validate(&self, input: &Value) -> Result<(), ProcessorError> {
         match self {
             Self::Agent(_) => agent::validate(input),
+            Self::Controller(_) => controller_trial::validate(input),
             Self::Output => output_processor::validate(input),
+            Self::Scorer(_) if !input.is_null() => Ok(()),
+            Self::Scorer(_) => Err(ProcessorError::Input("Scorer input must not be null")),
             Self::Workflow(_, _) if input["phase"] == "input" => Ok(()),
             Self::Workflow(_, _) => Err(ProcessorError::Input("Expected the input phase")),
         }
@@ -88,21 +111,30 @@ impl<'a> TargetRun<'a> {
         self,
         project: &ProjectReads,
         job: &ClaimedJob,
+        capture: &targeted_results::Capture,
+        config: &crate::units::stored_judge_runtime::StoredJudgeConfig,
+        controller: Option<&crate::units::agent_controller::ControllerTurnRuntime>,
     ) -> (Result<Value, ProcessorError>, i32) {
         match self {
             Self::Agent(run) => {
                 let scope = run.scope.as_ref().map(agent::PersistedScope::to_scope);
                 run.execute(project, &job.input, job.request_context.as_ref().map(|v| &v.0), scope.as_ref()).await
             }
+            Self::Controller(run) => controller_trial::execute(controller, project, run, &job.input, job.request_context.as_ref().map(|value| &value.0)).await,
             Self::Output => (output_processor::execute(&job.input, &job.request_context_map()), 0),
+            Self::Scorer(id) => {
+                let (Some(org), Some(project_id)) = (&capture.binding.organization_id, &capture.binding.project_id) else {
+                    return (Err(ProcessorError::Input("Saved scorer scope is missing")), 0);
+                };
+                let output = crate::units::stored_judge_runtime::run_scorer_target(
+                    &project.pool, config, org, project_id,
+                    (&job.experiment_id, &job.dataset_id, &job.item_id, job.attempt - 1),
+                    id, &job.input,
+                ).await.map_err(ProcessorError::Agent);
+                (output, 0)
+            }
             Self::Workflow(id, steps) => {
-                let run = workflows::run_processor_steps(id, steps, Some(job.input.clone()), || {
-                    Utc::now().timestamp_millis()
-                });
-                let result = run.outcome.map_err(|error| ProcessorError::Agent(
-                    error["message"].as_str().map_or_else(|| error.to_string(), str::to_owned),
-                ));
-                (result, 0)
+                (execute_workflow(id, steps, &job.input), 0)
             }
         }
     }

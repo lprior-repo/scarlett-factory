@@ -14,7 +14,7 @@ async fn agent_skill_detail_excludes_assigned_drafts() -> Result<(), Box<dyn Err
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let (router, pool) = fixture(&db).await?;
     seed(&pool).await?;
-    let scope = crate::units::contract::agent_api::stored_scope::test_support::scope();
+    let scope = crate::units::contract::agent_api::stored_scope::StoredScope::new("local", crate::units::contract::agent_api::stored_scope::test_support::PROJECT, "local");
     seed_skill(&pool, "published-skill", "Published", "Published instructions", "local", &scope).await?;
     seed_skill(&pool, "draft-skill", "Draft", "Draft instructions", "local", &scope).await?;
     sqlx::query("UPDATE scarlett_skills SET status='draft' WHERE id=$1 AND org_id=$2 AND project_id=$3")
@@ -36,7 +36,7 @@ async fn generation_injects_authorized_assigned_skills_once() -> Result<(), Box<
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let (router, pool) = fixture(&db).await?;
     seed(&pool).await?;
-    let scope = crate::units::contract::agent_api::stored_scope::test_support::scope();
+    let scope = crate::units::contract::agent_api::stored_scope::StoredScope::new("local", crate::units::contract::agent_api::stored_scope::test_support::PROJECT, "local");
     let foreign = crate::units::contract::agent_api::stored_scope::StoredScope::new(scope.org_id().to_owned(), uuid::Uuid::new_v4(), "local");
     for (id, text, author, target) in [
         ("assigned", "Use the astronomy catalogue.", "local", &scope),
@@ -75,7 +75,7 @@ async fn array_processor_selects_relevant_skill_before_generation() -> Result<()
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let (router, pool) = fixture(&db).await?;
     seed(&pool).await?;
-    let scope = crate::units::contract::agent_api::stored_scope::test_support::scope();
+    let scope = crate::units::contract::agent_api::stored_scope::StoredScope::new("local", crate::units::contract::agent_api::stored_scope::test_support::PROJECT, "local");
     seed_skill(&pool, "astronomy", "astronomy nebula", "Look up star coordinates.", "local", &scope).await?;
     seed_skill(&pool, "gardening", "gardening soil", "Measure soil moisture.", "local", &scope).await?;
     sqlx::query(r#"UPDATE scarlett_agent_versions SET skills=$1,"inputProcessors"=$2 WHERE id='ver-stored-native' AND org_id=$3 AND project_id=$4"#)
@@ -98,7 +98,7 @@ async fn streaming_with_skill_search_returns_run_and_selected_instructions() -> 
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let (router, pool) = fixture(&db).await?;
     seed(&pool).await?;
-    let scope = crate::units::contract::agent_api::stored_scope::test_support::scope();
+    let scope = crate::units::contract::agent_api::stored_scope::StoredScope::new("local", crate::units::contract::agent_api::stored_scope::test_support::PROJECT, "local");
     seed_skill(&pool, "astronomy", "astronomy nebula", "Look up star coordinates.", "local", &scope).await?;
     seed_skill(&pool, "gardening", "gardening soil", "Measure soil moisture.", "local", &scope).await?;
     sqlx::query(r#"UPDATE scarlett_agent_versions SET skills=$1,"inputProcessors"=$2 WHERE id='ver-stored-native' AND org_id=$3 AND project_id=$4"#)
@@ -131,7 +131,7 @@ async fn skill_search_selects_only_relevant_authorized_assignments() -> Result<(
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let (router, pool) = fixture(&db).await?;
     seed(&pool).await?;
-    let scope = crate::units::contract::agent_api::stored_scope::test_support::scope();
+    let scope = crate::units::contract::agent_api::stored_scope::StoredScope::new("local", crate::units::contract::agent_api::stored_scope::test_support::PROJECT, "local");
     for (id, description, text, author) in [
         ("astronomy", "astronomy nebula", "Look up star coordinates.", "local"),
         ("gardening", "gardening soil", "Measure soil moisture.", "local"),

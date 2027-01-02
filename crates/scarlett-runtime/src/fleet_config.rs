@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use scarlett_core::fleet::{FleetPolicy, ModelTier, ResourceBudget, ResourceCharge};
 use serde::Deserialize;
+pub use scarlett_types::Tier as StationTier;
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
@@ -46,6 +47,7 @@ pub struct FleetLaneConfig {
     model_prefix: String,
     publication: Option<Publication>,
     pressure: PressureConfig,
+    pub(crate) compute: Option<crate::pg::fleet::scheduler::ComputeProfile>,
     routes: Vec<FleetRoute>,
 }
 
@@ -53,6 +55,7 @@ pub struct FleetLaneConfig {
 pub struct FleetRoute {
     role: String,
     identity: ProviderIdentity,
+    station_tier: Option<scarlett_types::Tier>,
     provider_funding_scope: String,
     resources: ResourceCharge,
     escalation: Option<Escalation>,
@@ -79,6 +82,7 @@ pub enum RouteTier {
 }
 
 impl RouteTier {
+
     pub const fn code(self) -> &'static str {
         match self {
             Self::Base => "base",
@@ -179,6 +183,7 @@ struct RawLane {
     max_active: u16,
     max_parked: u16,
     pressure: RawPressure,
+    compute: Option<crate::pg::fleet::scheduler::ComputeProfile>,
     routes: Vec<RawRoute>,
     #[serde(default)]
     publication: Option<RawPublication>,
@@ -199,6 +204,7 @@ struct RawRoute {
     role: String,
     provider: String,
     model: String,
+    station_tier: Option<scarlett_types::Tier>,
     #[serde(default, deserialize_with = "deserialize_provider_funding_scope")]
     provider_funding_scope: Option<String>,
     #[serde(default, deserialize_with = "deserialize_effort")]
@@ -235,6 +241,7 @@ struct RawExploration {
 struct RawTierRoute {
     provider: String,
     model: String,
+    station_tier: Option<scarlett_types::Tier>,
     #[serde(default, deserialize_with = "deserialize_provider_funding_scope")]
     provider_funding_scope: Option<String>,
     #[serde(default, deserialize_with = "deserialize_effort")]
@@ -270,11 +277,14 @@ impl RawTierRoute {
             .provider_funding_scope
             .unwrap_or_else(|| format!("{}:{tier}", base.provider_funding_scope));
         validate_string("provider funding scope", &provider_funding_scope)?;
+        let resources = self.resources.into_charge();
+        validate_route_resources(&identity, resources)?;
         Ok(Box::new(FleetRoute {
             role: base.role.clone(),
             identity,
+            station_tier: self.station_tier,
             provider_funding_scope,
-            resources: self.resources.into_charge(),
+            resources,
             escalation: None,
             exploration: None,
         }))
@@ -400,6 +410,9 @@ impl FleetConfig {
         let mut scopes = Vec::with_capacity(raw.lanes.len());
         for raw_lane in raw.lanes {
             validate_string("lane key", &raw_lane.key)?;
+            if let Some(profile) = &raw_lane.compute {
+                profile.validate()?;
+            }
             validate_string("projectId", &raw_lane.project_id)?;
             validate_string("projectName", &raw_lane.project_name)?;
             validate_string("projectPrefix", &raw_lane.project_prefix)?;
@@ -469,11 +482,14 @@ impl FleetConfig {
                         .provider_funding_scope
                         .unwrap_or_else(|| format!("fleet:{}:{}", raw_lane.project_id, route.role));
                     validate_string("provider funding scope", &provider_funding_scope)?;
+                    let resources = route.resources.into_charge();
+                    validate_route_resources(&identity, resources)?;
                     let mut base = FleetRoute {
                         role: route.role,
                         identity,
+                        station_tier: route.station_tier,
                         provider_funding_scope,
-                        resources: route.resources.into_charge(),
+                        resources,
                         escalation: None,
                         exploration: None,
                     };
@@ -524,6 +540,7 @@ impl FleetConfig {
                 workspace_root,
                 checkout: raw_lane.checkout,
                 state_file: raw_lane.state_file,
+                compute: raw_lane.compute,
                 gpu_slots: raw_lane.gpu_slots,
                 max_active: raw_lane.max_active,
                 max_parked: raw_lane.max_parked,
@@ -656,6 +673,10 @@ impl FleetRoute {
     pub fn identity(&self) -> &ProviderIdentity {
         &self.identity
     }
+
+    pub const fn station_tier(&self) -> Option<scarlett_types::Tier> {
+        self.station_tier
+    }
     pub fn provider_funding_scope(&self) -> &str {
         &self.provider_funding_scope
     }
@@ -670,15 +691,79 @@ impl FleetRoute {
         self.escalation.is_some() || self.exploration.is_some()
     }
 
+    pub fn cheap_attempt_limit(&self) -> u32 {
+        self.escalation.as_ref().map_or(3, |tier| tier.after_failures.min(3))
+    }
+
+    pub fn route_for_model_tier(&self, required: ModelTier) -> Option<(RouteTier, &FleetRoute)> {
+        self.model_routes(required).next()
+    }
+
+    pub(crate) fn model_routes(&self, required: ModelTier) -> impl Iterator<Item = (RouteTier, &FleetRoute)> {
+        let candidates = [
+            Some((RouteTier::Base, self)),
+            self.escalation.as_ref().map(|tier| (RouteTier::Escalated, tier.route.as_ref())),
+            self.exploration.as_ref().map(|tier| (RouteTier::Exploring, tier.route.as_ref())),
+        ];
+        candidates.into_iter().flatten().filter(move |(_, route)| route.model_tier() == required)
+    }
+
+    pub fn route_for_station_tier(&self, required: StationTier) -> Option<(RouteTier, &FleetRoute)> {
+        let routes = [
+            Some((RouteTier::Base, self)),
+            self.escalation.as_ref().map(|tier| (RouteTier::Escalated, tier.route.as_ref())),
+            self.exploration.as_ref().map(|tier| (RouteTier::Exploring, tier.route.as_ref())),
+        ];
+        routes.into_iter().flatten().find(|(_, route)| {
+            route.identity().station_tier().or(route.station_tier()) == Some(required)
+        })
+    }
+
     pub fn choose_for_difficulty(&self, work_item_id: &str, failed_tries: u32, difficulty: Option<crate::pg::difficulty_routing::Difficulty>) -> Option<(RouteTier, &FleetRoute)> {
         use crate::pg::difficulty_routing::Difficulty;
-        match difficulty {
-            None => Some(self.choose(work_item_id, failed_tries)),
-            Some(Difficulty::Routine) if failed_tries == 0 => Some((RouteTier::Base, self)),
-            Some(Difficulty::Moderate) if failed_tries == 0 => Some((RouteTier::Base, self)),
-            Some(Difficulty::Moderate) | Some(Difficulty::Hard) => self.escalation.as_ref().map(|tier| (RouteTier::Escalated, tier.route.as_ref())),
-            Some(Difficulty::Routine) => Some(self.choose(work_item_id, failed_tries)),
+        match self.role.as_str() {
+            "review" | "reviewer" | "triage" => return self.route_for_model_tier(ModelTier::Mid),
+            "plan" | "planner" | "contract" => return self.route_for_model_tier(ModelTier::Smart),
+            _ => (),
         }
+        match difficulty {
+            Some(Difficulty::Hard) => return self.route_for_model_tier(ModelTier::Smart),
+            Some(Difficulty::Triage) => return self.route_for_model_tier(ModelTier::Mid),
+            Some(Difficulty::Learned(StationTier::Mid)) => return self.route_for_station_tier(StationTier::Mid),
+            Some(Difficulty::Learned(StationTier::Smart)) => return self.route_for_model_tier(ModelTier::Smart),
+            _ => (),
+        }
+        let cheap = self.route_for_station_tier(StationTier::Cheap);
+        let moderate = matches!(difficulty, Some(Difficulty::Moderate | Difficulty::Learned(StationTier::Cheap)));
+        if cheap.is_some() && (failed_tries >= self.cheap_attempt_limit() || (moderate && failed_tries > 0)) {
+            return self.route_for_station_tier(StationTier::Mid);
+        }
+        if difficulty.is_none() {
+            return Some(self.choose(work_item_id, failed_tries));
+        }
+        if let Some(cheap) = cheap {
+            let trial = self.choose(work_item_id, failed_tries);
+            if trial.0 == RouteTier::Exploring && !matches!(difficulty, Some(Difficulty::Learned(_)))
+                && matches!(trial.1.identity().station_tier().or(trial.1.station_tier()),
+                    Some(StationTier::Cheap) | Some(StationTier::Mid) if moderate)
+            {
+                return Some(trial);
+            }
+            return Some(cheap);
+        }
+        if moderate && let Some(mid) = self.route_for_station_tier(StationTier::Mid) {
+            return Some(mid);
+        }
+        if self.identity().station_tier().is_some() || self.station_tier().is_some()
+            || matches!(difficulty, Some(Difficulty::Learned(_)))
+        {
+            return None;
+        }
+        if moderate && failed_tries > 0 {
+            return self.escalation.as_ref().filter(|tier| tier.route.model_tier() == ModelTier::SolLow)
+                .map(|tier| (RouteTier::Escalated, tier.route.as_ref()));
+        }
+        Some((RouteTier::Base, self))
     }
 
     pub fn choose(&self, work_item_id: &str, failed_tries: u32) -> (RouteTier, &FleetRoute) {
@@ -711,6 +796,13 @@ impl Publication {
     pub fn base(&self) -> &str {
         &self.base
     }
+}
+
+fn validate_route_resources(identity: &ProviderIdentity, resources: ResourceCharge) -> Result<(), FleetConfigError> {
+    if identity.model_tier() == ModelTier::LocalGpu && resources.gpu_slots == 0 {
+        return Err(FleetConfigError::InvalidField("local GPU route requires a GPU slot"));
+    }
+    Ok(())
 }
 
 fn validate_role(role: &str) -> Result<(), FleetConfigError> {
@@ -874,6 +966,46 @@ mod tests {
     }
 
     #[test]
+    fn funded_workflow_review_requires_an_independent_affordable_mid_route() {
+        use crate::fleet_workflow_route::{self, Capability, Independence, Refusal, Request};
+        use crate::funding_policy::{FundedRun, FundingPolicy, ProviderRoute};
+        use std::time::Instant;
+        let temp = tempdir().expect("temporary root");
+        let root = temp.path().join("workspace");
+        fs::create_dir(&root).expect("workspace directory");
+        let mut value = config(&root);
+        value["lanes"][0]["routes"] = json!([{
+            "role":"review", "provider":"topapi", "model":"gpt-5.6-luna",
+            "providerFundingScope":"review-scope",
+            "resources":{"builds":1,"gpuSlots":0,"memoryBytes":10,"diskBytes":20}
+        }]);
+        let fleet = load(temp.path(), &value).expect("fleet config");
+        let funding = FundingPolicy::from_json(json!({"entries":[{
+            "logicalTurnId":"run", "orgId":"local", "projectId":"p1", "workItemId":"card",
+            "provider":"topapi", "model":"gpt-5.6-luna", "credentialScope":"system",
+            "providerFundingScope":"review-scope", "limitMicrousd":100, "perCallMaxMicrousd":30,
+            "retryPolicy":{"generationCap":2,"reservationMicrousd":40,"retryDelayMs":0}
+        }]}).to_string().as_bytes()).expect("funding policy");
+        let mid = crate::fleet_identity::ProviderIdentity::new("topapi", "gpt-5.6-luna", None).expect("mid identity");
+        let smart = crate::fleet_identity::ProviderIdentity::new("topapi", "gpt-6.2-sol", None).expect("smart identity");
+        let now = Instant::now();
+        let future = now + Duration::from_secs(1);
+        let select = |capability, author, deadline, cost_limit_microusd| fleet_workflow_route::select(
+            &fleet, &funding, FundedRun { logical_turn_id:"run", org_id:"local", project_id:"p1", work_item_id:"card" }, "review",
+            Request { capability, independence: Independence::IndependentOf(author), deadline, cost_limit_microusd }, now,
+            |identity| Some(ProviderRoute { provider:identity.provider(), model:identity.model(), credential_scope:"system", owner:None, endpoint:None }),
+        );
+        let selected = select(Capability::Review, &smart, future, 100).expect("eligible funded route");
+        assert_eq!(selected.deadline, future);
+        assert_eq!(selected.route.identity(), &mid);
+        assert_eq!(selected.authorization.provider_funding_scope(), "review-scope");
+        assert!(matches!(select(Capability::Review, &mid, future, 100), Err(Refusal::Ineligible)));
+        assert!(matches!(select(Capability::AuthorContract, &smart, future, 100), Err(Refusal::Ineligible)));
+        assert!(matches!(select(Capability::Review, &smart, future, 99), Err(Refusal::Unfunded)));
+        assert!(matches!(select(Capability::Review, &smart, now, 100), Err(Refusal::Expired)));
+    }
+
+    #[test]
     fn difficulty_selects_the_starting_route_and_early_escalation() {
         use crate::pg::difficulty_routing::Difficulty;
         let temp = tempdir().expect("temporary root");
@@ -884,7 +1016,23 @@ mod tests {
         assert_eq!(route.choose_for_difficulty("card", 0, Some(Difficulty::Routine)).unwrap().0, RouteTier::Base);
         assert_eq!(route.choose_for_difficulty("card", 0, Some(Difficulty::Moderate)).unwrap().0, RouteTier::Base);
         assert_eq!(route.choose_for_difficulty("card", 1, Some(Difficulty::Moderate)).unwrap().0, RouteTier::Escalated);
-        assert_eq!(route.choose_for_difficulty("card", 0, Some(Difficulty::Hard)).unwrap().0, RouteTier::Escalated);
+        assert!(route.choose_for_difficulty("card", 0, Some(Difficulty::Hard)).is_none());
+        let mut smart = tiered(&root);
+        smart["lanes"][0]["routes"][0]["stationTier"] = json!("mid");
+        smart["lanes"][0]["routes"][0]["exploration"]["route"]["stationTier"] = json!("cheap");
+        smart["lanes"][0]["routes"][0]["escalation"]["route"] = json!({
+            "provider":"topapi", "model":"gpt-6.2-sol",
+            "resources":{"builds":1,"gpuSlots":0,"memoryBytes":10,"diskBytes":20}
+        });
+        let configured = load(temp.path(), &smart).expect("Smart configured route");
+        let route = configured.route_for_role("p1", "work").expect("route");
+        let picked = route.choose_for_difficulty("card", 0, Some(Difficulty::Hard))
+            .map(|(_, route)| (route.identity().provider().to_owned(), route.model_tier()));
+        assert_eq!(picked, Some(("topapi".to_owned(), ModelTier::Smart)));
+        let learned = route.choose_for_difficulty("card", 0, Some(Difficulty::Learned(scarlett_types::Tier::Cheap))).expect("explicit cheap route");
+        assert_eq!(learned.0, RouteTier::Exploring);
+        assert_eq!(learned.1.provider_funding_scope(), "billing-trial");
+        assert_eq!(route.choose_for_difficulty("card", 0, Some(Difficulty::Learned(scarlett_types::Tier::Mid))).expect("explicit mid route").0, RouteTier::Base);
     }
 
     #[test]

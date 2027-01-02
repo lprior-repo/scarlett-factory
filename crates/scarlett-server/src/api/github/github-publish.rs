@@ -6,7 +6,7 @@ use std::process::{Command, Stdio};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::Value;
 
-use super::{API_BASE, has_next_page, read_json, reqwest, send_read};
+use super::{GithubEndpoint, has_next_page, read_json, reqwest, send_read};
 
 #[path = "github-comments.rs"]
 mod comments;
@@ -14,8 +14,8 @@ mod comments;
 pub(in crate::units) struct WriteAccess<'a> {
     token: Cow<'a, str>,
     client: reqwest::Client,
-    api: Cow<'a, str>,
-    git: Cow<'a, str>,
+    endpoint: GithubEndpoint,
+    app_login: Option<String>,
 }
 
 #[derive(Debug)]
@@ -27,19 +27,11 @@ pub(in crate::units) struct PullRequest {
 
 impl super::GithubTokenAuth {
     pub(in crate::units) fn write_access(&self) -> WriteAccess<'_> {
-        #[cfg(any(test, feature = "e2e-lab"))]
-        let (api, git) = if self.api_base == API_BASE {
-            (API_BASE, "https://github.com")
-        } else {
-            (self.api_base.as_str(), self.api_base.as_str())
-        };
-        #[cfg(not(any(test, feature = "e2e-lab")))]
-        let (api, git) = (API_BASE, "https://github.com");
         WriteAccess {
             token: Cow::Borrowed(&self.token),
             client: self.client.clone(),
-            api: Cow::Borrowed(api),
-            git: Cow::Borrowed(git),
+            endpoint: self.endpoint.clone(),
+            app_login: None,
         }
     }
 }
@@ -52,13 +44,11 @@ impl crate::units::ProjectReads {
         reviewer: bool,
     ) -> Result<Option<WriteAccess<'_>>, &'static str> {
         if let Some(auth) = self.stored_github_auth(org, reviewer).await? {
-            let access = auth.write_access();
-            let (client, api, git) = (access.client, access.api.into_owned(), access.git.into_owned());
             return Ok(Some(WriteAccess {
                 token: Cow::Owned(auth.token),
-                client,
-                api: Cow::Owned(api),
-                git: Cow::Owned(git),
+                client: auth.client,
+                endpoint: auth.endpoint,
+                app_login: None,
             }));
         }
         if let Some(auth) = &self.github_token {
@@ -70,8 +60,8 @@ impl crate::units::ProjectReads {
         Ok(app.installation_access_token(installation as f64).await.map(|token| WriteAccess {
             token: Cow::Owned(token),
             client: app.client.clone(),
-            api: Cow::Borrowed(API_BASE),
-            git: Cow::Borrowed("https://github.com"),
+            endpoint: app.endpoint.clone(),
+            app_login: Some(format!("{}[bot]", app.slug)),
         }))
     }
 }
@@ -92,7 +82,7 @@ impl WriteAccess<'_> {
         &self, method: reqwest::Method, path: &str, body: Option<Value>, key: Option<uuid::Uuid>,
     ) -> Result<Value, reqwest::StatusCode> {
         let read = method == reqwest::Method::GET;
-        let mut request = self.client.request(method, format!("{}{path}", self.api))
+        let mut request = self.client.request(method, format!("{}{path}", self.endpoint.api()))
             .bearer_auth(&*self.token)
             .header(reqwest::header::USER_AGENT, "scarlett-factory")
             .header(reqwest::header::ACCEPT, "application/vnd.github+json");
@@ -106,15 +96,20 @@ impl WriteAccess<'_> {
 
     pub(in crate::units) fn run_client(self) -> scarlett_runtime::run_api::github::ReqwestGithubClient {
         scarlett_runtime::run_api::github::ReqwestGithubClient::with_client(
-            self.client, self.api.as_ref(), self.token.into_owned(),
+            self.client, self.endpoint.api(), self.token.into_owned(),
         )
     }
     pub(in crate::units) fn push(&self, dir: &Path, oid: &str, slug: &str, branch: &str) -> bool {
         if !valid_slug(slug) || self.token.is_empty() {
             return false;
         }
-        let remote = format!("{}/{slug}.git", self.git);
+        let remote = format!("{}/{slug}.git", self.endpoint.git());
         let encoded = STANDARD.encode(format!("x-access-token:{}", self.token));
+        push_exact(dir, oid, &remote, &encoded, branch)
+    }
+}
+
+pub(in crate::units) fn push_exact(dir: &Path, oid: &str, remote: &str, encoded: &str, branch: &str) -> bool {
         let mut git_config = match tempfile::Builder::new()
             .prefix("scarlett-git-")
             .tempfile_in(dir)
@@ -139,7 +134,7 @@ impl WriteAccess<'_> {
             .env("GIT_TERMINAL_PROMPT", "0")
             .env(
                 "GIT_ALLOW_PROTOCOL",
-                if self.git.starts_with("https:") {
+                if remote.starts_with("https:") {
                     "https"
                 } else {
                     "http"
@@ -159,7 +154,7 @@ impl WriteAccess<'_> {
                 "--no-verify",
                 "--no-recurse-submodules",
                 "--",
-                &remote,
+                remote,
                 &format!("{oid}:refs/heads/{branch}"),
             ])
             .stdin(Stdio::null())
@@ -167,8 +162,9 @@ impl WriteAccess<'_> {
             .stderr(Stdio::null())
             .status()
             .is_ok_and(|status| status.success())
-    }
+}
 
+impl WriteAccess<'_> {
     pub(in crate::units) async fn existing_pull(
         &self,
         slug: &str,
@@ -181,7 +177,7 @@ impl WriteAccess<'_> {
         }
         let (owner, _) = slug.split_once('/')?;
         let head = format!("{owner}:{branch}");
-        let mut url = reqwest::Url::parse(&format!("{}/repos/{slug}/pulls", self.api)).ok()?;
+        let mut url = reqwest::Url::parse(&format!("{}/repos/{slug}/pulls", self.endpoint.api())).ok()?;
         url.query_pairs_mut().extend_pairs([
             ("head", head.as_str()),
             ("base", base),
@@ -205,7 +201,7 @@ impl WriteAccess<'_> {
                     continue;
                 }
                 let number = pull["number"].as_u64().filter(|n| *n != 0)?;
-                let url = format!("https://github.com/{slug}/pull/{number}");
+                let url = self.endpoint.pull_url(slug, number);
                 if pull["html_url"] != url || matched.is_some() { return None; }
                 matched = Some(PullRequest { url, number, repository_id: pull["base"]["repo"]["id"].as_u64() });
             }
@@ -231,7 +227,7 @@ impl WriteAccess<'_> {
         };
         let closed = sent(
             self.client
-                .patch(format!("{}/repos/{slug}/pulls/{old}", self.api)),
+                .patch(format!("{}/repos/{slug}/pulls/{old}", self.endpoint.api())),
             serde_json::json!({"state":"closed"}),
         )
         .await;
@@ -252,7 +248,7 @@ impl WriteAccess<'_> {
         }
         let response = self
             .client
-            .post(format!("{}/repos/{slug}/pulls", self.api))
+            .post(format!("{}/repos/{slug}/pulls", self.endpoint.api()))
             .bearer_auth(&*self.token)
             .header(reqwest::header::USER_AGENT, "scarlett-factory")
             .header(reqwest::header::ACCEPT, "application/vnd.github+json")
@@ -263,14 +259,72 @@ impl WriteAccess<'_> {
         if !response.status().is_success() {
             return None;
         }
-        let body: Value = response.json().await.ok()?;
+        let body: Value = read_json(response).await?;
         let number = body["number"].as_u64().filter(|n| *n > 0)?;
         let url = body["html_url"].as_str()?;
-        (body["head"]["sha"] == oid && url == format!("https://github.com/{slug}/pull/{number}"))
+        (body["head"]["sha"] == oid && url == self.endpoint.pull_url(slug, number))
             .then(|| PullRequest {
                 url: url.to_owned(),
                 number,
                 repository_id: body["base"]["repo"]["id"].as_u64(),
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::{Router, routing::{get, post}};
+    use scarlett_runtime::run_api::github::{GithubClient, GithubError};
+    use serde_json::json;
+
+    #[tokio::test]
+    async fn run_github_client_refuses_redirects() -> anyhow::Result<()> {
+        use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
+        let calls = Arc::new(AtomicUsize::new(0));
+        let redirected = calls.clone();
+        let app = Router::new()
+            .route("/repos/octo/repo", get(|| async { (axum::http::StatusCode::FOUND, [(axum::http::header::LOCATION, "/redirect-target")]) }))
+            .route("/redirect-target", get(move || {
+                let redirected = redirected.clone();
+                async move {
+                    redirected.fetch_add(1, Ordering::Relaxed);
+                    axum::http::StatusCode::NO_CONTENT
+                }
+            }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let auth = super::super::GithubTokenAuth::loopback_fixture(listener.local_addr()?)?;
+        let task = tokio::spawn(async move { axum::serve(listener, app).await });
+        let result = auth.write_access().run_client().repository("octo", "repo").await;
+        task.abort();
+        assert!(matches!(result, Err(GithubError::Http(message)) if message.contains("302")));
+        assert_eq!(calls.load(Ordering::Relaxed), 0);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn create_pull_refuses_oversized_otherwise_valid_response() -> anyhow::Result<()> {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let address = listener.local_addr()?;
+        let auth = super::super::GithubTokenAuth::loopback_fixture(address)?;
+        let url = format!("http://{address}/octo/repo/pull/42");
+        let app = Router::new().route("/repos/octo/repo/pulls", post(move |axum::Json(payload): axum::Json<Value>| {
+            let url = url.clone();
+            async move {
+                let mut reply = json!({"number": 42, "html_url": url, "head": {"sha": "fixture-oid"}, "base": {"repo": {"id": 7}}});
+                if payload["large"] == true {
+                    reply["padding"] = Value::String("x".repeat(super::super::MAX_JSON_BODY_BYTES));
+                }
+                (axum::http::StatusCode::CREATED, axum::Json(reply))
+            }
+        }));
+        let task = tokio::spawn(async move { axum::serve(listener, app).await });
+        let access = auth.write_access();
+        let accepted = access.create_pull("octo/repo", &json!({"large": false}), "fixture-oid").await;
+        let refused = access.create_pull("octo/repo", &json!({"large": true}), "fixture-oid").await;
+        task.abort();
+        assert_eq!(anyhow::Context::context(accepted, "small valid pull was refused")?.repository_id, Some(7));
+        assert!(refused.is_none());
+        Ok(())
     }
 }

@@ -103,15 +103,11 @@ mod tests {
 
     #[test]
     fn pre_decoded_history_query_splits_encoded_separators() {
-        // Decoding the whole query first is a double decode: the decoded `&`
-        // becomes a real pair separator and the decoded `+` stays a literal plus.
-        let router_decoded = percent_encoding::percent_decode_str(
-            "search=a%2Fb+c&contender=one&contender=two%26three&empty=",
-        )
-        .decode_utf8_lossy()
-        .into_owned();
+        let raw = "search=a%2Fb%2Bc&contender=one&contender=two%26three&empty=";
+        assert_eq!(first(&query_pairs(raw), "search"), Some("a/b+c"));
+        let router_decoded = percent_encoding::percent_decode_str(raw).decode_utf8_lossy();
         let pairs = query_pairs(&router_decoded);
-        assert_eq!(first(&pairs, "search"), Some("a/b+c"));
+        assert_eq!(first(&pairs, "search"), Some("a/b c"));
         assert_eq!(pairs["contender"], ["one", "two"]);
         assert_eq!(pairs["three"], [""]);
         assert_eq!(first(&pairs, "empty"), Some(""));

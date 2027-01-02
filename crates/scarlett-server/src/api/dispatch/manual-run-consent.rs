@@ -2,6 +2,7 @@ use sqlx::{PgConnection, PgPool};
 
 pub(super) async fn attach_prepared_revision(
     tx: &mut PgConnection,
+    org: &str,
     project: &str,
     kickoff_key: &str,
     card_id: &str,
@@ -10,7 +11,7 @@ pub(super) async fn attach_prepared_revision(
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
         "UPDATE factory_manual_run_consents c SET prepared_revision = $5 \
-         FROM factory_deferred_decisions d WHERE d.org_id = 'local' \
+         FROM factory_deferred_decisions d WHERE d.org_id = $6 \
            AND d.factory_project_id = $1 AND d.work_item_id = $3 \
            AND c.org_id = d.org_id AND c.factory_project_id = d.factory_project_id \
            AND c.decision_id = d.id AND c.delivery_generation = COALESCE(d.delivery_generation, 0) \
@@ -22,6 +23,7 @@ pub(super) async fn attach_prepared_revision(
     .bind(card_id)
     .bind(previous)
     .bind(prepared)
+    .bind(org)
     .execute(tx)
     .await?;
     Ok(())

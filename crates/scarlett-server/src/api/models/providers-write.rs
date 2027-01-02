@@ -8,7 +8,8 @@ pub(super) async fn handle_tool_provider(pool: &PgPool, request: Request, path: 
         Err(response) => return response,
     };
     if path == "/api/tool-providers" {
-        return list(pool, &auth, &request, config).await;
+        let (parts, _) = request.into_parts();
+        return list(pool, &auth, &parts, config).await;
     }
     let Some((raw_id, route)) = path.strip_prefix("/api/tool-providers/").and_then(|tail| tail.split_once('/')) else {
         return not_found(&request);
@@ -43,13 +44,29 @@ pub(super) async fn handle_tool_provider(pool: &PgPool, request: Request, path: 
         let connection = crate::units::hono_decode_component(connection);
         return usage::read(pool, &id, &connection, &auth.user_id, &auth.org_id, auth.project_id, toolkit.as_deref(), headers).await;
     }
-    let context = adapter::context(pool, &auth, &metadata, &request);
-    let result = read(config, &id, route, context, &request, query).await;
-    adapter::respond(result, headers)
+    let client = match adapter::resolve(config, &id) {
+        Ok(client) => client,
+        Err(reason) => return adapter::respond(Err(reason), headers),
+    };
+    let slug = route.strip_prefix("tools/").and_then(|tail| tail.strip_suffix("/schema"))
+        .or_else(|| route.strip_prefix("auth-status/")).map(crate::units::hono_decode_component);
+    let operation = match read_operation(route, toolkit.as_deref(), slug.as_deref(), &request) {
+        Ok(operation) => operation,
+        Err(reason) => return adapter::respond(Err(reason), headers),
+    };
+    let (parts, _) = request.into_parts();
+    let context = adapter::context(pool, &auth, &metadata, &parts);
+    let result = adapter::bounded(client.request(context, operation)).await.map(|value| {
+        match query {
+            Some(query) => query::catalog_tools(value, &query),
+            None => value,
+        }
+    });
+    adapter::respond(result, &parts.headers)
 }
 
-async fn list(pool: &PgPool, auth: &RequestAuth, request: &Request, config: &ProviderRegistryConfig) -> Response {
-    let headers = request.headers();
+async fn list(pool: &PgPool, auth: &RequestAuth, request: &axum::http::request::Parts, config: &ProviderRegistryConfig) -> Response {
+    let headers = &request.headers;
     let mut registry = match configured_registry(config).await {
         Ok(Some(registry)) => registry,
         Ok(None) => json!({"toolProviders":{}}),
@@ -59,13 +76,13 @@ async fn list(pool: &PgPool, auth: &RequestAuth, request: &Request, config: &Pro
         return error(StatusCode::INTERNAL_SERVER_ERROR, "Invalid provider registry", headers);
     };
     for id in ["composio", "mcp"] {
-        if providers.get(id).is_some_and(|p| p["enabled"] == false) { continue; }
+        if providers.get(id).is_some_and(|p| p["enabled"].as_bool() == Some(false)) { continue; }
         let Some(default) = default_tool_provider(id, config) else { continue; };
         let metadata = providers.get(id).map_or(&default, |value| value);
         let context = adapter::context(pool, auth, metadata, request);
         let Ok(client) = adapter::resolve(config, id) else { continue; };
         let health = adapter::bounded(client.request(context, Operation::Health)).await;
-        if id == "mcp" && matches!(health, Err(Failure::Missing)) { continue; }
+        if !providers.contains_key(id) && !health.is_ok_and(|value| value["ok"].as_bool() == Some(true)) { continue; }
         let provider = providers.entry(id).or_insert(default);
         provider["capabilities"]["supportsRevoke"] = json!(client.supports_revoke());
         provider["capabilities"]["batchConnectionStatus"] = json!(true);
@@ -78,25 +95,16 @@ async fn list(pool: &PgPool, auth: &RequestAuth, request: &Request, config: &Pro
     }
 }
 
-async fn read(config: &ProviderRegistryConfig, id: &str, route: &str, context: Context<'_>, request: &Request, query: Option<query::ToolsQuery>) -> adapter::Result<Value> {
-    let client = adapter::resolve(config, id)?;
-    let toolkit = query_value(request, "toolkit");
-    let slug = route.strip_prefix("tools/").and_then(|tail| tail.strip_suffix("/schema"))
-        .or_else(|| route.strip_prefix("auth-status/")).map(crate::units::hono_decode_component);
-    let operation = match route {
+fn read_operation<'a>(route: &str, toolkit: Option<&'a str>, slug: Option<&'a str>, request: &Request) -> adapter::Result<Operation<'a>> {
+    Ok(match route {
         "toolkits" => Operation::Toolkits,
-        "tools" => Operation::Tools(toolkit.as_deref()),
+        "tools" => Operation::Tools(toolkit),
         "connections" => Operation::Connections(query::ConnectionQuery::parse(request)),
-        "connection-fields" => Operation::Fields(toolkit.as_deref().ok_or(Failure::Invalid("Toolkit required"))?),
+        "connection-fields" => Operation::Fields(toolkit.ok_or(Failure::Invalid("Toolkit required"))?),
         "health" => Operation::Health,
-        _ if route.starts_with("auth-status/") => Operation::AuthStatus(slug.as_deref().ok_or(Failure::Missing)?),
-        _ => Operation::Schema(slug.as_deref().ok_or(Failure::Missing)?),
-    };
-    let result = adapter::bounded(client.request(context, operation)).await?;
-    match query {
-        Some(query) => Ok(query::catalog_tools(result, &query)),
-        None => Ok(result),
-    }
+        _ if route.starts_with("auth-status/") => Operation::AuthStatus(slug.ok_or(Failure::Missing)?),
+        _ => Operation::Schema(slug.ok_or(Failure::Missing)?),
+    })
 }
 
 async fn write(pool: &PgPool, auth: &RequestAuth, request: Request, id: &str, route: &str, config: &ProviderRegistryConfig) -> Response {

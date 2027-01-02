@@ -28,8 +28,8 @@ async fn reload(pool: &PgPool, scope: &ProjectScope, body: &Value) -> definition
 }
 
 #[tokio::test]
-async fn launch_admits_and_persists_catalog_model_and_repository() {
-    let pool = db_pool().await;
+async fn launch_admits_and_persists_catalog_model_and_repository() -> TestResult {
+    let (_db, pool) = db_pool().await?;
     let (app, scope, version) = model_app(&pool).await;
     let mut intent = run_intent(version, None);
     intent.target = definitions::RunTarget::Git {
@@ -45,22 +45,24 @@ async fn launch_admits_and_persists_catalog_model_and_repository() {
     let stored = reload(&pool, &scope, &body).await;
     assert_eq!(stored.target, intent.target);
     assert_eq!(json!(stored.models), expected);
+    Ok(())
 }
 
 #[tokio::test]
-async fn launch_rejects_unknown_catalog_model() {
-    let pool = db_pool().await;
+async fn launch_rejects_unknown_catalog_model() -> TestResult {
+    let (_db, pool) = db_pool().await?;
     let (app, _, version) = model_app(&pool).await;
     let mut intent = run_intent(version, None);
     intent.args.model = Some("definitely-not-a-catalog-model".to_owned());
     intent.args.provider = Some("openai".to_owned());
     let body = launch(app, &intent, StatusCode::UNPROCESSABLE_ENTITY).await;
     assert_eq!(body["errors"][0]["code"], "model_invalid");
+    Ok(())
 }
 
 #[tokio::test]
-async fn launch_pins_selected_catalog_model() {
-    let pool = db_pool().await;
+async fn launch_pins_selected_catalog_model() -> TestResult {
+    let (_db, pool) = db_pool().await?;
     let (app, scope, version) = model_app(&pool).await;
     let mut intent = run_intent(version, None);
     intent.args.provider = Some("openai".to_owned());
@@ -69,11 +71,12 @@ async fn launch_pins_selected_catalog_model() {
     let expected = json!([{ "provider": "openai", "name": "gpt-4o-mini" }]);
     assert_eq!(body["models"], expected);
     assert_eq!(json!(reload(&pool, &scope, &body).await.models), expected);
+    Ok(())
 }
 
 #[tokio::test]
-async fn launch_accepts_a_slash_model_on_its_explicit_provider() {
-    let pool = db_pool().await;
+async fn launch_accepts_a_slash_model_on_its_explicit_provider() -> TestResult {
+    let (_db, pool) = db_pool().await?;
     let (app, scope, version) = model_app(&pool).await;
     let mut intent = run_intent(version, None);
     intent.args.provider = Some("therouter".to_owned());
@@ -82,11 +85,12 @@ async fn launch_accepts_a_slash_model_on_its_explicit_provider() {
     let expected = json!([{ "provider": "therouter", "name": "openai/gpt-4o-mini" }]);
     assert_eq!(body["models"], expected);
     assert_eq!(json!(reload(&pool, &scope, &body).await.models), expected);
+    Ok(())
 }
 
 #[tokio::test]
-async fn launch_rejects_a_qualified_model_from_a_different_provider() {
-    let pool = db_pool().await;
+async fn launch_rejects_a_qualified_model_from_a_different_provider() -> TestResult {
+    let (_db, pool) = db_pool().await?;
     let (app, _, version) = model_app(&pool).await;
     let mut intent = run_intent(version, None);
     intent.args.provider = Some("therouter".to_owned());
@@ -94,11 +98,12 @@ async fn launch_rejects_a_qualified_model_from_a_different_provider() {
     let body = launch(app, &intent, StatusCode::UNPROCESSABLE_ENTITY).await;
     assert_eq!(body["errors"][0]["code"], "model_invalid");
     assert_eq!(body["errors"][0]["detail"], "model provider conflicts with model selector");
+    Ok(())
 }
 
 #[tokio::test]
-async fn workflow_run_list_returns_the_persisted_model() {
-    let pool = db_pool().await;
+async fn workflow_run_list_returns_the_persisted_model() -> TestResult {
+    let (_db, pool) = db_pool().await?;
     let (app, _, version) = model_app(&pool).await;
     let mut intent = run_intent(version, None);
     intent.args.provider = Some("openai".to_owned());
@@ -110,4 +115,5 @@ async fn workflow_run_list_returns_the_persisted_model() {
     assert_eq!(listed["data"].as_array().unwrap().len(), 1);
     assert_eq!(listed["data"][0]["id"], created["id"]);
     assert_eq!(listed["data"][0]["models"], json!([{ "provider": "openai", "name": "gpt-4.1" }]));
+    Ok(())
 }

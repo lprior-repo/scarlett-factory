@@ -149,6 +149,7 @@ pub(super) async fn catalog(
     project_id: &str,
     integrations: &[&str],
     gitlab_host: Option<&str>,
+    gitlab_oauth: Option<uuid::Uuid>,
 ) -> Result<Option<Value>, sqlx::Error> {
     if !is_uuid(project_id) {
         return Ok(None);
@@ -175,7 +176,9 @@ pub(super) async fn catalog(
         ), '[]'::json)) || jsonb_strip_nulls(jsonb_build_object('gitlabInstallationId', (
             SELECT i.id FROM source_control_installations i
             WHERE i.org_id = p.org_id AND i.integration_id = 'gitlab' AND i.integration_id = ANY($3::text[])
-              AND i.external_id = 'direct' AND i.provider_metadata->'host' = to_jsonb($4::text)
+              AND i.external_id = COALESCE('oauth:' || $5::uuid::text, 'direct')
+              AND (i.provider_metadata->>'oauthConnectionId') IS NOT DISTINCT FROM $5::uuid::text
+              AND i.provider_metadata->'host' = to_jsonb($4::text)
         )))
         FROM projects p WHERE p.org_id = $1 AND p.id = $2::uuid"#,
     )
@@ -183,6 +186,7 @@ pub(super) async fn catalog(
     .bind(project_id)
     .bind(integrations)
     .bind(gitlab_host)
+    .bind(gitlab_oauth)
     .fetch_optional(pool)
     .await
 }

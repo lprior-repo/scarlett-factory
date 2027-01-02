@@ -47,7 +47,7 @@ async fn question_deadline_applies_default_after_owner_restart() -> TestResult {
     let scope = scope("demo")?;
     let store = PgControlStore::new(pool.clone());
     let mut input = gated("default-expiry", "Default expiry");
-    input.source = "nodes:\n  gate:\n    step: ask\n    config: {question: Continue, question_type: yes_no, default: true}\n    budget: {timeout: 5m}\n".into();
+    input.source = "finish: gate\nnodes:\n  gate:\n    step: ask\n    config: {question: Continue, question_type: yes_no, default: true}\n    budget: {timeout: 5m}\n".into();
     let run = start(&pool, &scope, input).await?.id;
     must_apply(&store, &scope, run, Command::Start { resume: false }).await;
     let shard: i16 = sqlx::query_scalar("SELECT shard FROM flow.run WHERE run_id = $1 AND project_id = $2")
@@ -90,7 +90,7 @@ async fn run_policy_answers_default_and_records_automatic_origin() -> TestResult
     let store = PgControlStore::new(pool.clone());
     let mut input = gated("automatic-answer", "Automatic answer");
     input.context = serde_json::json!({"auto_answer": true});
-    input.source = "nodes:\n  gate:\n    step: ask\n    config: {question: Continue, question_type: yes_no, default: true}\n".into();
+    input.source = "finish: gate\nnodes:\n  gate:\n    step: ask\n    config: {question: Continue, question_type: yes_no, default: true}\n".into();
     let run = start(&pool, &scope, input).await?.id;
     must_apply(&store, &scope, run, Command::Start { resume: false }).await;
     let shard: i16 = sqlx::query_scalar("SELECT shard FROM flow.run WHERE run_id = $1 AND project_id = $2")

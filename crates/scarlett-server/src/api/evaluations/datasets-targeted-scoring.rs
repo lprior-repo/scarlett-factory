@@ -43,6 +43,10 @@ impl ScoringRuntime {
         }
     }
 
+    pub(super) fn config(&self) -> &StoredJudgeConfig {
+        &self.config
+    }
+
     pub(super) fn enabled(&self) -> bool {
         self.config.enabled()
     }

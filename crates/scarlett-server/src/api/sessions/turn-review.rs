@@ -37,6 +37,7 @@ const OPEN_ATTEMPTS: u32 = 3;
 const MAX_FINDINGS_CHARS: usize = 6000;
 
 pub(super) async fn open_pull_request(
+    endpoint: &crate::github_endpoint::GithubEndpoint,
     checkout: &Checkout,
     card: &str,
     branch: &str,
@@ -45,14 +46,15 @@ pub(super) async fn open_pull_request(
 ) -> Result<Option<PullRequest>, String> {
     let (Some(base), Some(slug)) = (
         checkout.base_branch(),
-        checkout.remote_url().and_then(github_slug),
+        checkout.remote_url().and_then(|remote| endpoint.repository(remote)),
     ) else {
         return Ok(None);
     };
     let token = checkout
         .remote_token()?
         .ok_or("the repository has no GitHub credential")?;
-    let auth = GithubTokenAuth::new(token, None).map_err(|error| error.to_string())?;
+    let auth = GithubTokenAuth::configured(token, None, endpoint.clone())
+        .map_err(|error| error.to_string())?;
     let access = auth.write_access();
     let (title, payload) = pull_request_payload(card, branch, base, message);
     for attempt in 1..=OPEN_ATTEMPTS {
@@ -71,14 +73,16 @@ pub(super) async fn open_pull_request(
 }
 
 pub(super) async fn close_replaced_pull_requests(
+    endpoint: &crate::github_endpoint::GithubEndpoint,
     pool: &PgPool,
     checkout: &Checkout,
+    org: &str,
     project: &str,
     card: &str,
     pull: &PullRequest,
 ) -> Result<(), String> {
     let number = i64::try_from(pull.number).map_err(|error| error.to_string())?;
-    let replaced = retire_replaced_sources(pool, project, card, number)
+    let replaced = retire_replaced_sources(pool, org, project, card, number)
         .await
         .map_err(|error| error.to_string())?;
     if replaced.is_empty() {
@@ -86,12 +90,13 @@ pub(super) async fn close_replaced_pull_requests(
     }
     let slug = checkout
         .remote_url()
-        .and_then(github_slug)
+        .and_then(|remote| endpoint.repository(remote))
         .ok_or("the repository is not on GitHub")?;
     let token = checkout
         .remote_token()?
         .ok_or("the repository has no GitHub credential")?;
-    let auth = GithubTokenAuth::new(token, None).map_err(|error| error.to_string())?;
+    let auth = GithubTokenAuth::configured(token, None, endpoint.clone())
+        .map_err(|error| error.to_string())?;
     let access = auth.write_access();
     for old in replaced {
         if !access.close_pull(slug, old, pull.number).await {
@@ -107,6 +112,7 @@ pub(super) async fn close_replaced_pull_requests(
 
 async fn retire_replaced_sources(
     pool: &PgPool,
+    org: &str,
     project: &str,
     card: &str,
     number: i64,
@@ -115,9 +121,9 @@ async fn retire_replaced_sources(
         "UPDATE factory_work_item_sources
          SET state = 'closed', metadata = metadata || '{\"state\":\"closed\"}'::jsonb,
              revision = revision + 1, updated_at = now()
-         WHERE org_id = 'local' AND factory_project_id = $1
+         WHERE org_id = $4 AND factory_project_id = $1
            AND work_item_id = (SELECT work_item_id FROM factory_board_items
-               WHERE org_id = 'local' AND factory_project_id = $1 AND id::text = $2)
+               WHERE org_id = $4 AND factory_project_id = $1 AND id::text = $2)
            AND source_type = 'pull-request' AND state = 'open'
            AND metadata->'factoryAuthored' = 'true'::jsonb
            AND (metadata->>'githubPullRequestNumber')::bigint <> $3
@@ -126,14 +132,11 @@ async fn retire_replaced_sources(
     .bind(project)
     .bind(card)
     .bind(number)
+    .bind(org)
     .fetch_all(pool)
     .await
 }
 
-fn github_slug(remote: &str) -> Option<&str> {
-    let path = remote.strip_prefix("https://github.com/")?;
-    Some(path.strip_suffix(".git").unwrap_or(path))
-}
 
 fn pull_request_payload<'a>(
     card: &str,
@@ -169,7 +172,7 @@ pub(super) async fn pull_request_head(
          FROM factory_run_bindings r JOIN factory_board_items b
            ON b.org_id = r.org_id AND b.factory_project_id = r.factory_project_id
              AND b.id::text = r.work_item_id
-         WHERE r.id::text = $1 AND r.org_id = 'local' AND r.status = 'active'",
+         WHERE r.id::text = $1 AND r.status = 'active'",
     )
     .bind(&binding.id)
     .fetch_optional(pool)
@@ -182,6 +185,7 @@ pub(super) async fn pull_request_head(
 pub(super) struct ReviewTools {
     pool: PgPool,
     binding: RunBinding,
+    org: String,
     project: String,
     card: String,
     offered: Vec<String>,
@@ -347,6 +351,7 @@ pub(super) struct RecordedVerdict {
 /// diffs against. Cards without one return `None` and keep the parent range.
 pub(super) async fn merge_request_base_branch(
     pool: &PgPool,
+    org: &str,
     project: &str,
     card: &str,
 ) -> Result<Option<String>, String> {
@@ -355,11 +360,12 @@ pub(super) async fn merge_request_base_branch(
          FROM factory_board_items b
          JOIN factory_work_item_sources s ON s.org_id = b.org_id
            AND s.factory_project_id = b.factory_project_id AND s.work_item_id = b.work_item_id
-         WHERE b.org_id = 'local' AND b.factory_project_id = $1 AND b.id::text = $2
+         WHERE b.org_id = $3 AND b.factory_project_id = $1 AND b.id::text = $2
            AND s.integration_id = 'gitlab' AND s.source_type = 'pull-request'",
     )
     .bind(project)
     .bind(card)
+    .bind(org)
     .fetch_all(pool)
     .await
     .map_err(|error| error.to_string())?;
@@ -387,8 +393,8 @@ impl ReviewTools {
         checkout: &Checkout,
         cancel: CancelFlag,
     ) -> Result<Option<Self>, String> {
-        let granted = sqlx::query_as::<_, (String, String, Value)>(
-            "SELECT b.factory_project_id, b.id::text, COALESCE(p.tools, '[]'::jsonb)
+        let granted = sqlx::query_as::<_, (String, String, String, Value)>(
+            "SELECT b.org_id, b.factory_project_id, b.id::text, COALESCE(p.tools, '[]'::jsonb)
              FROM factory_run_bindings r
              JOIN factory_board_items b
                ON b.org_id = r.org_id AND b.factory_project_id = r.factory_project_id
@@ -396,7 +402,7 @@ impl ReviewTools {
              JOIN board_phases p
                ON p.org_id = b.org_id AND p.factory_project_id = b.factory_project_id
                  AND p.board_key = b.board AND b.stages = jsonb_build_array(p.phase_key)
-             WHERE r.org_id = 'local' AND r.status = 'active' AND r.id::text = $1
+             WHERE r.status = 'active' AND r.id::text = $1
                AND r.thread_id = $2 AND r.session_id = $3 AND r.resource_id = $4
                AND p.kind = 'working' AND p.runner->>'context' = r.role
                AND b.metadata->>'pullRequestHeadSha' = $5",
@@ -409,7 +415,7 @@ impl ReviewTools {
         .fetch_optional(pool)
         .await
         .map_err(|error| error.to_string())?;
-        let Some((project, card, tools)) = granted else {
+        let Some((org, project, card, tools)) = granted else {
             return Ok(None);
         };
         let mut offered: Vec<String> = [SOURCE, VERDICT]
@@ -426,7 +432,7 @@ impl ReviewTools {
         }
         // A merge request review diffs against its merge base with the target
         // branch; other cards keep the parent-commit range.
-        let base_branch = merge_request_base_branch(pool, &project, &card).await?;
+        let base_branch = merge_request_base_branch(pool, &org, &project, &card).await?;
         if base_branch.is_some() && !offered.iter().any(|name| name == SOURCE) {
             return Err("GitLab merge request review requires factory_review_source".into());
         }
@@ -445,6 +451,7 @@ impl ReviewTools {
         Ok(Some(Self {
             pool: pool.clone(),
             binding: binding.clone(),
+            org,
             project,
             card,
             offered,
@@ -664,7 +671,7 @@ impl ReviewTools {
         let recorded = record_review_verdict(
             &self.pool,
             ReviewVerdictRequest {
-                org_id: "local",
+                org_id: &self.org,
                 factory_project_id: &self.project,
                 work_item_id: &self.card,
                 binding_id: &self.binding.id,

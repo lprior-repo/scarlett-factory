@@ -1,20 +1,9 @@
-//! Compares safe local GET route
-//! statuses from the checked-in Scarlett API census
-//! (`fixtures/scarlett-api-census.md`) against the live loopback app. Only
-//! `| GET |` rows with effect `Read`, no live LLM dependency, and no skipped
-//! path parts are probed; path parameters are replaced with `probe`.
-//! `--local-integrations` rewrites expectations for observability and
-//! provider routes the local stack serves directly. Prints per-route diffs
-//! and fails when any status differs from the census.
-
 use std::time::Duration;
 
 use crate::client::Client;
 
 const DEFAULT_PORT: u16 = 4112;
 const DEFAULT_TIMEOUT_SECS: f64 = 4.0;
-/// Census location relative to the crate manifest directory
-/// (`tools/native-smoke`).
 const CENSUS_PATH: &str = "fixtures/scarlett-api-census.md";
 const SKIP_PATH_PARTS: [&str; 6] = [
     "/stream",
@@ -205,17 +194,17 @@ fn parse_route_line(line: &str) -> Option<Route> {
         return None;
     }
     let columns: Vec<&str> = line.trim_matches('|').split('|').map(str::trim).collect();
-    if columns.len() < 6 {
+    if columns.len() != 6 {
         return None;
     }
     let path = columns.get(1)?.trim_matches('`').to_owned();
-    if !path.starts_with("/api/") || columns.get(4).is_some_and(|column| *column == "Y") {
+    if !path.starts_with("/api/") || columns.get(3).is_some_and(|column| *column == "Y") {
         return None;
     }
     if SKIP_PATH_PARTS.iter().any(|part| path.contains(part)) {
         return None;
     }
-    let expected = columns.get(5)?.parse::<u16>().ok()?;
+    let expected = columns.get(4)?.parse::<u16>().ok()?;
     Some(Route {
         probe_path: probe_path(&path),
         path,

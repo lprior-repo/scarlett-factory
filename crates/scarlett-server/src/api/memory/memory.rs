@@ -455,7 +455,9 @@ async fn read_thread(
 
 fn sanitize_thread(thread: &mut Value) {
     omit_invalid_metadata(thread);
-    if let Some(metadata) = thread.get_mut("metadata").and_then(Value::as_object_mut) {
+    if let Some(thread) = thread.as_object_mut()
+        && let Some(Value::Object(metadata)) = thread.get_mut("metadata")
+    {
         for key in [
             "__scarlett_thread_branch",
             "__scarlett_thread_branch_parent",
@@ -464,10 +466,7 @@ fn sanitize_thread(thread: &mut Value) {
             metadata.remove(key);
         }
         if metadata.is_empty() {
-            thread
-                .as_object_mut()
-                .expect("thread object")
-                .remove("metadata");
+            thread.remove("metadata");
         }
     }
 }
@@ -1126,15 +1125,22 @@ async fn save_messages(
             headers,
         );
     };
+    let submitted_at = chrono::Utc::now();
+    let timestamps: Vec<_> = prepared.iter().enumerate().map(|(index, message)| {
+        message.created_at.is_none().then(|| {
+            (submitted_at + chrono::Duration::microseconds(index as i64)).to_rfc3339()
+        })
+    }).collect();
     let rows: Vec<_> = prepared
         .iter()
-        .map(|message| NewMessage {
+        .zip(&timestamps)
+        .map(|(message, timestamp)| NewMessage {
             id: &message.id,
             thread_id: message.thread_id,
             resource_id: message.resource_id,
             role: message.role,
             content: &message.content,
-            created_at: message.created_at,
+            created_at: message.created_at.or(timestamp.as_deref()),
         })
         .collect();
     match memory_api::save_messages(pool, scope, &rows).await {

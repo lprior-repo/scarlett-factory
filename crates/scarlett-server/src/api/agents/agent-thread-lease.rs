@@ -50,11 +50,20 @@ pub(crate) struct ThreadLease {
 }
 
 impl ThreadLease {
+    pub(crate) async fn ensure_live(&self) -> Result<(), sqlx::Error> {
+        if self.renew().await? {
+            Ok(())
+        } else {
+            cancel_lease(&key_for(self), self);
+            Err(sqlx::Error::RowNotFound)
+        }
+    }
+
     async fn renew(&self) -> Result<bool, sqlx::Error> {
         renew_on(&self.pool, self).await
     }
 
-    async fn release(&self) -> Result<(), sqlx::Error> {
+    pub(super) async fn release(&self) -> Result<(), sqlx::Error> {
         sqlx::query(
             r#"DELETE FROM public.scarlett_agent_thread_leases
                WHERE agent_id=$1 AND resource_id=$2 AND thread_id=$3
@@ -81,11 +90,11 @@ where
 {
     let renewed = sqlx::query(
         r#"UPDATE public.scarlett_agent_thread_leases
-           SET expires_at=now()+($9::bigint * interval '1 millisecond')
+           SET expires_at=clock_timestamp()+($9::bigint * interval '1 millisecond')
            WHERE agent_id=$1 AND resource_id=$2 AND thread_id=$3
              AND owner=$4 AND run_id=$5 AND fence=$6
              AND org_id IS NOT DISTINCT FROM $7 AND project_id IS NOT DISTINCT FROM $8
-             AND expires_at>now() AND NOT abort_requested"#,
+             AND expires_at>clock_timestamp() AND NOT abort_requested"#,
     )
     .bind(&lease.agent_id)
     .bind(&lease.resource_id)
@@ -412,6 +421,7 @@ pub(crate) async fn renew_in(
     if renew_on(&mut **transaction, lease).await? {
         Ok(())
     } else {
+        cancel_lease(&key_for(lease), lease);
         Err(sqlx::Error::RowNotFound)
     }
 }
@@ -466,7 +476,7 @@ async fn request_abort_in_scope(
         r#"UPDATE public.scarlett_agent_thread_leases SET abort_requested=true
            WHERE agent_id=$1 AND resource_id=$2 AND thread_id=$3
              AND org_id IS NOT DISTINCT FROM $4 AND project_id IS NOT DISTINCT FROM $5
-             AND expires_at>now() AND ($6::text IS NULL OR run_id=$6)"#,
+             AND expires_at>now() AND NOT abort_requested AND ($6::text IS NULL OR run_id=$6)"#,
     )
     .bind(agent_id)
     .bind(resource_id.unwrap_or_default())
@@ -487,7 +497,7 @@ pub(crate) async fn request_abort_run(
     let scope = run_scope(pool, agent_id, run_id).await?;
     let changed = sqlx::query(
         r#"UPDATE public.scarlett_agent_thread_leases SET abort_requested=true
-           WHERE agent_id=$1 AND run_id=$2 AND expires_at>now()
+           WHERE agent_id=$1 AND run_id=$2 AND expires_at>now() AND NOT abort_requested
              AND org_id IS NOT DISTINCT FROM $3 AND project_id IS NOT DISTINCT FROM $4"#,
     )
     .bind(agent_id)
@@ -507,7 +517,7 @@ pub(crate) async fn request_abort_run_scoped(
 ) -> Result<bool, sqlx::Error> {
     let changed = sqlx::query(
         r#"UPDATE public.scarlett_agent_thread_leases SET abort_requested=true
-           WHERE agent_id=$1 AND run_id=$2 AND expires_at>now()
+           WHERE agent_id=$1 AND run_id=$2 AND expires_at>now() AND NOT abort_requested
              AND org_id IS NOT DISTINCT FROM $3 AND project_id IS NOT DISTINCT FROM $4"#,
     )
     .bind(agent_id)
@@ -567,9 +577,24 @@ struct LeaseKey {
     thread_id: String,
 }
 
+enum LeaseSignal {
+    Flag(Arc<AtomicBool>),
+    Watch(tokio::sync::watch::Sender<bool>),
+}
+
+impl LeaseSignal {
+    fn cancel(self) {
+        match self {
+            Self::Flag(flag) => flag.store(true, Ordering::Relaxed),
+            Self::Watch(signal) => { signal.send_replace(true); }
+        }
+    }
+}
+
 struct TrackedLease {
     lease: ThreadLease,
-    cancel: Option<Arc<AtomicBool>>,
+    cancel: Option<LeaseSignal>,
+    lost: bool,
     last_ok: tokio::time::Instant,
 }
 
@@ -597,6 +622,14 @@ pub(crate) struct HeldLease {
 
 impl HeldLease {
     pub(crate) fn track(lease: ThreadLease, cancel: Option<Arc<AtomicBool>>) -> Self {
+        Self::register(lease, cancel.map(LeaseSignal::Flag))
+    }
+
+    pub(crate) fn track_journal(lease: ThreadLease, cancel: Option<tokio::sync::watch::Sender<bool>>) -> Self {
+        Self::register(lease, cancel.map(LeaseSignal::Watch))
+    }
+
+    fn register(lease: ThreadLease, cancel: Option<LeaseSignal>) -> Self {
         start_guardian(lease.pool_id, &lease.pool);
         let key = key_for(&lease);
         let replaced = tracked()
@@ -607,21 +640,28 @@ impl HeldLease {
                 TrackedLease {
                     lease: lease.clone(),
                     cancel,
+                    lost: false,
                     last_ok: tokio::time::Instant::now(),
                 },
             );
         if let Some(replaced) = replaced
             && let Some(cancel) = replaced.cancel
         {
-            cancel.store(true, Ordering::Relaxed);
+            cancel.cancel();
         }
         Self { lease, key }
     }
 }
 
-impl Drop for HeldLease {
-    fn drop(&mut self) {
-        let removed = {
+impl HeldLease {
+    pub(in crate::units) async fn release(self) -> Result<(), sqlx::Error> {
+        match self.untrack() {
+            Some(removed) => removed.lease.release().await,
+            None => Ok(()),
+        }
+    }
+
+    fn untrack(&self) -> Option<TrackedLease> {
             let mut tracked = tracked()
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -635,8 +675,12 @@ impl Drop for HeldLease {
             } else {
                 None
             }
-        };
-        if let Some(removed) = removed
+    }
+}
+
+impl Drop for HeldLease {
+    fn drop(&mut self) {
+        if let Some(removed) = self.untrack()
             && tokio::runtime::Handle::try_current().is_ok()
         {
             crate::queue_workers::QUEUE.track("thread lease release", async move {
@@ -760,18 +804,18 @@ async fn guardian(id: usize, pool: PgPool) {
 }
 
 async fn renew_tracked(pool_id: usize) {
-    let leases: Vec<(LeaseKey, ThreadLease, Option<Arc<AtomicBool>>)> = tracked()
+    let leases: Vec<(LeaseKey, ThreadLease)> = tracked()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .iter()
-        .filter(|(key, _)| key.pool_id == pool_id)
-        .map(|(key, tracked)| (key.clone(), tracked.lease.clone(), tracked.cancel.clone()))
+        .filter(|(key, tracked)| key.pool_id == pool_id && !tracked.lost)
+        .map(|(key, tracked)| (key.clone(), tracked.lease.clone()))
         .collect();
-    let renewals = leases.into_iter().map(|(key, lease, cancel)| async move {
+    let renewals = leases.into_iter().map(|(key, lease)| async move {
         let outcome = tokio::time::timeout(RENEW_TIMEOUT, lease.renew()).await;
-        (key, lease, cancel, outcome)
+        (key, lease, outcome)
     });
-    for (key, lease, cancel, outcome) in futures_util::future::join_all(renewals).await {
+    for (key, lease, outcome) in futures_util::future::join_all(renewals).await {
         let renewed = matches!(&outcome, Ok(Ok(true)));
         let mut lapsed = false;
         {
@@ -793,36 +837,36 @@ async fn renew_tracked(pool_id: usize) {
         }
         match outcome {
             Ok(Ok(true)) => {}
-            Ok(Ok(false)) => cancel_lease(&key, &lease, cancel),
+            Ok(Ok(false)) => cancel_lease(&key, &lease),
             Ok(Err(error)) => {
                 tracing::warn!(%error, "Could not renew thread lease");
                 if lapsed {
-                    cancel_lease(&key, &lease, cancel);
+                    cancel_lease(&key, &lease);
                 }
             }
             Err(_) => {
                 tracing::warn!("Thread lease renewal timed out");
                 if lapsed {
-                    cancel_lease(&key, &lease, cancel);
+                    cancel_lease(&key, &lease);
                 }
             }
         }
     }
 }
 
-fn cancel_lease(key: &LeaseKey, lease: &ThreadLease, cancel: Option<Arc<AtomicBool>>) {
-    if let Some(cancel) = cancel {
-        cancel.store(true, Ordering::Relaxed);
-    }
+fn cancel_lease(key: &LeaseKey, lease: &ThreadLease) {
     let mut tracked = tracked()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    if tracked.get(key).is_some_and(|current| {
+    if let Some(current) = tracked.get_mut(key).filter(|current| {
         current.lease.fence == lease.fence
             && current.lease.run_id == lease.run_id
             && current.lease.process == lease.process
     }) {
-        tracked.remove(key);
+        current.lost = true;
+        if let Some(cancel) = current.cancel.take() {
+            cancel.cancel();
+        }
     }
 }
 

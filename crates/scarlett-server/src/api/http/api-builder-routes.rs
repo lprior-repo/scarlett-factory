@@ -32,6 +32,7 @@ pub(super) fn router() -> Router<Original> {
         )
         .route("/api/flow/{project}/runs/{run}", get(native_flow::inspect))
         .route("/api/flow/{project}/runs/{run}/replay", get(native_flow::replay))
+        .route("/api/flow/{project}/runs/{run}/compare", post(native_flow::compare))
         .route("/api/flow/{project}/runs/{run}/pause", post(native_flow::pause))
         .route("/api/flow/{project}/runs/{run}/resume", post(native_flow::resume))
         .route(

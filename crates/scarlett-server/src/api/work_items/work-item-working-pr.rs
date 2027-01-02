@@ -524,9 +524,11 @@ mod working_pr_pg_regression {
         uri: &str,
         body: Value,
     ) -> Result<(StatusCode, Value), Box<dyn Error>> {
+        let project = uri.strip_prefix("/web/factory/projects/").and_then(|rest| rest.split_once('/')).ok_or("missing project in fixture route")?.0;
         let request = HttpRequest::builder()
             .method(method)
             .uri(uri)
+            .header("x-scarlett-project", project)
             .header("origin", "http://localhost")
             .header(header::HOST, "localhost")
             .header(header::CONTENT_TYPE, "application/json")

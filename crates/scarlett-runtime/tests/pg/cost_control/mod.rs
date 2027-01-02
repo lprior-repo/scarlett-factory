@@ -1,6 +1,7 @@
 mod approvals;
 mod budget_history;
 mod migration_upgrade;
+mod product_calls;
 
 use std::{error::Error, sync::Arc};
 
@@ -57,7 +58,7 @@ fn context(project: Uuid, approval_id: Uuid, at: Timestamp) -> DispatchCostConte
 
 async fn schema(pool: &PgPool) -> TestResult {
     work_item_funding::schema_setup(pool).await?;
-    sqlx::raw_sql("CREATE TABLE factory_board_items (org_id text, factory_project_id text, work_item_id text, metadata jsonb)")
+    sqlx::raw_sql("CREATE TABLE factory_board_items (org_id text, factory_project_id text, work_item_id text, metadata jsonb, id uuid DEFAULT gen_random_uuid())")
         .execute(pool).await?;
     sqlx::raw_sql(
         "CREATE TABLE projects (\
@@ -75,7 +76,14 @@ async fn schema(pool: &PgPool) -> TestResult {
     sqlx::raw_sql(include_str!("../../../../../migrations/0462-cost-dispatch-approval.sql"))
         .execute(pool)
         .await?;
-    sqlx::raw_sql(include_str!("../../../../../migrations/0555-goal-budget-states.sql"))
+    sqlx::raw_sql(include_str!("../../../../../migrations/0620-budget-nodes.sql")).execute(pool).await?;
+    sqlx::raw_sql(include_str!("../../../../../migrations/0555-goal-budget-states.sql").replace("public.", "").as_str())
+        .execute(pool).await?;
+    sqlx::raw_sql(include_str!("../../../../../migrations/0556-work-plan-admission.sql").replace("public.", "").as_str())
+        .execute(pool).await?;
+    sqlx::raw_sql(include_str!("../../../../../migrations/0567-planning-deferrals.sql"))
+        .execute(pool).await?;
+    sqlx::raw_sql(include_str!("../../../../../migrations/0569-goal-budget-agent-approvals.sql"))
         .execute(pool).await?;
     Ok(())
 }

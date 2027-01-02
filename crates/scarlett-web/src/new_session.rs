@@ -135,6 +135,7 @@ fn DraftSession(
         draft_session_id,
         request_card,
     )| async move {
+        api::project_header(&request_project).map_err(StartError::Api)?;
         let resource = settings::draft_resource_id()
             .await
             .map_err(StartError::Account)?;
@@ -143,6 +144,7 @@ fn DraftSession(
             None => None,
         };
         api::create_session(
+            &request_project,
             &draft_session_id,
             &draft_session_id,
             resource.as_deref(),
@@ -217,9 +219,10 @@ pub(crate) fn WorkspaceNewSession(
     workspace_id: String,
     draft_session_id: String,
 ) -> Element {
+    let request_project = project_id.clone();
     let mut created = use_resource(use_reactive!(
-        |(workspace_id, draft_session_id)| async move {
-            api::create_session(&workspace_id, &draft_session_id, None, None, None).await
+        |(request_project, workspace_id, draft_session_id)| async move {
+            api::create_session(&request_project, &workspace_id, &draft_session_id, None, None, None).await
         }
     ));
 

@@ -592,7 +592,7 @@ async fn vault_credential_and_home_skill_reach_model_during_workflow() -> Test {
     });
     let model = Model::from_vault(&endpoint, pool.clone(), &vault, &scope, "ROUTER_TOKEN", home.path().to_owned()).await?;
     sqlx::query("INSERT INTO flow.budget (project_id, ceiling) VALUES ($1, $2)").bind(PROJECT).bind(PRICE).execute(pool).await?;
-    let graph = "nodes: {review: {step: model, config: {model: 'chosen-model', prompt: '/review changes'}}}";
+    let graph = "nodes: {prior: {step: noop, config: {revision: submitted}, next: review}, review: {step: model, config: {model: 'chosen-model', prompt: '/review changes'}}}";
     let run = owner::start_yaml(pool, PROJECT, "vault-home", graph, json!({})).await?;
     let mut owner = driver(pool, run, "vault-home-owner").await?;
     let worker = Worker { pool: pool.clone(), machine: MACHINE.into(), owner: "vault-home-worker".into(), model: Some(model), judge: None, publish: None, remote: None };
@@ -609,7 +609,7 @@ async fn vault_credential_and_home_skill_reach_model_during_workflow() -> Test {
     assert!(headers.to_ascii_lowercase().contains("authorization: bearer vault-only-token"));
     let body: Value = serde_json::from_str(body)?;
     assert_eq!(body["model"], "chosen-model");
-    assert_eq!(body["messages"][0]["content"], "Inspect changes carefully");
+    assert_eq!(body["messages"][0]["content"], "Workflow context: [{\"revision\":\"submitted\"}]\n\nInspect changes carefully");
     Ok(())
 }
 

@@ -50,8 +50,18 @@ fn code_tools() -> Vec<Value> {
         ),
         tool(
             "search_content",
-            "Search workspace file contents using a regular expression and return matching lines.",
-            json!({"pattern":{"type":"string","minLength":1},"path":{"type":"string"},"contextLines":{"type":"integer","minimum":0},"maxCount":{"type":"integer","minimum":1},"caseSensitive":{"type":"boolean"},"literal":{"type":"boolean"},"structural":{"type":"boolean"},"symbol":{"type":"boolean"},"decisionPackage":{"type":"boolean"},"structuralPattern":{"type":"string"},"symbolName":{"type":"string"}}),
+            "Search workspace files. Use decisionPackage for explained code matches, callers, effects, tests and history. Pin mandatoryPaths regardless of rank. Reuse pattern and evidenceRef to read full evidence in pages. Access is scoped to the project.",
+            json!({
+                "pattern":{"type":"string","minLength":1},"path":{"type":"string"},"contextLines":{"type":"integer","minimum":0},"maxCount":{"type":"integer","minimum":1},"caseSensitive":{"type":"boolean"},"literal":{"type":"boolean"},"structural":{"type":"boolean"},"symbol":{"type":"boolean"},"decisionPackage":{"type":"boolean"},"structuralPattern":{"type":"string"},"symbolName":{"type":"string"},
+                "mandatoryPaths":{"type":"array","maxItems":8,"items":{"type":"string"}},
+                "contextBytes":{"type":"integer","minimum":2048,"maximum":45056},
+                "evidenceRef":{"type":"string"},"offset":{"type":"integer","minimum":0},
+                "contract":{"type":"string"},"openDecisions":{"type":"array","items":{"type":"string"}},
+                "observations":{"type":"array","maxItems":8,"items":{"type":"object","required":["callId","tool","arguments","result"],"properties":{"callId":{"type":"string"},"tool":{"type":"string"},"arguments":{"type":"string"},"result":{"type":"string"}}}},
+                "weights":{"type":"object","required":["time","inference","compute"],"properties":{"time":{"type":"integer"},"inference":{"type":"integer"},"compute":{"type":"integer"}}},"minGain":{"type":"integer","minimum":0,"maximum":100},
+                "feedback":{"type":"object","required":["decisionId","realizedGain","missedEvidence"],"properties":{"decisionId":{"type":"string"},"realizedGain":{"type":"integer","minimum":0,"maximum":100},"missedEvidence":{"type":"integer","minimum":0}}},
+                "comparison":{"type":"object","description":"Evaluator: decisionId, heldOutChange, criticalPaths, relevantPaths and plain, package, strongerPlain arms with model, shared controlsDigest, firstUsefulEditMs and independentlyAccepted."}
+            }),
             &["pattern"],
             json!({"anyOf":[{"type":"string"},{"type":"object"}]}),
         ),

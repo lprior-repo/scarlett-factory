@@ -33,7 +33,7 @@ async fn mounted_agent_objective_lifecycle_scopes_mutations_and_rejects_invalid_
     assert_eq!(created["goal"]["objective"], "Ship the release notes");
     assert_eq!(created["goal"]["status"], "active");
     assert_eq!(created["goal"]["judgeModelId"], "openai/fixture-judge");
-    assert_eq!(created["goal"]["maxRuns"], 5);
+    assert_eq!(created["goal"]["maxRuns"].as_f64(), Some(5.0));
     assert_eq!(created["goal"]["runsUsed"], 0);
     assert_objective_response_fields(&created["goal"]);
     let goal_id = created["goal"]["id"]
@@ -50,8 +50,8 @@ async fn mounted_agent_objective_lifecycle_scopes_mutations_and_rejects_invalid_
     .await?;
     assert_eq!(peer_goal["goal"]["objective"], "Keep the peer objective");
     assert_eq!(
-        peer_goal["goal"]["maxRuns"],
-        scarlett_core::contracts::goal::DEFAULT_GOAL_MAX_RUNS
+        peer_goal["goal"]["maxRuns"].as_f64(),
+        Some(scarlett_core::contracts::goal::DEFAULT_GOAL_MAX_RUNS as f64)
     );
     assert_eq!(status, StatusCode::OK, "{peer_goal}");
     let peer_goal_id = peer_goal["goal"]["id"]
@@ -64,7 +64,7 @@ async fn mounted_agent_objective_lifecycle_scopes_mutations_and_rejects_invalid_
     assert_eq!(status, StatusCode::OK, "{read_back}");
     assert_eq!(read_back["goal"]["id"], goal_id);
     assert_eq!(read_back["goal"]["objective"], "Ship the release notes");
-    assert_eq!(read_back["goal"]["maxRuns"], 5);
+    assert_eq!(read_back["goal"]["maxRuns"].as_f64(), Some(5.0));
     assert_objective_response_fields(&read_back["goal"]);
 
     let (status, extra_update_field) = send(
@@ -106,7 +106,7 @@ async fn mounted_agent_objective_lifecycle_scopes_mutations_and_rejects_invalid_
     assert_eq!(unchanged["goal"]["id"], goal_id);
     assert_eq!(unchanged["goal"]["status"], "active");
     assert_eq!(unchanged["goal"]["judgeModelId"], "openai/fixture-judge");
-    assert_eq!(unchanged["goal"]["maxRuns"], 5);
+    assert_eq!(unchanged["goal"]["maxRuns"].as_f64(), Some(5.0));
 
     let (status, invalid_root) =
         send(&router, Method::PATCH, &path, Some(json!(["paused"]))).await?;
@@ -138,7 +138,7 @@ async fn mounted_agent_objective_lifecycle_scopes_mutations_and_rejects_invalid_
         unchanged_after_foreign["goal"]["judgeModelId"],
         "openai/fixture-judge"
     );
-    assert_eq!(unchanged_after_foreign["goal"]["maxRuns"], 5);
+    assert_eq!(unchanged_after_foreign["goal"]["maxRuns"].as_f64(), Some(5.0));
 
     let (status, paused) = send(
         &router,
@@ -152,7 +152,7 @@ async fn mounted_agent_objective_lifecycle_scopes_mutations_and_rejects_invalid_
     assert_eq!(paused["goal"]["objective"], "Ship the release notes");
     assert_eq!(paused["goal"]["status"], "paused");
     assert_eq!(paused["goal"]["judgeModelId"], "openai/updated-judge");
-    assert_eq!(paused["goal"]["maxRuns"], 9);
+    assert_eq!(paused["goal"]["maxRuns"].as_f64(), Some(9.0));
     assert_objective_response_fields(&paused["goal"]);
 
     let (status, replaced) = send(
@@ -167,8 +167,8 @@ async fn mounted_agent_objective_lifecycle_scopes_mutations_and_rejects_invalid_
     assert_eq!(replaced["goal"]["objective"], "Publish the release notes");
     assert_eq!(replaced["goal"]["status"], "active");
     assert_eq!(
-        replaced["goal"]["maxRuns"],
-        scarlett_core::contracts::goal::DEFAULT_GOAL_MAX_RUNS
+        replaced["goal"]["maxRuns"].as_f64(),
+        Some(scarlett_core::contracts::goal::DEFAULT_GOAL_MAX_RUNS as f64)
     );
     assert_objective_response_fields(&replaced["goal"]);
 

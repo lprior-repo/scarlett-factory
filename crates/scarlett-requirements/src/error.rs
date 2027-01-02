@@ -13,11 +13,6 @@ pub enum RequirementError {
         line: usize,
         reason: String,
     },
-    #[error("source {source_name}: {reason}")]
-    Extract {
-        source_name: &'static str,
-        reason: String,
-    },
     #[error("manifest {path}: {reason}")]
     Manifest { path: PathBuf, reason: String },
     #[error("result file {path}: {reason}")]

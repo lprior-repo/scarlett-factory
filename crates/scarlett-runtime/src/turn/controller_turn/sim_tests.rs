@@ -67,6 +67,7 @@ impl ToolKind {
     fn permission(name: &str) -> ToolPermission {
         match name {
             "echo" | "boom" | "soft" | "offrole" | "pick" => ToolPermission::Default,
+            "deferred" => ToolPermission::Allow,
             "ask" => ToolPermission::Ask,
             "secret" => ToolPermission::Deny,
             "gone" => ToolPermission::Unavailable,

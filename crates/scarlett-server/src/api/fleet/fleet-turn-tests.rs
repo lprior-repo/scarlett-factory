@@ -158,6 +158,7 @@ async fn fixture() -> TestResult<Fixture> {
     let storage =
         crate::units::agent_controller::test_support::storage_at(&db.url());
     crate::fresh_schema::ensure_public_schema(&mut *storage.pool.acquire().await?).await?;
+    scarlett_runtime::events::ensure_schema(&storage.pool).await?;
     let workspace = tempfile::tempdir()?;
     let config = runtime_config(workspace.path())?;
     let policy = config.policy();
@@ -238,7 +239,7 @@ async fn admitted_fleet_dispatch_uses_loopback_and_settles_ledger_terminal() -> 
     }
 
     let provider = crate::units::FleetLoopback::start(false).await?;
-    let (stdout, stderr) = run_dispatch_child(provider.base(), provider.key()).await?;
+    let (stdout, stderr) = run_dispatch_child(provider.base(), provider.key(), false).await?;
 
     let requests = provider.requests();
     assert_eq!(requests.len(), 1, "{stdout}\\n{stderr}");
@@ -286,12 +287,27 @@ async fn errored_fleet_turn_gives_its_capacity_back() -> TestResult {
     }
 
     let provider = crate::units::FleetLoopback::start(false).await?;
-    let (stdout, stderr) = run_dispatch_child(&provider.empty_base(), provider.key()).await?;
+    let (stdout, stderr) = run_dispatch_child(&provider.empty_base(), provider.key(), false).await?;
     assert!(!provider.requests().is_empty(), "{stdout}\n{stderr}");
     Ok(())
 }
 
-async fn run_dispatch_child(base: &str, key: &str) -> TestResult<(String, String)> {
+#[tokio::test]
+async fn admitted_fleet_dispatch_uses_the_verified_destination_grant() -> TestResult {
+    use crate::model_router::tests::{MARKET_KEY, ScopedMarket, scoped_market};
+    if std::env::var_os(DISPATCH_CHILD).is_some() {
+        return admitted_fleet_dispatch_child().await;
+    }
+    let ScopedMarket { router, calls, market, state: _state } =
+        scoped_market(["local", PROJECT, "local"]).await?;
+    let (stdout, stderr) = run_dispatch_child(&router.base_url(), MARKET_KEY, true).await?;
+    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 2, "{stdout}\n{stderr}");
+    router.shutdown().await?;
+    market.abort();
+    Ok(())
+}
+
+async fn run_dispatch_child(base: &str, key: &str, embedded: bool) -> TestResult<(String, String)> {
     use tokio::process::Command;
 
     let fixture = fixture().await?;
@@ -300,8 +316,8 @@ async fn run_dispatch_child(base: &str, key: &str) -> TestResult<(String, String
         .name()
         .ok_or("test harness thread has no name")?
         .to_owned();
-    let output = Command::new(std::env::current_exe()?)
-        .args(["--exact", &test_name, "--nocapture"])
+    let mut command = Command::new(std::env::current_exe()?);
+    command.args(["--exact", &test_name, "--nocapture"])
         .env_clear()
         .env(
             "PATH",
@@ -359,9 +375,13 @@ async fn run_dispatch_child(base: &str, key: &str) -> TestResult<(String, String
         )
         .env("SCARLETT_TURN_PROVIDER_URL", base)
         .env("SCARLETT_TURN_PROVIDER_KEY", key)
-        .kill_on_drop(true)
-        .output();
-    let output = tokio::time::timeout(std::time::Duration::from_secs(45), output).await??;
+        .kill_on_drop(true);
+    if embedded {
+        let url = rig_reqwest::reqwest::Url::parse(base)?;
+        let port = url.port().ok_or("missing test router port")?;
+        command.env("SCARLETT_ROUTER_LISTEN", format!("127.0.0.1:{port}"));
+    }
+    let output = tokio::time::timeout(std::time::Duration::from_secs(45), command.output()).await??;
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "{stdout}\\n{stderr}");
@@ -909,6 +929,44 @@ async fn a_card_moves_to_the_stronger_model_after_three_failed_tries() -> TestRe
         assert_eq!(plan.tier(), tier);
         assert_eq!(turn.reservation().model, model);
         release_reserved_turn(&pool, "public", turn).await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn local_gpu_failures_of_every_class_exhaust_cheap_then_reserve_mid() -> TestResult {
+    use scarlett_core::failure::FailureClass;
+    use scarlett_runtime::events::{Run, RunEnd, RunOutcome, record_run_end};
+    let mut fixture = fixture().await?;
+    let path = fixture._workspace.path().join("fleet.json");
+    let mut config: serde_json::Value = serde_json::from_slice(&std::fs::read(&path)?)?;
+    let route = &mut config["lanes"][0]["routes"][0];
+    route["provider"] = json!("glimmer-5090");
+    route["model"] = json!("glimmer-15-30b");
+    route["escalation"] = json!({"reason":"retry limit", "removeWhen":"triage moves",
+        "route":{"provider":"topapi","model":"gpt-5.6-luna","resources":
+            {"builds":1,"gpuSlots":0,"memoryBytes":ROUTE_MEMORY,"diskBytes":ROUTE_DISK}}});
+    std::fs::write(&path, serde_json::to_vec(&config)?)?;
+    fixture.runtime.fleet_config = Some(Arc::new(FleetConfig::load(&path)?));
+    let pool = &fixture.runtime.pool;
+    scarlett_runtime::events::ensure_schema(pool).await?;
+    let card = run(ROLE);
+    for (index, failure) in [Some(FailureClass::EnvFailure), Some(FailureClass::MissingContext), None, None].into_iter().enumerate() {
+        let id = format!("budgeted-build-{index}");
+        let admission = fixture.runtime.reserve_fleet_turn(&card, &id, &card.work_item_id).await?;
+        let super::super::FleetAdmission::Reserved { turn, .. } = admission else {
+            return Err("Expected a fleet reservation".into());
+        };
+        let expected = if index == 3 { ModelTier::Mid } else { ModelTier::LocalGpu };
+        assert_eq!(turn.reservation().model_tier, expected);
+        release_reserved_turn(pool, "public", turn).await?;
+        if index < 3 {
+            let event_run = Run {run_id:&id, org_id:&card.org_id, factory_project_id:&card.factory_project_id,
+                work_item_id:&card.work_item_id, role:&card.role, attempt:i64::try_from(index)? + 1};
+            record_run_end(pool, &event_run, 1_797_210_000_000, &RunEnd {
+                outcome:RunOutcome::Error, failure, model:None, usage:None, allowance_spent:false,
+            }).await?;
+        }
     }
     Ok(())
 }

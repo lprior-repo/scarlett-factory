@@ -2,7 +2,7 @@
 
 > Design spec, exported on 2026-12-13 (revision 111).
 > The exported document is the reference copy. Section numbers were added to the headings in this copy so that "Section N" references resolve. Two diagrams are not included.
-> Sections 19 and 22 were rewritten in this copy on 2026-12-15 to match the Rust implementation.
+> Sections 19 and 22 were updated on 2026-12-15 to describe Scarlett’s Rust implementation.
 > **2026-12-23 — Personal factory research extension.** Sections 26 to 46 record Lewis's direction beyond revision 111. They extend the vision, not the verified implementation baseline. The v4 behavioral contracts remain in force until explicitly superseded.
 > **2026-12-27 — Runtime and delivery decisions.** [Section 19](#19-scarlett-today-what-exists-broken-links-target-architecture) distinguishes current code from the target. [Section 22](#22-build-plan-in-order) sets the build order. These decisions replace the earlier runtime selection and sequencing, not the v4 acceptance requirements.
 > **2026-12-28 — Workflow conversion plan.** [Section 22.1](#221-scarletts-durable-workflow-engine) describes Scarlett's own engine, the first workflow to convert and the conditions for switching live runs.
@@ -181,7 +181,7 @@ The feedback loop measures whether what shipped actually moved its key result, a
 - Every key result has an **executable check**: a test suite, a benchmark with a threshold, a fuzzing run (for example, 1 hour with zero crashes), or a performance budget.
 - **Run the checks right after each merge**, at the exact merged commit. Store the before and after values on that bead. That gives per-bead attribution.
 - **When several beads merge close together,** run the check at each merge commit in order, so each change is credited to the right bead.
-- **Executable specs are the default user.** For Rust libraries and services, the users are executable specs: property tests, a reference implementation to compare against, recorded real inputs, and benchmark harnesses.
+- **Executable specs are the default user.** For Rust libraries and services, use property tests, an independent specification model, recorded real inputs, and benchmark harnesses.
 - **Lewis is a slow, valuable feedback source.** Record his judgments ("feels right", "looks wrong") as their own key result type so they count but don't block the faster loops.
 
 ## 7. Loop 5: The Hypothesis Loop and parallel variant testing
@@ -522,7 +522,7 @@ The book says *what* to measure. Lean one-piece flow says *how* each bead should
 
 The smart model writes the contract, cheap models write the code, machines verify, and the mid model judges what machines can't. Each tier is spent where it has the most effect.
 
-**Temporary by design.** The tier map and escalation ladder are policy, not workflow semantics. `factory.yaml` is a proposed policy format, not a prerequisite for the first port. Re-evaluate the mapping as costs and capabilities change (Section 18, part 8).
+**Temporary by design.** The tier map and escalation ladder are policy, not workflow semantics. `factory.yaml` is a proposed policy format, not a prerequisite for the first workflow milestone. Re-evaluate the mapping as costs and capabilities change (Section 18, part 8).
 
 **Why this is the core**
 
@@ -750,15 +750,15 @@ Scarlett is a feedback control system that searches for code meeting a spec. The
 
 ### 1. Scarlett as a control loop
 
-| Control term | In Scarlett | Original reference workflow |
+| Control term | Scarlett contract | Example |
 | --- | --- | --- |
-| Desired state | Spec clauses, key result targets, budgets | A bead description |
-| Controlled system | The product's code on `main` | Exists |
-| Sensors | Gate, holdout tests, outcome samples | Luna review, `moon ci` at merge |
+| Desired state | Spec clauses, key result targets, budgets | A work item’s accepted brief |
+| Controlled system | The product's code on `main` | The released project |
+| Sensors | Gate, holdout tests, outcome samples | Independent review and `moon ci` at merge |
 | Actuators | Agents working in lanes | Local GPU lanes |
 | Controller | Feeder, merger and their policies | Retry once, then park |
 | Error signal | Failing clause, missed key result, budget overrun | Red CI, review rejection |
-| Controller update | The improvement loop (Section 11) | None |
+| Controller update | The improvement loop (Section 11) | Update policy after measured feedback |
 
 A control system fails in seven known ways. Each one gets a rule.
 
@@ -1014,7 +1014,7 @@ A model earns a place here only if it changes something that gets built.
 
 ## 19. Scarlett today: what exists, broken links, target architecture
 
-**Source inventory at `0657306a3d`, not release evidence.** Scarlett is already a [Rust workspace](../../../Cargo.toml). Keep its useful behavior adapted from the agent API reference implementation. Use the [v4 implementation assessment](../../../verification/scarlett-v4/Implementation-status.yaml) at its stated revisions to locate gaps, not as a verdict on the current tree. Reproduce each claim against the revision under test.
+**Source inventory, not release evidence.** Scarlett is a [Rust workspace](../../../Cargo.toml). Use the [requirements ledger](../../requirements/sources.txt) to locate gaps, not as a verdict on the current tree. Reproduce each claim against the revision under test.
 
 | Existing path | What it establishes | What still needs evidence |
 | --- | --- | --- |
@@ -1023,16 +1023,16 @@ A model earns a place here only if it changes something that gets built.
 | [Dynamic graph executor](../../../crates/scarlett-server/src/api/workflows/workflow-dynamic-run/graph.rs) | Mapping, tools, agents, nested workflows, conditionals, parallel steps, iteration and timers | Compare branch decisions, join results, cancellation and restart on the same inputs before migrating each workflow type. |
 | [Events](../../../crates/scarlett-runtime/src/events/schema.sql) and [flow reader](../../../crates/scarlett-runtime/src/flow/store.rs) | Stage history and run events feed reporting | Reconcile missing ends, retries, incomplete usage and actual resource costs against live work. |
 | [Goals](../../../crates/scarlett-runtime/src/goals.rs) and [daily reporting](../../../crates/scarlett-runtime/src/daily.rs) | Started, published and unaided card counts, flow, failures and recorded costs | A publish is not a merge. Neither establishes a change in the product's key result. |
-| [Acceptance driver](../../../crates/scarlett-server/examples/acceptance.rs) and [verification guide](https://gitlab.com/blueberrychickens/scarlett-rust-port/-/blob/0657306a3da0039ea6b560e5552e1f22506a2bff/verification/README.md) | A local fixture specifies publication, refusal and replay checks | Run them on the target revision, then demonstrate the intended workload. A loopback fixture does not prove hosted delivery. |
+| [Acceptance driver](../../../crates/scarlett-server/examples/acceptance.rs) and [verification guide](../../../README.md#verification) | A local fixture specifies publication, refusal and replay checks | Run them on the target revision, then demonstrate the intended workload. A loopback fixture does not prove hosted delivery. |
 
-**Target: one Scarlett-owned workflow contract, replaceable execution engines.** Port the parts of [the reference implementation](https://github.com/example-org/engine) that Scarlett needs, much as Scarlett adapted the reference agent factory. Start from [Cranky's verified-slice workflow](https://github.com/lprior-repo/cranky-software-factory) as a behavioral example. Keep the distinction that matters: agents write and review; independent gates decide. Do not import a second board, identity system, ledger or release authority.
+**Target: one Scarlett-owned workflow contract and one active execution engine.** Scarlett’s verified-change workflow uses independent gates to decide whether work meets the specification. Agents write and review; they do not grant release authority. Keep one board, identity system, ledger and release authority.
 
-1. **Compile before dispatch.** Accept a versioned graph of typed stages, conditions, bounded retries, parallel branches, joins, approvals and terminal results. Validate references, resource bounds, cancellation and failure paths. Reject unsupported semantics before reserving resources. Pin the graph and contract to each run. Record the upstream revision, license and provenance of ported code; preserve applicable notices.
+1. **Compile before dispatch.** Accept a versioned graph of typed stages, conditions, bounded retries, parallel branches, joins, approvals and terminal results. Validate references, resource bounds, cancellation and failure paths. Reject unsupported semantics before reserving resources. Pin the graph and contract to each run. Record the revision, license and provenance of any third-party component and preserve applicable notices.
 2. **Keep execution deterministic.** Given prior state and ordered inputs, compute the next state and requested actions. Time, randomness, provider replies and operator decisions arrive as recorded inputs. The kernel need not know what a model, Bead, repository or test runner is. Scarlett owns the adapters, policy and durable record. Keep Git, HTTP, JSON and model calls outside the transition loop.
 3. **Separate deciding from doing.** Persist the transition and action intent together before dispatch. Give each logical effect a stable identity across retries; fence worker attempts by generation. Accept a result once against the correct run, graph, input and generation. Reconcile a lost acknowledgement with the external system before retrying. If the outcome cannot be determined safely, hold that effect and surface the uncertainty. Replay never issues a live write.
-4. **Preserve the option to replace the engine.** If the reference implementation cannot satisfy a required contract, compare a similar engine against the same cases. Later, evaluate a purpose-built Scarlett kernel and Velvet Ballistics once its required durability and recovery paths are complete. Neither is a prerequisite. Compare observable decisions, effects, recovery and performance on identical inputs. Keep existing runs pinned to their engine unless migration and rollback have been demonstrated.
+4. **Preserve the option to replace the engine.** If the active engine cannot satisfy a required contract, qualify any candidate on the same cases. Evaluate another backend only when its required durability and recovery paths are complete; it is not a prerequisite. Compare observable decisions, effects, recovery and performance on identical inputs. Keep existing runs pinned to their engine unless migration and rollback have been demonstrated.
 
-**Engineering standard.** Borrow [TigerBeetle's discipline](https://docs.tigerbeetle.com/concepts/safety/) and Velvet's separation of compilation, execution and adapters. Start with safe Rust, explicit limits, compact numeric frames, bounded queues and timers, and one writer per shard. Batch independent I/O. Target zero steady-state heap allocations per in-memory transition, no global run lock and no task per step. Measure those properties rather than assuming them. Section 39 defines the performance comparison.
+**Engineering standard.** Separate compilation, execution and adapters. Start with safe Rust, explicit limits, compact numeric frames, bounded queues and timers, and one writer per shard. Batch independent I/O. Target zero steady-state heap allocations per in-memory transition, no global run lock and no task per step. Measure those properties rather than assuming them. Section 39 defines the performance comparison.
 
 **Isolation.** Keep the trusted controller shell-free. Use `gix` for Git subject to Section 25. Keep compilers and tools in constrained workers, with the protected core outside their writable scope. The existing [Bubblewrap adapter](../../../crates/scarlett-runtime/src/sandbox/bwrap.rs) is distinct from the proposed `hakoniwa` and libkrun backends. A new backend must demonstrate isolation, resource limits and recovery before replacing an existing one.
 
@@ -1224,12 +1224,12 @@ Each review shows inputs, outputs and outcomes per goal, each number with its ch
 
 ## 22. Build plan, in order
 
-**First prove the existing path. Then port the workflow engine, close the feedback loop and distribute the work.** Keep the workstation usable at every step. Enforce spending, access and release limits from the first run. Research in Section 46 can inform each step but cannot waive its exit criteria.
+**First prove the existing path. Then qualify native workflow execution, close the feedback loop and distribute the work.** Keep the workstation usable at every step. Enforce spending, access and release limits from the first run. Research in Section 46 can inform each step but cannot waive its exit criteria.
 
 | Order | Deliverable | Evidence required to advance |
 | --- | --- | --- |
 | 0. Baseline | Follow one AWS Inventory request from the UI through Rig, tools, independent verification and an authorized candidate branch. Record the exact parent, policy, costs and operator actions. | Reproduce the result in a fresh checkout. Reject a stale or invalid receipt. Interrupt and restart the run. Record gaps rather than counting manual recovery as autonomy. |
-| 1. Workflow port | Run one Cranky-style slice through the Scarlett-owned run API port on one workstation. Freeze the specification, implement, review, repair, certify and report. | Exercise both branches of a decision, a parallel join, retry exhaustion, cancellation and restart. Compare with the reference workflow. A duplicate delivery or lost acknowledgement must not duplicate a charge, publish or completion. |
+| 1. Native workflow execution | Run one verified slice through Scarlett’s run API on one workstation. Freeze the specification, implement, review, repair, certify and report. | Exercise both branches of a decision, a parallel join, retry exhaustion, cancellation and restart. Compare results with Scarlett’s pinned acceptance cases. A duplicate delivery or lost acknowledgement must not duplicate a charge, publish or completion. |
 | 2. Feedback and verification | Apply Section 35 to every generation, including Scarlett's own code. Connect search, counterexamples, the digital twin and incremental builds to the repair loop. | A planted defect must fail the intended check. The repaired tree must pass independent checks and a clean rebuild. A worker cannot approve itself, weaken a gate or retrieve a private holdout. |
 | 3. Distributed scheduler | Place the same workflow across local CPUs and GPUs, then authorized low-cost cloud workers. Keep the engine's transition semantics unchanged. | Lose a worker mid-build, return a stale result and exhaust a budget. Show safe recovery, bounded costs and the same accepted result as the single-host run. |
 | 4. Continuous improvement | Tune routing, build reuse, search and scheduling on held-out work. Compare replacement engines only once the contract is stable. | Report accepted outcomes per dollar and integrations per hour separately. Keep or roll back each experiment on evidence. Demonstrate rollback before changing the live engine. |
@@ -1242,7 +1242,7 @@ Each review shows inputs, outputs and outcomes per goal, each number with its ch
 
 **Decision: one engine, written in Rust, owned by Scarlett.** `scarlett-flow` holds the workflow rules and the Scarlett YAML format. `scarlett-runtime::flow` runs them over a PostgreSQL journal. Do not launch another engine's server, shell out to its CLI or bring a second run store into Scarlett.
 
-Use maintained Rust libraries for general needs such as graph algorithms, HTTP and serialization, and lock their versions. Check the clean, locked build, toolchain compatibility, dependency cost and license notices before adding one. Reference implementations show expected behavior; none of them is a dependency.
+Use maintained Rust libraries for general needs such as graph algorithms, HTTP and serialization, and lock their versions. Check the clean, locked build, toolchain compatibility, dependency cost and license notices before adding one.
 
 | Responsibility | Where it lives | Scarlett implementation |
 | --- | --- | --- |
@@ -1255,20 +1255,522 @@ Use maintained Rust libraries for general needs such as graph algorithms, HTTP a
 
 Keep engine internals behind the runtime boundary. Put run identity, action identity, input limits, decisions and terminal outcomes in [the core workflow module](../../../crates/scarlett-core/src/workflows/mod.rs). The API, Dioxus UI, ledger and future distributed scheduler consume Scarlett records, not engine internals. A replacement engine must pass the same cases without changing those consumers.
 
-### 22.2 Conversion sequence and acceptance
+### 22.2 Verification sequence and acceptance
 
 Each step depends on the preceding one. Start with one new, isolated slice, not a blanket rewrite of active workflows. These are planned checks, not results.
 
-1. **Capture the reference behavior.** Pin Cranky's [verified-slice graph](https://github.com/lprior-repo/cranky-software-factory), manifest, prompts and inputs together. Record expected decisions, limits, tree identities and verdicts for success, rejected specification, failed verification, missing review and failed certification. Replay recorded replies without a second model bill or remote push. A reference trace is evidence of routing, not a certificate.
+1. **Capture expected behavior.** Pin the verified-slice graph, manifest, prompts and inputs together. Record expected decisions, limits, tree identities and verdicts for success, rejected specification, failed verification, missing review and failed certification. Replay recorded replies without a second model bill or remote push. A recorded trace is evidence of routing, not a certificate.
 2. **Compile and inspect without executing.** Add a versioned workflow source discriminator alongside [existing preflight](../../../crates/scarlett-server/src/api/dispatch/manual-run-preflight.rs). Keep stored Scarlett JSON definitions on their current path. Translate reviewed CSF operations into typed steps rather than interpreting arbitrary shell text. Reject a missing prompt, changed script, unbounded loop or unknown capability with a source location and no run, spend or worker allocation. Editing a prompt after admission must not change an in-flight run.
 3. **Prove the PostgreSQL boundary.** Add an engine version, admitted bundle reference and ordered records keyed by project, run, log and sequence. Reuse [workflow leases](../../../crates/scarlett-runtime/src/pg/workflow_execution_lease.rs) and [checkpoint fences](../../../crates/scarlett-runtime/src/pg/workflow_run_checkpoints.rs). Commit each authorized effect intent with its transition. Derive UI checkpoints from the log, never the reverse. Test two writers, duplicate append, stale generation, crash before the first invocation, lost acknowledgement and interrupted storage. A storage failure must not turn into a successful or failed business verdict.
 4. **Run the verification loop on one host.** Preflight a committed slice, draft TLA+ and Veil specifications, run the specification gates, obtain independent review and freeze the reviewed tree. Implement and self-review, then verify. Run both independent review branches against the same verified tree. Join by branch identity, not reply count. Missing verdicts wait within limits; rejection returns to repair. A repaired tree invalidates prior reviews. Only certification of the exact reviewed tree can complete the run. Prove that two replies from one reviewer, a changed tree or an exhausted retry budget cannot certify.
 5. **Integrate the operator surface.** Route new opted-in graphs at the [workflow execution boundary](../../../crates/scarlett-server/src/api/workflows/workflows-execution.rs), beside the [dynamic runner](../../../crates/scarlett-server/src/api/workflows/workflow-dynamic-run.rs). Keep existing processor start, resume, restart and time-travel semantics. Project committed events into run detail, lists and streams. From the UI, pause, reconnect, resume and cancel across a server restart. Verify the API and UI agree on the last committed step and terminal result. A read-only replay must never invoke a tool.
-6. **Convert a real existing-repository change.** Use Cranky's [AWS Inventory workflow](https://github.com/lprior-repo/cranky-software-factory) with a pinned Bead, brief, base tree, reviewed catalog and toolchain. Preserve `csf repo` scope checks and independent certification. Compare the reference and candidate on the same recorded inputs, then run one authorized live candidate in isolation. Recheck from a fresh checkout. Report elapsed time, total cost, interventions and verdict separately. Certification does not authorize a push or merge.
+6. **Verify a real existing-repository change.** Use an AWS Inventory workflow with a pinned Bead, brief, base tree, reviewed catalog and toolchain. Preserve `csf repo` scope checks and independent certification. Evaluate the candidate against the acceptance trace on the same recorded inputs, then run one authorized live candidate in isolation. Recheck from a fresh checkout. Report elapsed time, total cost, interventions and verdict separately. Certification does not authorize a push or merge.
 
-**Cutover and rollback.** Use additive storage changes and select the engine per workflow version at admission. Shadow runs consume recorded inputs and cannot dispatch effects. Enable new starts for one approved workflow only after reference traces, fault cases, evidence checks and the Section 39 performance budgets pass. Stop new admissions on a mismatch, unexplained charge or recovery failure. Route compatible new requests back to the incumbent; hold unsupported requests explicitly. Drain or recover existing runs on their pinned version. Never reinterpret an engine journal as a legacy checkpoint or reissue an uncertain write. Retain the old reader and artifacts until recovery and rollback have both been demonstrated.
+**Cutover and rollback.** Use additive storage changes and select the engine per workflow version at admission. Shadow runs consume recorded inputs and cannot dispatch effects. Enable new starts for one approved workflow only after recorded acceptance traces, fault cases, evidence checks and the Section 39 performance budgets pass. Stop new admissions on a mismatch, unexplained charge or recovery failure. Route compatible new requests back to the incumbent; hold unsupported requests explicitly. Drain or recover existing runs on their pinned version. Never reinterpret an engine journal as a legacy checkpoint or reissue an uncertain write. Retain the old reader and artifacts until recovery and rollback have both been demonstrated.
 
 **Boundary for the next layer.** The workflow engine determines which graph actions are ready. Scarlett's scheduler decides where authorized actions run and how much they may spend. Prove this split first with a single local worker and bounded queues. Then repeat the same loss, duplicate and stale-result cases across local machines and approved cloud workers under Section 40.
+
+### 22.3 Native workflow release plan
+
+#### Contract and evidence boundary
+
+Scarlett workflows are authored in Scarlett YAML and run through Scarlett's checked DAG and durable owner. All new implementation, adapters, test harnesses and automation are Rust. Use one scheduler and one authoring language; do not add TypeScript or shell-script workflow execution.
+
+This document records source observations from the current, already modified
+working tree, plus the current execution results reported by the implementation
+coordinator below. This documentation update did not rerun tests or proof tools.
+Only explicitly reported results count as execution evidence; other test names
+identify coverage intent. Proposed acceptance names are marked **new**. Changes
+in concurrent work must be checked again before reusing the evidence.
+
+Sections 22.1–22.2
+describes this engine and its acceptance: checked admission, pinned artifacts, one
+transition authority, committed effects, recovery, independent verification and
+rollback.
+
+The [YAML contract](#224-scarlett-yaml-contract) records bounded structured branching and pure-calculation admission. For verified changes, pin the reviewed graph, prompts, manifest and input contents together; a recorded checkout revision alone does not establish the admitted bundle. The local journey must exercise bounded visits and retries, preflight, specification gates, review, freeze, implementation and verification.
+
+#### Existing foundations versus missing integration
+
+| Boundary | Existing source evidence | Remaining gap / limitation |
+| --- | --- | --- |
+| YAML admission | `scarlett-flow/src/yaml.rs`, `yaml/dag.rs`, `yaml/dag/choose.rs`, `yaml/dag/together.rs`; `yaml_dag`, `yaml_structured`, `yaml_choices` tests | `scarlett/v1` has dependency DAGs and structured lowering. Manual triggers are accepted; unsupported triggers are rejected. Do not recreate these features or infer support for arbitrary nested collections or actions from them. |
+| Deterministic decisions | `scarlett-flow/src/engine/`, `replay.rs`, `limits.rs`; `yaml_verified_change` tests | Pure replay is not proof of live owner, worker, budget, API and UI integration. |
+| Durable start and controls | `scarlett-runtime/src/flow/owner/api.rs`: `start_yaml`, `answer`, `answer_execution`, `recheck`, `decide`, `control`, `cancel_execution`; `owner/service.rs`, `store/` | These runtime APIs exist. Missing HTTP/UI reachability is not a missing engine primitive. Preserve definition checks and project/key scoping when exposing them. |
+| Command-line execution | `scarlett-runtime/src/bin/scarlett-flow/commands.rs`: validate, shadow, compare, start, show, answer, cancel, serve, worker, service | `service` supervises a restricted local owner/worker pair. Installation and process restart are operator responsibilities. |
+| Native HTTP/UI | `scarlett-server/src/api/http/api-builder-routes.rs` registers preview, pure-calculation start, list, inspect, diagram, answer and cancel; `scarlett-web/src/workflow_runs/native/` supplies authoring, preview, start approval and question confirmation | Existing eligible asks can be answered (P0.3); starting asks or general effects through the UI remains prohibited. Existing `/api/workflows` JSON execution is a different path, not an automatic YAML bridge. |
+| Live execution demonstration | `scarlett-server/src/workflow_smoke.rs` starts owner and worker explicitly against a disposable database and model router; the UI-admission browser test drives the production `Owner::run` loop | The supported calculation path requires an explicitly provisioned database/owner and separately operated owner service. The UI does not install or launch it. The smoke command is not normal server startup or evidence of a general effectful service lifecycle. |
+| Durable and browser tests | `scarlett-runtime/tests/durable_flow/`; `scarlett-server/tests/native_flow_reads/` | The coordinator reports 16 native integration tests and 20 selected durable tests passing (P0.1–P0.3). These are not full-suite or broad crash-recovery results. |
+| Trusted verification | `scarlett-runtime/src/flow/steps/sandbox/verdict/`, worker judge options; `yaml_verified_change.rs`, `native_verified_slice.rs` | Recorded inputs exercise checked graph decisions, not a live verifier. Full independent-review/tree-binding/certification journey must be demonstrated through the admitted YAML and native service. A model's statement or process exit is not certification. |
+
+Paths in this table are relative to `crates/` unless beginning with `scarlett-`
+(which likewise denotes a crate under `crates/`). They identify source boundaries,
+not instructions to modify every listed file.
+
+#### P0: minimum usable end-to-end workflow
+
+Complete these in order; reuse existing runtime primitives. Each acceptance test
+must assert observable effects and durable records, not only HTTP status.
+
+#### P0.1 — Authenticated admission from the normal user surface
+
+**Implemented restricted slice with current database/browser evidence.** The native
+UI authors and previews YAML without starting work. Explicit approval submits
+`POST /api/flow/{project}/runs`; preview uses
+`POST /api/flow/{project}/preview`. The source endpoints authenticate the request
+and authorize organization/project access. Start requires `approved: true` and a
+canonical UUID request ID, deduplicates through a project-scoped `web:` key and
+returns the durable run identity. Conflicting reuse returns 409. The UI retries
+only the same approved source/request and does not silently start on edit or
+preview. Existing list/detail/diagram access and cancellation remain available.
+
+The start boundary is `PreparedCalculation` in
+`crates/scarlett-runtime/src/flow/owner/api/calculation.rs`: at most 128 expanded
+nodes and 512 edges, explicit finish, default root scope, single-firing `noop`
+nodes and deterministic first-match routing. Input context is empty. Nonempty
+params/env defaults, process/model calls, waits, workspace scopes, retries,
+timeouts, loops/restarts, fanout, splicing, weighted/ranked routing, cancellation
+handlers and failure-tolerant nodes are rejected. Broader parser/runtime support
+is not permission to execute those features through the web start endpoint.
+Preview validation is not a promise of start eligibility.
+
+Both source endpoints require JSON and reject query parameters. Their total
+request-body limit is 1 MiB, including metadata and escaped YAML; parsing slots
+are bounded to two. The start JSON rejects unknown fields. Source authorization
+uses normal request authentication, not merely the native read-access resolver.
+See `native_flow/common.rs`, `preview.rs` and `start.rs` under
+`crates/scarlett-server/src/api/http/api-builder-routes/`.
+
+**Existing acceptance tests included in the reported native suite:**
+`start::native_start_is_approved_pinned_idempotent_and_scoped`,
+`preview::native_preview_is_scoped_private_validated_and_read_only`,
+`browser::structured::structured_yaml_owner_http_ui_and_svg_replay`, and
+`browser::structured::start::native_yaml_ui_admission_and_production_owner`
+in `scarlett-server`'s `native_flow_reads` target. The last test is stored in
+`browser/start.rs` but mounted under `browser::structured::start`; use the mounted
+name for exact filters. Runtime calculation tests include
+`accepts_calculation_examples`, `rejects_effectful_yaml`,
+`rejects_effects_even_in_prechecked_nodes`,
+`rejects_random_routing_without_edge_weights` and `enforces_node_and_edge_limits`.
+
+**Latest execution evidence (coordinator-reported):** `native_flow_reads` with
+`--include-ignored` using `target/native-answer-ui-2` passed **16 tests**.
+`native_yaml_ui_lost_response_retries_same_request` exercises browser retry after
+the start committed but its response was lost; this is a start-key test, not a
+remote-effect acknowledgement test. `native_question_ui_answer_and_reconnect`
+covers the separate question journey in P0.3. Focused runs also passed **7 web**
+and **27 server** tests. Do not add these counts to earlier runs.
+
+**Historical execution evidence (coordinator-reported):** the `native_flow_reads`
+target run with `--include-ignored` using `target/qa-native-compact` passed **9/9**,
+including all three real-browser tests:
+`browser::native_flow_browser_form_and_diagram`,
+`browser::structured::structured_yaml_owner_http_ui_and_svg_replay`, and
+`browser::structured::start::native_yaml_ui_admission_and_production_owner`.
+The confirmed admission journey was UI preview → explicit approval → one durable
+start → production `Owner::run` → HTTP result **42** → SVG output. Dismissing a
+new approval wrote nothing. CDP reported no browser exceptions; screenshots in
+`target/native-compact-shots` were checked. A final native-suite run was also
+reported **9/9**, with final screenshots in `target/qa-native-final-shots`.
+The coordinator also reported
+**45 owner unit tests** and **5 native web tests** passing. These counts are
+separate suites, not additional browser cases or evidence of formal proofs.
+
+This earlier browser evidence covers the restricted calculation journey and
+inspected UI. Separate real CLI process evidence is recorded in P0.2 below.
+These checks do not establish automatic deployment, arbitrary effects, provider
+billing or crash recovery of the full UI journey.
+The exact node/edge, request-body and action restrictions above still apply.
+
+**Remaining:** retain pinned-definition/no-effect rejection assertions and improve
+source-level start diagnostics (the handler currently returns generic rejection
+text). General inputs, effectful actions and trusted verification admission require separately
+specified authorization, budgets and worker policy; they are not completed by
+pure calculations.
+
+Retain `dependency_edges_form_a_diamond`,
+`parallel_yaml_executes_and_replays` (`yaml_dag.rs`),
+`together_executes_all_nodes_and_replays_answer` (`yaml_structured.rs`) and
+`ordered_choices_execute_one_branch_and_replay` (`yaml_choices.rs`). Their small
+result/replay checks remain independently useful, but do not satisfy P0.1 alone.
+
+#### P0.2 — Owned execution service and recovery
+
+**Opt-in local service.** Configure `DATABASE_URL` for a dedicated native
+calculation database. Run `install` explicitly when provisioning or upgrading;
+normal service startup never installs or migrates. For example:
+
+```sh
+scarlett-flow install
+scarlett-flow service --owner calc-01 --machine node-01 --root /var/lib/scarlett/calculations --jobs 1
+```
+
+Use a dedicated absolute workspace directory and unique instance identities.
+The service runs the existing owner and a local worker in one foreground process,
+not alongside a second scheduler. The owner discovers running shards and claims
+them through the normal lease/fence protocol. It can see **all projects** in the
+database. Do not share it with effectful workloads or other worker capabilities.
+Automatic step admission is limited to `noop` and `ask`; the worker only polls
+`local_lease`, never sandbox, model, judge or publish queues. Ask waits are not
+new web start permissions. `--jobs` limits worker concurrency to 1–16 (default 1).
+The supervisor renews worker batches of 256 polls and heartbeat batches of 60
+five-second intervals without exiting or increasing concurrency.
+
+The 15-second startup preflight checks installed tables, all 64 accepting engine
+slots, workspace initialization and heartbeat, database notification listening,
+a discovery read and one real local worker poll. That poll can complete existing
+work. The stdout JSON line with `ready: true` reports successful preflight, not a
+first owner sweep, lease ownership or continuous health. SIGTERM/SIGINT stops
+intake and allows five seconds for active ticks and owner lease release. A clean
+signal stop reports `{"stopped":true}`. Child failure or drain timeout exits
+nonzero. An **external operator or process manager** must monitor and restart
+the process against the same database; unfinished claims may await lease expiry.
+The standalone owner-only `scarlett-flow serve` remains available. The web app
+neither launches nor restarts either process. Its UI admission test drives
+`Owner::run` directly, not the CLI supervisor.
+
+**Current selected durable evidence (coordinator-reported):** **20 tests passed**,
+including all four CLI cases described below. The four CLI cases were rerun
+successfully after the service batch-supervision refactor. This is not a run of
+every ignored database test.
+
+**Historical standalone CLI run (coordinator-reported):**
+
+```sh
+cargo test --locked -p scarlett-runtime --test durable_flow cli_structured::structured_cli_install_start_serve_show_is_durable_and_idempotent -- --ignored --exact
+```
+
+Result: **1 passed, 458 filtered out**. Against isolated socket-only PostgreSQL,
+the test exercised separate real Rust CLI processes: install → validate → start
+twice → serve → SIGTERM → start with the same key → show, with result **42**.
+This demonstrates that concrete CLI lifecycle and durable/idempotent calculation
+journey rather than only an in-process owner call. SIGTERM is not an abrupt-crash
+fault campaign; the result does not establish service supervision, automatic
+restart/readiness, deployment integration or general effectful-workflow recovery.
+
+For the broader effectful workflow, complete an operator-configured owner/worker
+service lifecycle (embedded or deliberately supervised, not accidental).
+Define startup readiness, installation/migration policy, shard assignment,
+resource limits, shutdown/drain and recovery before admitting live work. Keep one
+owner/fence authority; never introduce an HTTP scheduler alongside the engine.
+Use the existing model router, budget accounting and constrained worker dispatch.
+Do not imply exactly-once remote effects merely because a database append is
+idempotent: persist intent, reconcile uncertain outcomes and fence stale results.
+
+**Additional CLI recovery coverage** (`durable_flow`, ignored database tests):
+`cli_service::service_rejects_uninstalled_database_without_readiness` and
+`cli_service::service_recovers_noop_with_worker_and_owner_then_stops_on_term`
+cover refusal before readiness and recovery of a deliberately expired local noop
+through the supervised process, followed by TERM. Separately,
+`cli_structured::restart::native_service_restart_recovers_committed_work` kills
+an owner-only `serve` process after a committed noop and pending ask, waits for
+real lease expiry, verifies a higher fence and accepted answer, then restarts
+again to check stable replay, start identity and duplicate-answer rejection.
+That crash cut is not a SIGKILL test of the combined service or a remote effect.
+
+**Remaining acceptance:** `native_supervised_owner_executes_admitted_yaml`,
+`native_lost_ack_does_not_duplicate_accepted_effect`,
+`native_stale_worker_cannot_settle_after_takeover`.
+
+Run and extend `owner_recovery.rs`, `crash_every_record.rs`, `timeout_race.rs`
+under `scarlett-runtime/tests/durable_flow/`. Record crash cuts before dispatch,
+after dispatch/before acknowledgement, after commit and before projection. Assert
+budget and receipt counts as well as terminal values. Service/storage failure
+must not be reported as successful verification or a business rejection.
+
+#### P0.3 — Operator continuation, cancellation and observability
+
+**Implemented: answer an existing eligible question.** Inspection projects
+safe pending `ask` questions; it does not grant permission to start waits via
+P0.1. The UI presents the question and requires review and confirmation. A
+queued answer is not a committed owner result. The operator must still run an
+owner to consume the inbox and advance the execution.
+
+`POST /api/flow/{project}/runs/{run}/answer` authenticates the request and checks
+organization/project access. Use a run UUID, no query parameters, and a JSON
+object with exactly these fields, for example:
+
+```json
+{"execution":0,"firing":2,"attempt":1,"value":"confirmed"}
+```
+
+`execution` and `attempt` are nonnegative signed 32-bit integers; `firing` is
+an unsigned 32-bit integer. Use the execution and step identity from inspection,
+not a guessed index. `value` must be a safe, nonblank string of at most 4,096
+UTF-8 bytes before trimming; surrounding whitespace is preserved. The complete
+wire body is limited to 25,600 bytes. Body read and enqueue each have a separate
+10-second timeout. Invalid bodies receive 400. Enqueue timeout (503) can leave
+an unknown outcome; inspect and retry the **same** answer rather than change it.
+
+HTTP 202 `{"queued":true}` acknowledges the first durable enqueue or an identical
+retry of an eligible answered step, not a second write. A conflicting answer or
+ineligible step returns 409. `owner::answer_execution` checks the current
+execution, latest attempt and wait eligibility; the stored encoded inbox body
+must match for a retry, even after owner processing. Replay acknowledgement is
+limited to retained run, step and inbox evidence and applicable cancellation
+checks. The owner purge uses a 90-day finished-run age threshold, not perpetual
+deduplication or guaranteed availability for that entire period. The standalone
+CLI `answer` path has different duplicate reporting (P0.2).
+
+In the reported native suite, `native_answer_survives_restart_and_duplicate_delivery`
+checks HTTP server restart and duplicate delivery before and after owner
+processing. Concurrent answers, wrong-project access, unsafe/oversize questions,
+stale and cancelled steps are separate tests. Browser coverage checks confirmed
+submission, refresh and reconnect against the committed result. The
+[human-answer TLC evidence](../../../README.md#human-answers) records
+532 distinct states for a bounded safety model, seven negative controls and a
+reachability witness. It does **not** prove liveness, runtime correspondence,
+SQL isolation, authorization or retention behavior.
+
+**Remaining:** specify pause, arbitrary resume, restart and time travel separately.
+A confirmed answer is not a general resume interface. Preserve read-only replay,
+execution selection, project isolation and source-level branch labels; extend
+reconnect checks across process failures. Proposed broader acceptance:
+`native_replay_and_diagram_are_effect_free`,
+`native_browser_reconnect_reports_committed_terminal_state`.
+
+Retain existing `native_run_list_pages_filters_and_isolates`,
+`native_cancel_queues_once_and_owner_reaches_terminal` and
+`native_flow_browser_form_and_diagram` in the server's `native_flow_reads` tests.
+These existing tests make list/cancel/diagram work a baseline, not a new backlog.
+
+#### P0.4 — One verified repository change, not just arithmetic
+
+**Recorded-input progress (coordinator-reported):** **7 cases passed** in
+`crates/scarlett-flow/tests/native_verified_slice.rs` against
+`crates/scarlett-flow/examples/verified-slice.yaml`, plus **3 existing cases**
+in `yaml_verified_change.rs`. Recorded operator answers, reviewer identities,
+candidate digests and projected judge receipts drive the checked graph. The
+cases below include success, duplicate reviewer rejection, repair invalidation,
+missing certification and exhaustion, plus commit/tree substitution and
+incomplete or unordered gate receipts. They establish graph behavior on those
+inputs, not reviewer independence, provenance, live verification, certification
+of any repository change.
+
+**Remaining:** pin the native acceptance fixtures and demonstrate a real authorized change
+through typed Rust steps: preflight → specification gate/review/freeze → implement → verify → two
+independent review branches → bounded repair → certification → report. Require
+distinct reviewer identities against the same candidate tree, complete ordered
+gate receipts and operator-owned verifier policy. A changed tree invalidates old
+reviews. Missing/rejected/stale evidence cannot complete the run. Certification
+does not authorize push or merge; publish is a separate approved effect.
+
+**Recorded-input acceptance names:** `native_verified_slice_success_has_bound_receipts`,
+`native_duplicate_reviewer_cannot_satisfy_join`,
+`native_repair_invalidates_prior_tree_reviews`,
+`native_missing_certification_never_completes`,
+`native_verify_cannot_substitute_another_commit_or_tree`,
+`native_incomplete_or_unordered_gate_receipts_stop_before_review`,
+`native_retry_exhaustion_reports_without_publish`.
+
+Keep `review_decides_after_a_failed_round_but_missing_review_fails` in
+`yaml_verified_change.rs` and sandbox verdict tests. For a separately authorized
+isolated live change, report elapsed time,
+cost, interventions, candidate identity and verdict separately. Do not enable
+paid providers or write to a remote repository merely to validate this plan.
+
+#### P1: bounded, enumerated workflow acceptance
+
+After the P0 journey works, version Scarlett’s acceptance fixtures and build a matrix
+of accepted YAML examples, rejected examples, expected terminal values, selected
+paths, errors, effects and recovery behavior. Classify each row as supported,
+partial, deliberately different, excluded or unverified—never a percentage
+without a defined denominator.
+
+Cover: sequential and parallel actions; ordered branches and joins; input/output
+mapping and schema validation; nested/subworkflows; bounded iteration; retries,
+timeouts and error routing; durable suspension and human decisions; model/tool
+execution; cancellation and recovery; streaming inspection and run history;
+versioning and operator rollout. Scheduled/event/webhook triggering, portable
+artifacts and semantic diff need explicit native contracts before acceptance.
+Unknown syntax continues to fail closed. Compatibility endpoints, parser tests
+and inventory counts do not establish the complete row.
+
+#### TigerStyle and verification acceptance
+
+TigerStyle is a delivery constraint, not a label attached after tests pass:
+explicit bounded queues, graph expansion, payloads, histories, retries and work
+budgets; checked arithmetic; assertions on internal invariants; ordinary errors
+for invalid external input; deterministic state transitions separated from I/O;
+clear ownership and failure propagation. Keep Rust files within the project's
+1,000-line policy and avoid implicit fallback behavior. Check boundary values,
+resource exhaustion, cancellation and storage failure as first-class cases.
+
+Use all four requested verification layers for the relevant native integration
+invariants, without claiming they prove the entire application:
+
+| Layer | Existing foothold | Required evidence for changed boundary |
+| --- | --- | --- |
+| Kani | Inline harnesses in `scarlett-flow/src/frame.rs`, `limits.rs`, `time.rs`, `primitives/`; separate `verification/kani/workflow` cursor harnesses | Actual production decision functions, finite bounds, overflow/underflow and duplicate/stale-result cases; record harness names, assumptions, bounds, covers and outcomes. Legacy cursor proofs alone do not verify the native DAG. |
+| Flux | `scarlett-flow/src/engine/guards.rs` annotations; `verification/flux/workflow.rs` history-budget wrapper | Refinements on native capacity/admission helpers used by the new path, plus negative controls. Identify unchecked callers/trusted boundaries; a wrapper in the legacy workflow module is not native end-to-end evidence. |
+| Verus | `verification/verus/workflow/guards_proof.rs`, `turn_proof.rs`, `append_proof.rs` | Map each proved predicate/transition to executed Rust and record assumptions or trusted bodies. Extend correspondence for changed fencing/admission/settlement logic; do not count an unconnected model as runtime proof. |
+| TLA+ | `verification/tla/FlowStorageRecovery.tla`, `FlowSnapshotRecovery.tla`, `FlowWaitAnswer.tla`, `FlowCancel.tla` and companion configurations | Model admission, owner loss, duplicate answer/result, cancellation, commit/recovery and projection; check safety and liveness with explicit fairness. Record configurations, bounds, states, tool versions and negative controls. |
+
+Every delivered P0 slice must attach locked Rust checks, relevant database and
+browser executions, deterministic fault traces, and the applicable proof/model
+results to a precise source revision. Name uncovered invariants and trusted
+boundaries. A skipped database test, unavailable solver, zero-test run, old proof
+log or graph-only simulation is **not** a pass. Revalidate historical evidence for changed source before relying on it. Bounded models and shared guard proofs do not establish production replay, full turn correspondence or recovery liveness.
+
+#### Release decision
+
+Ready for an initial opt-in release means all P0 acceptances above have recorded
+passing evidence on a fresh disposable setup; the original DAG/result/replay
+baseline still passes; a real authorized verified change completes; and rollback
+has been exercised. Pin existing runs to their admitted engine/definition. Stop
+new admissions on recovery mismatch, unexplained effects or budget disagreement;
+retain old readers and artifacts. Do not migrate journals by reinterpretation.
+
+Broader acceptance remains a later, case-scoped judgment. This plan adds no permission
+to deploy, spend money, publish, merge, or replace active workflow engines.
+
+### 22.4 Scarlett YAML contract
+
+#### Target and evidence boundary
+
+Users author **Scarlett YAML only** (`version: scarlett/v1`), validate it before admission, run it through the native durable owner, inspect results and an accessible diagram, and recover without repeating accepted effects. YAML lowers to the existing checked graph; there must not be a second execution engine or an unchecked admission path. No `.vl` frontend is part of this target.
+
+Reported evidence: Scarlett `e08ec4d5` plus subsequent working-tree changes. The implementation coordinator reports **1,031 passed, 0 failed, 1 ignored** for `scarlett-flow` after the structured-lowering refactor. The ignored test is not a pass. Structured `together` and ordered `choose` support the bounded subsets below; this pure-engine result does not certify mounted browser behavior, durable recovery, or Titania verification.
+
+A collection's `at_once` setting is a concurrency ceiling, not a guarantee of simultaneous execution. Section 22.1 defines engine ownership; [the release plan](#223-native-workflow-release-plan) tracks workflow acceptance.
+
+#### Current user-facing contract
+
+[parallel.yaml](../../../crates/scarlett-flow/examples/parallel.yaml) is the concrete native starting point: a manual workflow calculates 20, forks into 40 and 2, joins them, and finishes with 42. In the implemented DAG profile:
+
+- `steps` is an ordered list of unique IDs. Omitted `needs` means the previous step; `needs: []` creates an entry. Dependencies must name earlier steps.
+- `set: {output: answer, value: "expression"}` and `finish: {result: answer}` lower to checked nodes. The finish result producer must be a dependency, and finish must be last.
+- Expressions use native bindings such as `nodes.seed.output` and declared output references such as `$base`. Unknown output references are rejected; `$vars`, typed input declarations and arbitrary nested bodies are not admitted by changing only a version marker.
+- Manual triggering is supported. Unknown keys, malformed expressions, duplicate YAML keys, unsupported triggers and invalid dependencies are errors, not ignored extensions.
+
+The [loader](../../../crates/scarlett-flow/src/yaml.rs) also accepts an existing `nodes` graph form. That form exposes more IR features than `scarlett/v1` steps; its existence is not evidence that the structured source profile supports them. [DAG lowering](../../../crates/scarlett-flow/src/yaml/dag.rs), [node parsing](../../../crates/scarlett-flow/src/yaml/node.rs), and [serial lowering](../../../crates/scarlett-flow/src/yaml/serial.rs) are the relevant boundaries.
+
+#### Structured syntax and limits
+
+[structured.yaml](../../../crates/scarlett-flow/examples/structured.yaml) produces 42. A `together` step has `id`, optional `needs`, and `together: {branches: [...]}`. Each branch has a unique nonblank `label` (at most 128 bytes) and nonempty serial `steps`. Branches start at the fork; the following step defaults to depending on all branch tails. For example, with a preceding `set` output `base`:
+
+```yaml
+- id: split
+  together:
+    branches:
+      - label: multiply
+        steps:
+          - id: double
+            set: {output: product, value: '$base * 2'}
+      - label: increment
+        steps:
+          - id: delta
+            set: {output: offset, value: '2'}
+- id: combine
+  set: {output: answer, value: '$product + $offset'}
+- id: done
+  finish: {result: answer}
+```
+
+This fragment belongs under `steps`, not in a separate document. Branch steps cannot declare `needs`, `finish` or `on_error`; a nested `together` cannot declare `needs`. `together` and `choose` nest up to depth 2 when the document uses `choose`, and `together` alone nests to depth 2.
+
+[branching.yaml](../../../crates/scarlett-flow/examples/branching.yaml) demonstrates the exact choice form: `choose.branches` is an ordered list of `{when: "expression", steps: [...]}`; `choose.otherwise` names the immediately following top-level fallback step. The first true predicate wins (the example returns 2 for score 15). A branch may end in `finish` or continue. `choose.otherwise` is either a step id (the immediately following step, which every continuing branch then joins) or `{steps: [...]}` (a branch of its own, joined by `<id>__join` with `join: any`). `choose` and `together` nest in each other up to depth 2; a third level is rejected with a source location. After a choose, a later step may reference a branch output only when every continuing path defines it (published through `<id>__<output>`, which takes the path that ran); otherwise loading fails with "output is not provided by every choose branch". `finish` is not allowed inside `together`. Branch-local names need not leak into another branch. agent API runs every true branch; Scarlett runs the first.
+
+Unknown keys, invalid references and malformed structures retain source diagnostics rather than falling back to another parser. Expanded graphs remain bounded by 2,000 nodes and 10,000 edges; labels, expression bytes and strict YAML parsing have their own bounds. Diagnostics may identify the containing step for a lowered-graph error rather than an exact expression token. The web calculation limits below are intentionally much smaller than the general checked IR limits.
+
+#### Native UI preview and explicit calculation start
+
+The native workflow UI accepts YAML for a preflight diagram without creating a run. Preview is not execution and has no recorded outcomes. Starting requires an explicit user action and approval; neither loading YAML nor previewing it starts work. The server authorizes the project and submits a durable run with an idempotent request ID. An operator must separately provision the native database/owner and run `scarlett-flow serve`; the UI does not launch the service or provision a worker automatically.
+
+The UI start path is **pure calculation only**: at most **128 expanded nodes and 512 edges**, an explicit finish, default root scope, single-firing `noop` nodes and deterministic first-match routing. It rejects process/model calls, waits, workspace scopes, retries, loops/restarts, fanout, dynamic splicing and nonempty params/env defaults. It supplies an empty input context. Both source endpoints require JSON with a **1 MiB total request-body limit**, including JSON escaping and metadata—not a promise that a 1 MiB YAML string fits. See [calculation admission](../../../crates/scarlett-runtime/src/flow/owner/api/calculation.rs), [start handler](../../../crates/scarlett-server/src/api/http/api-builder-routes/native_flow/start.rs), and [request limits](../../../crates/scarlett-server/src/api/http/api-builder-routes/native_flow/common.rs). General runtime capabilities are not automatically exposed through this UI.
+
+#### Step policies and failure behaviour (structured `steps`)
+
+A leaf step that runs an action (`run`, or a `step` other than `noop`) accepts:
+
+- `retry: {attempts, delay|initial, factor, max, ...}`: the node retry of the graph form, with `attempts` capped at 100. The engine never retries `uncertain`, `worker_lost` or `workspace_lost` failures.
+- `timeout: <duration>`: lowered to `budget.timeout`; the runtime enforces it per attempt and a timeout reports `timed_out`.
+- `on_error: [steps]`: 1 to 64 handler steps run when the step fails or times out after its retries. The first handler receives `{status, output, class, kv, original}` of the failed attempt as `input` (for example `$input.status`, `$input.output.code`). Handlers cannot declare `needs`, `on_error`, `finish`, `ask`, `together`, `choose`, `for_each`, `splice`, `retry` or `timeout`.
+
+`retry`, `timeout` and `on_error` are rejected with a message naming the rule on every step that is not a `run` or engine step (`set`, `ask`, `finish`, `noop` and bare steps), and `timeout` with an explicit `budget`. `retry`, `timeout` and `on_error` in a workflow that uses `choose` are rejected at load with the step's line; generated fork and join nodes take no policies.
+
+Steps that follow an action step run only when it succeeded (`success`, `partial_success`) or was skipped by `if`; a skipped step never stops the steps after it. A failed action step with no handler therefore stops its dependants, unless the author set `tolerates_failure: true` on it without `on_error`, which lets the next step run as if it had succeeded; the run ends Failed, including when a `finish` step exists (it never ran). A step with `on_error` tolerates its own failure: after the handlers succeed, execution rejoins the following step (default sequence only, with `join: any`) and the run can end Success. A failed handler fails the run. Outputs bound inside a handler are not visible to later steps and are rejected at load time. A `for_each`, `repeat` or `reduce` directly after an `on_error` step runs whether the step failed or succeeded. An explicit `needs` on the following step does not rejoin the handler. In workflows that use `choose`, a `set` whose expression can fail at run time stops the steps after it, like everywhere else.
+
+Failure routing: a step whose outcome can fail at run time (`run`, any engine step, or a `set` whose expression is not a pure literal) passes control to its successors only when it succeeded, so a failed `set` stops the steps after it. Literal `set` steps and generated fork and join nodes keep unconditional edges. A run stored before this lowering keeps resuming on its stored graph. A child start pinned by name or digest uses its stored graph after checking its digest and input, so an idempotent retry does not recompile it. [yaml_failures](../../../crates/scarlett-flow/tests/yaml_failures.rs) covers division by zero, a missing field and a wrong type, with and without `finish`, at top level and inside `together`.
+
+A serial node-form `for_each` with `tolerates_failure: true` appends `{status, output}` for a failed, timed-out, skipped or cancelled item and continues; successful items and items skipped by `if` retain their ordinary output shape. Without tolerance, a worker-reported skipped or cancelled item fails the run instead of silently stopping the loop. An `if` skip still advances and publishes its ordinary null output. Structured `for_each` instead publishes null for a tolerated failure.
+
+The graph `nodes` form is unchanged: an action node that fails still runs its `next` node, and with a `finish` node the run ends Success.
+
+Expressions that read `nodes.<name>.output|status|generation|attempts` or `nodes['<name>']...` for a name that is not a node are rejected at load time with the node's line (`UnknownNodeReference`). Dynamic `nodes[expression]` and a bare `nodes` are accepted. A copy name `base#n` is accepted only when `base` is a fan-out node, otherwise it is an unknown reference. The check applies to YAML loading only.
+
+#### Coverage and gap matrix
+
+| Workflow capability | Native evidence | Status and acceptance still needed |
+| --- | --- | --- |
+| Strict YAML → checked numeric graph | `yaml::load` → `check_yaml`; [yaml_guards](../../../crates/scarlett-flow/tests/yaml_guards.rs), [yaml_locations](../../../crates/scarlett-flow/tests/yaml_locations.rs), [yaml_limits](../../../crates/scarlett-flow/tests/yaml_limits.rs) | Implemented foundation. Extend source-location and expansion-limit checks for every structured construct. |
+| Manual, set, finish | [yaml_dag](../../../crates/scarlett-flow/tests/yaml_dag.rs): `dependency_edges_form_a_diamond`, `parallel_yaml_executes_and_replays`, `rejects_ambiguous_or_invalid_dependencies` | Implemented DAG slice. Execution test asserts result 42 and replay snapshot equality; it is not a durable worker test. |
+| Independent branches and join | Existing DAG fork/join and [yaml_workflows](../../../crates/scarlett-flow/tests/yaml_workflows.rs) routing-group tests | Supported serial-branch `together` subset; [yaml_structured](../../../crates/scarlett-flow/tests/yaml_structured.rs) covers lowering, execution and replay. Nested bodies/handlers remain unsupported. Durable failure/cancellation evidence and general structured concurrency remain separate obligations. |
+| First matching conditional branch | Node-form `select`, structured choice lowering and [yaml_choices](../../../crates/scarlett-flow/tests/yaml_choices.rs) | Supported first-match terminal-branch subset with explicit following-step fallback. Tests cover the supported selection/replay contract; nested choices and nonterminal join continuation are not supported. Existing tiered/weighted routes are not automatically equivalent. |
+| Bounded `for_each`, `repeat`, `collect`, `reduce` | Node-form fanout and serial `for_each`; structured `for_each`, `repeat` and `reduce` steps in the `scarlett/v1` steps profile; [yaml_iteration](../../../crates/scarlett-flow/tests/yaml_iteration.rs), [yaml_serial](../../../crates/scarlett-flow/tests/yaml_serial.rs), [fanout_patterns](../../../crates/scarlett-flow/tests/fanout_patterns.rs) | Structured steps covered. `for_each`: `items`, `max_items` (1-500), `concurrency` (1-500), `output`, and `value` or `step` with `config`; optional `when` (false skips the item, published as null) and `tolerate_failures` (a failed item is published as null instead of failing the run). Results are in item order; empty input publishes `[]`. `reduce`: `items`, `max_items`, `initial`, `value`, `output`, bindings `acc`, `item`, `index`. `repeat`: `initial`, `value`, exactly one of `until` or `while`, `max_iterations` (1-1000), `output`; reaching the limit fails the run. A literal list over its limit is rejected at load. A `repeat` or `reduce` step cannot be one of several `needs` (its token carries the last loop generation); loops cannot nest. `collect` and per-item paging limits are not done. |
+| Action calls, ask/wait, retries and error handlers | [question.yaml](../../../crates/scarlett-flow/examples/question.yaml) and [yaml_questions](../../../crates/scarlett-flow/tests/yaml_questions.rs) cover structured `ask` lowering, answer replay and rejection boundaries. See also [yaml_workflows](../../../crates/scarlett-flow/tests/yaml_workflows.rs) and [durable_flow](../../../crates/scarlett-runtime/tests/durable_flow/main.rs). | Standalone `ask: {question: 'Which release should ship?', output: selected}` accepts a nonblank literal of 1–4096 UTF-8 bytes without controls or templates. Only dependent steps can read the answer. No web start for `ask`; `choose` remains unchanged (only `set` and terminal `finish` actions). General action bindings, `wait`, `try_again` and full suspension/resumption support remain outside this subset. |
+| Typed inputs/vars/secrets, triggers and output mapping | Native params/env, expression and secret handling; [secret_expression](../../../crates/scarlett-flow/tests/secret_expression.rs) | Typed declarations need their own acceptance contract; do not silently accept webhook/schedule/event triggers or claim support for typed declarations. |
+| Durable start, owner takeover, timers, recovery and cancellation | [owner_recovery](../../../crates/scarlett-runtime/tests/durable_flow/owner_recovery.rs), [crash_every_record](../../../crates/scarlett-runtime/tests/durable_flow/crash_every_record.rs), [timeout_race](../../../crates/scarlett-runtime/tests/durable_flow/timeout_race.rs) | Existing durable machinery. Each new YAML construct needs accepted-history replay, crash-cut, cancellation and duplicate-result tests through that owner. Unrun database tests are not evidence of passes. |
+| Validation, comparison and graph inspection | Native [CLI](../../../crates/scarlett-runtime/src/bin/scarlett-flow/commands.rs) provides `validate`, `shadow`, `compare`, `start`, `show` | Static verification profiles, semantic diff exit codes and portable compiled artifacts still need defined commands, artifact identities and acceptance evidence. |
+| Visual inspection without a second graph language | [visualization](../../../crates/scarlett-runtime/src/flow/owner/visualization.rs), [native HTTP read tests](../../../crates/scarlett-server/tests/native_flow_reads.rs) | Native HTML/SVG exists: edges, keyboard links, expandable outcomes, escaping and malformed-report rejection. Require source-level branch/group labels and selected/skipped states for new lowering, authenticated run access and actual browser evidence; synthetic nodes must not obscure author intent. |
+| Trusted verification of a proposed code change | [yaml_verified_change](../../../crates/scarlett-flow/tests/yaml_verified_change.rs), [judge receipt tests](../../../crates/scarlett-runtime/src/flow/steps/sandbox/verdict/tests.rs), CLI worker judge options | Titania integration exists separately from YAML acceptance. A successful process exit cannot approve a change. Require complete ordered passing receipts tied to the candidate and operator-owned tools/base; compilation or unit tests alone do not certify a change. |
+
+#### Runnable acceptance commands
+
+Run from the Scarlett root. In addition to the pure-engine result above, the coordinator reports **9/9 passing `native_flow_reads` tests with `--include-ignored`**, including three Chromium journeys and explicit production `Owner::run` execution yielding 42. The reported focused suites also passed **45 owner tests, 5 native web tests and 23 native server tests**. These observations cover the tested subset, not the complete language contract or a Titania certificate. CDP screenshots were retained under `target/qa-native-final-shots/`.
+
+The commands below reproduce the relevant checks; unlisted capabilities are not certified by these counts. The first group needs the repository Rust toolchain and dependencies, but no live provider or database:
+
+```sh
+cargo test --locked -p scarlett-flow --test yaml_dag --test yaml_guards --test yaml_locations --test yaml_limits
+cargo test --locked -p scarlett-flow --test yaml_workflows --test yaml_serial --test yaml_verified_change
+cargo run --locked -p scarlett-runtime --bin scarlett-flow -- validate --yaml crates/scarlett-flow/examples/parallel.yaml
+cargo test --locked -p scarlett-runtime --lib flow::owner::visualization::tests
+cargo test --locked -p scarlett-runtime --lib flow::steps::sandbox::verdict::tests
+```
+
+The supported-subset examples are [structured.yaml](../../../crates/scarlett-flow/examples/structured.yaml) and [branching.yaml](../../../crates/scarlett-flow/examples/branching.yaml). Reproduce the subset and full pure-engine checks with:
+
+```sh
+cargo test --locked -p scarlett-flow --test yaml_structured --test yaml_choices
+cargo run --locked -p scarlett-runtime --bin scarlett-flow -- validate --yaml crates/scarlett-flow/examples/structured.yaml
+cargo run --locked -p scarlett-runtime --bin scarlett-flow -- validate --yaml crates/scarlett-flow/examples/branching.yaml
+cargo test --locked -p scarlett-flow
+```
+
+Mounted browser checks require a generated Dioxus UI distribution, `chromedriver`, sandboxed Chrome and PostgreSQL tools. Package a fresh UI distribution using the Rust packaging tool (replace `<fresh-dist>` with a fresh directory name):
+
+```sh
+RUSTUP_TOOLCHAIN=stable CARGO_NET_OFFLINE=true cargo run --offline --locked --manifest-path tools/package/Cargo.toml --bin build-web -- --repo-root "$PWD" "$PWD/target/<fresh-dist>"
+```
+
+Set `SCARLETT_DIOXUS_UI_DIST` to that absolute generated distribution directory. Screenshot retention is opt-in: pre-create a directory under this checkout's `target/` and set `SCARLETT_NATIVE_QA_SHOTS` to its absolute path. The reported run used `target/qa-native-final-shots/`; the harness captures screenshots through CDP. With those environment variables provisioned, reproduce the complete HTTP/browser suite or select either structured journey:
+
+```sh
+LAB_PORT=54502 SCARLETT_TEST_DISPOSABLE_DB=yes SCARLETT_PG_TEST_URL=<disposable-url> cargo test --locked -p scarlett-server --test native_flow_reads browser -- --include-ignored --nocapture
+cargo test --locked -p scarlett-server --test native_flow_reads browser::structured::structured_yaml_owner_http_ui_and_svg_replay -- --exact --ignored --nocapture
+cargo test --locked -p scarlett-server --test native_flow_reads browser::structured::start::native_yaml_ui_admission_and_production_owner -- --exact --ignored --nocapture
+```
+
+The two exact filters target the committed structured-run inspector and the explicit UI-admission/production-owner journey respectively. The latter is mounted through `browser::structured::start`. Confirm both names appear in `--list` before running: an exact filter with zero tests is not acceptance. The reported 9/9 result applies to the completed run above, not automatically to subsequent revisions.
+
+Durable acceptance additionally requires a disposable PostgreSQL test database configured by `SCARLETT_PG_WORKFLOW_TEST_URL` and any module-specific prerequisites. Resolve credentials through the environment, never paste them into evidence. Inspect the selected tests' guards before running:
+
+```sh
+cargo test --locked -p scarlett-runtime --test durable_flow -- --list
+cargo test --locked -p scarlett-runtime --test durable_flow -- --ignored
+cargo test --locked -p scarlett-server --test native_flow_reads -- --list
+```
+
+A list command is inventory only. An ignored or environment-skipped test is not acceptance. HTTP/browser checks need their server/UI prerequisites and a recorded execution, not merely string assertions on generated HTML. Titania live acceptance also needs operator-provisioned `--judge`, `--judge-tools`, and full `--judge-base`; the workflow cannot choose or waive these. Record tool/version, exact revision, command, test count, exit status, and receipt/report artifact without secrets.
+
+#### Acceptance sequence
+
+1. **Keep the baseline green.** Preserve existing DAG and node-form callers, strict diagnostics, checked admission and replay. Retain the 42-result example as a small independent regression.
+2. **Preserve and extend the supported structured slice.** Keep `yaml_structured` and `yaml_choices` execution/replay and rejection tests green. Add broader nested semantics only with an explicit contract, bounded lowering, source diagnostics and failure/cancellation coverage; the current subset does not support arbitrary YAML nesting.
+3. **Make the slice observable and durable.** Exercise the same YAML through native owner/worker execution, restart at recorded boundaries, inspect scoped results, and verify source-level diagram navigation and statuses. Obtain Titania receipts when the workflow changes code; routing evidence and code certification are different claims.
+4. **Close the remaining YAML rows incrementally.** Specify inputs/bindings, action/suspension, handlers/retries, bounded collections and triggers as independently testable contracts. For each, write representative Scarlett YAML fixtures, state their semantic limits, and verify terminal values, selected paths, errors and recovery—not implementation names or storage format.
+5. **Declare acceptance only for enumerated cases.** Every matrix row must name admitted and rejected examples, expected observations, commands, actual results and known deviations. Include lifecycle/operator tools and visual inspection, not just parsing. The experimental compact language remains outside scope; unsupported YAML must continue to fail explicitly.
 
 ## 23. Anti-patterns and dysfunction checklist
 
@@ -1369,13 +1871,13 @@ Lewis accepted the original defaults on 2026-12-23. The 2026-12-27 decisions bel
 - [x] **Web UI.** Retain the native Dioxus interface, central chat and interactive run inspection alongside reports and the CLI (Sections 27 and 43).
 
 * [x] **Sandbox backend.** *Default:* `hakoniwa` first, libkrun microVM second, behind one trait.
-* [x] **Durable execution (updated 2026-12-27).** Port the run API reference implementation’s workflow behavior into Scarlett first, with a compatible alternative if necessary. This supersedes the Restate-first spike. Decide between a dedicated native engine and a qualified Velvet runtime later, against Section 19's contract.
+* [x] **Durable execution (updated 2026-12-27).** Use Scarlett’s native Rust engine first. This supersedes the service-first spike. Qualify any alternative against Section 19’s contract before considering a cutover.
 * [x] **Autonomy.** Once Lewis accepts intent, constraints and budget, Scarlett may redesign, implement, test, repair and integrate products within delegated release policy. It may develop improvements to itself, but the incumbent controls evaluation and Lewis approves promotion of Scarlett changes. No worker may grant itself authority.
 * [x] **Cost.** Use the least expensive eligible method that delivers independently accepted work. This applies before distributed scheduling, not just after it.
 
 ## 26. Two independent engineering objectives
 
-Scarlett is Lewis's personal software factory, evolved from a port of the reference agent factory. Preserve useful workflows. Improve them when evidence shows a better way. One person owns intent, budgets and release policy across products. The factory is responsible for carrying that intent through to measured outcomes.
+Scarlett is Lewis's personal software factory. Preserve useful workflows. Improve them when evidence shows a better way. One person owns intent, budgets and release policy across products. The factory is responsible for carrying that intent through to measured outcomes.
 
 **What would a hundred agents working together accomplish that a hundred independent coding agents could not?** Each investigation, counterexample and verified change should reduce the work remaining for other agents. The test is whether the factory delivers more of what Lewis asked for, not whether it keeps more agents busy.
 
@@ -1406,7 +1908,7 @@ When a counterexample arrives, identify affected claims, plans, edits and checks
 
 ## 29. The engineering intelligence graph
 
-**Decision: maintain one logical, versioned graph across Lewis's repositories**, starting with Scarlett, Clarity, Billion Token Router and AWS Inventory Rust. Represent cross-repository contracts explicitly. A vendored router snapshot and its upstream branch are related but not interchangeable.
+**Decision: maintain one logical, versioned graph across Lewis's repositories**, starting with Scarlett, Clarity, Billion Token Router and AWS Inventory Rust. Represent cross-repository contracts explicitly. A vendored router snapshot and the source branch from which it was taken are related but not interchangeable.
 
 Use typed relationships with validity intervals. A single verification result can relate a requirement, source tree, compiler, dependency snapshot, policy, test and execution environment. This is a hyperedge: changing any required input can change the applicability of the result. Preserve the old result for historical queries.
 
@@ -1580,7 +2082,7 @@ Treat reductions in repeated prefill, irrelevant context, duplicate builds, netw
 
 ## 46. Research roadmap and promotion criteria
 
-**Section 22 sets delivery order.** This table orders research experiments, not dependencies for the first workflow port or basic worker scheduling. Start with an evidence inventory against the original workflows from the agent API reference implementation and v4 contracts. Separate implemented and verified behavior from disconnected paths, historical evidence, missing checks and superseded decisions. A promising research result alone does not authorize rollout.
+**Section 22 sets delivery order.** This table orders research experiments, not dependencies for the first native workflow milestone or basic worker scheduling. Start with an evidence inventory against Scarlett’s workflow and v4 contracts. Separate implemented and verified behavior from disconnected paths, historical evidence, missing checks and superseded decisions. A promising research result alone does not authorize rollout.
 
 | Order | Research program | Evidence required to advance |
 | --- | --- | --- |

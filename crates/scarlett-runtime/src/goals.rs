@@ -1,4 +1,4 @@
-mod aged;
+pub(crate) mod aged;
 mod assessment;
 mod outcome_samples;
 #[cfg(target_os = "linux")]
@@ -7,9 +7,13 @@ pub use outcome_samples::{ItemOutcomeSample, OutcomeSample, RecordOutcomeSample,
 mod bet_verdicts;
 pub use bet_verdicts::record_bet_verdict;
 pub(crate) mod improvement_decisions;
+pub mod factory_experiment;
+pub mod laboratory;
+mod factory_control_limits;
 pub use improvement_decisions::record_improvement_decision;
 mod candidates;
 pub mod hypothesis_work;
+pub mod roadmap;
 pub use assessment::record_assessment;
 use std::path::Path;
 
@@ -38,6 +42,8 @@ pub enum GoalReadError {
     Count,
     #[error("invalid goal assessment")]
     InvalidAssessment,
+    #[error("outcome comparison is invalid or conflicts with an existing measurement")]
+    InvalidOutcomeComparison,
     #[error("monthly goal reporting period is outside the supported date range")]
     InvalidReportingPeriod,
 }
@@ -48,7 +54,7 @@ pub enum GoalReadError {
 const CARD_PUBLISHES_SQL: &str = "WITH params AS ( \
   SELECT COALESCE($4::timestamptz, CURRENT_TIMESTAMP) AS cutoff \
 ), started AS ( \
-  SELECT e.work_item_id, min(e.at) AS at FROM scarlett.event e, params \
+  SELECT e.work_item_id, min(e.at) AS at, max(e.id) AS last_event FROM scarlett.event e, params \
   WHERE kind = 'run_start' AND work_item_id IS NOT NULL AND org_id = $1 AND factory_project_id = $2 \
     AND at < params.cutoff \
     AND ($5::text IS NULL OR EXISTS (SELECT 1 FROM public.factory_board_items b \
@@ -56,7 +62,7 @@ const CARD_PUBLISHES_SQL: &str = "WITH params AS ( \
         AND b.metadata->>'objectiveId' = $5)) \
   GROUP BY work_item_id HAVING min(at) >= $3 \
 ), published AS ( \
-  SELECT s.work_item_id, min(p.at) AS at FROM started s \
+  SELECT s.work_item_id, min(p.at) AS at, max(greatest(p.id,e.id)) AS last_event FROM started s \
   JOIN scarlett.event p ON p.kind = 'publish' AND p.org_id = $1 AND p.factory_project_id = $2 \
     AND p.work_item_id = s.work_item_id AND p.at >= s.at \
   JOIN scarlett.event e ON e.kind = 'run_end' \
@@ -67,15 +73,16 @@ const CARD_PUBLISHES_SQL: &str = "WITH params AS ( \
   WHERE p.at < params.cutoff AND e.at < params.cutoff \
   GROUP BY s.work_item_id \
 ), cards AS ( \
-  SELECT p.at IS NOT NULL AS published, EXISTS ( \
-    SELECT 1 FROM audit_events a \
+  SELECT p.at IS NOT NULL AS published, greatest(s.last_event,p.last_event) AS last_event, ( \
+    SELECT bit_xor(hashtextextended(a.id::text,0)) FROM audit_events a \
     WHERE a.org_id = $1 AND a.factory_project_id = $2 AND a.actor_type = 'human' \
       AND a.occurred_at > s.at AND a.occurred_at <= p.at \
       AND a.targets @> jsonb_build_array(jsonb_build_object('type', 'work_item', 'id', s.work_item_id)) \
-  ) AS helped \
+  ) AS help_event \
   FROM started s LEFT JOIN published p USING (work_item_id) \
 ) \
-SELECT count(*), count(*) FILTER (WHERE published), count(*) FILTER (WHERE published AND NOT helped) \
+SELECT count(*), count(*) FILTER (WHERE published), count(*) FILTER (WHERE published AND help_event IS NULL), \
+       coalesce(max(last_event),0), coalesce(bit_xor(help_event),0) \
 FROM cards";
 
 /// `until` leaves out everything from that moment on; `None` counts up to now.
@@ -86,7 +93,7 @@ pub async fn card_publishes(
     since: DateTime<Utc>,
     until: Option<DateTime<Utc>>,
 ) -> Result<CardPublishes, GoalReadError> {
-    objective_card_publishes(pool, org_id, project_id, since, until, None).await
+    Ok(objective_card_publishes(pool, org_id, project_id, since, until, None).await?.0)
 }
 
 async fn objective_card_publishes(
@@ -96,8 +103,8 @@ async fn objective_card_publishes(
     since: DateTime<Utc>,
     until: Option<DateTime<Utc>>,
     objective_id: Option<&str>,
-) -> Result<CardPublishes, GoalReadError> {
-    let (started, published, unaided): (i64, i64, i64) = sqlx::query_as(CARD_PUBLISHES_SQL)
+) -> Result<(CardPublishes, (i64, i64)), GoalReadError> {
+    let (started, published, unaided, event, audit): (i64, i64, i64, i64, i64) = sqlx::query_as(CARD_PUBLISHES_SQL)
         .bind(org_id)
         .bind(project_id)
         .bind(since)
@@ -106,11 +113,11 @@ async fn objective_card_publishes(
         .fetch_one(pool)
         .await?;
     let count = |value: i64| u64::try_from(value).map_err(|_| GoalReadError::Count);
-    Ok(CardPublishes {
+    Ok((CardPublishes {
         started: count(started)?,
         published: count(published)?,
         unaided: count(unaided)?,
-    })
+    }, (event, audit)))
 }
 
 async fn finished_runs(
@@ -120,9 +127,9 @@ async fn finished_runs(
     since: DateTime<Utc>,
     until: Option<DateTime<Utc>>,
     objective_id: Option<&str>,
-) -> Result<GoalRuns, GoalReadError> {
-    let (finished, successful): (i64, i64) = sqlx::query_as(
-        "SELECT count(*), count(*) FILTER (WHERE outcome = 'complete') FROM scarlett.event e \
+) -> Result<(GoalRuns, i64), GoalReadError> {
+    let (finished, successful, event): (i64, i64, i64) = sqlx::query_as(
+        "SELECT count(*), count(*) FILTER (WHERE outcome = 'complete'), coalesce(max(id),0) FROM scarlett.event e \
          WHERE org_id = $1 AND factory_project_id = $2 AND kind = 'run_end' \
            AND at >= $3 AND at < COALESCE($4, CURRENT_TIMESTAMP) \
            AND ($5::text IS NULL OR EXISTS (SELECT 1 FROM public.factory_board_items b \
@@ -137,10 +144,10 @@ async fn finished_runs(
     .fetch_one(pool)
     .await?;
     let count = |value| u64::try_from(value).map_err(|_| GoalReadError::Count);
-    Ok(GoalRuns {
+    Ok((GoalRuns {
         finished: count(finished)?,
         successful: count(successful)?,
-    })
+    }, event))
 }
 
 async fn goal_bytes(path: &Path) -> Result<Vec<u8>, GoalReadError> {
@@ -171,7 +178,7 @@ pub async fn work_hypothesis_valid(path: &Path, project_id: &str, metadata: &ser
     Ok(work_plan_revision(path, project_id, metadata).await?.is_some())
 }
 
-fn work_hypothesis_matches(goals: &GoalsFile, project_id: &str, metadata: &serde_json::Value) -> bool {
+pub(crate) fn work_hypothesis_matches(goals: &GoalsFile, project_id: &str, metadata: &serde_json::Value) -> bool {
     let Some(objective_id) = metadata.get("objectiveId") else { return false };
     let Some(objective_id) = objective_id.as_str().filter(|value| !value.trim().is_empty()) else { return false };
     let Some(hypothesis) = metadata.get("hypothesis").and_then(serde_json::Value::as_str) else { return false };
@@ -186,7 +193,8 @@ fn work_hypothesis_matches(goals: &GoalsFile, project_id: &str, metadata: &serde
 pub async fn variant_allowed(path: &Path, project_id: &str, goal_id: &str) -> Result<bool, GoalReadError> {
     let goals = load(path).await?;
     Ok(goals.for_project(project_id).any(|goal| {
-        goal.id == goal_id && (goal.uncertain || goal.domain == scarlett_types::Domain::Incubation)
+        goal.id == goal_id && scarlett_core::goals::preset::LoopPreset::for_domain(goal.domain)
+            .variants_allowed(goal.uncertain)
     }))
 }
 
@@ -220,7 +228,8 @@ pub(crate) async fn measure(
 ) -> Result<GoalsReport, GoalReadError> {
     let mut goals = Vec::new();
     for objective in file.for_project(project_id) {
-        let key_results = measure_results(pool, objective, org_id, project_id, until).await?;
+        let key_results: Vec<_> = measure_results(pool, objective, org_id, project_id, until).await?
+            .into_iter().map(|(report, _)| report).collect();
         let improvement = objective.improvement.as_ref().map(|metrics| {
             ImprovementReview::from_results(metrics, &key_results)
         });
@@ -233,6 +242,7 @@ pub(crate) async fn measure(
         };
         goals.push(GoalReport {
             domain: objective.domain,
+            loop_preset: Some(scarlett_core::goals::preset::LoopPreset::for_domain(objective.domain)),
             rust_quality: Some(scarlett_core::goals::RustQualityGoals::for_domain(objective.domain)),
             uncertain: objective.uncertain,
             planning: Some(planning),
@@ -260,7 +270,7 @@ async fn measure_results(
     org_id: &str,
     project_id: &str,
     until: Option<DateTime<Utc>>,
-) -> Result<Vec<KeyResultReport>, GoalReadError> {
+) -> Result<Vec<(KeyResultReport, (i64, i64))>, GoalReadError> {
     let mut cards = None;
     let mut runs = None;
     let mut reports = Vec::with_capacity(objective.key_results.len());
@@ -268,24 +278,26 @@ async fn measure_results(
         .bind(org_id).bind(project_id).bind(&objective.id).fetch_one(pool).await?;
     for result in &objective.key_results {
         let mut assessment = None;
-        let (card_sample, run_sample) = match result.metric {
+        let (card_sample, run_sample, source) = match result.metric {
             Metric::CardsPublishedUnaided => {
                 if cards.is_none() {
                     cards = Some(objective_card_publishes(pool, org_id, project_id, objective.since, until,
                         linked.then_some(objective.id.as_str())).await?);
                 }
-                (cards, None)
+                (cards.map(|sample| sample.0), None, cards.map_or((0, 0), |sample| sample.1))
             }
             Metric::RunSuccess => {
                 if runs.is_none() {
                     runs = Some(finished_runs(pool, org_id, project_id, objective.since, until,
                         linked.then_some(objective.id.as_str())).await?);
                 }
-                (None, runs)
+                (None, runs.map(|sample| sample.0), (runs.map_or(0, |sample| sample.1), 0))
             }
             Metric::HumanJudgment => {
-                assessment = assessment::assessment(pool, org_id, project_id, objective, &result.id, until).await?;
-                (None, None)
+                let observed = assessment::assessment(pool, org_id, project_id, objective, &result.id, until).await?;
+                let id = observed.as_ref().map_or(0, |(_, id)| *id);
+                assessment = observed.map(|(value, _)| value);
+                (None, None, (id, 0))
             }
         };
         let current_percent = card_sample.and_then(CardPublishes::unaided_percent)
@@ -307,7 +319,7 @@ async fn measure_results(
             }
             _ => None,
         };
-        reports.push(KeyResultReport {
+        reports.push((KeyResultReport {
             id: result.id.clone(),
             metric: result.metric,
             project_wide: result.metric != Metric::HumanJudgment && !linked,
@@ -323,7 +335,7 @@ async fn measure_results(
             cards: card_sample,
             runs: run_sample,
             leads_to: result.leads_to.clone(),
-        });
+        }, source));
     }
     Ok(reports)
 }

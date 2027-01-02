@@ -257,7 +257,7 @@ mod tests {
     #[tokio::test]
     async fn every_contract_operation_reaches_its_typed_slice()
     -> Result<(), Box<dyn std::error::Error>> {
-        assert_eq!(OPERATIONS.len(), 22);
+        assert_eq!(OPERATIONS.len(), 23);
         let app = router();
         for operation in OPERATIONS
             .iter()

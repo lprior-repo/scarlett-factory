@@ -12,19 +12,6 @@ use serde_json::{Map, Value, json};
 
 pub(in super::super) const TARGET_ID: &str = "code-agent-output-processor";
 
-pub(super) fn supports_input(input: &Value) -> bool {
-    let has_messages = input
-        .get("messages")
-        .and_then(Value::as_array)
-        .is_some_and(|messages| !messages.is_empty());
-    let empty_system = input.get("systemMessages").is_none_or(|messages| {
-        messages.is_null() || messages.as_array().is_some_and(Vec::is_empty)
-    });
-    input.get("phase").and_then(Value::as_str) == Some("outputStep")
-        && !has_messages
-        && empty_system
-}
-
 pub(in super::super) fn validate(input: &Value) -> Result<(), ProcessorError> {
     OutputStep::decode(input).map(|_| ())
 }
@@ -102,14 +89,18 @@ impl<'a> OutputStep<'a> {
                 "Processor cyber-refusal-handler requires messageList or messages for processOutputStep phase",
             ));
         };
-        if !messages.is_empty()
-            || input.get("systemMessages").is_some_and(|value| {
-                !value.is_null() && !value.as_array().is_some_and(Vec::is_empty)
+        let system_messages = match input.get("systemMessages") {
+            None | Some(Value::Null) => &[][..],
+            Some(value) => value.as_array().map(Vec::as_slice).ok_or(
+                ProcessorError::Input("System messages must be an array"),
+            )?,
+        };
+        if messages.len() > 4096 || system_messages.len() > 4096
+            || messages.iter().chain(system_messages).any(|message| {
+                !message.is_object() || !message.get("role").is_some_and(Value::is_string)
             })
         {
-            return Err(ProcessorError::Input(
-                "Native output processor requires empty messages and systemMessages",
-            ));
+            return Err(ProcessorError::Input("Invalid or oversized message list"));
         }
         let state = input.get("state").filter(|value| !value.is_null());
         if state.is_some_and(|value| !value.is_object()) {
@@ -128,7 +119,10 @@ impl<'a> OutputStep<'a> {
             input,
             state,
             retry_count,
-            message_list: MessageList::default(),
+            message_list: MessageList {
+                messages: messages.clone(),
+                system_messages: system_messages.to_vec(),
+            },
         })
     }
 

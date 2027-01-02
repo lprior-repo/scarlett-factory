@@ -18,12 +18,17 @@ pub(in crate::units) async fn handle(
     Extension(storage): Extension<ProjectReads>,
     request: Request,
 ) -> Response {
-    let Some(gitlab) = super::discovery(&storage, &request, Method::POST).await else {
+    if request.method() != Method::POST {
         return crate::units::route_registry_api::fallback(State(original), request).await;
-    };
+    }
     if let Some(refusal) = tenant_refusal(&request) {
         return respond(refusal, request.headers());
     }
+    let gitlab = match storage.live_gitlab(LOCAL).await {
+        Ok(Some(client)) => client,
+        Ok(None) => return crate::units::route_registry_api::fallback(State(original), request).await,
+        Err(cause) => return respond(super::store_failure("GitLab credential lookup", &cause), request.headers()),
+    };
     let (parts, body) = request.into_parts();
     let Ok(bytes) = to_bytes(body, BODY_LIMIT).await else {
         return respond(

@@ -393,8 +393,8 @@ async fn delete_respects_namespace_boundaries_and_store_ownership() -> Result<()
     )
     .await?;
     assert_eq!(
-        json_body(response, StatusCode::OK).await?,
-        json!({"success":true})
+        json_body(response, StatusCode::NOT_FOUND).await?,
+        json!({"error":"Vector index \"solo\" does not exist in this store; legacy relations are not adopted"})
     );
     let listed = json_body(
         request(
@@ -668,8 +668,8 @@ async fn long_indexes_keep_their_metrics_and_delete_recreates_with_a_new_metric(
     );
     let response = request(&router, Method::DELETE, &path, None).await?;
     assert_eq!(
-        json_body(response, StatusCode::OK).await?,
-        json!({"success":true})
+        json_body(response, StatusCode::NOT_FOUND).await?["error"],
+        format!("Vector index {dot:?} does not exist in this store; legacy relations are not adopted")
     );
     assert_eq!(
         describe(&router, &dot, StatusCode::NOT_FOUND).await?["error"].as_str(),

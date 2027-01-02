@@ -1,3 +1,4 @@
+mod findings;
 use crate::api::encode;
 use dioxus::prelude::*;
 use serde::Deserialize;
@@ -181,6 +182,7 @@ pub(crate) fn KnowledgePage(project_id: String) -> Element {
             header { class: "knowledge-header",
                 h1 { "Knowledge" }
             }
+            findings::Findings { key: "{project_id}", project_id: project_id.clone() }
             SearchPane { project_id: project_id.clone(), selected }
             div { class: "knowledge-layout",
                 TreePane { key: "{project_id}", project_id: project_id.clone(), selected }

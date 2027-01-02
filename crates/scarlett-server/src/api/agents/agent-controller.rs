@@ -114,7 +114,7 @@ pub(in crate::units) use turn::TurnRuntime as ControllerTurnRuntime;
 pub(in crate::units) use turn::{
     RunApiTurnHandle, RunApiTurnOutcome, FailureLabel, FleetAdmission, FleetAdmissionFailure,
     FleetKickoff, FleetPreflightError, FleetPrepareError, TurnStartError, UNANSWERED_REQUEST,
-    abort_run_api_turn, dispatch_run_api_turn, failure_label,
+    abort_run_api_turn, dispatch_run_api_turn, failure_label, run_experiment_trial,
 };
 pub(super) use turn::{
     TurnDisposition, TurnMeter, TurnRuntime, completion_token_usage, submit_message,
@@ -126,7 +126,7 @@ use axum::{
     body::{Body, to_bytes},
     extract::{Extension, Request, State},
     http::{HeaderMap, Method, StatusCode, header},
-    response::Response,
+    response::{IntoResponse, Response},
 };
 use serde_json::{Value, json};
 
@@ -387,12 +387,17 @@ fn controller_not_found(controller_id: &str) -> Value {
     json!({"error":format!("agent controller \"{controller_id}\" not found")})
 }
 
+fn plain_route_not_found() -> Response {
+    (
+        StatusCode::NOT_FOUND,
+        [(header::CONTENT_TYPE, "text/plain; charset=UTF-8")],
+        "404 Not Found",
+    )
+        .into_response()
+}
+
 fn route_not_found(headers: &HeaderMap) -> Response {
-    let mut response = Response::builder()
-        .status(StatusCode::NOT_FOUND)
-        .header(header::CONTENT_TYPE, "text/plain; charset=UTF-8")
-        .body(Body::from("404 Not Found"))
-        .expect("route not found response builds");
+    let mut response = plain_route_not_found();
     crate::units::add_cors(headers, response.headers_mut());
     response
 }
@@ -475,9 +480,15 @@ pub(super) async fn handle(
                 && segments.get(2) == Some(&"agent-controller")
                 && segments.get(4) == Some(&"sessions")
         })
-        && !super::session_reads::session_scope_allows(&storage.pool, session_id, scope)
-            .await
-            .unwrap_or(false)
+        && !super::session_reads::session_scope_allows(
+            &storage.pool,
+            &super::hono_decode_component(session_id),
+            scope,
+            request.extensions().get::<super::contract::ApiPrincipal>()
+                .map_or("local", super::contract::ApiPrincipal::user_id),
+        )
+        .await
+        .unwrap_or(false)
     {
         return native_json(
             StatusCode::NOT_FOUND,
@@ -497,11 +508,7 @@ pub(super) async fn handle(
             "",
         ] = segments.as_slice()
     {
-        return Response::builder()
-            .status(StatusCode::NOT_FOUND)
-            .header(header::CONTENT_TYPE, "text/plain; charset=UTF-8")
-            .body(Body::from("404 Not Found"))
-            .expect("thread route response builds");
+        return plain_route_not_found();
     }
     let create_controller = match segments.as_slice() {
         ["", "api", "agent-controller", controller, "sessions"]
@@ -659,12 +666,20 @@ pub(super) async fn handle(
             })
         });
     if let Some(controller) = create_controller {
+        let auth = match super::request_auth::resolve_request_auth(&request) {
+            Ok(auth) => auth,
+            Err(_) => return native_json(StatusCode::UNAUTHORIZED, json!({"error":"unauthorized"}), request.headers()),
+        };
+        let principal = request.extensions().get::<super::contract::ApiPrincipal>().cloned();
+        if let Some(principal) = principal.as_ref() && let Err(error) = principal.require_user() {
+            return error.encode_agent_api();
+        }
         let (parts, body) = request.into_parts();
         let parsed = to_bytes(body, BODY_LIMIT)
             .await
             .ok()
             .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
-        return lifecycle::handle(
+        return lifecycle::handle_as(
             &registry,
             &storage,
             controller,
@@ -672,6 +687,8 @@ pub(super) async fn handle(
             removed_session_scope,
             &parts.headers,
             scope.as_ref(),
+            &auth,
+            principal.as_ref(),
         )
         .await;
     }
@@ -1182,8 +1199,18 @@ pub(super) async fn handle(
         && *controller == "code"
         && let Some(runtime) = parts.extensions.get::<Arc<turn::TurnRuntime>>().cloned()
     {
+        let Some((scope, actor)) = scope.as_ref().zip(parts.extensions.get::<super::contract::ApiPrincipal>()) else {
+            return native_json(StatusCode::FORBIDDEN, json!({"error":"Project scope required"}), &parts.headers);
+        };
+        let project = scope.project_id().to_string();
+        let identity = lifecycle::TurnIdentity {
+            org: scope.org_id(),
+            project: &project,
+            principal: actor.user_id(),
+            ..lifecycle::TurnIdentity::local()
+        };
         match runtime
-            .ready_for_session(&registry, &storage, session)
+            .ready_for_scoped_session(&registry, &storage, session, identity)
             .await
         {
             Ok(true) => {
@@ -1195,6 +1222,7 @@ pub(super) async fn handle(
                     session,
                     parsed_body.as_ref(),
                     &parts.headers,
+                    identity,
                 )
                 .await;
             }
@@ -1458,6 +1486,7 @@ pub(crate) mod test_support {
             review_group: None,
             github_webhook_secret: String::new(),
             github_app: None,
+            github_endpoint: crate::github_endpoint::GithubEndpoint::default(),
             github_token: None,
             gitlab_webhook_secret: String::new(),
             integrations_readiness: readiness,

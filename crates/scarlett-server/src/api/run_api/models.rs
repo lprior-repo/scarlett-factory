@@ -197,11 +197,17 @@ impl Catalog {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Credential {
     pub provider: String,
     pub secret: String,
     pub issue: Option<String>,
+}
+
+impl fmt::Debug for Credential {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_struct("Credential").field("provider", &self.provider).finish_non_exhaustive()
+    }
 }
 
 pub trait CredentialStore: Send + Sync {
@@ -211,7 +217,7 @@ pub trait CredentialStore: Send + Sync {
     ) -> Pin<Box<dyn Future<Output = Result<Vec<Credential>, String>> + Send + '_>>;
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct ProbeRequest {
     pub caller: Caller,
     pub provider: String,
@@ -220,6 +226,14 @@ pub struct ProbeRequest {
     pub deep: bool,
     pub reasoning_effort: Option<String>,
     pub timeout: Duration,
+}
+
+impl fmt::Debug for ProbeRequest {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_struct("ProbeRequest")
+            .field("provider", &self.provider).field("model", &self.model)
+            .field("deep", &self.deep).field("timeout", &self.timeout).finish_non_exhaustive()
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -874,9 +888,15 @@ pub struct ModelTestParams {
     pub reasoning_effort: Option<String>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Clone, Deserialize)]
 pub struct ProviderCredentialTestRequest {
     pub api_key: String,
+}
+
+impl fmt::Debug for ProviderCredentialTestRequest {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_struct("ProviderCredentialTestRequest").finish_non_exhaustive()
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1069,6 +1089,12 @@ impl ApiError {
 
     pub fn bad_request(detail: impl Into<String>) -> Self {
         Self::new(StatusCode::BAD_REQUEST, detail)
+    }
+}
+
+impl std::fmt::Display for ApiError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&redact(&self.detail, &[]))
     }
 }
 
@@ -1552,6 +1578,18 @@ mod tests {
     mod classifier_model_tests;
 
     const KEY: &str = "**redacted**";
+
+    #[test]
+    fn model_auth_debug_omits_credentials() {
+        let key = "credential-fixture-value";
+        let request = ProbeRequest {
+            caller: caller("fixture"), provider: "fixture-provider".to_owned(), model: "fixture-model".to_owned(),
+            api_key: Some(key.to_owned()), deep: false, reasoning_effort: None, timeout: PROVIDER_TEST_TIMEOUT,
+        };
+        let check: ProviderCredentialTestRequest = serde_json::from_value(json!({"api_key": key})).expect("provider check");
+        let credential = Credential { provider: "fixture-provider".to_owned(), secret: key.to_owned(), issue: None };
+        assert!(!format!("{request:?} {request:#?} {check:?} {check:#?} {credential:?} {credential:#?}").contains(key));
+    }
 
     #[tokio::test(start_paused = true)]
     async fn idle_completion_sends_ping_before_delayed_output() {

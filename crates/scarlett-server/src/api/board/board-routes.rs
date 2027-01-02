@@ -9,8 +9,12 @@ use serde_json::json;
 
 use super::*;
 
+#[path = "spec-trace.rs"]
+mod spec_trace;
+
 pub(super) fn router(original: Original) -> Router<Original> {
     Router::new()
+        .route("/web/factory/projects/{id}/spec-trace", axum::routing::get(spec_trace::read).post(spec_trace::record))
         .route(
             "/web/factory/projects/{id}/boards",
             any(boards_or_original).post(board_create::handle),

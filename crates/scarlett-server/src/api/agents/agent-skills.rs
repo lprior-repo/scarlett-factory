@@ -264,6 +264,13 @@ async fn handle(
                 "Cannot start factory-build without a trusted Factory project repository.",
             );
         }
+        let project = scope.as_ref().map(|(scope, _, _)| scope.project_id().to_string());
+        let identity = super::agent_controller::lifecycle::TurnIdentity {
+            org: &auth.org_id,
+            principal: &auth.user_id,
+            project: project.as_deref().unwrap_or("local"),
+            ..super::agent_controller::lifecycle::TurnIdentity::local()
+        };
         let result = submit_message(
             runtime,
             registry,
@@ -272,6 +279,7 @@ async fn handle(
             Some(&thread),
             &message,
             &parts.headers,
+            identity,
         )
         .await;
         if !result.status().is_success() {
@@ -329,7 +337,7 @@ async fn activation(
         return Ok(Activation::Absent);
     };
     let Some(mut skill) =
-        super::decision_kickoff::project_skill(&storage.pool, project, name)
+        super::decision_kickoff::project_skill(&storage.pool, &auth.org_id, project, name)
             .await
             .map_err(|error| {
                 tracing::error!(?error, "project skill lookup failed");

@@ -7,6 +7,8 @@ use crate::{
     ui::{StatusBadge, Tone},
 };
 
+mod placements;
+
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(untagged)]
 #[allow(
@@ -185,6 +187,7 @@ fn metric_ms(value: Option<f64>) -> String {
 #[component]
 pub(crate) fn FleetPage(project_id: String) -> Element {
     let mut refresh = use_signal(|| 0_u64);
+    let placement_project = project_id.clone();
     let status = use_resource({
         let project_id = project_id.clone();
         move || {
@@ -206,6 +209,7 @@ pub(crate) fn FleetPage(project_id: String) -> Element {
                     p { role: "status", class: "muted", "Refreshing; the displayed fleet snapshot may be stale." }
                 }
             }
+            placements::Placements { project_id: placement_project, refresh: refresh() }
             match &*status.read() {
                 None => rsx! { p { role: "status", "Loading fleet status…" } },
                 Some(Err(error)) => rsx! {

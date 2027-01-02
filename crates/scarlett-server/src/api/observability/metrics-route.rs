@@ -30,6 +30,13 @@ pub(super) async fn get(
     {
         return Ok(Overview::NotFound);
     }
+    if factory_hono_query::pairs(query).into_iter().any(|(k, v)| k == "view" && v == "benchmarks") {
+        let reports: Vec<sqlx::types::Json<scarlett_core::benchmark::Report>> = sqlx::query_scalar(
+            "SELECT report FROM public.factory_benchmark_reports
+             WHERE org_id=$1 AND project_id=$2 ORDER BY captured_at DESC, trial_id LIMIT 10",
+        ).bind(org_id).bind(id).fetch_all(pool).await?;
+        return Ok(Overview::Native(json!({ "benchmarks": reports })));
+    }
     let window = resolve_window(query, Utc::now().timestamp_millis());
     let inputs = load_overview_inputs(pool, org_id, id).await?;
     let metrics = inputs.overview_metrics(window)?;

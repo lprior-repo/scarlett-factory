@@ -265,7 +265,7 @@ async fn legacy_abort_resolves_unique_scoped_lease_without_thread_or_snapshot() 
         Some("legacy-scoped-run"),
     )
     .await?);
-    assert!(request_abort_run(&pool, AGENT, "legacy-scoped-run").await?);
+    assert!(!request_abort_run(&pool, AGENT, "legacy-scoped-run").await?);
     Ok(())
 }
 
@@ -403,5 +403,48 @@ async fn abort_request_only_flags_the_callers_project_lease() -> TestResult {
     )
     .await?;
     assert!(!foreign);
+    Ok(())
+}
+
+#[tokio::test]
+async fn unscoped_thread_abort_reports_foreign_lease_acceptance() -> TestResult {
+    use crate::units::agent_subscribe::{abort_thread, storage_instance_id};
+
+    let (db, pool) = fixture().await?;
+    let project = Uuid::new_v4();
+    let owner = Uuid::new_v4();
+    let thread = "remote-legacy-abort-thread";
+    let run = "remote-legacy-abort-run";
+    seed_thread(&pool, thread, ORG, project).await?;
+    sqlx::query(
+        r#"INSERT INTO public.scarlett_agent_thread_leases
+           (org_id, project_id, agent_id, resource_id, thread_id, owner, run_id, fence, expires_at)
+           VALUES ($1, $2, $3, 'local', $4, $5, $6, 1, now() + interval '1 minute')"#,
+    )
+    .bind(ORG)
+    .bind(project)
+    .bind(AGENT)
+    .bind(thread)
+    .bind(owner)
+    .bind(run)
+    .execute(&pool)
+    .await?;
+    let storage = crate::units::agent_controller::test_support::storage_at(&db.url());
+    let instance = storage_instance_id(&storage);
+    let read_lease = "SELECT owner, abort_requested FROM public.scarlett_agent_thread_leases WHERE thread_id=$1";
+    let abort = |expected| async move {
+        abort_thread(instance, AGENT, Some("local"), thread, Some(expected), false)
+            .await
+            .map_err(|error| std::io::Error::other(format!("thread abort failed: {error:?}")))
+    };
+
+    assert!(!abort("stale-run").await?);
+    let stale: (Uuid, bool) = sqlx::query_as(read_lease).bind(thread).fetch_one(&pool).await?;
+    assert_eq!(stale, (owner, false));
+
+    assert!(abort(run).await?);
+    let accepted: (Uuid, bool) = sqlx::query_as(read_lease).bind(thread).fetch_one(&pool).await?;
+    assert_eq!(accepted, (owner, true));
+    assert!(!abort(run).await?);
     Ok(())
 }

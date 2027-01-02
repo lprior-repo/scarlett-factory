@@ -47,8 +47,14 @@ pub(crate) async fn handle(mut request: Request, next: Next) -> Response {
     let challenge = mcp_path(&path).then(|| super::builtin_mcp::challenge(&request));
     let public = is_public_route(&original_method, &path);
     let host_global = is_host_global_route(&original_method, &path);
+    let auth_fallback = path.starts_with("/api/auth/")
+        && path != "/api/auth/permission-patterns"
+        && !path.starts_with("/api/auth/roles/");
     if let Some(refusal) = super::run_api::terminal::foreign_origin(&request)
         .or_else(|| super::contract::agent_api::voice_origin_refusal(&request))
+        .or_else(|| super::router::signed_browser_origin_refused(&request).then(|| {
+            error_response(&path, ApiError::new(StatusCode::FORBIDDEN, "Origin is not allowed."), Some(request_id))
+        }))
     {
         let mut response = apply_cors(&headers, refusal, is_options);
         if let Ok(value) = HeaderValue::from_str(&request_id.render()) {
@@ -82,9 +88,9 @@ pub(crate) async fn handle(mut request: Request, next: Next) -> Response {
     let mcp = mcp_path(&path);
     let resolved = attached.is_some()
         && !mcp
-        && (public || host_global || request.extensions().get::<ProjectScope>().is_some());
-    let credential_less_public = (public
-        || is_credential_less_host_global_route(&original_method, &path))
+        && (public || host_global || auth_fallback || request.extensions().get::<ProjectScope>().is_some());
+    let credential_less_public = (public || auth_fallback
+        || is_credential_less_host_global_route(&path))
         && attached.is_none()
         && !has_explicit_credential(&request);
     let attached_error = if is_options {
@@ -108,7 +114,7 @@ pub(crate) async fn handle(mut request: Request, next: Next) -> Response {
             ),
         }
     } else {
-        match authenticate(request, &original_method, &path, public, host_global).await {
+        match authenticate(request, &original_method, &path, public, host_global || auth_fallback).await {
             Ok(request) => {
                 match tokio::time::timeout(REQUEST_TIMEOUT, dispatch(request, next)).await {
                     Ok(response) => response,
@@ -169,6 +175,15 @@ pub(crate) async fn authenticate_with_pool(
 ) -> Result<(), ApiError> {
     let method = method.clone();
     let path = path.to_owned();
+    if method == Method::GET && !request.headers().contains_key(ProjectScope::HEADER)
+        && let Some(diagram) = path.strip_prefix("/api/flow/").and_then(|p| p.strip_suffix("/diagram"))
+        && let Some((project, run)) = diagram.split_once("/runs/")
+        && uuid::Uuid::parse_str(project).is_ok_and(|id| id.to_string() == project)
+        && uuid::Uuid::parse_str(run).is_ok_and(|id| id.to_string() == run)
+        && let Ok(header) = HeaderValue::from_str(project)
+    {
+        request.headers_mut().insert(ProjectScope::HEADER, header);
+    }
     let headers = request.headers().clone();
     let view = crate::request_view::RequestView::from(&*request);
     let input = super::contract::principal::ResolveInput::extract_view(view);
@@ -285,20 +300,19 @@ fn error_response(path: &str, error: ApiError, request_id: Option<RequestId>) ->
 }
 
 fn is_host_global_route(method: &Method, path: &str) -> bool {
-    method == Method::GET
-        && (is_credential_less_host_global_route(method, path)
-            || matches!(
+    is_credential_less_host_global_route(path)
+        || (method == Method::GET
+            && matches!(
                 path,
-                "/api/v1/settings" | "/api/v1/system/integrations" | "/api/v1/system/resources"
+                "/api/v1/attach"
+                    | "/api/v1/settings"
+                    | "/api/v1/system/integrations"
+                    | "/api/v1/system/resources"
             ))
 }
 
-fn is_credential_less_host_global_route(method: &Method, path: &str) -> bool {
-    method == Method::GET
-        && matches!(
-            path,
-            "/api/openapi.json" | "/api/system/api-schema" | "/api/system/packages"
-        )
+fn is_credential_less_host_global_route(path: &str) -> bool {
+    matches!(path, "/api/openapi.json" | "/api/system/api-schema" | "/api/system/packages")
 }
 
 fn browser_workflow_catalog_read(request: &Request) -> bool {

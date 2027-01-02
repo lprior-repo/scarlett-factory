@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use axum::{body::{Body, to_bytes}, extract::Request, http::Method};
+use axum::{body::{Body, to_bytes}, extract::Request, http::{Method, request::Parts}};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -39,14 +39,25 @@ pub(super) struct Remote {
 
 pub(super) struct Tool {
     pub definition: Value,
-    pub schema: Value,
+    schema: Value,
+    provider_schema: Option<Value>,
     pub remote: Option<Remote>,
     pub approval: bool,
 }
 
 impl Tool {
     pub fn target(&self) -> Value {
-        json!([self.definition, self.remote.as_ref().map(|r| (&r.binding, &r.version)), self.approval])
+        json!([self.definition, self.schema, self.provider_schema,
+            self.remote.as_ref().map(|r| (&r.binding, &r.version)), self.approval])
+    }
+
+    pub fn issues(&self, input: &Value) -> Vec<String> {
+        use crate::units::json_schema::schema_issues;
+        let issues = schema_issues(input, &self.schema, "data");
+        match &self.provider_schema {
+            Some(schema) if issues.is_empty() => schema_issues(input, schema, "data"),
+            _ => issues,
+        }
     }
 }
 
@@ -83,9 +94,9 @@ pub(super) fn is_workspace(id: &str) -> bool {
     workspace_tool(id)
 }
 
-fn built_in(id: &str, definition: &Value, request: &Request) -> Option<Tool> {
+fn built_in(id: &str, definition: &Value, parts: &Parts) -> Option<Tool> {
     let browser = browser::tool_name(id).is_some()
-        && request.extensions().get::<std::sync::Arc<browser::Runtime>>().is_some();
+        && parts.extensions.get::<std::sync::Arc<browser::Runtime>>().is_some();
     let supported = workspace_tool(id) || browser || builder_name(id).is_some()
         || scarlett_task_tools::TaskTool::parse(id).is_some()
         || matches!(id, "query-vectors" | "retrieve-graph" | "notification-inbox" | "run-workflow"
@@ -99,28 +110,29 @@ fn built_in(id: &str, definition: &Value, request: &Request) -> Option<Tool> {
             | "run-workflow" | "create-workflow" | "delete-workflow" | "save-workflow");
     let mut definition = definition.clone();
     definition["requireApproval"] = json!(approval);
-    Some(Tool { schema: schema(&definition["inputSchema"])?, definition, remote: None, approval })
+    Some(Tool { schema: schema(&definition["inputSchema"])?, provider_schema: None, definition, remote: None, approval })
 }
 
 fn add(catalog: &mut BTreeMap<String, Tool>, key: String, tool: Tool) -> Result<(), Error> {
+    if let Some(existing) = catalog.get(&key) {
+        return if existing.target() == tool.target() { Ok(()) } else { Err(Error::Collision) };
+    }
     if catalog.len() >= MAX_TOOLS {
         return Err(Error::Capacity);
     }
-    if catalog.insert(key, tool).is_some() {
-        return Err(Error::Collision);
-    }
+    catalog.insert(key, tool);
     Ok(())
 }
 
 pub(super) async fn load(
-    pool: &PgPool, scope: &StoredScope, request: &Request, wanted: Option<&str>,
+    pool: &PgPool, scope: &StoredScope, parts: &Parts, wanted: Option<&str>,
 ) -> Result<BTreeMap<String, Tool>, Error> {
     let mut tools = BTreeMap::new();
     if let Some(built_ins) = registry()["tools"].as_object() {
         for (key, definition) in built_ins {
             let Some(id) = definition["id"].as_str() else { continue };
             if wanted.is_none_or(|wanted| wanted == id || wanted == key)
-                && let Some(tool) = built_in(id, definition, request)
+                && let Some(tool) = built_in(id, definition, parts)
             {
                 add(&mut tools, key.clone(), tool)?;
             }
@@ -131,7 +143,7 @@ pub(super) async fn load(
         return Ok(tools);
     }
     let connections = connections(pool, scope).await?;
-    let (tools, remote) = discover(tools, request, connections, wanted, &custom).await?;
+    let (tools, remote) = discover(tools, parts, connections, wanted, &custom).await?;
     add_custom(tools, remote, custom)
 }
 
@@ -158,13 +170,12 @@ async fn connections(pool: &PgPool, scope: &StoredScope) -> Result<Vec<(String, 
     let rows = sqlx::query_as::<_, (String, String, String)>(r#"SELECT c.id, v.id, server.key
         FROM scarlett_mcp_clients c
         JOIN scarlett_mcp_client_versions v ON v.id=c."activeVersionId" AND v."mcpClientId"=c.id
-            AND v.org_id=c.org_id AND v.project_id=c.project_id
         CROSS JOIN LATERAL jsonb_each(CASE WHEN jsonb_typeof(v.servers)='object' THEN v.servers ELSE '{}'::jsonb END) server
-        WHERE c.org_id=$1 AND c.project_id=$2 AND c.status='published'
+        WHERE c."organizationId"=$1 AND c."projectId"=$2 AND c.status='published'
             AND (c."authorId" IS NULL OR c."authorId"=$3)
             AND server.value->>'type'='http'
         ORDER BY c.id,server.key LIMIT 17"#)
-        .bind(scope.org_id()).bind(scope.project_id()).bind(scope.user_id()).fetch_all(pool).await?;
+        .bind(scope.org_id()).bind(scope.project_key()).bind(scope.user_id()).fetch_all(pool).await?;
     if rows.len() > MAX_CONNECTIONS { return Err(Error::Capacity); }
     Ok(rows)
 }
@@ -188,16 +199,17 @@ fn remote_id(binding: &Binding) -> String {
     format!("mcp-{key}-{}", binding.tool)
 }
 
-fn internal(request: &Request, method: Method, path: String, body: Body) -> Result<Request, Error> {
+fn internal(parts: &Parts, method: Method, path: String, body: Body) -> Result<Request, Error> {
     let mut call = Request::builder().method(method).uri(path).body(body).map_err(|_| Error::Upstream)?;
-    call.extensions_mut().clone_from(request.extensions());
-    call.headers_mut().clone_from(request.headers());
+    call.extensions_mut().clone_from(&parts.extensions);
+    call.headers_mut().clone_from(&parts.headers);
+    call.headers_mut().remove(axum::http::header::CONTENT_LENGTH);
     Ok(call)
 }
 
-async fn list_remote(request: &Request, client_id: &str, server: &str) -> Result<Vec<Value>, Error> {
-    let path = format!("/api/mcp/{}/tools?server={}", component(client_id), component(server));
-    let response = crate::units::mcp::handle(internal(request, Method::GET, path, Body::empty())?).await;
+async fn list_remote(parts: &Parts, client_id: &str, server: &str, version: &str) -> Result<Vec<Value>, Error> {
+    let path = format!("/api/mcp/{}/tools?server={}&version={}", component(client_id), component(server), component(version));
+    let response = crate::units::mcp::handle(internal(parts, Method::GET, path, Body::empty())?).await;
     if !response.status().is_success() {
         return Err(Error::Upstream);
     }
@@ -217,11 +229,11 @@ fn remote_tool(values: Value, mut binding: Binding, version: &str) -> Option<(St
     let definition = json!({"id":id,"source":"mcp","name":name,"description":values["description"].as_str(),
         "clientId":binding.client_id,"server":binding.server,"inputSchema":input,"requireApproval":true});
     let remote = Remote { binding, version: version.to_owned() };
-    Some((id, Tool { definition, schema: input, remote: Some(remote), approval: true }))
+    Some((id, Tool { definition, schema: input, provider_schema: None, remote: Some(remote), approval: true }))
 }
 
 async fn discover(
-    mut tools: BTreeMap<String, Tool>, request: &Request, connections: Vec<(String, String, String)>,
+    mut tools: BTreeMap<String, Tool>, parts: &Parts, connections: Vec<(String, String, String)>,
     wanted: Option<&str>, custom: &[(String, Value)],
 ) -> Result<(BTreeMap<String, Tool>, BTreeMap<String, Tool>), Error> {
     let mut aliases = BTreeMap::new();
@@ -235,7 +247,7 @@ async fn discover(
         if !referenced && wanted.is_some_and(|id| !id.starts_with(&prefix)) {
             continue;
         }
-        let remote = list_remote(request, &base.client_id, &base.server).await?;
+        let remote = list_remote(parts, &base.client_id, &base.server, &version).await?;
         for value in remote {
             let Some((id, tool)) = remote_tool(value, base.clone(), &version) else { continue };
             if wanted.is_none_or(|wanted| wanted == id) {
@@ -252,8 +264,10 @@ pub(super) fn binding(value: &Value) -> Option<Binding> {
     let mut fields = value.as_object()?.clone();
     if fields.remove("type")?.as_str()? != "mcp" { return None; }
     let binding: Binding = serde_json::from_value(Value::Object(fields)).ok()?;
-    [&binding.client_id, &binding.server, &binding.tool].into_iter()
-        .all(|part| valid_id(part)).then_some(binding)
+    let valid = [&binding.client_id, &binding.server, &binding.tool]
+        .into_iter()
+        .all(|part| valid_id(part));
+    valid.then_some(binding)
 }
 
 fn add_custom(
@@ -266,7 +280,8 @@ fn add_custom(
         let Some(input) = schema(&value["inputSchema"]) else { continue };
         let definition = json!({"id":id,"source":"stored","description":value["description"].as_str(),
             "inputSchema":input,"requireApproval":true});
-        let tool = Tool { definition, schema: json!({"allOf":[input, remote.schema]}), remote: remote.remote.clone(), approval: true };
+        let tool = Tool { definition, schema: input, provider_schema: Some(remote.schema.clone()),
+            remote: remote.remote.clone(), approval: true };
         add(&mut tools, id, tool)?;
     }
     Ok(tools)
@@ -281,11 +296,14 @@ impl Remote {
         assignment(clients, &self.binding.client_id).is_some()
     }
 
-    pub async fn execute(&self, request: &Request, input: &Value) -> Result<axum::response::Response, Error> {
+    pub async fn execute(&self, request: Request, input: &Value, approval: uuid::Uuid) -> Result<axum::response::Response, Error> {
         let binding = &self.binding;
-        let path = format!("/api/mcp/{}/tools/{}/execute?server={}", component(&binding.client_id),
-            component(&binding.tool), component(&binding.server));
+        let path = format!("/api/mcp/{}/tools/{}/execute?server={}&version={}", component(&binding.client_id),
+            component(&binding.tool), component(&binding.server), component(&self.version));
         let payload = json!({"data":input}).to_string();
-        Ok(crate::units::mcp::handle(internal(request, Method::POST, path, Body::from(payload))?).await)
+        let (parts, _) = request.into_parts();
+        let mut request = internal(&parts, Method::POST, path, Body::from(payload))?;
+        request.extensions_mut().insert(crate::units::builtin_mcp::remote::ApprovedCall::new(approval));
+        Ok(crate::units::mcp::handle(request).await)
     }
 }

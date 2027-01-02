@@ -253,7 +253,28 @@ fn decision_claim_sql(filter: &str) -> String {
               AND CASE WHEN work_item_id IS NULL OR decision->>'type' IS DISTINCT FROM 'invokeSkill'
                 OR {EXECUTED_DECISION} THEN true
                 ELSE NOT factory_planning_blocks_claim(org_id, factory_project_id, work_item_id) END
-            ORDER BY created_at ASC
+              AND (decision->>'priorityClass' IS DISTINCT FROM 'speculative' OR (
+                decision->>'budgetUnits' ~ '^[1-9][0-9]{{0,8}}$' AND NOT EXISTS (
+                    SELECT 1 FROM factory_deferred_decisions busy
+                     WHERE busy.org_id=factory_deferred_decisions.org_id
+                       AND busy.factory_project_id=factory_deferred_decisions.factory_project_id
+                       AND busy.id<>factory_deferred_decisions.id AND (
+                         (busy.status='leased' AND busy.lease_expires_at>clock_timestamp()) OR
+                         (busy.status IN ('pending','retry') AND busy.available_at<=to_timestamp($1::float8/1000)
+                          AND (busy.decision->>'priorityClass' IS DISTINCT FROM 'speculative' OR
+                              (busy.created_at,busy.id)<(factory_deferred_decisions.created_at,factory_deferred_decisions.id)))
+                       ))))
+              AND (NULLIF(decision->>'fenceKey','') IS NULL OR NOT EXISTS (
+                SELECT 1 FROM factory_deferred_decisions held WHERE held.org_id=factory_deferred_decisions.org_id
+                  AND held.factory_project_id=factory_deferred_decisions.factory_project_id AND held.id<>factory_deferred_decisions.id
+                  AND held.decision->>'fenceKey'=factory_deferred_decisions.decision->>'fenceKey'
+                  AND ((held.status='leased' AND held.lease_expires_at>clock_timestamp()) OR
+                       (held.status IN ('pending','retry') AND held.available_at<=to_timestamp($1::float8/1000)
+                        AND (held.created_at,held.id)<(factory_deferred_decisions.created_at,factory_deferred_decisions.id)
+                        AND held.decision->>'priorityClass' IS DISTINCT FROM 'speculative'))))
+            ORDER BY CASE WHEN decision->>'priorityClass'='speculative' THEN 2
+                  WHEN decision->>'priorityClass'='verify_merge' OR decision->>'role' IN ('verify','merge','review') THEN 0
+                  ELSE 1 END,created_at,id
             LIMIT $2
             FOR UPDATE SKIP LOCKED
         ), updated AS (
@@ -270,7 +291,9 @@ fn decision_claim_sql(filter: &str) -> String {
             WHERE d.id = picked.id
             RETURNING d.*
         )
-        SELECT {DECISION_COLUMNS} FROM updated ORDER BY created_at ASC",
+        SELECT {DECISION_COLUMNS} FROM updated ORDER BY CASE WHEN decision->>'priorityClass'='speculative' THEN 2
+                  WHEN decision->>'priorityClass'='verify_merge' OR decision->>'role' IN ('verify','merge','review') THEN 0
+                  ELSE 1 END,created_at,id",
         owner = "$3::text || ':' || (d.attempts + 1)::text || ':' || d.delivery_generation::text || ':' || (d.claim_generation + 1)::text || ':' || gen_random_uuid()::text",
     )
 }
@@ -390,7 +413,7 @@ pub async fn claim_deferred_decisions<'e, E: PgExecutor<'e>>(
     claim_decisions(executor, claim.lease, &lane_predicate(claim.lane), None).await
 }
 
-pub(super) const SUPPORTED: &str = "org_id = $5 AND ((decision->>'type' = 'invokeSkill' AND work_item_id IS NOT NULL) \
+pub(super) const SUPPORTED: &str = "((decision->>'type' = 'invokeSkill' AND work_item_id IS NOT NULL) \
     OR (decision->>'type' = 'sendMessage' AND work_item_id IS NOT NULL \
     AND idempotency_key NOT LIKE 'factory-stage:%' \
     AND idempotency_key NOT LIKE 'intake-route-again:%' \
@@ -400,10 +423,11 @@ pub(super) const SUPPORTED: &str = "org_id = $5 AND ((decision->>'type' = 'invok
 pub async fn claim_supported_decisions<'e, E: PgExecutor<'e>>(
     executor: E,
     claim: DecisionClaim<'_>,
-    org_id: &str,
+    org_id: Option<&str>,
 ) -> Result<Vec<DeferredDecisionRow>, sqlx::Error> {
-    let filter = format!("{} AND {SUPPORTED}", lane_predicate(claim.lane));
-    claim_decisions(executor, claim.lease, &filter, Some(org_id)).await
+    let organization = if org_id.is_some() { "org_id = $5" } else { "TRUE" };
+    let filter = format!("{} AND {organization} AND {SUPPORTED}", lane_predicate(claim.lane));
+    claim_decisions(executor, claim.lease, &filter, org_id).await
 }
 
 /// Decisions that only need the outcome of a finished start written back.
@@ -411,10 +435,12 @@ pub(crate) async fn claim_executed_decisions<'e, E: PgExecutor<'e>>(
     executor: E,
     claim: DecisionClaim<'_>,
     org_id: Option<&str>,
+    supported_only: bool,
 ) -> Result<Vec<DeferredDecisionRow>, sqlx::Error> {
-    let supported = if org_id.is_some() { SUPPORTED } else { "TRUE" };
+    let supported = if supported_only { SUPPORTED } else { "TRUE" };
+    let organization = if org_id.is_some() { "org_id = $5" } else { "TRUE" };
     let filter = format!(
-        "{} AND {supported} AND {EXECUTED_DECISION}",
+        "{} AND {organization} AND {supported} AND {EXECUTED_DECISION}",
         lane_predicate(claim.lane)
     );
     claim_decisions(executor, claim.lease, &filter, org_id).await
@@ -423,9 +449,9 @@ pub(crate) async fn claim_executed_decisions<'e, E: PgExecutor<'e>>(
 pub async fn claim_gitlab_authoring(
     pool: &PgPool,
     lease: LeaseClaim<'_>,
-    org_id: &str,
+    org_id: Option<&str>,
 ) -> Result<Vec<DeferredDecisionRow>, sqlx::Error> {
-    let filter = "org_id = $5 AND work_item_id IS NOT NULL \
+    let filter = "work_item_id IS NOT NULL \
         AND decision->>'type' = 'sendMessage' \
         AND actor->>'type' = 'gitlab' AND actor->'trusted' = 'true'::jsonb \
         AND actor->'factoryAuthored' = 'false'::jsonb \
@@ -436,7 +462,8 @@ pub async fn claim_gitlab_authoring(
         AND decision->>'idempotencyKey' = idempotency_key \
         AND NOT (decision ? 'untrustedPullRequestEvent') \
         AND NOT (decision ? 'prepareBinding')";
-    claim_decisions(pool, lease, filter, Some(org_id)).await
+    let organization = if org_id.is_some() { "org_id = $5" } else { "TRUE" };
+    claim_decisions(pool, lease, &format!("{organization} AND ({filter})"), org_id).await
 }
 
 pub async fn claim_pending_starts<'e, E: PgExecutor<'e>>(
@@ -944,12 +971,20 @@ pub async fn fail_pending_start(
 pub async fn next_claimable_at_ms(pool: &PgPool) -> Result<Option<i64>, sqlx::Error> {
     let row = sqlx::query(
         "SELECT (extract(epoch from min(due_at)) * 1000)::float8 AS next_ms FROM (
-            SELECT available_at AS due_at FROM factory_deferred_decisions
-                WHERE status IN ('pending', 'retry')
+            SELECT greatest(d.available_at, h.until_date::timestamp AT TIME ZONE 'UTC') AS due_at
+            FROM factory_deferred_decisions d
+            LEFT JOIN factory_planning_deferrals h ON h.org_id=d.org_id AND h.factory_project_id=d.factory_project_id
+              AND h.work_item_id=factory_planning_item_id(d.org_id,d.factory_project_id,d.work_item_id)
+              AND h.ended_at IS NULL AND d.decision->>'type'='invokeSkill'
+            WHERE d.status IN ('pending', 'retry') AND (h.id IS NULL OR h.until_date IS NOT NULL)
             UNION ALL
             SELECT lease_expires_at FROM factory_deferred_decisions WHERE status = 'leased'
             UNION ALL
-            SELECT available_at FROM factory_pending_starts WHERE status IN ('pending', 'retry')
+            SELECT greatest(p.available_at, h.until_date::timestamp AT TIME ZONE 'UTC') FROM factory_pending_starts p
+            LEFT JOIN factory_run_bindings b ON b.id::text=p.binding_id AND b.org_id=p.org_id AND b.factory_project_id=p.factory_project_id
+            LEFT JOIN factory_planning_deferrals h ON h.org_id=p.org_id AND h.factory_project_id=p.factory_project_id
+              AND h.work_item_id=factory_planning_item_id(b.org_id,b.factory_project_id,b.work_item_id) AND h.ended_at IS NULL
+            WHERE p.status IN ('pending', 'retry') AND (h.id IS NULL OR h.until_date IS NOT NULL)
             UNION ALL
             SELECT lease_expires_at FROM factory_pending_starts WHERE status = 'leased'
         ) AS due",

@@ -485,7 +485,7 @@ async fn leased_checkout(
              factory_project_id text, project_repository_id text);
          CREATE TABLE factory_pending_starts (id uuid, claim_generation bigint,
              lease_owner text, status text, lease_expires_at timestamptz,
-             org_id text, factory_project_id text, binding_id text);
+             org_id text, factory_project_id text, binding_id text, observed_parent text);
          CREATE TABLE factory_verification_rejections (
              id uuid PRIMARY KEY, category text NOT NULL, code text NOT NULL,
              message text NOT NULL, task_id uuid, generation bigint,
@@ -495,7 +495,8 @@ async fn leased_checkout(
          INSERT INTO factory_run_bindings VALUES
              ('{binding}', 'local', 'project', 'session', 'project', 'thread', 'active', NULL);
          INSERT INTO scarlett_threads VALUES ('thread', 'project', '{{}}');
-         INSERT INTO factory_pending_starts VALUES
+         INSERT INTO factory_pending_starts
+             (id, claim_generation, lease_owner, status, lease_expires_at, org_id, factory_project_id, binding_id) VALUES
              ('{task}', 3, 'worker:1', 'leased', now() + interval '10 minutes', 'local', 'project', '{binding}');
          CREATE TABLE factory_board_items (id uuid, org_id text, factory_project_id text, work_item_id text);
          CREATE TABLE factory_contract_submissions (org_id text, factory_project_id text,
@@ -507,6 +508,8 @@ async fn leased_checkout(
     .await?;
     let mut tx = pool.begin().await?;
     sqlx::query("SELECT pg_advisory_xact_lock(7383917204611)").execute(&mut *tx).await?;
+    sqlx::raw_sql(include_str!("../../../migrations/0562-locked-station-contracts.sql"))
+        .execute(&mut *tx).await?;
     sqlx::raw_sql(include_str!("../../../migrations/0533-worker-identities.sql"))
         .execute(&mut *tx).await?;
     tx.commit().await?;
@@ -953,7 +956,7 @@ fn the_one_shot_command_still_verifies_and_signs() -> TestResult {
         .spawn()?;
     child.stdin.take().ok_or("stdin")?.write_all(&input)?;
     let output = child.wait_with_output()?;
-    assert!(output.status.success());
+    assert!(output.status.success(), "one-shot verifier exited with {}", output.status);
     let receipt = fs::read(lab.file("receipts").join(format!("{}.json", request.tree)))?;
     assert_eq!(output.stdout, receipt);
     let evidence: serde_json::Value = serde_json::from_slice(&receipt)?;
@@ -972,14 +975,25 @@ fn forging_build_code() -> String {
     let script = r#"use std::os::unix::fs::PermissionsExt;
 
 pub fn run() {
-    let out = std::env::var("OUT_DIR").unwrap();
+    match install() {
+        Ok(()) => (),
+        Err(error) => {
+            eprintln!("could not install fixture linker: {error}");
+            std::process::exit(1);
+        }
+    }
+}
+
+fn install() -> Result<(), Box<dyn std::error::Error>> {
+    let out = std::env::var("OUT_DIR")?;
     for (name, text) in [("program", PROGRAM), ("ld.bfd", LINKER)] {
         let file = format!("{out}/{name}");
-        std::fs::write(&file, text).unwrap();
-        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::write(&file, text)?;
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755))?;
     }
     println!("cargo::rustc-link-arg=-B{out}");
     println!("cargo::rustc-link-arg=-fuse-ld=bfd");
+    Ok(())
 }
 "#;
     format!("{script}const PROGRAM: &str = {FORGED_RUN:?};\nconst LINKER: &str = {linker:?};\n")
@@ -1004,6 +1018,7 @@ fn append(path: &Path, text: &str) -> TestResult {
 fn candidates_cannot_change_how_they_are_built_or_tested() -> TestResult {
     type Change = fn(&Path) -> TestResult;
     const OPERATOR: &str = "Only the operator";
+    const TRUSTED_TEST: &str = "belongs to the trusted tests, so no verifier policy can allow";
     const NEVER: &str = "no verifier policy";
     /// Makes the tests pass honestly, so that only the edit rules can refuse.
     fn fix(checkout: &Path) -> TestResult {
@@ -1089,13 +1104,13 @@ fn candidates_cannot_change_how_they_are_built_or_tested() -> TestResult {
             fix(checkout)?;
             append(&checkout.join("Cargo.lock"), "\n# changed\n")
         }),
-        ("tests/pair.rs", OPERATOR, |checkout| {
+        ("tests/pair.rs", TRUSTED_TEST, |checkout| {
             Ok(fs::write(
                 checkout.join("tests/pair.rs"),
                 "#[test]\nfn adds_pair() {}\n",
             )?)
         }),
-        ("tests/pair.rs", OPERATOR, |checkout| {
+        ("tests/pair.rs", TRUSTED_TEST, |checkout| {
             Ok(fs::remove_file(checkout.join("tests/pair.rs"))?)
         }),
         ("ci/notes.rs", OPERATOR, |checkout| {
@@ -1268,16 +1283,7 @@ fn result_lines_written_by_candidate_code_are_rejected() -> TestResult {
     let _serve = lab.serve()?;
     lab.submit(&request)?;
     let answer = lab.answer(&request)?;
-    assert!(
-        matches!(
-            answer,
-            VerificationAnswer::Rejected {
-                code: RejectionCode::VerificationFailed,
-                ..
-            }
-        ),
-        "{answer:?}"
-    );
+    assert_policy_refusal(&answer, "trusted tests changed");
     assert_eq!(lab.receipts()?, 0);
     Ok(())
 }
@@ -1306,6 +1312,34 @@ const ADDS_NEGATIVE: &str =
 
 #[path = "verify_serve_cli/holdout_misses.rs"]
 mod holdout_misses;
+
+#[test]
+fn configured_moon_ci_must_pass_before_the_verifier_issues_a_receipt() -> TestResult {
+    let lab = Lab::new()?;
+    let moon = lab.file("moon");
+    let policy = lab.file("policy.json");
+    let mut config: serde_json::Value = serde_json::from_slice(&fs::read(&policy)?)?;
+    config["repositories"][0]["moon_ci"] = serde_json::json!(moon);
+    fs::write(&policy, config.to_string())?;
+    let refused = || VerificationAnswer::Rejected {
+        code: RejectionCode::VerificationFailed,
+        detail: "integration CI did not pass".into(),
+    };
+    let measure = || judge(&lab, |checkout| Ok(fs::write(checkout.join("src/lib.rs"), fixed())?));
+    assert_eq!(measure()?, refused());
+    fs::write(&moon, "#!/bin/sh\nexit 47\n")?;
+    fs::set_permissions(&moon, fs::Permissions::from_mode(0o700))?;
+    assert_eq!(measure()?, refused());
+    fs::write(&moon, r#"#!/bin/sh
+set -eu
+[ "$1" = ci ] && [ "$2" = --base ] && [ "$4" = --head ] && [ "$5" = HEAD ]
+[ "$(git rev-parse HEAD^)" = "$3" ]
+git show HEAD:src/lib.rs | grep -q 'a + b'
+git show "$3:src/lib.rs" | grep -q 'a - b'
+"#)?;
+    assert_eq!(measure()?, VerificationAnswer::Issued);
+    Ok(())
+}
 
 #[test]
 fn compilation_failure_stops_before_private_tests_and_hides_compiler_output() -> TestResult {
@@ -1374,6 +1408,21 @@ fn a_candidate_that_meets_the_hidden_clauses_gets_its_receipt() -> TestResult {
         Ok(fs::write(checkout.join("src/lib.rs"), fixed())?)
     })?;
     assert_eq!(answer, VerificationAnswer::Issued);
+    Ok(())
+}
+
+#[test]
+fn a_candidate_without_a_locked_contract_cannot_get_a_receipt_when_lint_fails() -> TestResult {
+    let lab = Lab::new()?;
+    let source = fixed().replace("a + b", "let sum = a + b;\n    sum");
+    let answer = judge(&lab, |checkout| {
+        Ok(fs::write(checkout.join("src/lib.rs"), source)?)
+    })?;
+    assert_eq!(answer, VerificationAnswer::Rejected {
+        code: RejectionCode::VerificationFailed,
+        detail: "lint check failed".into(),
+    });
+    assert_eq!(lab.receipts()?, 0);
     Ok(())
 }
 
@@ -1450,15 +1499,27 @@ fn unusable_hidden_tests_stop_the_verifier_at_start() -> TestResult {
 
 #[test]
 fn directories_that_tests_lock_are_removed_after_the_job() -> TestResult {
-    let lab = Lab::new()?;
-    let request = lab.candidate(&fixed().replace(
-        "        assert_eq!(super::add(2, 0), 2);",
-        "        use std::os::unix::fs::PermissionsExt;
-        let locked = std::env::temp_dir().join(\"locked\");
-        std::fs::create_dir(&locked).unwrap();
-        std::fs::write(locked.join(\"file\"), \"\").unwrap();
-        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o555)).unwrap();",
-    ))?;
+    let lab = Lab::with(PLAIN_RUNNER, &[], |seed| {
+        let source = SOURCE.replace("fn guard() {", "fn guard() -> std::io::Result<()> {").replace(
+            "        assert_eq!(super::add(2, 0), 2);",
+            concat!(
+                "        use std::os::unix::fs::PermissionsExt;\n",
+                "        let locked = std::env::temp_dir().join(\"locked\");\n",
+                "        std::fs::create_dir(&locked)?;\n",
+                "        std::fs::write(locked.join(\"file\"), \"\")?;\n",
+                "        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o555))?;\n",
+                "        Ok(())",
+            ),
+        );
+        fs::write(seed.join("src/lib.rs"), source)?;
+        Ok(())
+    })?;
+    let request = lab.candidate_with(|checkout| {
+        let file = checkout.join("src/lib.rs");
+        let source = fs::read_to_string(&file)?.replace("a - b", "a + b");
+        fs::write(file, source)?;
+        Ok(())
+    })?;
     let _serve = lab.serve()?;
     lab.submit(&request)?;
     assert_eq!(lab.answer(&request)?, VerificationAnswer::Issued);

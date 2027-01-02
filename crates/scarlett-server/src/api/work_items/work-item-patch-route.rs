@@ -13,7 +13,6 @@ use super::work_item_patch_input::parse;
 use super::work_item_patch_store::{Outcome, patch};
 use super::{ProjectReads, native_json};
 
-const LOCAL: &str = "local";
 const BODY_LIMIT: usize = 4_718_592;
 
 pub(super) async fn handle(
@@ -29,7 +28,10 @@ pub(super) async fn handle(
             request.headers(),
         );
     };
-    let (parts, body) = request.into_parts();
+    let (auth, project, parts, body) = match super::request_auth::card_mutation_auth(&storage.pool, request).await {
+        Ok(scope) => scope,
+        Err(error) => return error.encode_agent_api(),
+    };
     let reply = |status, error| native_json(status, json!({"error":error}), &parts.headers);
     let too_large = || reply(StatusCode::PAYLOAD_TOO_LARGE, "Request body too large");
     if body
@@ -68,8 +70,9 @@ pub(super) async fn handle(
     };
     match patch(
         &storage.pool,
-        LOCAL,
-        LOCAL,
+        &auth.org_id,
+        &auth.user_id,
+        project.as_deref(),
         &id,
         &input,
         expected,

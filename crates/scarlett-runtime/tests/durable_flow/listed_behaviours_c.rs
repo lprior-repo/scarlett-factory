@@ -44,7 +44,15 @@ async fn nested_roundtrip(depth: usize) -> Test {
     let mut second = Fleet::new(pool, "second");
     assert!(second.drive(pool, run).await?.is_empty());
     assert_eq!(status(pool, run).await?, "success");
-    assert_eq!(result(pool, run).await?, json!({"value":19}));
+    let mut expected = json!({"value":19});
+    let mut child = suspended.key.run_id;
+    for _ in 0..depth {
+        expected = json!({"run_id":child,"status":"success","result":expected});
+        child = sqlx::query_scalar("SELECT parent_run FROM flow.run WHERE run_id = $1")
+            .bind(child).fetch_one(pool).await?;
+    }
+    assert_eq!(child, run);
+    assert_eq!(result(pool, run).await?, expected);
     assert!(owner::suspensions(pool, PROJECT, suspended.key.run_id).await?.is_empty());
     Ok(())
 }
@@ -82,7 +90,7 @@ async fn consecutive_nested_questions_keep_distinct_inputs_and_executions() -> T
     owner::install(pool).await?;
     budget(pool).await?;
     let child = serde_json::to_string(ASK)?;
-    let graph = format!("nodes:\n  first:\n    step: workflow\n    config: {{workflow: {child}, input: '${{{{ input }}}}'}}\n    next: second\n  second:\n    step: workflow\n    config: {{workflow: {child}, input: '${{{{ input }}}}'}}\n");
+    let graph = format!("nodes:\n  first:\n    step: workflow\n    config: {{workflow: {child}, input: '${{{{ input }}}}'}}\n    next: {{to: second, map: '${{{{ output.result }}}}'}}\n  second:\n    step: workflow\n    config: {{workflow: {child}, input: '${{{{ input }}}}'}}\n");
     let run = owner::start_yaml(pool, PROJECT, "serial", &graph, json!({"input":{"value":1}})).await?;
     let mut fleet = Fleet::new(pool, "owner");
     fleet.drive(pool, run).await?;
@@ -95,7 +103,7 @@ async fn consecutive_nested_questions_keep_distinct_inputs_and_executions() -> T
     assert_eq!(second.payload, json!({"question":{"value":2}}));
     assert_eq!(owner::resume(pool, PROJECT, second.key, json!({"value":3})).await?, Resumed::Accepted);
     fleet.drive(pool, run).await?;
-    assert_eq!(result(pool, run).await?, json!({"value":3}));
+    assert_eq!(result(pool, run).await?, json!({"run_id":second.key.run_id,"status":"success","result":{"value":3}}));
     let children: i64 = sqlx::query_scalar("SELECT count(*) FROM flow.run WHERE parent_run = $1")
         .bind(run).fetch_one(pool).await?;
     assert_eq!(children, 2);
@@ -121,12 +129,13 @@ nodes:
     budget: {{max_firings: 4}}
     config: {{workflow: {child}, input: '${{{{ input }}}}'}}
     select:
-      - when: "output.value < 2"
+      - when: "output.result.value < 2"
         to: cycle
         back: true
-        map: "${{{{ {{value: output.value + 1}} }}}}"
-      - when: "output.value == 2"
+        map: "${{{{ {{value: output.result.value + 1}} }}}}"
+      - when: "output.result.value == 2"
         to: accepted
+        map: "${{{{ output.result }}}}"
       - to: rejected
   accepted:
     step: model

@@ -1,4 +1,4 @@
-use super::{HeaderMap, PgPool, ProviderRegistryConfig, Request, RequestAuth, Response, StatusCode, Value, error, json, native_json};
+use super::{HeaderMap, PgPool, ProviderRegistryConfig, RequestAuth, Response, StatusCode, Value, error, json, native_json};
 use std::time::Duration;
 
 pub(super) const DEADLINE: Duration = Duration::from_secs(20);
@@ -64,7 +64,7 @@ pub(super) enum Operation<'a> {
 #[async_trait::async_trait]
 pub(super) trait Adapter: Send + Sync {
     async fn request(&self, context: Context<'_>, operation: Operation<'_>) -> Result<Value>;
-    async fn revoke(&self, context: Context<'_>, target: &str, toolkit: &str) -> Result<bool>;
+    async fn revoke(&self, target: &str) -> Result<bool>;
     fn supports_revoke(&self) -> bool;
 }
 
@@ -76,8 +76,8 @@ pub(super) fn resolve<'a>(config: &'a ProviderRegistryConfig, id: &str) -> Resul
     }
 }
 
-pub(super) fn context<'a>(pool: &'a PgPool, auth: &'a RequestAuth, metadata: &'a Value, request: &'a Request) -> Context<'a> {
-    Context { pool, auth, metadata, headers: request.headers(), extensions: request.extensions() }
+pub(super) fn context<'a>(pool: &'a PgPool, auth: &'a RequestAuth, metadata: &'a Value, request: &'a axum::http::request::Parts) -> Context<'a> {
+    Context { pool, auth, metadata, headers: &request.headers, extensions: &request.extensions }
 }
 
 pub(super) fn checked_items(body: &Value) -> Result<(Vec<&str>, Vec<&str>)> {

@@ -198,6 +198,8 @@ fn error_message(error: &PortError) -> String {
         | PortError::NotFound(message)
         | PortError::TargetNotFound(message)
         | PortError::Conflict(message)
+        | PortError::Capacity(message)
+        | PortError::Unsupported(message)
         | PortError::Invalid(message)
         | PortError::Internal(message) => message.clone(),
     }

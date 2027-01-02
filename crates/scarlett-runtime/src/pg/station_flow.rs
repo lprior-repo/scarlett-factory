@@ -73,8 +73,7 @@ const CARD: &str = "SELECT c.id, COALESCE(c.board, 'work') AS lane, p.phase_key 
 pub(super) async fn reserve(
     tx: &mut Transaction<'_, Postgres>, run: &FactoryOpenRun,
 ) -> Result<Result<(), Refusal>, sqlx::Error> {
-    sqlx::query("SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))")
-        .bind(&run.org_id).bind(&run.factory_project_id).execute(&mut **tx).await?;
+    super::station_external::lock(tx, &run.org_id, &run.factory_project_id).await?;
     let Some(card) = sqlx::query_as::<_, Card>(CARD)
         .bind(&run.org_id).bind(&run.factory_project_id).bind(&run.work_item_id).bind(&run.role)
         .fetch_optional(&mut **tx).await? else { return Ok(Ok(())); };
@@ -82,7 +81,7 @@ pub(super) async fn reserve(
     if station == Station::Implementation && !size_admitted(&card.metadata) {
         return Ok(Err(Refusal::SplitRequired));
     }
-    if red_main(tx, run, card.metadata["repoArea"].as_str()).await? {
+    if red_main(tx, &run.org_id, &run.factory_project_id, card.metadata["repoArea"].as_str()).await? {
         return Ok(Err(Refusal::RedMain));
     }
     prune(tx, run, &card.lane).await?;
@@ -92,7 +91,7 @@ pub(super) async fn reserve(
         .bind(&run.org_id).bind(&run.factory_project_id).bind(&run.work_item_id)
         .fetch_one(&mut **tx).await?;
     if already_active { return Ok(Err(Refusal::StationFull)); }
-    let (active, capacity) = load(tx, run, &card, station).await?;
+    let (active, capacity) = super::station_external::load(tx, &run.org_id, &run.factory_project_id, &card.lane, station.key()).await?;
     if active >= capacity {
         return Ok(Err(Refusal::StationFull));
     }
@@ -106,21 +105,9 @@ pub(super) async fn reserve(
     Ok(Ok(()))
 }
 
-async fn load(
-    tx: &mut PgConnection, run: &FactoryOpenRun, card: &Card, station: Station,
-) -> Result<(i64, i64), sqlx::Error> {
-    sqlx::query_as("SELECT (SELECT count(*) FROM factory_station_occupancy s
-        JOIN factory_open_runs r ON r.kickoff_id=s.kickoff_id
-        WHERE s.org_id=$1 AND s.factory_project_id=$2 AND s.lane=$3 AND s.station=$4
-        AND r.ended_at IS NULL AND r.closed_at IS NULL), COALESCE((SELECT capacity::bigint
-        FROM factory_station_limits WHERE org_id=$1 AND factory_project_id=$2 AND lane=$3 AND station=$4),1)")
-        .bind(&run.org_id).bind(&run.factory_project_id).bind(&card.lane).bind(station.key())
-        .fetch_one(tx).await
-}
-
 const PRUNE: &str = "DELETE FROM factory_station_occupancy s
     WHERE s.org_id=$1 AND s.factory_project_id=$2 AND s.lane=$3
-    AND NOT EXISTS (SELECT 1 FROM factory_open_runs r WHERE r.kickoff_id=s.kickoff_id
+    AND NOT EXISTS (SELECT 1 FROM factory_open_runs r WHERE r.org_id=s.org_id AND r.factory_project_id=s.factory_project_id AND r.kickoff_id=s.kickoff_id
          AND r.ended_at IS NULL AND r.closed_at IS NULL)
     AND (s.slot IS NULL OR NOT EXISTS (SELECT 1 FROM factory_board_items c
          JOIN board_phases p ON p.org_id=c.org_id AND p.factory_project_id=c.factory_project_id
@@ -187,17 +174,18 @@ async fn put(tx: &mut PgConnection, run: &FactoryOpenRun, card: &Card, station: 
     Ok(())
 }
 
-async fn red_main(tx: &mut PgConnection, run: &FactoryOpenRun, area: Option<&str>) -> Result<bool, sqlx::Error> {
+pub(crate) async fn red_main(tx: &mut PgConnection, org: &str, project: &str, area: Option<&str>) -> Result<bool, sqlx::Error> {
     sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM (
-        SELECT DISTINCT ON (area) status, area FROM (
-            SELECT c.status, c.created_at, c.id, NULLIF(b.metadata->>'repoArea','') AS area
+        SELECT DISTINCT ON (area, verified_repository, verified_branch) status, area FROM (
+            SELECT c.status, c.created_at, c.id,c.verified_repository,c.verified_branch,NULLIF(b.metadata->>'repoArea','') AS area
             FROM scarlett_post_merge_checks c LEFT JOIN LATERAL (
                 SELECT metadata FROM factory_board_items WHERE org_id=c.org_id AND factory_project_id=c.project_id
                 AND work_item_id=c.work_item_id ORDER BY id LIMIT 1
             ) b ON true WHERE c.org_id=$1 AND c.project_id=$2 AND c.check_kind='specification'
+              AND c.verified_repository IS NOT NULL AND c.verified_branch IS NOT NULL
               AND c.status IN ('passed','failed')
-        ) observations WHERE area IS NULL OR NULLIF($3,'') IS NULL OR area=$3
-        ORDER BY area, created_at DESC, id DESC
+        ) observations WHERE area IS NOT DISTINCT FROM NULLIF($3,'')
+        ORDER BY area,verified_repository,verified_branch, created_at DESC, id DESC
     ) latest WHERE status='failed')")
-        .bind(&run.org_id).bind(&run.factory_project_id).bind(area).fetch_one(tx).await
+        .bind(org).bind(project).bind(area).fetch_one(tx).await
 }

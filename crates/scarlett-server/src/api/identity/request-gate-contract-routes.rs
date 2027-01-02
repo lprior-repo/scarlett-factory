@@ -31,6 +31,9 @@
         path: "/web/factory/projects/{id}/sandbox-envs/{name}",
         methods: &["PUT", "PATCH", "DELETE"],
     },
+    Route { path: "/web/factory/projects/{id}/interviews", methods: &["GET", "POST"] },
+    Route { path: "/web/factory/projects/{id}/goals/roadmap", methods: &["GET", "POST"] },
+    Route { path: "/web/factory/projects/{id}/spec-trace", methods: &["GET", "POST"] },
     Route {
         path: "/web/factory/projects/{id}/goals",
         methods: &["GET"],
@@ -47,13 +50,19 @@
         path: "/web/factory/projects/{id}/goals/bet-verdicts",
         methods: &["POST"],
     },
+    Route { path: "/web/factory/projects/{id}/fleet", methods: &["GET"] },
     Route { path: "/web/factory/projects/{id}/capacity-holds", methods: &["GET"] },
+    Route { path: "/web/factory/projects/{id}/routing-review", methods: &["GET", "POST"] },
     Route { path: "/web/factory/projects/{id}/capacity-grants", methods: &["POST"] },
     Route { path: "/web/factory/projects/{id}/work-items/{item}/planning-defer", methods: &["POST"] },
     Route { path: "/web/factory/projects/{id}/work-items/{item}/planning-resume", methods: &["POST"] },
     Route {
         path: "/web/factory/projects/{id}/daily",
         methods: &["GET"],
+    },
+    Route {
+        path: "/web/factory/projects/{id}/review-decisions",
+        methods: &["POST"],
     },
     Route {
         path: "/web/factory/projects/{id}/events",
@@ -173,6 +182,10 @@
     },
     Route {
         path: "/web/factory/projects/{id}/work-items/{work_item_id}/session-repository",
+        methods: &["GET"],
+    },
+    Route {
+        path: "/web/factory/projects/{id}/work-items/{work_item_id}/rust-gates",
         methods: &["GET"],
     },
     Route {
@@ -339,6 +352,7 @@
         path: "/web/intake/items",
         methods: &["GET"],
     },
+    Route { path: "/web/intake/items/import", methods: &["POST"] },
     Route {
         path: "/web/factory/projects/{id}/knowledge/tree",
         methods: &["GET"],

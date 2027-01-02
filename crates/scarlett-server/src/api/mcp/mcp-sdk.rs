@@ -98,7 +98,7 @@ impl ServerHandler for HostedTools {
         -> Result<CallToolResponse, ErrorData>
     {
         self.scope().await?;
-        let params = serde_json::json!({"name":request.name, "arguments":request.arguments.map_or_else(JsonObject::new, |args| args)});
+        let params = serde_json::json!({"name":request.name, "arguments":request.arguments.unwrap_or_default()});
         let result = self.catalogue.call(params.as_object()).await
             .map_err(|(code, message)| leaf_error(code, message))?;
         decode::<CallToolResult>(result).map(Into::into)

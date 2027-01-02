@@ -33555,6 +33555,12 @@ paths:
                       traceQueryDiscovery:
                         type: boolean
                         description: Trace query field discovery (POST /observability/traces/query/fields and /values)
+                      traceScores:
+                        type: boolean
+                        description: List scores for a trace.
+                      traceScoreById:
+                        type: boolean
+                        description: Read a score for a trace by ID.
                       traceQueryTenantScope:
                         type: boolean
                         description: Trusted tenant scoping of trace and thread queries
@@ -33639,6 +33645,8 @@ paths:
                     - traceQueryTimeToFirstToken
                     - traceQueryTimeToFirstTokenSort
                     - traceQueryDiscovery
+                    - traceScores
+                    - traceScoreById
                     - traceQueryTenantScope
                     - traceAggregate
                     - spanAggregate
@@ -161578,6 +161586,12 @@ paths:
                       traceQueryDiscovery:
                         type: boolean
                         description: Trace query field discovery (POST /observability/traces/query/fields and /values)
+                      traceScores:
+                        type: boolean
+                        description: List scores for a trace.
+                      traceScoreById:
+                        type: boolean
+                        description: Read a score for a trace by ID.
                       traceQueryTenantScope:
                         type: boolean
                         description: Trusted tenant scoping of trace and thread queries
@@ -161662,6 +161676,8 @@ paths:
                     - traceQueryTimeToFirstToken
                     - traceQueryTimeToFirstTokenSort
                     - traceQueryDiscovery
+                    - traceScores
+                    - traceScoreById
                     - traceQueryTenantScope
                     - traceAggregate
                     - spanAggregate

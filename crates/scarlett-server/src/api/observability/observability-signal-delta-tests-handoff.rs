@@ -122,7 +122,7 @@ async fn signal_delta_latest_write_marker_beats_xid_order_when_pending_transacti
         .fetch_one(&mut *tx_a)
         .await?;
     let baseline = bootstrap_cursor(&router, "logs").await?;
-    assert_eq!(baseline, format!("{a_xact}:0"));
+    assert_eq!(baseline, a_xact);
     let mut tx_m = fx.pool.begin().await?;
     let m_xact: String = sqlx::query_scalar("SELECT pg_current_xact_id()::text")
         .fetch_one(&mut *tx_m)

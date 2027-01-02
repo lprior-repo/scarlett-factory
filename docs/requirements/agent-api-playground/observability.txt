@@ -1,1 +1,1 @@
-agent-api-playground:/observability | pending | observability | packages/playground/src/App.tsx:341 | - | - | built, needs test: Assert navigation opens the /observability equivalent and renders its data and controls.
+agent-api-playground:/observability | pending | observability | docs/requirements/source/agent-and-screen-behaviors.txt:31 | Open /observability | - | built, needs test: Assert navigation opens the /observability equivalent and renders its data and controls.

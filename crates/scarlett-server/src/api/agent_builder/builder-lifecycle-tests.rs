@@ -755,7 +755,7 @@ async fn builder_cancel_run_in_other_project_returns_not_found() -> TestResult {
         WorkflowRunCheckpointRequest {
             workflow_name: TEMPLATE_WORKFLOW,
             run_id: RUN,
-            resource_id: Some("other-project-resource"),
+            resource_id: Some("local"),
             project_id: Some(OTHER_PROJECT),
             thread_id: None,
             header: &header,

@@ -156,7 +156,7 @@ pub(super) struct ThreadRunGuard {
     key: ThreadKey,
     run_id: String,
     epoch: u64,
-    cancellation: tokio::sync::watch::Receiver<bool>,
+    cancellation: tokio::sync::watch::Sender<bool>,
     acknowledged: tokio::sync::watch::Sender<bool>,
     finished: bool,
 }
@@ -184,8 +184,16 @@ impl ThreadRunGuard {
         }
     }
 
-    pub(super) fn cancelled(&self) -> impl std::future::Future<Output = ()> + use<> {
-        let mut rx = self.cancellation.clone();
+    pub(super) fn cancellation_signal(&self) -> tokio::sync::watch::Sender<bool> {
+        self.cancellation.clone()
+    }
+
+    pub(super) fn is_cancelled(&self) -> bool {
+        *self.cancellation.borrow()
+    }
+
+    pub(super) fn cancelled(&self) -> impl Future<Output = ()> + use<> {
+        let mut rx = self.cancellation.subscribe();
         async move {
             if rx.wait_for(|cancelled| *cancelled).await.is_err() {
                 std::future::pending::<()>().await;
@@ -278,10 +286,10 @@ pub(super) async fn abort_thread(
     let Some(pool) = lease::pool_for(storage_instance) else {
         return local;
     };
-    lease::request_abort(&pool, agent_id, resource_id, thread_id, expected_run_id)
+    let accepted = lease::request_abort(&pool, agent_id, resource_id, thread_id, expected_run_id)
         .await
         .map_err(|_| ThreadRunError::ReservationCanceled)?;
-    local
+    local.map(|acknowledged| acknowledged || accepted)
 }
 pub(super) async fn abort_thread_scoped(
     storage_instance: usize,
@@ -305,7 +313,7 @@ pub(super) async fn abort_thread_scoped(
     let Some(pool) = lease::pool_for(storage_instance) else {
         return local;
     };
-    lease::request_abort_scoped(
+    let accepted = lease::request_abort_scoped(
         &pool,
         scope,
         agent_id,
@@ -315,7 +323,7 @@ pub(super) async fn abort_thread_scoped(
     )
     .await
     .map_err(|_| ThreadRunError::ReservationCanceled)?;
-    local
+    local.map(|acknowledged| acknowledged || accepted)
 }
 
 pub(super) fn begin_standalone_run(
@@ -475,14 +483,14 @@ pub(super) async fn abort_run(
     agent_id: &str,
     run_id: &str,
 ) -> Result<Option<bool>, ThreadRunError> {
-    let local = handoff::abort_run(storage_instance, None, agent_id, run_id).await;
+    let local = handoff::abort_run(storage_instance, None, agent_id, run_id).await?;
     let Some(pool) = lease::pool_for(storage_instance) else {
-        return local;
+        return Ok(local);
     };
-    lease::request_abort_run(&pool, agent_id, run_id)
+    let accepted = lease::request_abort_run(&pool, agent_id, run_id)
         .await
         .map_err(|_| ThreadRunError::ReservationCanceled)?;
-    local
+    Ok(if accepted { Some(true) } else { local })
 }
 
 pub(super) async fn abort_run_scoped(
@@ -491,14 +499,14 @@ pub(super) async fn abort_run_scoped(
     agent_id: &str,
     run_id: &str,
 ) -> Result<Option<bool>, ThreadRunError> {
-    let local = handoff::abort_run(storage_instance, Some(scope), agent_id, run_id).await;
+    let local = handoff::abort_run(storage_instance, Some(scope), agent_id, run_id).await?;
     let Some(pool) = lease::pool_for(storage_instance) else {
-        return local;
+        return Ok(local);
     };
-    lease::request_abort_run_scoped(&pool, scope, agent_id, run_id)
+    let accepted = lease::request_abort_run_scoped(&pool, scope, agent_id, run_id)
         .await
         .map_err(|_| ThreadRunError::ReservationCanceled)?;
-    local
+    Ok(if accepted { Some(true) } else { local })
 }
 
 pub(super) fn resolve_active_thread_run(

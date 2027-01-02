@@ -90,9 +90,10 @@ fn provider_text(body: &Value) -> Vec<(String, String)> {
     body["input"].as_array().into_iter().flatten()
         .filter(|item| item["role"] != "system" && item["role"] != "developer")
         .flat_map(|item| {
-            item["content"].as_array().into_iter().flatten().filter_map(|part| {
-                Some((item["role"].as_str()?.to_owned(), part["text"].as_str()?.to_owned()))
-            })
+            let content = &item["content"];
+            content.as_str().into_iter().chain(
+                content.as_array().into_iter().flatten().filter_map(|part| part["text"].as_str()),
+            ).filter_map(|text| Some((item["role"].as_str()?.to_owned(), text.to_owned())))
         }).collect()
 }
 
@@ -216,8 +217,10 @@ async fn stream_version_override_selects_the_requested_stored_configuration() ->
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let (router, pool) = fixture(&db).await?;
     seed(&pool).await?;
-    sqlx::query(r#"INSERT INTO scarlett_agent_versions (id,"agentId","versionNumber",name,instructions,model,"createdAt") VALUES ('ver-stream-selected','stored-native-agent',2,'Selected agent','Use the selected revision',$1,now())"#)
-        .bind(json!({"provider":"openai","name":PUBLIC_MODEL})).execute(&pool).await?;
+    sqlx::query(r#"INSERT INTO scarlett_agent_versions (id,"agentId","versionNumber",name,instructions,model,"createdAt",org_id,project_id) VALUES ('ver-stream-selected','stored-native-agent',2,'Selected agent','Use the selected revision',$1,now(),'local',$2)"#)
+        .bind(json!({"provider":"openai","name":PUBLIC_MODEL}))
+        .bind(crate::units::contract::agent_api::stored_scope::test_support::PROJECT)
+        .execute(&pool).await?;
     let provider = streaming_provider().await?;
     let router = provider.router(router);
     let events = stream_events(&router, "/api/agents/stored-native-agent/stream", json!({"messages":"Select revision", "versions":{"agents":{"stored-native-agent":{"versionId":"ver-stream-selected"}}}})).await?;
@@ -289,29 +292,62 @@ async fn streaming_approval_checkpoints_policy_and_pending_call_before_dispatch(
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let (router, pool) = fixture(&db).await?;
     seed(&pool).await?;
-    let tools = json!({(LIST_TOOL):{"id":LIST_TOOL,"description":"List agents","inputSchema":"{\"type\":\"object\",\"properties\":{}}"},"get-workflow":{"id":"get-workflow","description":"Read workflow","inputSchema":"{\"type\":\"object\",\"properties\":{}}"}});
+    let tools = json!({(LIST_TOOL):{"id":LIST_TOOL,"description":"List agents","inputSchema":"{\"type\":\"object\",\"properties\":{}}"},"list-available-workflows":{"id":"list-available-workflows","description":"List workflows","inputSchema":"{\"type\":\"object\",\"properties\":{}}"}});
     sqlx::query("UPDATE scarlett_agent_versions SET tools=$1 WHERE id='ver-stored-native'").bind(tools).execute(&pool).await?;
     let provider = Loopback::start().await?;
     let router = provider.router(router);
     let run_id = format!("stream-approval-{}", uuid::Uuid::new_v4());
     let messages = json!([{"role":"user","content":REQUEST_TOOL,"metadata":{"nested":{"source":[1,null]}}}]);
-    let events = stream_events(&router, "/api/agents/stored-native-agent/stream", json!({"messages":messages,"runId":run_id,"requireToolApproval":true,"activeTools":[LIST_TOOL,"get-workflow"],"requestContext":{"region":"west","scarlett__authToken":"synthetic-secret"}})).await?;
+    let events = stream_events(&router, "/api/agents/stored-native-agent/stream", json!({"messages":messages,"runId":run_id,"requireToolApproval":true,"activeTools":[LIST_TOOL,"list-available-workflows"],"requestContext":{"region":"west","scarlett__authToken":"synthetic-secret"}})).await?;
     assert!(events.iter().any(|event| event["type"] == "tool-call-approval"), "{events:?}");
     assert!(events.iter().all(|event| event["type"] != "tool-result"), "{events:?}");
     assert_eq!(events.last().and_then(|event| event.pointer("/payload/finishReason")), Some(&json!("suspended")));
     let requests = provider.requests();
     assert_eq!(requests.len(), 1);
     let names: Vec<_> = requests[0]["tools"].as_array().ok_or("missing tools")?.iter().filter_map(|tool| tool["name"].as_str()).collect();
-    assert!(names.contains(&LIST_TOOL) && names.contains(&"get-workflow"), "{names:?}");
+    assert!(names.contains(&LIST_TOOL) && names.contains(&"list-available-workflows"), "{names:?}");
     let snapshot: Value = sqlx::query_scalar("SELECT snapshot FROM scarlett_workflow_snapshot WHERE run_id=$1 AND workflow_name=$2 AND snapshot->>'agentId'='stored-native-agent'")
         .bind(&run_id).bind(super::super::approval::WORKFLOW).fetch_one(&pool).await?;
     assert_eq!(snapshot["input"]["messages"], messages);
     assert_eq!(snapshot["input"]["requestContext"], json!({"region":"west","scarlett__scopes":[]}));
     assert!(!snapshot.to_string().contains("synthetic-secret"));
     assert_eq!(snapshot["input"]["requireToolApproval"], true);
-    assert_eq!(snapshot["input"]["activeTools"], json!([LIST_TOOL,"get-workflow"]));
+    assert_eq!(snapshot["input"]["activeTools"], json!([LIST_TOOL,"list-available-workflows"]));
     assert_eq!(snapshot["calls"][0]["toolCallId"], "call_fixture");
     assert_eq!(snapshot["calls"][0]["toolName"], LIST_TOOL);
+    Ok(())
+}
+
+#[tokio::test]
+async fn resumed_stream_validates_and_projects_the_original_schema() -> Result<(), Box<dyn Error>> {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let (router, pool) = fixture(&db).await?;
+    seed(&pool).await?;
+    let tools = json!({(LIST_TOOL):{"id":LIST_TOOL,"description":"List agents","inputSchema":"{\"type\":\"object\",\"properties\":{}}"}});
+    sqlx::query("UPDATE scarlett_agent_versions SET tools=$1 WHERE id='ver-stored-native'")
+        .bind(tools).execute(&pool).await?;
+    let provider = Loopback::start().await?;
+    let router = provider.router(router);
+    for (kind, valid) in [("boolean", true), ("integer", false)] {
+        let schema = json!({"type":"object","properties":{"ok":{"type":kind}},"required":["ok"],"additionalProperties":false});
+        let run = format!("structured-approval-{kind}-{}", uuid::Uuid::new_v4());
+        let initial = stream_events(&router, "/api/agents/stored-native-agent/stream", json!({
+            "runId":run,"messages":REQUEST_TOOL,"requireToolApproval":true,"structuredOutput":{"schema":schema}
+        })).await?;
+        let call = initial.iter().find(|event| event["type"] == "tool-call-approval")
+            .ok_or("missing pending call")?;
+        let events = stream_events(&router, "/api/agents/stored-native-agent/approve-tool-call", json!({
+            "runId":run,"toolCallId":call["payload"]["toolCallId"],"approvalBinding":call["payload"]["approvalBinding"]
+        })).await?;
+        let requests = provider.requests();
+        let continuation = requests.last().ok_or("missing continuation request")?;
+        assert_eq!(continuation.pointer("/text/format/schema"), Some(&schema));
+        assert!(continuation["input"].as_array().ok_or("missing continuation input")?.iter()
+            .any(|item| item["type"] == "function_call_output" && item["call_id"] == "call_fixture"));
+        assert_eq!(events.iter().any(|event| event["type"] == "object" && event["payload"]["object"] == json!({"ok":true})), valid, "{events:?}");
+        assert_eq!(events.iter().any(|event| event["type"] == "error" && event["payload"]["error"]["message"] == "Structured output does not match the requested schema"), !valid, "{events:?}");
+    }
+    assert_eq!(provider.requests().len(), 4);
     Ok(())
 }
 
@@ -334,7 +370,7 @@ async fn global_approval_policy_survives_a_reloaded_checkpoint() -> Result<(), B
     assert_eq!(snapshot["protected"], json!([LIST_TOOL]));
     assert_eq!(snapshot["calls"][0]["requiresApproval"], true);
     assert_eq!(snapshot["calls"][0]["toolCallId"], "call_fixture");
-    let (status, result) = send(&router, Method::POST, "/api/agents/stored-native-agent/decline-tool-call-generate", Some(json!({"runId":run_id,"toolCallId":"call_fixture"}))).await?;
+    let (status, result) = send(&router, Method::POST, "/api/agents/stored-native-agent/decline-tool-call-generate", Some(super::approval_batch_tests::decision(&run_id, &suspended))).await?;
     assert_eq!(status, StatusCode::OK, "{result}");
     assert_eq!(result["text"], ANSWER);
     let requests = provider.requests();

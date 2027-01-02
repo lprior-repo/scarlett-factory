@@ -2,6 +2,11 @@ use super::*;
 use scarlett_runtime::flow::store::steps;
 
 async fn live_model(key: &str) -> Result<(PgPool, Scope, PgControlStore, Uuid), Box<dyn std::error::Error>> {
+    let (pool, scope, store, run, _) = live_model_claim(key).await?;
+    Ok((pool, scope, store, run))
+}
+
+async fn live_model_claim(key: &str) -> Result<(PgPool, Scope, PgControlStore, Uuid, scarlett_runtime::flow::store::types::StepClaim), Box<dyn std::error::Error>> {
     let pool = pool().await?;
     let api_scope = scope("demo")?;
     let scope = Scope::new("acme", "demo")?;
@@ -21,7 +26,7 @@ async fn live_model(key: &str) -> Result<(PgPool, Scope, PgControlStore, Uuid), 
         owner.tick().await?;
         if let Some(claim) = steps::claim(&pool, "model", "target-machine", "target-worker", 30_000).await? {
             assert_eq!(claim.key.run_id, run);
-            return Ok((pool, scope, store, run));
+            return Ok((pool, scope, store, run, claim));
         }
     }
     Err("model stage did not start".into())
@@ -30,7 +35,7 @@ async fn live_model(key: &str) -> Result<(PgPool, Scope, PgControlStore, Uuid), 
 #[tokio::test]
 async fn pairing_delivers_distinct_messages_once_to_the_live_stage() -> TestResult {
     use scarlett_runtime::api_runs::pairing;
-    let (pool, _, _, run) = live_model("pair-messages").await?;
+    let (pool, _, _, run, claim) = live_model_claim("pair-messages").await?;
     sqlx::raw_sql(include_str!("../../../../../migrations/0552-run-pairing.sql"))
         .execute(&pool).await?;
     let scope = scope("demo")?;
@@ -45,14 +50,38 @@ async fn pairing_delivers_distinct_messages_once_to_the_live_stage() -> TestResu
     assert_eq!(first, retry);
     let second = pairing::send(&pool, &scope, run, pair, "repeat", Some("client-2"), "user").await?;
     assert_ne!(first["message_id"], second["message_id"]);
-    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM flow.run_signal WHERE run_id=$1 AND kind='steer'")
-        .bind(run).fetch_one(&pool).await?;
-    assert_eq!(count, 2);
+    apply_pair_steers(&pool, &claim).await?;
+    use scarlett_runtime::flow::steps::model::session;
+    let turn = session::open_turn(&pool, claim.key, claim.claim_no, "writer", "Write").await?;
+    assert_eq!(turn.input, "Write\n\nrepeat\n\nrepeat");
+    let replay = session::open_turn(&pool, claim.key, claim.claim_no, "writer", "Write").await?;
+    assert_eq!(replay.seq, turn.seq);
+    assert_eq!(replay.input, turn.input);
     let page = pairing::transcript(&pool, &scope, run, pair, 1, 10).await?;
     assert_eq!(page["data"].as_array().ok_or("missing events")?.len(), 3);
     assert_eq!(page["meta"]["complete"], false);
     assert_eq!(pairing::end(&pool, &scope, run, pair).await?["status"], "ended");
     assert!(pairing::send(&pool, &scope, run, pair, "late", None, "user").await.is_err());
+    Ok(())
+}
+
+async fn apply_pair_steers(pool: &PgPool, claim: &scarlett_runtime::flow::store::types::StepClaim) -> TestResult {
+    use scarlett_runtime::flow::steps::model::session::{self, Delivery, SteerCommand};
+
+    let pending = steps::pending_steer(pool, claim, 8).await?;
+    assert_eq!(pending.len(), 2);
+    for item in pending {
+        let mut tx = pool.begin().await?;
+        assert!(steps::lock_pending_steer(&mut tx, claim, &item).await?);
+        let command = SteerCommand {
+            command_id: item.command_id, key: claim.key, claim_no: claim.claim_no,
+            node: item.node, dedupe_key: item.dedupe_key, text: item.text,
+        };
+        assert_eq!(session::apply_steer(&mut tx, &command).await?, Delivery::Applied);
+        assert!(steps::ack_steer(&mut tx, claim, command.command_id).await?);
+        tx.commit().await?;
+    }
+    assert!(steps::pending_steer(pool, claim, 8).await?.is_empty());
     Ok(())
 }
 

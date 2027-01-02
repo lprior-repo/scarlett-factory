@@ -218,6 +218,7 @@ pub fn custom_http_scoped(
     wire: &mut WireRequest,
     tenant: &str,
     policy: &str,
+    pinned: &crate::outbound_http::PinnedEndpoint,
 ) -> Result<RigHttp, FactoryError> {
     configure_wire(wire);
     wire.headers.remove("authorization");
@@ -228,11 +229,12 @@ pub fn custom_http_scoped(
         wire.headers
             .insert(name.as_str().to_owned(), value.to_owned());
     }
-    RigHttp::with_pool_scope_no_redirects(
+    RigHttp::with_pinned_pool_scope(
         base.trim_end_matches('/'),
         tenant,
         &credential_scope(wire)?,
         policy,
+        pinned,
     )
 }
 

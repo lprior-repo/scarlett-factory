@@ -3,19 +3,24 @@ use axum::http::{Method, StatusCode};
 use serde_json::{Value, json};
 use crate::units::{github_collaborator::WriteAccess, gitlab::DirectGitLab};
 
+pub(super) enum MergeFailure {
+    Refused(ApiError),
+    Unknown(ApiError),
+}
+
 pub(super) enum Connection<'a> {
     Github(WriteAccess<'a>),
-    Gitlab(&'a DirectGitLab),
+    Gitlab(std::sync::Arc<DirectGitLab>),
 }
 
 impl<'a> Connection<'a> {
-    pub(super) async fn open(storage: &'a ProjectReads, org: &str, target: &Target) -> Result<Self, ApiError> {
+    pub(super) async fn open(storage: &'a ProjectReads, org: &str, project: &str, target: &Target) -> Result<Option<Self>, ApiError> {
         if let Some(installation) = target.installation {
             return storage.github_write_access(org, Some(installation), false).await
-                .map_err(|_| unavailable())?.map(Self::Github).ok_or_else(unavailable);
+                .map(|access| access.map(Self::Github)).map_err(|_| unavailable());
         }
-        storage.gitlab.as_deref().filter(|client| target.host.as_deref().is_some_and(|host| client.serves(host)))
-            .map(Self::Gitlab).ok_or_else(unavailable)
+        storage.gitlab_for(org, project, &target.pin.connection_id.to_string()).await
+            .map(|access| access.map(Self::Gitlab)).map_err(super::storage_error)
     }
 
     async fn read(&self, row: &BoardRequest) -> Result<Value, ApiError> {
@@ -25,8 +30,16 @@ impl<'a> Connection<'a> {
         }
     }
 
-    pub(super) async fn merged(&self, row: &BoardRequest, sha: &str) -> Result<bool, ApiError> {
+    pub(super) async fn merged(&self, row: &BoardRequest, sha: &str) -> Result<Option<String>, ApiError> {
         let change = self.read(row).await?;
+        let (merged, head) = self.identity(row, &change)?;
+        if !merged { return Ok(None); }
+        if head != sha { return Err(conflict("Provider merged a different candidate head")); }
+        change["merge_commit_sha"].as_str().or_else(|| change["squash_commit_sha"].as_str())
+            .filter(|id| super::valid_sha(id)).map(|id| Some(id.to_owned())).ok_or_else(upstream)
+    }
+
+    fn identity<'b>(&self, row: &BoardRequest, change: &'b Value) -> Result<(bool, &'b str), ApiError> {
         let (matches, merged, head) = match self {
             Self::Github(_) => (change["base"]["repo"]["id"] == row.repository_id
                 && change["number"] == row.number && change["head"]["ref"] == row.branch,
@@ -36,13 +49,20 @@ impl<'a> Connection<'a> {
                 change["state"] == "merged", &change["sha"]),
         };
         if !matches { return Err(conflict("Provider candidate does not match the board run")); }
-        if !merged { return Ok(false); }
-        if head != sha { return Err(conflict("Provider merged a different candidate head")); }
-        Ok(true)
+        let head = head.as_str().filter(|head| super::valid_sha(head)).ok_or_else(upstream)?;
+        Ok((merged, head))
+    }
+
+    pub(super) async fn current_open_head(&self, row: &BoardRequest) -> Result<Option<String>, ApiError> {
+        let change = self.read(row).await?;
+        let (merged, head) = self.identity(row, &change)?;
+        let open = match self { Self::Github(_) => change["state"] == "open", Self::Gitlab(_) => change["state"] == "opened" };
+        Ok((!merged && open).then(|| head.to_owned()))
     }
 
     pub(super) async fn ready(&self, row: &BoardRequest, sha: &str) -> Result<(), ApiError> {
         let change = self.read(row).await?;
+        self.identity(row, &change)?;
         match self {
             Self::Github(client) => {
                 if change["state"] != "open" || change["draft"] != false || change["head"]["sha"] != sha {
@@ -71,16 +91,35 @@ impl<'a> Connection<'a> {
         Ok(())
     }
 
-    pub(super) async fn merge(&self, row: &BoardRequest, sha: &str) -> Result<(), ApiError> {
+    pub(super) async fn merge(&self, row: &BoardRequest, sha: &str) -> Result<String, MergeFailure> {
         let result = match self {
             Self::Github(client) => client.board_request(Method::PUT, &format!("{}/merge", pull_path(row)),
-                Some(json!({"sha":sha,"merge_method":"merge"})), Some(row.binding_id)).await
-                .map(|value| value["merged"] == true).map_err(github_error),
-            Self::Gitlab(client) => client.merge_at_head(row.repository_id as u64, row.number as u64, sha, row.binding_id).await
-                .map(|value| value["state"] == "merged" && value["sha"] == sha).map_err(|_| upstream()),
+                Some(json!({"sha":sha,"merge_method":"merge"})), Some(row.binding_id)).await,
+            Self::Gitlab(client) => client.merge_at_head(row.repository_id as u64, row.number as u64, sha, row.binding_id).await,
         };
-        let error = match result { Ok(true) => return Ok(()), Ok(false) => upstream(), Err(error) => error };
-        if self.merged(row, sha).await? { Ok(()) } else { Err(error) }
+        match result {
+            Ok(value) if match self {
+                Self::Github(_) => value["merged"] == true,
+                Self::Gitlab(_) => value["state"] == "merged" && value["sha"] == sha,
+            } => {
+                let commit = match self {
+                    Self::Github(_) => value["sha"].as_str(),
+                    Self::Gitlab(_) => value["merge_commit_sha"].as_str().or_else(|| value["squash_commit_sha"].as_str()),
+                };
+                if let Some(commit) = commit.filter(|id| super::valid_sha(id)) { return Ok(commit.to_owned()); }
+                self.merged(row,sha).await.map_err(MergeFailure::Unknown)?
+                    .ok_or_else(|| MergeFailure::Unknown(upstream()))
+            },
+            Ok(value) if matches!(self, Self::Github(_)) && value["merged"] == false => Err(MergeFailure::Refused(conflict("Provider refused the candidate change"))),
+            Err(status) if status.is_client_error() && status != StatusCode::REQUEST_TIMEOUT => {
+                Err(MergeFailure::Refused(github_error(status)))
+            }
+            _ => match self.merged(row, sha).await {
+                Ok(Some(commit)) => Ok(commit),
+                Ok(None) => Err(MergeFailure::Unknown(upstream())),
+                Err(error) => Err(MergeFailure::Unknown(error)),
+            },
+        }
     }
 
     pub(super) async fn close_issue(&self, row: &BoardRequest, issue: u64) -> Result<(), ApiError> {

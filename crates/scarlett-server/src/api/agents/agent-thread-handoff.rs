@@ -88,7 +88,7 @@ pub(super) struct RunPermit {
     key: ThreadKey,
     run_id: String,
     epoch: u64,
-    cancellation: watch::Receiver<bool>,
+    cancellation: watch::Sender<bool>,
     acknowledged: watch::Sender<bool>,
 }
 
@@ -163,7 +163,7 @@ fn activate_run(
     starting: bool,
 ) -> Result<RunPermit, ThreadRunError> {
     let epoch = next_epoch()?;
-    let (cancel, cancellation) = watch::channel(false);
+    let (cancel, _) = watch::channel(false);
     let (acknowledged, ack_receiver) = watch::channel(false);
     let pending = channel.idle_pending.drain(..).collect::<Vec<_>>();
     channel.active_run = Some(ActiveRun {
@@ -171,7 +171,7 @@ fn activate_run(
         model: model.to_owned(),
         epoch,
         ticket,
-        cancel,
+        cancel: cancel.clone(),
         acknowledged: ack_receiver,
         inbox: super::inbox::Inbox {
             admitted: pending.len(),
@@ -184,7 +184,7 @@ fn activate_run(
         key,
         run_id: run_id.to_owned(),
         epoch,
-        cancellation,
+        cancellation: cancel,
         acknowledged,
     })
 }

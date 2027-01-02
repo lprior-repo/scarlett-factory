@@ -32,6 +32,7 @@ pub enum StructuredError {
     MissingConfig { provider: String, model: String },
     MissingApiKey { env: String, model: String },
     ProviderFailed,
+    FundingRefused,
     ProviderStatus(u16),
     InvalidResponse,
 }
@@ -64,6 +65,7 @@ impl fmt::Display for StructuredError {
                 "Could not find API key process.env.{env} for model id {model}"
             ),
             Self::ProviderFailed => f.write_str("Model provider request failed"),
+            Self::FundingRefused => f.write_str("Planner funding was refused"),
             Self::ProviderStatus(status) => write!(f, "Model provider returned HTTP {status}"),
             Self::InvalidResponse => f.write_str("Invalid response from model provider"),
         }
@@ -80,6 +82,23 @@ pub async fn structured_output_text(
     user: &str,
     schema: Value,
 ) -> Result<Option<String>, StructuredError> {
+    structured_output(model, system, user, schema, None).await
+}
+
+pub(crate) async fn funded_structured_output(
+    model: &str,
+    system: &str,
+    user: &str,
+    schema: Value,
+    funding: super::funded_http::CallFunding,
+) -> StructuredResult<Option<String>> {
+    structured_output(model, system, user, schema, Some(funding)).await
+}
+
+async fn structured_output(
+    model: &str, system: &str, user: &str, schema: Value,
+    funding: Option<super::funded_http::CallFunding>,
+) -> StructuredResult<Option<String>> {
     let (provider, model_id) = split_model_id(model)?;
     if provider == "scarlett" {
         return Err(StructuredError::RetiredProvider {
@@ -98,6 +117,10 @@ pub async fn structured_output_text(
         .ascii_serialization();
     let http = RigHttp::with_pool_scope_no_redirects(origin, "structured", &key, provider)
         .map_err(|_| StructuredError::ProviderFailed)?;
+    let http = match funding {
+        Some(funding) => http.with_funding(funding),
+        None => http,
+    };
     let schema = Schema::try_from(schema).map_err(|_| StructuredError::InvalidResponse)?;
     let request = CompletionRequest::new(UserContent::text(user)).messages([Message::system(system)]);
     let kind = ProviderTarget {
@@ -209,7 +232,11 @@ async fn complete(
     request: CompletionRequest,
     reject_chat_error: bool,
 ) -> StructuredResult<Option<String>> {
-    let mut wire = encode_request(provider, request.clone(), Mode::Unary, |_| {})
+    let mut wire = encode_request(provider, request.clone(), Mode::Unary, |body| {
+        if reject_chat_error {
+            flatten_system_messages(body);
+        }
+    })
         .map_err(|_| StructuredError::InvalidResponse)?;
     wire.headers
         .insert("user-agent".to_owned(), SCARLETT_USER_AGENT.to_owned());
@@ -227,6 +254,22 @@ async fn complete(
     visible_text(reply)
 }
 
+fn flatten_system_messages(body: &mut Value) {
+    let Some(messages) = body.get_mut("messages").and_then(Value::as_array_mut) else {
+        return;
+    };
+    for message in messages {
+        if message["role"] == "system"
+            && let Some(text) = message["content"].as_array().and_then(|parts| match parts.as_slice() {
+                [part] => part.get("text").and_then(Value::as_str),
+                _ => None,
+            })
+        {
+            message["content"] = Value::String(text.to_owned());
+        }
+    }
+}
+
 fn visible_text(reply: CompletionResponse) -> StructuredResult<Option<String>> {
     if reply.stop().is_failure() {
         return Err(StructuredError::InvalidResponse);
@@ -237,8 +280,9 @@ fn visible_text(reply: CompletionResponse) -> StructuredResult<Option<String>> {
 
 async fn send_receipt(http: &RigHttp, wire: &WireRequest) -> StructuredResult<RawReply> {
     let receipt = http
-        .send_raw(wire)
+        .send_raw_with_admission(wire)
         .await
+        .map_err(|_| StructuredError::FundingRefused)?
         .map_err(|_| StructuredError::ProviderFailed)?;
     if !(200..300).contains(&receipt.status) {
         return Err(StructuredError::ProviderStatus(receipt.status));

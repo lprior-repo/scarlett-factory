@@ -8,12 +8,89 @@ use serde_json::Value;
 use sqlx::PgPool;
 use sqlx::postgres::{PgListener, PgPoolOptions};
 
-use crate::memory::task_event_matches;
+use crate::domain::{BackgroundStatus, BackgroundTask};
 use crate::ports::*;
 use crate::postgres::PostgresStore;
 
 pub const BACKGROUND_TASK_CHANNEL: &str = "scarlett_background_tasks";
 const EVENT_CAPACITY: usize = 64;
+
+pub fn task_event(task: &BackgroundTask, kind: &str) -> Value {
+    let mut payload = serde_json::json!({
+        "taskId": task.id,
+        "toolName": task.tool_name,
+        "toolCallId": task.tool_call_id,
+        "agentId": task.agent_id,
+        "runId": task.run_id,
+        "threadId": task.thread_id,
+        "resourceId": task.resource_id,
+        "args": task.args,
+    });
+    match kind {
+        "background-task-running" => payload["startedAt"] = Value::from(task.started_at),
+        "background-task-resumed" => {
+            payload["resumeData"] = task.resume_data.clone().unwrap_or(Value::Null);
+            payload["suspendedAt"] = Value::from(task.resume_token.flatten());
+        }
+        "background-task-completed" => {
+            payload["result"] = task.result.clone().unwrap_or(Value::Null);
+            payload["completedAt"] = Value::from(task.completed_at);
+        }
+        "background-task-failed" => {
+            payload["error"] = task.error.clone().unwrap_or(Value::Null);
+            payload["completedAt"] = Value::from(task.completed_at);
+        }
+        "background-task-cancelled" => {
+            payload["completedAt"] = Value::from(task.completed_at);
+        }
+        "background-task-suspended" => {
+            payload["suspendPayload"] = task.suspend_payload.clone().unwrap_or(Value::Null);
+            payload["suspendedAt"] = Value::from(task.suspended_at);
+        }
+        _ => {}
+    }
+    serde_json::json!({"type":kind,"payload":payload})
+}
+
+pub fn snapshot_event(task: &BackgroundTask) -> Value {
+    let kind = if task.status == BackgroundStatus::Suspended {
+        "background-task-suspended"
+    } else {
+        "background-task-running"
+    };
+    task_event(task, kind)
+}
+
+fn event_field<'a>(event: &'a Value, field: &str) -> Option<&'a str> {
+    event
+        .pointer(&format!("/payload/{field}"))
+        .or_else(|| event.get(field))
+        .and_then(Value::as_str)
+}
+
+pub fn task_event_matches(event: &Value, filter: &TaskStreamFilter) -> bool {
+    filter
+        .task_id
+        .as_deref()
+        .is_none_or(|id| event_field(event, "taskId") == Some(id))
+        && filter
+            .agent_id
+            .as_deref()
+            .is_none_or(|id| event_field(event, "agentId") == Some(id))
+        && filter
+            .run_id
+            .as_deref()
+            .is_none_or(|id| event_field(event, "runId") == Some(id))
+        && filter
+            .thread_id
+            .as_deref()
+            .is_none_or(|id| event_field(event, "threadId") == Some(id))
+        && (filter.all_resources
+            || filter
+                .resource_id
+                .as_deref()
+                .is_none_or(|id| event_field(event, "resourceId") == Some(id)))
+}
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]

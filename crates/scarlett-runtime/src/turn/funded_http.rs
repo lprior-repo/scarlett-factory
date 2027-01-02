@@ -20,14 +20,18 @@ use std::task::{Context, Poll};
 use futures_util::Stream;
 use jiff::Timestamp;
 use serde_json::Value;
+use sha2::{Digest, Sha256};
+use std::sync::atomic::AtomicU32;
+use std::sync::Arc;
 use uuid::Uuid;
 
 use crate::memory::om::tokens::estimate_token_count;
 use crate::pg::cost_agent_calls::{
     AgentCallAuthorization, AgentCallCostContext, CallCost, actual_cost, begin_agent_call,
-    reservation_cost, settle_agent_call,
+    begin_positioned_agent_call, record_agent_rate_limit, reservation_cost, settle_agent_call,
 };
 use crate::pg::work_item_funding::FundingError;
+pub use crate::pg::cost_agent_calls::valid_run_id;
 use crate::providers::BillableTokens;
 use crate::turn::FactoryError;
 use crate::turn::provider::{BodyStream, WireRequest};
@@ -188,6 +192,12 @@ pub struct CallFunding {
     tier: String,
     provider: String,
     model: String,
+    position: Option<Arc<CallPosition>>,
+}
+
+struct CallPosition {
+    key: Sha256,
+    round: AtomicU32,
 }
 
 impl CallFunding {
@@ -212,9 +222,34 @@ impl CallFunding {
             tier: tier.into(),
             provider: provider.into(),
             model: model.into(),
+            position: None,
         };
         funding.context().validate()?;
         Ok(funding)
+    }
+
+    pub fn with_position(mut self, actor: &str, round: u32) -> Self {
+        let mut key = Sha256::new();
+        key.update(b"scarlett.agent-provider-position.v1");
+        key.update(self.project_id.as_bytes());
+        for part in [&self.org_id[..], actor, &self.run_id, &self.agent_id, &self.provider, &self.model] {
+            key.update((part.len() as u64).to_be_bytes());
+            key.update(part.as_bytes());
+        }
+        self.position = Some(Arc::new(CallPosition { key, round: AtomicU32::new(round) }));
+        self
+    }
+
+    pub(crate) fn round(&self) -> u32 {
+        self.position.as_ref().map_or(0, |p| p.round.load(Ordering::Relaxed))
+    }
+
+    pub(crate) fn advance(&self) -> Result<(), FactoryError> {
+        if let Some(position) = &self.position {
+            position.round.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |round| round.checked_add(1))
+                .map_err(|_| FactoryError::new("Agent provider call position exhausted"))?;
+        }
+        Ok(())
     }
 
     fn context(&self) -> AgentCallCostContext<'_> {
@@ -232,8 +267,23 @@ impl CallFunding {
 
     /// Reserves budget for one send, or returns the refusal before dispatch.
     pub async fn admit(&self, wire: &WireRequest) -> Result<Uuid, FactoryError> {
-        let cost = reservation_for(&self.model, wire);
-        match begin_agent_call(&self.pool, self.context(), cost, None).await {
+        let body = wire.body.to_string();
+        let cost = reservation_cost(&self.model, estimate_token_count(&body), None);
+        let authorization = match &self.position {
+            Some(position) => {
+                let mut key = position.key.clone();
+                key.update(self.round().to_be_bytes());
+                let mut id = [0; 16];
+                id.copy_from_slice(&key.finalize()[..16]);
+                let mut digest = Sha256::new();
+                digest.update((wire.path.len() as u64).to_be_bytes());
+                digest.update(wire.path.as_bytes());
+                digest.update(body.as_bytes());
+                begin_positioned_agent_call(&self.pool, self.context(), cost, Uuid::from_bytes(id), &digest.finalize().into()).await
+            }
+            None => begin_agent_call(&self.pool, self.context(), cost, None).await,
+        };
+        match authorization {
             Ok(AgentCallAuthorization::Reserved(reservation))
             | Ok(AgentCallAuthorization::PassThrough(reservation)) => Ok(reservation.call_id),
             Err(error) => Err(refusal(error)),
@@ -289,6 +339,11 @@ fn status_adjustment(status: u16, priced: Option<i64>) -> Option<i64> {
 pub(crate) fn refusal(error: FundingError) -> FactoryError {
     match error {
         FundingError::Database(error) => FactoryError::database(&error),
+        FundingError::TicketConflict => FactoryError::answered("Provider call position conflicts with a different request", Some(409)),
+        FundingError::CallAlreadyReserved { .. } => FactoryError::answered("Provider call already recorded; replay was refused", Some(409)),
+        FundingError::AgentGoalApprovalRequired { call_id, approval_id } => {
+            FactoryError::goal_approval(super::AgentGoalApproval { call_id, approval_id })
+        }
         error => FactoryError::new(error.to_string()),
     }
 }
@@ -398,6 +453,16 @@ impl Settlement {
             return;
         }
         self.spawn_settlement(actual_microusd);
+    }
+
+    pub(crate) async fn record_rate_limit(&self) -> Result<(), FactoryError> {
+        if self.funding.position.is_some() {
+            record_agent_rate_limit(&self.funding.pool, self.call_id).await.map_err(refusal)?;
+            self.done.store(true, Ordering::Release);
+        } else {
+            self.settle(Some(0));
+        }
+        Ok(())
     }
 
     fn spawn_settlement(&self, actual_microusd: Option<i64>) {
@@ -627,8 +692,8 @@ mod tests {
         assert_eq!(status_adjustment(503, Some(9_999)), Some(9_999));
     }
 
-    #[test]
-    fn streamed_success_without_usage_never_bills_zero() {
+    #[tokio::test]
+    async fn streamed_success_without_usage_never_bills_zero() {
         let funding = CallFunding {
             pool: sqlx::PgPool::connect_lazy("postgres://localhost/none")
                 .expect("lazy pool"),
@@ -639,6 +704,7 @@ mod tests {
             tier: "cheap".into(),
             provider: "test-provider".into(),
             model: "openai/gpt-5.4:fast".into(),
+            position: None,
         };
         assert_eq!(funding.stream_actual(200, None), None);
         assert_eq!(funding.stream_actual(0, None), None);

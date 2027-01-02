@@ -181,7 +181,7 @@ pub(super) async fn read_delta_scoped(
             };
             let count = usize::try_from(limit).map_err(|_| "invalid signal delta limit")?;
             let has_more = rows.len() > count;
-            let mut cursor = row.1.clone();
+            let mut cursor = row.1;
             let mut delivered = Vec::with_capacity(rows.len().min(count));
             for row in rows.into_iter().take(count) {
                 let Value::Object(mut row) = row else {
@@ -191,7 +191,11 @@ pub(super) async fn read_delta_scoped(
                     .get("xact")
                     .and_then(Value::as_str)
                     .ok_or("invalid delta xact")?;
-                cursor = xact.to_owned();
+                let id = row
+                    .get("cursor")
+                    .and_then(Value::as_str)
+                    .ok_or("invalid delta cursor id")?;
+                cursor = format!("{xact}:{id}");
                 delivered.push(row.shift_remove("item").ok_or("missing delta item")?);
             }
             Ok(delta_body(kind, &delivered, limit, has_more, cursor))

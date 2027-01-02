@@ -25,7 +25,7 @@ mod routes;
 mod tickets;
 #[path = "browser/viewer.rs"]
 mod viewer;
-pub(super) use routes::{close, session, stream, ticket};
+pub(super) use routes::{close, session, stream, stream_scope, ticket, ticketed_stream};
 #[cfg(not(test))]
 const START_TIMEOUT: Duration = Duration::from_secs(8);
 #[cfg(test)]
@@ -170,6 +170,11 @@ impl Runtime {
             viewers: Arc::new(tokio::sync::Semaphore::new(64)),
         }))
     }
+    #[cfg(test)]
+    pub(in crate::units) async fn expire_ticket(&self, ticket: &str) {
+        self.tickets.lock().await.expire(ticket);
+    }
+
     fn session_key(&self, mut scope: BrowserScope) -> BrowserScope {
         if self.shared {
             scope.thread_id = None;

@@ -35,6 +35,14 @@ pub async fn create_thread(
     scope: &MemoryScope,
     new: NewThread<'_>,
 ) -> Result<Option<Value>, MemoryError> {
+    Ok(create_thread_in(pool, scope, new).await?)
+}
+
+pub(crate) async fn create_thread_in<'e>(
+    executor: impl sqlx::PgExecutor<'e>,
+    scope: &MemoryScope,
+    new: NewThread<'_>,
+) -> sqlx::Result<Option<Value>> {
     let statement = format!(
         r#"INSERT INTO scarlett_threads (id,"resourceId",title,metadata,"createdAt","createdAtZ","updatedAt","updatedAtZ",org_id,project_id)
         VALUES ($1,$2,$3,$4,NOW(),NOW(),NOW(),NOW(),$5,$6)
@@ -42,15 +50,15 @@ pub async fn create_thread(
         WHERE scarlett_threads."resourceId"=EXCLUDED."resourceId" AND scarlett_threads.org_id=EXCLUDED.org_id AND scarlett_threads.project_id=EXCLUDED.project_id
         RETURNING {THREAD_JSON}"#
     );
-    Ok(sqlx::query_scalar::<_, Value>(&statement)
+    sqlx::query_scalar::<_, Value>(&statement)
         .bind(new.id)
         .bind(new.resource_id)
         .bind(new.title)
         .bind(new.metadata)
         .bind(scope.org_id())
         .bind(scope.project_id())
-        .fetch_optional(pool)
-        .await?)
+        .fetch_optional(executor)
+        .await
 }
 
 pub async fn get_thread_tx(

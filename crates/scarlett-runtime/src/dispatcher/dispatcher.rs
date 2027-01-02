@@ -1,5 +1,5 @@
 use crate::pg::factory_dispatch_cycle::{
-    ClaimScope, CycleClaims, CycleLease, claim_scoped_cycle, cycle_delay_ms,
+    ClaimAudience, ClaimScope, CycleClaims, CycleLease, claim_cycle_for, cycle_delay_ms,
 };
 use scarlett_core::contracts::factory_dispatch_cycle::{Cycle, Slot};
 use scarlett_core::contracts::factory_dispatch_policy::DispatchLimits;
@@ -18,7 +18,7 @@ pub struct Dispatcher {
     limits: DispatchLimits,
     ledger: SlotsLedger,
     loop_state: DispatchLoop,
-    supported_org: Option<String>,
+    supported_only: bool,
     pause: DispatchPause,
 }
 
@@ -43,7 +43,7 @@ impl Dispatcher {
             limits,
             ledger,
             loop_state: DispatchLoop::default(),
-            supported_org: None,
+            supported_only: false,
             pause: DispatchPause::disabled(),
         }
     }
@@ -53,11 +53,11 @@ impl Dispatcher {
     }
 
     pub fn supported_claims_enabled(&self) -> bool {
-        self.supported_org.is_some()
+        self.supported_only
     }
 
-    pub fn with_supported_claims(mut self, org_id: impl Into<String>) -> Self {
-        self.supported_org = Some(org_id.into());
+    pub fn with_supported_claims(mut self) -> Self {
+        self.supported_only = true;
         self
     }
 
@@ -119,12 +119,12 @@ impl Dispatcher {
             sqlx::Error::Protocol("could not reserve dispatcher claim slots".to_owned())
         })?;
         let in_use = reservation.in_use();
-        let claims = claim_scoped_cycle(
+        let claims = claim_cycle_for(
             &self.pool,
             self.cycle_lease(now_ms),
             in_use,
             self.limits,
-            self.supported_org.as_deref(),
+            if self.supported_only { ClaimAudience::Supported } else { ClaimAudience::Unfiltered },
             scope,
         )
         .await?;

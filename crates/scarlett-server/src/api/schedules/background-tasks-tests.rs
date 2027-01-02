@@ -559,6 +559,15 @@ async fn background_task_reads_and_continuations_reject_foreign_projects() -> Te
         None,
     )
     .await?;
+    let refusal = json_response(response, StatusCode::FORBIDDEN).await?;
+    assert_eq!(refusal["error"], "Access denied: authenticated resourceId is empty");
+    let response = request(
+        &router,
+        Method::GET,
+        "/api/background-tasks/stream?taskId=cancelled",
+        None,
+    )
+    .await?;
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(get(&router, path, StatusCode::OK).await?, before);
     let foreign = Request::builder()

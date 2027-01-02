@@ -1,5 +1,5 @@
 use super::*;
-use crate::units::contract::agent_api::stored_scope::test_support::{ORG, PROJECT};
+use crate::units::contract::agent_api::stored_scope::test_support::PROJECT;
 
 #[tokio::test]
 async fn context_version_selects_stored_configuration() -> Result<(), Box<dyn Error>> {
@@ -7,7 +7,7 @@ async fn context_version_selects_stored_configuration() -> Result<(), Box<dyn Er
     let (router, pool) = fixture(&db).await?;
     seed(&pool).await?;
     sqlx::query(r#"INSERT INTO scarlett_agent_versions (id,"agentId","versionNumber",name,instructions,model,"createdAt",org_id,project_id) VALUES ('ver-context-selected','stored-native-agent',2,'Selected agent','Use the context revision',$1,now(),$2,$3)"#)
-        .bind(json!({"provider":"openai","name":PUBLIC_MODEL})).bind(ORG).bind(PROJECT).execute(&pool).await?;
+        .bind(json!({"provider":"openai","name":PUBLIC_MODEL})).bind("local").bind(PROJECT).execute(&pool).await?;
     let provider = Loopback::start().await?;
     let router = provider.router(router);
     let (status, response) = generate(&router, "stored-native-agent", json!({
@@ -16,7 +16,7 @@ async fn context_version_selects_stored_configuration() -> Result<(), Box<dyn Er
     assert_eq!(status, StatusCode::NOT_FOUND, "{response}");
     assert!(provider.requests().is_empty());
     sqlx::query(r#"UPDATE scarlett_agents SET "activeVersionId"='ver-context-selected' WHERE id='stored-native-agent' AND org_id=$1 AND project_id=$2"#)
-        .bind(ORG).bind(PROJECT).execute(&pool).await?;
+        .bind("local").bind(PROJECT).execute(&pool).await?;
     let (status, response) = generate(&router, "stored-native-agent", json!({
         "requestContext":{"agentVersionId":"ver-context-selected"}
     })).await?;
@@ -29,9 +29,9 @@ async fn context_version_selects_stored_configuration() -> Result<(), Box<dyn Er
     assert!(!requests[0].to_string().contains(INSTRUCTIONS));
     let other_project = uuid::Uuid::new_v4();
     sqlx::query("INSERT INTO projects (id, org_id, created_by, name, created_at, updated_at) VALUES ($1,$2,'local','Other project',now(),now())")
-        .bind(other_project).bind(ORG).execute(&pool).await?;
+        .bind(other_project).bind("local").execute(&pool).await?;
     sqlx::query(r#"UPDATE scarlett_agent_versions SET project_id=$1 WHERE id='ver-context-selected' AND org_id=$2 AND project_id=$3"#)
-        .bind(other_project).bind(ORG).bind(PROJECT).execute(&pool).await?;
+        .bind(other_project).bind("local").bind(PROJECT).execute(&pool).await?;
     let (status, _) = generate(&router, "stored-native-agent", json!({
         "requestContext":{"agentVersionId":"ver-context-selected"}
     })).await?;
@@ -52,7 +52,7 @@ async fn stored_context_is_checked_before_dispatch() -> Result<(), Box<dyn Error
     sqlx::query(r#"UPDATE scarlett_agent_versions SET "requestContextSchema"=$1
         WHERE id='ver-stored-native' AND org_id=$2 AND project_id=$3"#)
         .bind(schema)
-        .bind(ORG)
+        .bind("local")
         .bind(PROJECT)
         .execute(&pool)
         .await?;

@@ -10,6 +10,8 @@ use super::oauth_device_openai as openai;
 use super::oauth_device_xai as xai;
 
 pub(super) static CLIENT: LazyLock<reqwest::Client> = LazyLock::new(reqwest::Client::new);
+const MAX_DEVICE_BODY_BYTES: usize = 64 * 1024;
+const DEVICE_BODY_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Device {
@@ -73,11 +75,20 @@ pub(super) async fn send(request: reqwest::RequestBuilder) -> Result<reqwest::Re
     })
 }
 
+pub(super) async fn read_body(response: reqwest::Response) -> Result<bytes::Bytes, String> {
+    use scarlett_runtime::turn::rig_http::{BoundedError, read_bounded};
+
+    read_bounded(response, MAX_DEVICE_BODY_BYTES, DEVICE_BODY_TIMEOUT).await.map_err(|error| {
+        match error {
+            BoundedError::Oversize { .. } => "Device authorization response is too large".to_owned(),
+            BoundedError::Timeout(_) => "The operation was aborted due to timeout".to_owned(),
+            _ => "fetch failed".to_owned(),
+        }
+    })
+}
+
 pub(super) async fn read_json(response: reqwest::Response) -> Result<Value, String> {
-    let bytes = response
-        .bytes()
-        .await
-        .map_err(|_| "fetch failed".to_owned())?;
+    let bytes = read_body(response).await?;
     serde_json::from_slice(&bytes).map_err(|error| error.to_string())
 }
 

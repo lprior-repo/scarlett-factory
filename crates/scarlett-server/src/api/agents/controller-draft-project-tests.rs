@@ -360,6 +360,30 @@ async fn omitted_project_creates_only_the_thread() -> TestResult {
 }
 
 #[tokio::test]
+async fn scoped_personal_creation_refuses_foreign_project_and_private_owner() -> TestResult {
+    let mounted = Mounted::start().await?;
+    let session = "scoped-personal-session";
+    let (status, created) = mounted.create(session, session, None).await?;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    let foreign = json!({"sessionId":session,"threadId":"foreign-thread","resourceId":"local"});
+    let (status, denied) = mounted.request_in_project(Method::POST,
+        "/api/agent-controller/code/sessions", Body::from(foreign.to_string()), SECOND).await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{denied}");
+    assert_eq!(denied, json!({"error":"Session not found"}));
+    assert_eq!(mounted.thread_resource("foreign-thread").await?, None);
+    sqlx::query("UPDATE source_control_sessions SET visibility='private', user_id='other-user' WHERE session_id='existing-project-session'")
+        .execute(&mounted.pool).await?;
+    let (status, denied) = mounted.create("existing-project-session", "private-thread", None).await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{denied}");
+    assert_eq!(denied, json!({"error":"Session not found"}));
+    assert_eq!(mounted.thread_resource("private-thread").await?, None);
+    let (status, overview) = mounted.request(Method::GET, &format!("/api/agent-controller/code/sessions/{session}"), Body::empty()).await?;
+    assert_eq!(status, StatusCode::OK, "{overview}");
+    assert_eq!(overview["threadId"], session);
+    Ok(())
+}
+
+#[tokio::test]
 async fn rejects_unavailable_projects_without_committing_either_row() -> TestResult {
     let mounted = Mounted::start().await?;
     for (session, project) in [
@@ -409,7 +433,7 @@ async fn rejects_session_and_branch_conflicts_without_committing_a_thread() -> T
             existing,
             "draft-new-for-conflict",
             json!(SECOND),
-            StatusCode::CONFLICT,
+            StatusCode::NOT_FOUND,
         )
         .await?;
 
@@ -426,7 +450,7 @@ async fn rejects_session_and_branch_conflicts_without_committing_a_thread() -> T
             existing,
             "draft-no-live-rebind",
             json!(SECOND),
-            StatusCode::CONFLICT,
+            StatusCode::NOT_FOUND,
         )
         .await?;
 

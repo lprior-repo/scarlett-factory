@@ -166,7 +166,8 @@ impl WorkspaceRegistration {
         self: Arc<Self>,
         pool: &PgPool,
         scope: &WorkspaceScope,
-        operation: impl FnOnce(SessionGit<'_>, &str, &str, &str) -> T + Send + 'static,
+        integrations: &'static [&'static str],
+        operation: impl FnOnce(SessionGit<'_>, &str, &str, &str, &str, &str) -> T + Send + 'static,
     ) -> Result<Option<T>, ReadError> {
         if self.binding.owner_id != scope.user_id()
             || self
@@ -178,20 +179,20 @@ impl WorkspaceRegistration {
             return Ok(None);
         }
         let row = self.binding.row_id;
-        let Some(escrow) = self.acquire(pool, &["github"], scope, READS_PER_CHECKOUT)? else {
+        let Some(escrow) = self.acquire(pool, integrations, scope, READS_PER_CHECKOUT)? else {
             return Ok(None);
         };
         let runtime = tokio::runtime::Handle::current();
         tokio::task::spawn_blocking(move || {
             escrow.run_owned(&runtime, |checkout, lease| {
-                let (branch, installation, repository) = runtime.block_on(sqlx::query_as::<_, (String, String, String)>(
-                    "SELECT s.branch, i.external_id, r.external_id FROM source_control_sessions s \
+                let (branch, installation, repository, connection, installation_row) = runtime.block_on(sqlx::query_as::<_, (String, String, String, String, String)>(
+                    "SELECT s.branch, i.external_id, r.external_id, l.connection_id, i.id::text FROM source_control_sessions s \
                      JOIN factory_project_repositories l ON l.id::text = s.project_repository_id \
                      JOIN source_control_repositories r ON r.id::text = l.repository_id \
                      JOIN source_control_installations i ON i.id::text = r.installation_id \
                      WHERE s.id = $1::uuid"
                 ).bind(row.to_string()).fetch_one(&mut **lease))?;
-                Ok(operation(SessionGit(checkout), &branch, &installation, &repository))
+                Ok(operation(SessionGit(checkout), &branch, &installation, &repository, &connection, &installation_row))
             })
         }).await?
     }

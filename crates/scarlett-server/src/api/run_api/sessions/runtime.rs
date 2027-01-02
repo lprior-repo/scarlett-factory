@@ -858,7 +858,7 @@ async fn forward(
     }
 }
 
-pub async fn replay(
+async fn replay(
     scope: &Scope,
     session_id: &Ulid,
     turn_id: Option<&Ulid>,

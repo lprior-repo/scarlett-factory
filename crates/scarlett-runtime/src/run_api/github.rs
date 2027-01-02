@@ -85,7 +85,7 @@ pub enum GithubError {
 const MAX_BODY_BYTES: usize = 4 * 1024 * 1024;
 const MAX_PAGES: usize = 10;
 const PAGE_SIZE: usize = 100;
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub trait GithubClient: Send + Sync + 'static {
     fn pull_request(
@@ -94,6 +94,9 @@ pub trait GithubClient: Send + Sync + 'static {
         repo: &str,
         number: u64,
     ) -> impl Future<Output = Result<PullRequestDetails, GithubError>> + Send;
+    fn check_integration(
+        &self, owner: &str, repo: &str, number: u64, candidate: &PullRequestDetails,
+    ) -> impl Future<Output = Result<bool, GithubError>> + Send;
     fn merge_pull_request(
         &self,
         owner: &str,
@@ -155,10 +158,6 @@ impl fmt::Debug for ReqwestGithubClient {
 }
 
 impl ReqwestGithubClient {
-    pub fn new(base_url: impl Into<String>, bearer_token: impl Into<String>) -> Self {
-        Self::with_client(reqwest::Client::new(), base_url, bearer_token)
-    }
-
     pub fn with_client(
         client: reqwest::Client,
         base_url: impl Into<String>,
@@ -245,6 +244,36 @@ impl GithubClient for ReqwestGithubClient {
                     .await?;
             let wire: GithubPullRequest = decode(response).await?;
             Ok(wire.into_details())
+        }
+    }
+
+    fn check_integration(
+        &self, owner: &str, repo: &str, number: u64, candidate: &PullRequestDetails,
+    ) -> impl Future<Output = Result<bool, GithubError>> + Send {
+        async move {
+            self.check_target(owner, repo, Some(number))?;
+            let (Some(head), Some(test_merge)) = (&candidate.head_sha, &candidate.merge_commit_sha) else {
+                return Ok(false);
+            };
+            if ![head, test_merge].into_iter().all(|sha| full_commit_id(sha)) {
+                return Ok(false);
+            }
+            let mut branch = String::new();
+            extend_ref_path(&mut branch, &candidate.base_branch);
+            let root = format!("/repos/{owner}/{repo}");
+            let base = self.merge_evidence(format!("{root}/git/ref/heads/{branch}")).await?;
+            let parents = self.merge_evidence(format!("{root}/git/commits/{test_merge}")).await?;
+            let Some(base_sha) = base["object"]["sha"].as_str().filter(|sha| full_commit_id(sha)) else {
+                return Ok(false);
+            };
+            let parent_pair = parents["parents"].as_array().is_some_and(|parents| {
+                matches!(parents.as_slice(), [base, tip] if base["sha"] == base_sha && tip["sha"] == head.as_str())
+            });
+            if !parent_pair { return Ok(false); }
+            let commit = format!("{root}/commits/{test_merge}");
+            let checks = self.merge_evidence(format!("{commit}/check-runs?filter=latest&per_page=100")).await?;
+            let statuses = self.merge_evidence(format!("{commit}/status?per_page=1")).await?;
+            Ok(integration_checks_pass(&checks, &statuses))
         }
     }
 
@@ -448,6 +477,36 @@ impl GithubPullRequest {
             mergeable: self.mergeable,
         }
     }
+}
+
+impl ReqwestGithubClient {
+    async fn merge_evidence(&self, path: String) -> Result<serde_json::Value, GithubError> {
+        decode(send(self.request(Method::GET, path)).await?).await
+    }
+}
+
+fn extend_ref_path(path: &mut String, branch: &str) {
+    use std::fmt::Write;
+    for byte in branch.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'/') {
+            path.push(char::from(byte));
+        } else {
+            let _ = write!(path, "%{byte:02X}");
+        }
+    }
+}
+
+pub(super) fn full_commit_id(value: &str) -> bool {
+    matches!(value.len(), 40 | 64) && value.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+fn integration_checks_pass(checks: &serde_json::Value, statuses: &serde_json::Value) -> bool {
+    let (Some(total), Some(runs), Some(contexts)) = (
+        checks["total_count"].as_u64(), checks["check_runs"].as_array(), statuses["total_count"].as_u64(),
+    ) else { return false; };
+    (total > 0 || contexts > 0) && total <= 100 && total == runs.len() as u64
+        && (contexts == 0 || statuses["state"] == "success")
+        && runs.iter().all(|run| run["status"] == "completed" && run["conclusion"] == "success")
 }
 
 fn with_json(request: RequestBuilder, body: serde_json::Value) -> RequestBuilder {

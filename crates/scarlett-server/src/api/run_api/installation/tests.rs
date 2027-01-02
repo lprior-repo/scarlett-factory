@@ -481,7 +481,7 @@ async fn finish_validates_steps_returns_dev_token_and_closes_every_route() -> Te
     complete_steps(&fixture.app).await?;
     let (status, _, body) =
         request(&fixture.app, Method::POST, "/install/finish", None, true).await?;
-    assert_eq!(status, StatusCode::ACCEPTED);
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
     assert_eq!(body["status"], "completing");
     assert_eq!(body["restart_url"], "https://example.com");
     assert!(body["dev_token"].as_str().is_some_and(|token| {
@@ -699,7 +699,7 @@ async fn finish_persists_s3_configuration_without_plaintext_credentials() -> Tes
     assert_eq!(status, StatusCode::NO_CONTENT);
     let (status, _, body) =
         request(&fixture.app, Method::POST, "/install/finish", None, true).await?;
-    assert_eq!(status, StatusCode::ACCEPTED);
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
     assert_eq!(body["status"], "completing");
     assert_eq!(body["restart_url"], "https://example.com");
     assert!(!body.to_string().contains(AWS_SECRET));
@@ -822,7 +822,8 @@ async fn existing_project_without_session_row_never_reopens_install() -> TestRes
         (Method::POST, "/install/finish"),
         (Method::PUT, "/install/server"),
     ] {
-        let (status, _, _) = request(&fixture.app, method.clone(), path, None, true).await?;
+        let body = (method == Method::PUT).then(|| json!({"canonical_url":"http://localhost"}));
+        let (status, _, _) = request(&fixture.app, method.clone(), path, body, true).await?;
         assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
     }
     let sessions: i64 = sqlx::query_scalar(
@@ -941,7 +942,8 @@ async fn database_failure_during_admission_never_serves_install() -> TestResult 
         (Method::POST, "/install/finish"),
         (Method::PUT, "/install/server"),
     ] {
-        let (status, _, _) = request(&fixture.app, method.clone(), path, None, true).await?;
+        let body = (method == Method::PUT).then(|| json!({"canonical_url":"http://localhost"}));
+        let (status, _, _) = request(&fixture.app, method.clone(), path, body, true).await?;
         assert_eq!(
             status,
             StatusCode::INTERNAL_SERVER_ERROR,

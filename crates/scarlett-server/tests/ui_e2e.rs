@@ -25,6 +25,15 @@ mod failures;
 mod forms;
 #[path = "ui_e2e/install.rs"]
 mod install;
+#[cfg(target_os = "linux")]
+#[path = "ui_e2e/factory_journey.rs"]
+mod factory_journey;
+#[cfg(target_os = "linux")]
+#[path = "ui_e2e/factory_journey_github.rs"]
+mod factory_journey_github;
+#[cfg(target_os = "linux")]
+#[path = "ui_e2e/factory_journey_verifier.rs"]
+mod factory_journey_verifier;
 #[path = "ui_e2e/journeys.rs"]
 mod journeys;
 #[path = "ui_e2e/kit.rs"]
@@ -197,6 +206,8 @@ macro_rules! browser_case {
         }
     };
 }
+
+browser_case!(journey_denied_tool_call_is_not_executed, journeys::reject_tool);
 
 browser_case!(
     datasets_create_edit_items_and_delete_item,

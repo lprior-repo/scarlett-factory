@@ -265,7 +265,8 @@ async fn protected_registry_enforces_operator_token_origin_and_read_only_on_both
     let fx = fixture().await?;
     let router = mount(
         router_for(&fx).await?,
-        Settings::new(Some(TOKEN), ORIGIN, None, true, false),
+        Settings::new(Some(TOKEN), ORIGIN, None, true, false)
+            .and_then(|settings| settings.with_operator_project(Some(PROJECT))),
     );
     for (method, path) in [
         (Method::GET, "/api/mcp/v0/servers"),
@@ -365,7 +366,8 @@ async fn protected_registry_enforces_operator_token_origin_and_read_only_on_both
             if expected == 200 {
                 let body: Value =
                     serde_json::from_slice(&to_bytes(response.into_body(), 1_048_576).await?)?;
-                assert_eq!(body["result"]["structuredContent"]["name"], "Code Agent");
+                assert_eq!(body["result"]["isError"], false, "{body}");
+                assert_eq!(body["result"]["structuredContent"]["name"], "Code Agent", "{body}");
             }
         }
     }

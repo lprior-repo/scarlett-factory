@@ -52,7 +52,7 @@ async fn scoped_thread_abort_flags_lease_without_legacy_lookup() -> TestResult {
     )
     .await?;
     assert!(
-        !abort_thread_scoped(
+        abort_thread_scoped(
             9951,
             ("abort-org", project_id),
             "agent-scoped-abort",
@@ -111,8 +111,9 @@ async fn scoped_run_abort_flags_only_matching_authenticated_scope() -> TestResul
             "run-scoped-target",
         )
         .await.unwrap(),
-        None
+        Some(true)
     );
+    assert_eq!(abort_run_scoped(9952, ("unrelated-abort-org", project_id), "agent-scoped-run-abort", "run-scoped-target").await, Ok(None));
     let rows: Vec<(String, bool)> = sqlx::query_as(
         "SELECT org_id, abort_requested FROM public.scarlett_agent_thread_leases \
          WHERE agent_id=$1 AND run_id=$2 ORDER BY org_id",

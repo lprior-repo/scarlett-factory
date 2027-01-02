@@ -53,6 +53,8 @@ impl Fixture {
         owner::install(&pool).await?;
         for migration in [
             include_str!("../../../../../../migrations/0100-api-runs.sql"),
+            include_str!("../../../../../../migrations/0130-api-blobs.sql"),
+            include_str!("../../../../../../migrations/0255-api-run-changes.sql"),
             include_str!("../../../../../../migrations/0552-run-pairing.sql"),
             include_str!("../../../../../../migrations/0370-api-run-control.sql"),
             include_str!("../../../../../../migrations/0456-run-admission.sql"),
@@ -171,12 +173,10 @@ impl Fixture {
     }
 }
 
-#[tokio::test]
-async fn pairing_routes_send_once_per_client_message_to_live_stage() -> TestResult {
+async fn live_pair_stage(fixture: &Fixture) -> Result<(Run, scarlett_runtime::flow::store::types::StepClaim), Box<dyn Error>> {
     use scarlett_runtime::api_runs::control::{Actor, Command, ControlStore, RunId as ControlRunId, Scope as ControlScope};
     use scarlett_runtime::api_runs::pg_control::PgControlStore;
     use scarlett_runtime::flow::{owner::{Owner, StandardPolicy}, store::steps};
-    let fixture = Fixture::new().await?;
     let scope = fixture.scope()?;
     sqlx::query("INSERT INTO flow.budget(project_id,ceiling) VALUES($1,1000) ON CONFLICT DO NOTHING")
         .bind(scope.project()).execute(&fixture.pool).await?;
@@ -190,46 +190,87 @@ async fn pairing_routes_send_once_per_client_message_to_live_stage() -> TestResu
     let shard: i16 = sqlx::query_scalar("SELECT shard FROM flow.run WHERE run_id=$1").bind(run.id).fetch_one(&fixture.pool).await?;
     let mut owner = Owner::new(fixture.pool.clone(), "pair-owner".into(), "pair-machine".into(), StandardPolicy { model_cost:50, ..StandardPolicy::default() });
     assert!(owner.claim(shard).await?);
-    let mut claimed = false;
     for _ in 0..8 {
         owner.tick().await?;
-        if steps::claim(&fixture.pool, "model", "pair-machine", "pair-worker", 30_000).await?.is_some() { claimed = true; break; }
+        if let Some(claim) = steps::claim(&fixture.pool, "model", "pair-machine", "pair-worker", 30_000).await? {
+            assert_eq!(claim.key.run_id, run.id);
+            return Ok((run, claim));
+        }
     }
-    assert!(claimed);
+    Err("model stage did not start".into())
+}
+
+#[tokio::test]
+async fn pairing_routes_send_once_per_client_message_to_live_stage() -> TestResult {
+    use scarlett_runtime::flow::store::steps;
+
+    let fixture = Fixture::new().await?;
+    let (run, claim) = live_pair_stage(&fixture).await?;
     let base = format!("/api/v1/runs/{}/pair", id(&run));
     let status = expect(&fixture, Method::GET, &base, None, StatusCode::OK).await?;
-    let stage = status["targets"][0]["stage_id"].as_str().ok_or("no target")?;
-    let pair = expect(&fixture, Method::POST, &base, Some(json!({"stage_id":stage})), StatusCode::OK).await?;
+    assert_eq!(status["current_pair"], Value::Null);
+    assert_eq!(status["targets"], json!([{"stage_id":"writer@1", "node_label":"writer"}]));
+    let stage = json!({"stage_id":"writer@1"});
+    let pair = expect(&fixture, Method::POST, &base, Some(stage.clone()), StatusCode::OK).await?;
+    expect(&fixture, Method::POST, &base, Some(stage), StatusCode::CONFLICT).await?;
     let path = format!("{base}/{}", pair["pair_id"].as_str().ok_or("no pair")?);
+    assert_eq!(expect(&fixture, Method::GET, &path, None, StatusCode::OK).await?, pair);
+    let messages = format!("{path}/messages");
     let body = json!({"text":"repeat","client_message_id":"one"});
-    let first = expect(&fixture, Method::POST, &format!("{path}/messages"), Some(body.clone()), StatusCode::ACCEPTED).await?;
-    let retry = expect(&fixture, Method::POST, &format!("{path}/messages"), Some(body), StatusCode::ACCEPTED).await?;
+    let first = expect(&fixture, Method::POST, &messages, Some(body.clone()), StatusCode::ACCEPTED).await?;
+    let retry = expect(&fixture, Method::POST, &messages, Some(body.clone()), StatusCode::ACCEPTED).await?;
     assert_eq!(first, retry);
-    let second = expect(&fixture, Method::POST, &format!("{path}/messages"), Some(json!({"text":"repeat","client_message_id":"two"})), StatusCode::ACCEPTED).await?;
-    assert_ne!(first["message_id"], second["message_id"]);
-    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM flow.run_signal WHERE run_id=$1 AND kind='steer'").bind(run.id).fetch_one(&fixture.pool).await?;
-    assert_eq!(count, 2);
-    assert_eq!(expect(&fixture, Method::DELETE, &path, None, StatusCode::OK).await?["status"], "ended");
-    expect(&fixture, Method::POST, &format!("{path}/messages"), Some(json!({"text":"late"})), StatusCode::CONFLICT).await?;
+    expect(&fixture, Method::POST, &messages, Some(json!({"text":"other","client_message_id":"one"})), StatusCode::CONFLICT).await?;
+    expect(&fixture, Method::POST, &messages, Some(json!({"text":"\0"})), StatusCode::BAD_REQUEST).await?;
+    let second = expect(&fixture, Method::POST, &messages, Some(json!({"text":"repeat","client_message_id":"two"})), StatusCode::ACCEPTED).await?;
+    let pending = steps::pending_steer(&fixture.pool, &claim, 8).await?;
+    let queued = pending.iter().map(|signal| (native_id(signal.command_id), signal.node.as_str(), signal.text.as_str())).collect::<Vec<_>>();
+    let first_id = first["message_id"].as_str().ok_or("no first message id")?;
+    let second_id = second["message_id"].as_str().ok_or("no second message id")?;
+    assert_ne!(first_id, second_id);
+    assert_eq!(queued.len(), 2);
+    assert!(queued.iter().any(|(id, node, text)| id == first_id && *node == "writer" && *text == "repeat"));
+    assert!(queued.iter().any(|(id, node, text)| id == second_id && *node == "writer" && *text == "repeat"));
+    let ended = expect(&fixture, Method::DELETE, &path, None, StatusCode::OK).await?;
+    assert_eq!(ended["status"], "ended");
+    assert!(ended["ended_at"].is_string());
+    assert_eq!(expect(&fixture, Method::GET, &path, None, StatusCode::OK).await?, ended);
+    assert_eq!(expect(&fixture, Method::GET, &base, None, StatusCode::OK).await?["current_pair"], Value::Null);
+    expect(&fixture, Method::DELETE, &path, None, StatusCode::CONFLICT).await?;
+    expect(&fixture, Method::POST, &messages, Some(json!({"text":"late"})), StatusCode::CONFLICT).await?;
+    assert_eq!(expect(&fixture, Method::POST, &messages, Some(body), StatusCode::ACCEPTED).await?, first);
     Ok(())
 }
 
 #[tokio::test]
 async fn pairing_routes_scope_records_and_expose_incomplete_transcripts() -> TestResult {
     let fixture = Fixture::new().await?;
-    let run = fixture.start("pair-route", "Pair").await?;
-    let pair = Uuid::new_v4();
-    let pair_id = native_id(pair);
-    sqlx::query("INSERT INTO public.scarlett_run_pairs (pair_id,org,project_id,run_id,stage_id,node_label,node,execution,firing,attempt,status) VALUES($1,'acme',$2,$3,'writer@1','Writer','writer',0,1,0,'active')")
-        .bind(pair).bind(fixture.project.to_string()).bind(run.id).execute(&fixture.pool).await?;
-    let root = format!("/api/v1/runs/{}/pair/{pair_id}", id(&run));
-    let record = expect(&fixture, Method::GET, &root, None, StatusCode::OK).await?;
-    assert_eq!(record["pair_id"], pair_id);
-    assert_eq!(record["target"]["stage_id"], "writer@1");
-    let transcript = expect(&fixture, Method::GET, &format!("{root}/transcript"), None, StatusCode::OK).await?;
-    assert_eq!(transcript["meta"]["complete"], false);
-    expect(&fixture, Method::GET, &format!("{root}/transcript?limit=0"), None, StatusCode::BAD_REQUEST).await?;
+    let (run, _) = live_pair_stage(&fixture).await?;
+    let base = format!("/api/v1/runs/{}/pair", id(&run));
+    let pair = expect(&fixture, Method::POST, &base, Some(json!({"stage_id":"writer@1"})), StatusCode::OK).await?;
+    let pair_id = pair["pair_id"].as_str().ok_or("no pair id")?;
+    let root = format!("{base}/{pair_id}");
+    let sent = expect(&fixture, Method::POST, &format!("{root}/messages"), Some(json!({"text":"Review the flags"})), StatusCode::ACCEPTED).await?;
+    let transcript = format!("{root}/transcript");
+    let page = expect(&fixture, Method::GET, &format!("{transcript}?limit=1"), None, StatusCode::OK).await?;
+    assert_eq!(page["meta"]["complete"], false);
+    assert_eq!(page["meta"]["has_more"], true);
+    assert_eq!(page["data"].as_array().map(Vec::len), Some(1));
+    assert_eq!(page["data"][0]["system_message_kind"], "human_joined");
+    let next = page["meta"]["next_since_seq"].as_i64().ok_or("no cursor")?;
+    let page = expect(&fixture, Method::GET, &format!("{transcript}?since_seq={next}"), None, StatusCode::OK).await?;
+    assert_eq!(page["data"].as_array().map(Vec::len), Some(1));
+    assert_eq!(page["data"][0]["message_id"], sent["message_id"]);
+    assert_eq!(page["data"][0]["text"], "Review the flags");
+    assert_eq!(page["meta"]["has_more"], false);
+    expect(&fixture, Method::GET, &format!("{transcript}?limit=0"), None, StatusCode::BAD_REQUEST).await?;
     expect(&fixture, Method::GET, &format!("/api/v1/runs/{ABSENT}/pair/{pair_id}"), None, StatusCode::NOT_FOUND).await?;
+    fixture.succeed(run.id).await?;
+    let failed = expect(&fixture, Method::GET, &root, None, StatusCode::OK).await?;
+    assert_eq!(failed["status"], "failed");
+    assert!(failed["failure_reason"].is_string());
+    assert_eq!(expect(&fixture, Method::GET, &base, None, StatusCode::OK).await?["current_pair"], Value::Null);
+    expect(&fixture, Method::DELETE, &root, None, StatusCode::CONFLICT).await?;
     Ok(())
 }
 
@@ -241,7 +282,6 @@ async fn seed_graph(fixture: &Fixture, run: &Run) -> Result<(), Box<dyn Error>> 
         include_str!("../../../../../../migrations/0120-api-workflow-versions.sql"),
         include_str!("../../../../../../migrations/0537-run-definition-models.sql"),
         include_str!("../../../../../../migrations/0130-api-blobs.sql"),
-        include_str!("../../../../../../migrations/0255-api-run-changes.sql"),
     ] {
         sqlx::raw_sql(migration).execute(&fixture.pool).await?;
     }
@@ -362,6 +402,7 @@ async fn mounted_context_window_returns_project_scoped_stage_state() -> TestResu
     scarlett_runtime::flow::owner::release(
         &mut tx, &fixture.project.to_string(), run.id,
         scarlett_runtime::flow::owner::HoldReason::Submitted,
+        &scarlett_runtime::api_runs::control::Actor::User("user".into()),
     ).await?;
     tx.commit().await?;
     let shard: i16 = sqlx::query_scalar("SELECT shard FROM flow.run WHERE project_id = $1 AND run_id = $2")

@@ -46,12 +46,8 @@ fn parse_include(raw: &str) -> Result<Vec<Include>, ()> {
         let mut previous = 0usize;
         let mut next = 0usize;
         for (key, count) in [("withPreviousMessages", &mut previous), ("withNextMessages", &mut next)] {
-            match object.get(key) {
-                Some(Value::Number(number)) if number.as_u64().is_some() => {
-                    *count = number.as_u64().unwrap() as usize;
-                }
-                Some(_) => return Err(()),
-                None => {}
+            if let Some(value) = object.get(key) {
+                *count = usize::try_from(value.as_u64().ok_or(())?).map_err(|_| ())?;
             }
         }
         includes.push(Include {

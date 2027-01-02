@@ -5,7 +5,7 @@ use std::rc::Rc;
 use wasm_bindgen::{JsCast, JsValue, closure::Closure};
 
 use super::terminal_emulator::{CELL_HEIGHT, TerminalEmulator, dimensions};
-use super::{ClientError, Registration, error_state, loading_state, status_pill};
+use super::{ClientError, Registration, SandboxDetails, error_state, loading_state, status_pill};
 use crate::{routes::Route, workflow_runs::WorkflowSegment};
 use dioxus::html::geometry::WheelDelta;
 
@@ -555,6 +555,26 @@ pub fn TerminalScreen(
     leading: Option<Element>,
     chromeless: bool,
 ) -> Element {
+    let detail = registration.sandbox.clone();
+    let id = run_id.clone();
+    let details = use_resource(move || {
+        let detail = detail.clone();
+        let id = id.clone();
+        async move { detail.details(&id).await }
+    });
+    rsx! { TerminalView { registration, project_id, run_id, workflow_id, leading, chromeless, details } }
+}
+
+#[component]
+pub(super) fn TerminalView(
+    registration: Registration,
+    project_id: Option<String>,
+    run_id: String,
+    workflow_id: Option<String>,
+    leading: Option<Element>,
+    chromeless: bool,
+    details: Resource<Result<Option<SandboxDetails>, ClientError>>,
+) -> Element {
     let mut status = use_signal(|| TerminalStatus::Connecting);
     let mut failure = use_signal(|| None::<TerminalFailure>);
     let mut emulator = use_signal(TerminalEmulator::default);
@@ -563,32 +583,21 @@ pub fn TerminalScreen(
     let scheduler = use_hook(|| Rc::new(RefCell::new(None::<gloo_timers::callback::Interval>)));
     let mut connection = use_signal(|| 0_u64);
     let mut active = use_signal(|| None::<TerminalSocketBox>);
-    let detail = registration.sandbox.clone();
-    let id = run_id.clone();
-    let details = use_resource(move || {
-        let detail = detail.clone();
-        let id = id.clone();
-        async move { detail.details(&id).await }
+    let details = details.read();
+    let sandbox = details
+        .as_ref()
+        .and_then(|result| result.as_ref().ok())
+        .and_then(Option::as_ref)
+        .map(|details| &details.sandbox);
+    let provider = sandbox.map(|sandbox| sandbox.provider.as_str());
+    let status_detail = sandbox.map(|sandbox| {
+        if sandbox.runtime.id.is_empty() {
+            sandbox.provider.as_str()
+        } else {
+            sandbox.runtime.id.as_str()
+        }
     });
-    let provider = details
-        .read()
-        .as_ref()
-        .and_then(|result| result.as_ref().ok())
-        .and_then(Option::as_ref)
-        .map(|details| details.sandbox.provider.clone());
-    let status_detail = details
-        .read()
-        .as_ref()
-        .and_then(|result| result.as_ref().ok())
-        .and_then(Option::as_ref)
-        .and_then(|details| {
-            Some(if details.sandbox.runtime.id.is_empty() {
-                details.sandbox.provider.clone()
-            } else {
-                details.sandbox.runtime.id.clone()
-            })
-        });
-    let access = super::sandbox::access_label(provider.as_deref());
+    let access = super::sandbox::access_label(provider);
     let mut copy_error = use_signal(|| None::<String>);
     let mut copied = use_signal(|| None::<&'static str>);
     let api = registration.terminal.clone();
@@ -657,19 +666,23 @@ pub fn TerminalScreen(
         record_resize(result, &mut failure);
     }));
     #[cfg(target_arch = "wasm32")]
+    let timer_slot = scheduler.clone();
+    #[cfg(target_arch = "wasm32")]
+    let scheduled_dirty = dirty.clone();
+    #[cfg(target_arch = "wasm32")]
     use_hook(move || {
         let scheduled_emulator = emulator;
         let mut scheduled_frame = frame;
-        let scheduled_dirty = dirty.clone();
-        *scheduler.borrow_mut() = Some(gloo_timers::callback::Interval::new(
-            16,
-            std::panic::AssertUnwindSafe(move || {
-                if scheduled_dirty.replace(false) {
-                    let snapshot = scheduled_emulator.peek().frame();
-                    scheduled_frame.set(snapshot);
-                }
-            }),
-        ));
+        let mut refresh = std::panic::AssertUnwindSafe(move || {
+            if scheduled_dirty.replace(false) {
+                let snapshot = scheduled_emulator.peek().frame();
+                scheduled_frame.set(snapshot);
+            }
+        });
+        *timer_slot.borrow_mut() = Some(gloo_timers::callback::Interval::new(16, move || {
+            let refresh = &mut refresh;
+            (refresh.0)();
+        }));
     });
     let mut scheduler_drop = scheduler.clone();
     use_drop(move || {
@@ -805,7 +818,7 @@ pub fn TerminalScreen(
             if !chromeless {
                 div { class: "flex flex-wrap items-center gap-2 pb-3",
                     if let Some(leading) = leading { {leading} }
-                    {status_pill(status.read().label(), status_detail.as_deref(), if *status.read() == TerminalStatus::Error { "error" } else if *status.read() == TerminalStatus::Connecting { "connecting" } else { "connected" })}
+                    {status_pill(status.read().label(), status_detail, if *status.read() == TerminalStatus::Error { "error" } else if *status.read() == TerminalStatus::Connecting { "connecting" } else { "connected" })}
                     span { class: "flex-1" }
                     if let Some(path) = terminal_path {
                         a { aria_label: "Open terminal in new tab", href: path, target: "_blank", rel: "noreferrer", class: "rounded border px-2 py-1 text-xs", "Open in new tab" }

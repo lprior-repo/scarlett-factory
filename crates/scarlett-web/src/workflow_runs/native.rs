@@ -10,6 +10,7 @@ mod cancel;
 mod pause;
 pub(crate) mod picker;
 mod preview;
+mod shadow;
 mod start;
 mod timeline;
 
@@ -178,17 +179,19 @@ pub(super) fn NativeInspector(#[props(default)] initial_project: Option<String>)
 #[component]
 fn NativeRun(target: RunTarget) -> Element {
     let path = target.path();
+    let request_project = target.project.clone();
     let mut execution = use_signal(|| None::<i32>);
     let mut revision = use_signal(|| 0_u64);
     let report = use_resource(move || {
         let selected = execution();
         let revision = revision();
         let path = execution_path(&path, selected);
+        let project = request_project.clone();
         async move {
             (
                 selected,
                 revision,
-                api::get::<Value>(&path).await.map(Rc::new).map_err(|_| ()),
+                api::get_project::<Value>(&path, &project).await.map(Rc::new).map_err(|_| ()),
             )
         }
     });
@@ -228,6 +231,9 @@ fn NativeRun(target: RunTarget) -> Element {
                     p { "Diagram unavailable because the run history is incomplete or invalid." }
                 }
                 {report_contents(value, *loaded_revision)}
+                if let Some(id) = value["execution"].as_i64().and_then(|v| i32::try_from(v).ok()) {
+                    shadow::ShadowComparison { key: "{id}-{loaded_revision}", target: target.clone(), execution: id }
+                }
             },
             },
             _ => rsx! { p { role: "status", "Loading native workflow run…" } },

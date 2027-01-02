@@ -17,7 +17,7 @@ async fn seed_suspended_network_approval(pool: &sqlx::PgPool, run_id: &str) -> T
     .bind(sqlx::types::Json(json!({
         "owner":"local","agentId":STORED_ROOT,"runId":run_id,"input":input,"stream":true,
         "round":1,"wire":null,"response":null,"calls":[call],"text":"","positions":[],
-        "protected":[],"status":"suspended","claim":null,"orgId":"local","projectId":uuid::Uuid::nil().to_string(),
+        "protected":[],"status":"suspended","claim":null,"orgId":"local","projectId":V1_PROJECT,
         "network":{"decision":decision,"results":[],"tool":"list-available-workflows"}
     })))
     .execute(pool)
@@ -31,7 +31,7 @@ async fn seed_suspended_network_approval(pool: &sqlx::PgPool, run_id: &str) -> T
     .bind(sqlx::types::Json(json!({
         "agentId":STORED_ROOT,"owner":"local","status":"suspended","threadId":run_id,
         "resourceId":"local","count":0,"bytes":0,"epoch":0,
-        "orgId":"local","projectId":uuid::Uuid::nil().to_string()
+        "orgId":"local","projectId":V1_PROJECT
     })))
     .execute(pool)
     .await?;
@@ -194,7 +194,7 @@ async fn takeover_fences_stale_claim_and_journal_epoch() -> TestResult {
     let run_id = "network-stale-holder";
     seed_suspended_network_approval(&fx.pool, run_id).await?;
     let input = approval_input(run_id);
-    let tenant = scarlett_runtime::pg::memory_api::MemoryScope::new("local", uuid::Uuid::nil());
+    let tenant = scarlett_runtime::pg::memory_api::MemoryScope::new("local", uuid::Uuid::parse_str(V1_PROJECT)?);
     let stale = crate::units::agent_generate::approval::claim(
         &fx.pool,
         "local",
@@ -296,7 +296,7 @@ async fn concurrent_execution_claims_allow_only_one_holder() -> TestResult {
     let run_id = "network-concurrent-execution-claims";
     seed_suspended_network_approval(&fx.pool, run_id).await?;
     let input = approval_input(run_id);
-    let tenant = scarlett_runtime::pg::memory_api::MemoryScope::new("local", uuid::Uuid::nil());
+    let tenant = scarlett_runtime::pg::memory_api::MemoryScope::new("local", uuid::Uuid::parse_str(V1_PROJECT)?);
     let state = crate::units::agent_generate::approval::claim(
         &fx.pool,
         "local",

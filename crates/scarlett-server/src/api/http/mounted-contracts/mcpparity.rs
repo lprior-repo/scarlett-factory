@@ -504,7 +504,7 @@ async fn resources_list_and_read_only_the_projects_own_artifacts() -> TestResult
     ] {
         let (status, failed) = send(&router, method, path, body).await?;
         assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{path}");
-        assert_eq!(failed, json!({"error":"Project data is unavailable"}));
+        assert_eq!(failed, json!({"error":"Credential lookup failed"}));
     }
     Ok(())
 }

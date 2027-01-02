@@ -1,1 +1,1 @@
-run-api-api:POST /api/v1/workflow-versions | covered | workflow-versions | docs/public/api-reference/run-api-api.yaml:1092 | FB03 createWorkflowVersion | scarlett-server::e2e_api$flows::write_flows_return_real_bodies_and_read_back | Checks version ID and malformed entrypoint error.
+run-api-api:POST /api/v1/workflow-versions | covered | workflow-versions | docs/requirements/source/api-operations.txt:613 | POST /api/v1/workflow-versions | scarlett-server::e2e_api$flows::write_flows_return_real_bodies_and_read_back | Checks version ID and malformed entrypoint error.

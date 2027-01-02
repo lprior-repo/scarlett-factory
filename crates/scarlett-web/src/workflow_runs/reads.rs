@@ -200,8 +200,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn workflow_list_decodes_empty_and_summary_rows() {
-        let empty: RunPage = serde_json::from_str(r#"{"runs":[],"total":0}"#).unwrap();
+    fn workflow_list_decodes_empty_and_summary_rows() -> Result<(), Box<dyn std::error::Error>> {
+        let empty: RunPage = serde_json::from_str(r#"{"runs":[],"total":0}"#)?;
         assert!(empty.runs.is_empty());
         assert_eq!(empty.total, 0);
         let page: RunPage = serde_json::from_str(
@@ -210,22 +210,22 @@ mod tests {
                 "createdAt":"2026-11-01T01:20:00.000Z","updatedAt":null,"storageVersion":2,
                 "snapshot":{"status":"failed","timestamp":1793496000000}}],"total":72
             }"#,
-        )
-        .unwrap();
+        )?;
         let [run] = page.runs.as_slice() else {
-            panic!("expected one run summary")
+            return Err(format!("expected one run summary, got {}", page.runs.len()).into());
         };
         assert_eq!(page.total, 72);
         assert_eq!(run.run_id.as_str(), "batch/build");
         assert_eq!(run.snapshot.status.as_deref(), Some("failed"));
         assert_eq!(run.created_at.as_deref(), Some("2026-11-01T01:20:00.000Z"));
         assert_eq!(run.updated_at, None);
+        Ok(())
     }
 
     #[test]
-    fn workflow_detail_uses_uri_segments_and_retains_recorded_success_and_failure() {
-        let workflow = "code-agent-input-processor".parse().unwrap();
-        let run = "batch/build%2F#?".parse().unwrap();
+    fn workflow_detail_uses_uri_segments_and_retains_recorded_success_and_failure() -> Result<(), Box<dyn std::error::Error>> {
+        let workflow = "code-agent-input-processor".parse()?;
+        let run = WorkflowSegment::try_from("batch/build%2F#?".to_owned())?;
         assert_eq!(
             detail_path(&workflow, &run),
             "/api/workflows/code-agent-input-processor/runs/batch%2Fbuild%252F%23%3F"
@@ -237,11 +237,9 @@ mod tests {
                 "resourceId":"runner","payload":null,"result":{"build":"passed"},"error":null,
                 "steps":{"check":{"status":"success","output":{"count":42}}}
             }"#,
-        )
-        .unwrap();
-        let detail = scoped_detail(Ok(success), &workflow, &run)
-            .unwrap()
-            .unwrap();
+        )?;
+        let detail = scoped_detail(Ok(success), &workflow, &run).map_err(|error| error.to_string())?
+            .ok_or("expected a visible workflow run")?;
         assert_eq!(detail.status.as_deref(), Some("success"));
         assert_eq!(detail.result, Some(serde_json::json!({"build":"passed"})));
         assert_eq!(detail.error, None);
@@ -260,23 +258,22 @@ mod tests {
                 "workflowName":"code-agent-input-processor","runId":"batch/build%2F#?",
                 "status":"failed","error":{"message":"Build failed","details":{"exitCode":7}}
             }"#,
-        )
-        .unwrap();
-        let detail = scoped_detail(Ok(failure), &workflow, &run)
-            .unwrap()
-            .unwrap();
+        )?;
+        let detail = scoped_detail(Ok(failure), &workflow, &run).map_err(|error| error.to_string())?
+            .ok_or("expected a visible workflow run")?;
         assert_eq!(detail.status.as_deref(), Some("failed"));
         assert_eq!(detail.result, None);
         assert_eq!(
             detail.error,
             Some(serde_json::json!({"message":"Build failed","details":{"exitCode":7}}))
         );
+        Ok(())
     }
 
     #[test]
-    fn workflow_detail_distinguishes_missing_failed_and_mismatched_reads() {
-        let workflow = "code-agent-input-processor".parse().unwrap();
-        let run = "shared".parse().unwrap();
+    fn workflow_detail_distinguishes_missing_failed_and_mismatched_reads() -> Result<(), Box<dyn std::error::Error>> {
+        let workflow = "code-agent-input-processor".parse()?;
+        let run = "shared".parse()?;
         let response = |status| {
             Err(ApiError::Http {
                 status,
@@ -297,12 +294,12 @@ mod tests {
         ] {
             let detail = serde_json::from_value(serde_json::json!({
                 "workflowName":workflow_name,"runId":run_id,"status":"success","result":{"ok":true}
-            }))
-            .unwrap();
+            }))?;
             assert!(matches!(
                 scoped_detail(Ok(detail), &workflow, &run),
                 Err(RunReadError::ScopeMismatch)
             ));
         }
+        Ok(())
     }
 }

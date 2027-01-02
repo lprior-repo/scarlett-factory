@@ -129,12 +129,18 @@ fn provider_row(provider: &Provider, priority: bool, project_id: &str) -> Elemen
     let name = provider.name().to_owned();
     let id = provider.id.clone();
     let api_key_url = provider.api_key_url.clone();
-    let secret = provider.expected_secret_name.clone();
     let configured = provider.configured;
-    let secret_target = secret.as_deref().map(|name| crate::Route::SettingsSecretsNew {
-        project_id: project_id.to_owned(),
-        name: Some(name.to_owned()),
-    });
+    let secret_href = if configured {
+        None
+    } else {
+        provider.expected_secret_name.as_deref().map(|name| {
+            format!(
+                "/dioxus/factories/{}/settings/secrets/new?name={}",
+                crate::api::encode(project_id),
+                crate::api::encode(name),
+            )
+        })
+    };
     rsx! {
         div { class: "administration-provider-row",
             span { class: "administration-provider-logo", aria_hidden: "true", "{name.chars().next().unwrap_or('?')}" }
@@ -149,8 +155,8 @@ fn provider_row(provider: &Provider, priority: bool, project_id: &str) -> Elemen
                 if !configured && let Some(url) = api_key_url.as_deref() {
                     a { href: "{url}", target: "_blank", rel: "noreferrer", "Get API key →" }
                 }
-                if !configured && let Some(to) = secret_target.as_ref() {
-                    a { href: format!("/dioxus{to}"), "Add secret →" }
+                if let Some(href) = secret_href {
+                    a { href, "Add secret →" }
                 }
                 span { hidden: true, "{id}" }
             }
@@ -458,14 +464,21 @@ mod tests {
     #[test]
     fn providers_render_priority_empty_and_expanded_copy() {
         let providers = vec![provider("one", true, 1), provider("two", false, 2)];
-        let text = render(rsx! { ProvidersFixture { providers: providers.clone() } });
+        let mut dom = VirtualDom::new_with_props(ProvidersFixture, ProvidersFixtureProps { providers });
+        dom.rebuild_to_vec();
+        let text = dioxus_ssr::render(&dom);
         assert!(text.contains("Priority"));
         assert!(text.contains("Configured"));
         assert!(!text.contains("Not configured"));
-        assert!(text.contains("Show"));
-        assert!(text.contains("1"));
-        assert!(text.contains("unconfigured"));
-        assert!(text.contains("/factories/factory%20one/settings/secrets/new?name=API%20KEY"));
+        assert!(text.contains("Show 1 unconfigured provider"));
+        assert!(!text.contains("Add secret"));
+
+        crate::playground::routed_tests::click(&dom, "Show 1 unconfigured provider");
+        dom.render_immediate_to_vec();
+        let expanded = dioxus_ssr::render(&dom);
+        assert!(expanded.contains("Not configured"));
+        assert!(expanded.contains("Hide 1 unconfigured provider"));
+        assert!(expanded.contains("href=\"/dioxus/factories/factory%20one/settings/secrets/new?name=API%20KEY\""));
         assert!(
             render(rsx! { ProvidersFixture { providers: vec![] } })
                 .contains("No LLM providers in the catalog.")

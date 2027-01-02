@@ -94,6 +94,23 @@ const ORG_SETTINGS: Collection = Collection {
     indexes: &[],
 };
 
+const PROJECT_SETTINGS: Collection = Collection {
+    name: "intake_project_settings",
+    columns: &[
+        column("id", ColumnType::UuidPk),
+        column("org_id", ColumnType::Text),
+        column("factory_project_id", ColumnType::Text),
+        column("config", ColumnType::Json),
+        column("created_at", ColumnType::Timestamp),
+        column("updated_at", ColumnType::Timestamp),
+    ],
+    unique: &[Index {
+        name: "intake_project_settings_scope_unique",
+        columns: &["org_id", "factory_project_id"],
+    }],
+    indexes: &[],
+};
+
 const SUBSCRIPTIONS: Collection = Collection {
     name: "intake_source_subscriptions",
     columns: &[
@@ -190,7 +207,7 @@ WHERE NOT EXISTS ( \
 pub(crate) async fn ensure_schema(
     pool: &PgPool,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    for collection in [&ORG_SETTINGS, &SUBSCRIPTIONS, &DATA_MIGRATIONS] {
+    for collection in [&ORG_SETTINGS, &PROJECT_SETTINGS, &SUBSCRIPTIONS, &DATA_MIGRATIONS] {
         ensure_collection(pool, collection).await?;
     }
     let has_older_settings = ensure_older_collection(pool, &OLDER_SETTINGS).await?;

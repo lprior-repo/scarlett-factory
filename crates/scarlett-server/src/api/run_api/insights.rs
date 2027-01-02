@@ -399,16 +399,19 @@ fn project_header(headers: &HeaderMap) -> Result<Option<Uuid>, RunApiError> {
 }
 
 fn json_response<T: Serialize>(status: StatusCode, value: &T) -> Response {
+    match serde_json::to_value(value) {
+        Ok(value) => json_value_response(status, &value),
+        Err(error) => {
+            tracing::error!(%error, "Could not serialize insights response");
+            RunApiError::Internal("Could not serialize insights response".into()).into_response()
+        }
+    }
+}
+
+fn json_value_response(status: StatusCode, value: &Value) -> Response {
     let mut body = String::new();
-    scarlett_core::contracts::js_json::write_js_value(
-        &serde_json::to_value(value).expect("serializable response"),
-        &mut body,
-    );
-    Response::builder()
-        .status(status)
-        .header(header::CONTENT_TYPE, "application/json")
-        .body(Body::from(body))
-        .expect("valid response")
+    scarlett_core::contracts::js_json::write_js_value(value, &mut body);
+    (status, [(header::CONTENT_TYPE, "application/json")], body).into_response()
 }
 
 impl IntoResponse for RunApiError {
@@ -438,11 +441,13 @@ impl IntoResponse for RunApiError {
         };
         let request_id = Uuid::new_v4().to_string();
         let body = json!({"errors": [{"status": status.as_u16().to_string(), "title": status.canonical_reason().unwrap_or("Unknown"), "detail": detail, "code": code}], "request_id": request_id});
-        let mut response = json_response(status, &body);
-        response.headers_mut().insert(
-            "x-request-id",
-            HeaderValue::from_str(&request_id).expect("uuid header"),
-        );
+        let mut response = json_value_response(status, &body);
+        match HeaderValue::from_str(&request_id) {
+            Ok(value) => {
+                response.headers_mut().insert("x-request-id", value);
+            }
+            Err(error) => tracing::error!(%error, "Could not encode insights request ID header"),
+        }
         response
     }
 }

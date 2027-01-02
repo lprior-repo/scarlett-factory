@@ -1,14 +1,18 @@
-use std::cell::Cell;
-use std::rc::Rc;
+#[cfg(target_arch = "wasm32")]
+use std::{cell::Cell, rc::Rc};
 
 use dioxus::prelude::*;
-use wasm_bindgen::JsCast;
-use wasm_bindgen::closure::Closure;
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen::{JsCast, closure::Closure};
+#[cfg(target_arch = "wasm32")]
 use web_sys::KeyboardEvent;
 
+#[cfg(any(target_arch = "wasm32", test))]
 pub const SEQUENCE_TIMEOUT_MS: f64 = 500.0;
+#[cfg(any(target_arch = "wasm32", test))]
 pub const POLL_INTERVAL_MS: u32 = 5000;
 
+#[cfg(any(target_arch = "wasm32", test))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Modifiers {
     pub meta: bool,
@@ -17,6 +21,7 @@ pub struct Modifiers {
     pub alt: bool,
 }
 
+#[cfg(any(target_arch = "wasm32", test))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ShortcutAction {
     None,
@@ -25,6 +30,7 @@ pub enum ShortcutAction {
     Fire,
 }
 
+#[cfg(any(target_arch = "wasm32", test))]
 pub fn binding_sequence(binding: &str) -> Option<(String, String)> {
     let mut parts = binding.split("$+").map(|part| part.to_lowercase());
     let first = parts.next()?;
@@ -37,6 +43,7 @@ pub fn binding_sequence(binding: &str) -> Option<(String, String)> {
 
 pub fn go(url: &str) {
     if url.starts_with("#/") {
+        #[cfg(target_arch = "wasm32")]
         if let Some(window) = web_sys::window() {
             let _ = window.location().set_hash(url);
         }
@@ -47,6 +54,7 @@ pub fn go(url: &str) {
     }
 }
 
+#[cfg(any(target_arch = "wasm32", test))]
 pub fn shortcut_action(
     key: &str,
     modifiers: Modifiers,
@@ -87,8 +95,10 @@ pub fn shortcut_action(
     (ShortcutAction::None, None)
 }
 
+#[cfg(target_arch = "wasm32")]
 pub const KEYBOARD_CONSUMER_SELECTOR: &str = "input, textarea, select, [contenteditable=\"\"], [contenteditable=\"true\" i], [contenteditable=\"plaintext-only\" i], [role=\"combobox\"], [role=\"listbox\"], [role=\"menu\"], [role=\"menuitem\"], [role=\"option\"], [role=\"dialog\"], [role=\"alertdialog\"], [data-radix-popper-content-wrapper]";
 
+#[cfg(target_arch = "wasm32")]
 pub fn keyboard_consumer(target: Option<web_sys::EventTarget>) -> bool {
     target
         .and_then(|target| target.dyn_into::<web_sys::Element>().ok())
@@ -96,6 +106,10 @@ pub fn keyboard_consumer(target: Option<web_sys::EventTarget>) -> bool {
         .is_some()
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+pub fn use_shortcut(_: &str, _: EventHandler<()>) {}
+
+#[cfg(target_arch = "wasm32")]
 pub fn use_shortcut(binding: &str, action: EventHandler<()>) {
     let sequence = binding_sequence(binding);
     use_hook(move || {
@@ -147,11 +161,13 @@ pub fn use_shortcut(binding: &str, action: EventHandler<()>) {
     });
 }
 
+#[cfg(target_arch = "wasm32")]
 struct Shortcut {
     window: web_sys::Window,
     handler: Closure<dyn FnMut(KeyboardEvent)>,
 }
 
+#[cfg(target_arch = "wasm32")]
 impl Drop for Shortcut {
     fn drop(&mut self) {
         let _ = self
@@ -161,11 +177,16 @@ impl Drop for Shortcut {
 }
 
 pub fn reload_to_sign_in() {
+    #[cfg(target_arch = "wasm32")]
     if let Some(window) = web_sys::window() {
         let _ = window.location().reload();
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+pub fn use_polling<T: 'static>(_: Resource<T>) {}
+
+#[cfg(target_arch = "wasm32")]
 pub fn use_polling<T: 'static>(mut resource: Resource<T>) {
     use_future(move || async move {
         loop {
@@ -177,6 +198,10 @@ pub fn use_polling<T: 'static>(mut resource: Resource<T>) {
     });
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+pub fn use_polling_while<T: 'static>(_: Resource<T>, _: impl Fn(&T) -> bool + 'static) {}
+
+#[cfg(target_arch = "wasm32")]
 pub fn use_polling_while<T: 'static>(
     mut resource: Resource<T>,
     should_poll: impl Fn(&T) -> bool + 'static,
@@ -201,6 +226,7 @@ pub fn use_polling_while<T: 'static>(
     });
 }
 
+#[cfg(target_arch = "wasm32")]
 async fn sleep(milliseconds: u32) {
     let promise = js_sys::Promise::new(&mut |resolve, _| {
         if let Some(window) = web_sys::window() {

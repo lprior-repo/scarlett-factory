@@ -27,9 +27,8 @@ pub async fn recover_next_call(
 ) -> Result<CallRecovery, FundingError> {
     let mut tx = pool.begin().await?;
     let recovery =
-        recover_next_call_in(&mut tx, identity, max_microusd, provider, model, scope).await?;
-    tx.commit().await?;
-    Ok(recovery)
+        recover_next_call_in(&mut tx, identity, max_microusd, provider, model, scope).await;
+    super::work_item_funding::finish_reservation(tx,recovery).await
 }
 
 pub async fn recover_next_call_in(

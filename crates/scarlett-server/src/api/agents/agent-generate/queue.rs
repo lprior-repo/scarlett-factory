@@ -1,4 +1,4 @@
-use std::{future::Future, time::Duration};
+use std::time::Duration;
 
 use axum::body::Body;
 use axum::extract::Request;
@@ -317,6 +317,7 @@ fn destination(
 
 pub(super) struct Scheduled {
     admission: ThreadWorkAdmission,
+    attempt_id: Uuid,
     receipt: Option<oneshot::Sender<Response>>,
     started: Option<oneshot::Sender<()>>,
     signal: Value,
@@ -324,14 +325,13 @@ pub(super) struct Scheduled {
 }
 
 impl Scheduled {
-    pub(super) fn start(
+    pub(super) async fn start(
         self,
+        pool: &sqlx::PgPool,
+        scope: &MemoryScope,
         headers: &HeaderMap,
         run_id: &str,
-    ) -> impl Future<Output = Result<(ThreadRunGuard, Value), Response>> + Send + 'static {
-        let headers = headers.clone();
-        let run_id = run_id.to_owned();
-        async move {
+    ) -> Result<(ThreadRunGuard, Value), Response> {
             let mut body = json!({"accepted":true, "runId":run_id});
             if self.expose_signal {
                 body["signal"] = self.signal.clone();
@@ -352,8 +352,14 @@ impl Scheduled {
                     .await
                     .map_err(|error| rejected(error, &headers))?,
             };
-            Ok((guard, self.signal))
-        }
+            match queue_store::activate(pool, scope, run_id, self.attempt_id, LEASE_SECONDS).await {
+                Ok(true) => Ok((guard, self.signal)),
+                Ok(false) => Err(rejected(ThreadRunError::ReservationCanceled, headers)),
+                Err(error) => {
+                    tracing::warn!(%error, run_id, "Agent queue activation failed");
+                    Err(memory::storage_failure(headers))
+                }
+            }
     }
 }
 
@@ -492,6 +498,7 @@ pub(super) async fn submit(mut job: Generation, pending: Pending) -> Response {
     let (started_tx, mut started_rx) = oneshot::channel();
     let scheduled = Scheduled {
         admission,
+        attempt_id,
         receipt: Some(receipt),
         started: Some(started_tx),
         signal: pending.signal,
@@ -503,8 +510,7 @@ pub(super) async fn submit(mut job: Generation, pending: Pending) -> Response {
     let response_headers = headers.clone();
     let execution = crate::queue_workers::QUEUE.spawn(async move {
         let _permit = permit;
-        let outcome =
-            tokio::time::timeout(TURN_LIMIT, super::execute(job, Some(scheduled), None)).await;
+        let outcome = tokio::time::timeout(TURN_LIMIT, execute_detached(job, scheduled)).await;
         let response = match outcome {
             Ok(response) => {
                 if !response.status().is_success() {
@@ -581,6 +587,7 @@ pub(super) async fn recover(mut job: Generation, recovery: Recovery) -> Response
     let (started_tx, mut started_rx) = oneshot::channel();
     let scheduled = Scheduled {
         admission,
+        attempt_id,
         receipt: None,
         started: Some(started_tx),
         signal: recovery.signal,
@@ -592,8 +599,7 @@ pub(super) async fn recover(mut job: Generation, recovery: Recovery) -> Response
     let accepted_run_id = job.run_id.clone();
     crate::queue_workers::QUEUE.spawn(async move {
         let _permit = permit;
-        let outcome =
-            tokio::time::timeout(TURN_LIMIT, super::execute(job, Some(scheduled), None)).await;
+        let outcome = tokio::time::timeout(TURN_LIMIT, execute_detached(job, scheduled)).await;
         let response = match outcome {
             Ok(response) => {
                 if !response.status().is_success() {
@@ -620,6 +626,32 @@ pub(super) async fn recover(mut job: Generation, recovery: Recovery) -> Response
         json!({"accepted":true, "runId":accepted_run_id}),
         &headers,
     )
+}
+
+async fn execute_detached(mut job: Generation, scheduled: Scheduled) -> Response {
+    use futures_util::StreamExt as _;
+    job.is_stream = true;
+    let pool = job.storage.pool.clone();
+    let scope = job.scope.clone();
+    let run_id = job.run_id.clone();
+    let response = super::execute(job, Some(scheduled), None).await;
+    if !response.status().is_success() {
+        return response;
+    }
+    let mut stream = response.into_body().into_data_stream();
+    while let Some(frame) = stream.next().await {
+        if frame.is_err() {
+            return native_json(StatusCode::BAD_GATEWAY, json!({"error":"Agent stream failed"}), &HeaderMap::new());
+        }
+    }
+    match queue_store::terminal_status(&pool, &scope, &run_id).await {
+        Ok(Some(status)) if matches!(status.as_str(), "success" | "suspended") => Response::new(Body::empty()),
+        Ok(_) => native_json(StatusCode::BAD_GATEWAY, json!({"error":"Agent stream failed"}), &HeaderMap::new()),
+        Err(error) => {
+            tracing::warn!(%error, "Could not read queued agent stream status");
+            memory::storage_failure(&HeaderMap::new())
+        }
+    }
 }
 
 #[derive(Clone, Default)]

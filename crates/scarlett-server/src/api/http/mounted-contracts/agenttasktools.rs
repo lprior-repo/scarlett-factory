@@ -41,6 +41,10 @@ async fn mock_provider_response(
         .as_array()
         .is_some_and(|input| input.iter().any(is_result));
     let streaming = request["stream"] == true;
+    let suspend_again = continued && !streaming && request["input"].as_array().is_some_and(|input| {
+        input.iter().any(|item| item["content"][0]["text"] == approval_recovery::FOLLOW_UP_MESSAGE)
+            && !input.iter().any(|item| item["type"] == "function_call_output" && item["call_id"] == "call-follow-up")
+    });
     let held = request["input"].as_array().is_some_and(|input| {
         input
             .iter()
@@ -58,7 +62,9 @@ async fn mock_provider_response(
     if continued && state.fail_continuation {
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     }
-    let calls = if continued {
+    let calls = if suspend_again {
+        vec![json!({"id":"item-follow-up","type":"function_call","call_id":"call-follow-up","name":"task_check","arguments":"{}","status":"completed"})]
+    } else if continued {
         vec![
             json!({"type":"message","id":"message-final","role":"assistant","content":[{"type":"output_text","text":"Task persisted"}]}),
         ]
@@ -465,6 +471,17 @@ async fn audit_task_writes(fx: &Fixture) -> TestResult {
     Ok(())
 }
 
+fn approval_binding(body: &str) -> TestResult<Value> {
+    let call = serde_json::from_str::<Value>(body).ok()
+        .map(|result| result["suspendPayload"]["requireToolApproval"].clone())
+        .or_else(|| body.lines().filter_map(|line| line.strip_prefix("data: "))
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .find(|event| event["type"] == "tool-call-approval")
+            .map(|event| event["payload"].clone()))
+        .ok_or("missing pending call")?;
+    call.get("approvalBinding").filter(|value| value.is_object()).cloned().ok_or_else(|| "missing approval binding".into())
+}
+
 async fn approval_round_trip(path: &str, approved: bool) -> TestResult {
     let fx = fixture().await?;
     audit_task_writes(&fx).await?;
@@ -493,7 +510,7 @@ async fn approval_round_trip(path: &str, approved: bool) -> TestResult {
     let action = if approved { "approve" } else { "decline" };
     let suffix = if path == "generate" { "-generate" } else { "" };
     let route = format!("/api/agents/code-agent/{action}-tool-call{suffix}");
-    let decision = json!({"runId":"review-task-write","toolCallId":"call-task"});
+    let decision = json!({"runId":"review-task-write","toolCallId":"call-task","approvalBinding":approval_binding(&response)?});
     for (input, field, received) in [
         (json!({}), "runId", "undefined"),
         (
@@ -600,7 +617,7 @@ async fn concurrent_approvals_execute_the_tool_exactly_once() -> TestResult {
         String::from_utf8_lossy(&bytes)
     );
     assert!(String::from_utf8_lossy(&bytes).contains("call-task"));
-    let decision = json!({"runId":"concurrent-review-task-write","toolCallId":"call-task"});
+    let decision = json!({"runId":"concurrent-review-task-write","toolCallId":"call-task","approvalBinding":approval_binding(std::str::from_utf8(&bytes)?)?});
     let route = "/api/agents/code-agent/approve-tool-call";
     let (first, second) = tokio::join!(
         raw(&router, Method::POST, route, Some(decision.clone())),
@@ -730,7 +747,7 @@ async fn assert_saved_task_call(router: &Router, output: &Value) -> TestResult {
 #[path = "agenttasktools_approval_inputs.rs"]
 mod approval_inputs;
 
-async fn suspend_task(router: &Router, path: &str, run: &str, mut body: Value) -> TestResult {
+async fn suspend_task(router: &Router, path: &str, run: &str, mut body: Value) -> TestResult<Value> {
     body["runId"] = json!(run);
     body["requireToolApproval"] = json!(true);
     let (status, _, bytes) = raw(
@@ -746,7 +763,7 @@ async fn suspend_task(router: &Router, path: &str, run: &str, mut body: Value) -
         response.contains(r#""finishReason":"suspended""#),
         "{response}"
     );
-    Ok(())
+    approval_binding(&response)
 }
 
 fn task_decision_route(path: &str, approve: bool) -> String {
@@ -762,7 +779,7 @@ async fn policy_refusal_restores_the_pending_approval_without_executing() -> Tes
         let fx = fixture().await?;
         let (base, requests, _server) = mock_provider("task_write", WRITE).await?;
         let router = routed(router_for(&fx).await?, base);
-        suspend_task(
+        let binding = suspend_task(
             &router,
             path,
             "policy-changed",
@@ -776,7 +793,7 @@ async fn policy_refusal_restores_the_pending_approval_without_executing() -> Tes
             .fetch_one(&fx.pool)
             .await?;
         let route = task_decision_route(path, true);
-        let decision = json!({"runId":"policy-changed","toolCallId":"call-task"});
+        let decision = json!({"runId":"policy-changed","toolCallId":"call-task","approvalBinding":binding});
         let disabled = router.clone().layer(axum::Extension(ToolPolicy::Disabled));
         let (status, error) = send(&disabled, Method::POST, &route, Some(decision.clone())).await?;
         assert_eq!(status, StatusCode::CONFLICT, "{error}");
@@ -830,7 +847,7 @@ async fn failed_approved_provider_continuation_saves_task_and_settles_claim() ->
         let fx = fixture().await?;
         let (base, requests, _server) = task_provider("task_write", WRITE, true).await?;
         let router = routed(router_for(&fx).await?, base);
-        suspend_task(
+        let binding = suspend_task(
             &router,
             path,
             "failed-approved-write",
@@ -838,7 +855,7 @@ async fn failed_approved_provider_continuation_saves_task_and_settles_claim() ->
         )
         .await?;
         let route = task_decision_route(path, true);
-        let decision = json!({"runId":"failed-approved-write","toolCallId":"call-task"});
+        let decision = json!({"runId":"failed-approved-write","toolCallId":"call-task","approvalBinding":binding});
         let (status, _, bytes) = raw(&router, Method::POST, &route, Some(decision.clone())).await?;
         let response = String::from_utf8_lossy(&bytes);
         if path == "generate" {
@@ -868,9 +885,9 @@ async fn read_only_fresh_thread_allows_both_decisions_but_refuses_foreign_owner(
             let router = routed(router_for(&fx).await?, base);
             let mut body = generate_body(Some((THREAD, RESOURCE)));
             body["memory"]["options"] = json!({"readOnly":true});
-            suspend_task(&router, path, "read-only-fresh", body.clone()).await?;
+            let binding = suspend_task(&router, path, "read-only-fresh", body.clone()).await?;
             let route = task_decision_route(path, approved);
-            let decision = json!({"runId":"read-only-fresh","toolCallId":"call-task"});
+            let decision = json!({"runId":"read-only-fresh","toolCallId":"call-task","approvalBinding":binding});
             let (status, _, bytes) = raw(&router, Method::POST, &route, Some(decision)).await?;
             let response = String::from_utf8_lossy(&bytes);
             assert_eq!(status, StatusCode::OK, "{response}");
@@ -890,16 +907,10 @@ async fn read_only_fresh_thread_allows_both_decisions_but_refuses_foreign_owner(
                     .await?;
             assert!(!exists);
 
-            suspend_task(&router, path, "read-only-foreign", body).await?;
-            assert!(
-                scarlett_runtime::pg::scarlett_memory::ensure_thread(
-                    &fx.pool,
-                    THREAD,
-                    "other-resource"
-                )
-                .await?
-            );
-            let decision = json!({"runId":"read-only-foreign","toolCallId":"call-task"});
+            let binding = suspend_task(&router, path, "read-only-foreign", body).await?;
+            sqlx::query(r#"INSERT INTO scarlett_threads (id,"resourceId",org_id,project_id,"createdAt","updatedAt") VALUES ($1,'other-resource','local',$2::uuid,now(),now())"#)
+                .bind(THREAD).bind(V1_PROJECT).execute(&fx.pool).await?;
+            let decision = json!({"runId":"read-only-foreign","toolCallId":"call-task","approvalBinding":binding});
             let (status, error) = send(&router, Method::POST, &route, Some(decision)).await?;
             assert_eq!(status, StatusCode::NOT_FOUND, "{error}");
             assert_eq!(requests.lock().expect("provider capture").len(), 3);
@@ -917,7 +928,7 @@ async fn approval_contending_with_active_thread_keeps_its_pending_decision() -> 
             start_task_provider("task_write", WRITE, false, Some(hold.clone())).await?;
         let router = routed(router_for(&fx).await?, base);
         let body = generate_body(Some((THREAD, RESOURCE)));
-        suspend_task(&router, path, "pending-a", body.clone()).await?;
+        let binding = suspend_task(&router, path, "pending-a", body.clone()).await?;
         let mut active = body;
         active["messages"][0]["content"] = json!("Hold thread admission");
         active["memory"]["options"] = json!({"readOnly":true});
@@ -930,7 +941,7 @@ async fn approval_contending_with_active_thread_keeps_its_pending_decision() -> 
         tokio::time::timeout(std::time::Duration::from_secs(5), hold.0.notified()).await?;
 
         let route = task_decision_route(path, true);
-        let decision = json!({"runId":"pending-a","toolCallId":"call-task"});
+        let decision = json!({"runId":"pending-a","toolCallId":"call-task","approvalBinding":binding});
         let answer = send(&router, Method::POST, &route, Some(decision.clone())).await;
         hold.1.notify_one();
         busy.await??;

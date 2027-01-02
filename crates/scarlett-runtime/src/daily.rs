@@ -13,14 +13,24 @@ use crate::goals::{self, GoalReadError};
 
 mod bets;
 mod budget;
+mod budget_signals;
+mod cadence;
 mod capacity;
 mod debt_capacity;
+mod decisions;
+mod delivery;
+mod flow_quality;
+mod goal_flow;
 mod lane_alerts;
+mod main_health;
+mod measured_bets;
 pub mod improvement_work;
 mod mixes;
 pub mod monthly_learning;
 mod near_misses;
+mod quality;
 mod outcome_cost;
+mod plan;
 mod routing;
 mod reviews;
 mod station_failures;
@@ -38,6 +48,8 @@ pub enum DailyError {
     Flow(#[from] StoreError),
     #[error("the day's events could not be read")]
     Events(#[from] sqlx::Error),
+    #[error("the current budget could not be read")]
+    Budget(#[from] crate::pg::cost_control::CostError),
 }
 
 const FIRST_EVENT_SQL: &str =
@@ -237,7 +249,7 @@ pub async fn report<Z: TimeZone>(
     } else {
         Vec::new()
     };
-    Ok(DailyReport {
+    let mut report = DailyReport {
         date,
         from,
         to,
@@ -245,7 +257,7 @@ pub async fn report<Z: TimeZone>(
             .is_some_and(|first| first < from)
             .then(|| before(date, 1)),
         later: date.succ_opt().filter(|next| *next <= newest),
-        goals: daily_goals(pool, goals_file.as_ref(), org_id, project_id, from, to).await?,
+        goals: daily_goals(pool, goals_file.as_ref(), org_id, project_id, (due(before(date, 2), zone), from, to)).await?,
         planning_budgets: goals_file.as_ref().map_or_else(Vec::new, |file| {
             file.for_project(project_id).filter_map(|objective| {
                 objective.planning_inputs.as_ref().map(|inputs| scarlett_core::daily::DailyPlanningBudget {
@@ -257,6 +269,7 @@ pub async fn report<Z: TimeZone>(
         }),
         work_mixes: mixes::report(pool, goals_file.as_ref(), org_id, project_id, to).await?,
         lane_defect_alerts: lane_alerts::report(pool, org_id, project_id, to).await?,
+        plan_vs_actual: Some(plan::report(pool, org_id, project_id, due(before(date, 2), zone), from, to).await?),
         weekly_near_misses: near_misses::report(pool, org_id, project_id, to).await?,
         debt_capacity: debt_capacity::report(pool, goals_file.as_ref(), org_id, project_id, to).await?,
         published: measure(|day| Some(f64::from(day.published))),
@@ -279,17 +292,28 @@ pub async fn report<Z: TimeZone>(
                 .collect()
         }),
         station_failures,
+        quality: quality::report(pool, org_id, project_id, from, to).await?,
+        decisions: decisions::report(pool, goals_file.as_ref(), org_id, project_id, to).await?,
+        main_health: main_health::report(pool, org_id, project_id, to).await?,
+        budget_signals: if date == newest { budget_signals::report(pool, org_id, project_id, to, now).await? } else { Vec::new() },
         boards: daily_boards(&flows),
+        merge_flow: delivery::report(pool, org_id, project_id, from, to, goals_file.as_ref(),
+            scarlett_core::flow::weekly::waits(&loaded.boards, &loaded.cards, &loaded.runs,
+                from.timestamp_millis(), to.timestamp_millis()).0).await?,
+        flow_quality: flow_quality::report(pool, org_id, project_id, (due(before(date, 2), zone), from, to)).await?,
         weeks,
         weekly_constraint,
         weekly_feedback,
+        weekly_goal_comparison: period_goals(pool, goals_file.as_ref(), org_id, project_id, date, zone, ReviewPeriod::Week).await?,
+        quarterly_goal_comparison: period_goals(pool, goals_file.as_ref(), org_id, project_id, date, zone, ReviewPeriod::Quarter).await?,
         weekly_improvements: reviews::weekly_improvements(pool, goals_file.as_ref(), org_id, project_id, to, if date == newest { now } else { to }).await?,
         weekly_bet_scorecards: bets::scorecards(pool, goals_file.as_ref(), org_id, project_id, date, zone).await?,
+        bets: measured_bets::report(pool, org_id, project_id, from, to).await?,
         weekly_routing,
         routing_proposals,
         monthly_goals,
         monthly_distributions: mixes::monthly(pool, goals_file.as_ref(), org_id, project_id, date, zone).await?,
-        monthly_capacity: capacity::report(pool, org_id, project_id, date, zone).await?,
+        monthly_capacity: capacity::report(pool, org_id, project_id, date).await?,
         monthly_budgets: budget::report(pool, org_id, project_id, date, to).await?,
         monthly_outcome_costs: outcome_cost::report(pool, org_id, project_id, date, zone, to).await?,
         review_replay: scarlett_core::daily::ReviewReplay {
@@ -298,7 +322,14 @@ pub async fn report<Z: TimeZone>(
             cost_usd,
             returned,
         },
-    })
+        cadence_reviews: Vec::new(),
+        anti_patterns: Vec::new(),
+    };
+    report.anti_patterns = scarlett_core::daily::anti_patterns::evaluate(&report);
+    report.cadence_reviews = cadence::reviews(
+        pool, org_id, project_id, date, if date == newest { now } else { to }, zone, first, &report,
+    ).await?;
+    Ok(report)
 }
 
 async fn card_costs(
@@ -404,28 +435,53 @@ fn weekly_failures<'a>(days: impl Iterator<Item = &'a Day>) -> Vec<Failure> {
     failures
 }
 
+#[derive(Clone, Copy)]
+enum ReviewPeriod { Week, Quarter }
+
+async fn period_goals<Z: TimeZone>(pool: &PgPool, file: Option<&scarlett_core::goals::GoalsFile>, org: &str, project: &str, date: NaiveDate, zone: &Z, period: ReviewPeriod) -> Result<Vec<DailyGoal>, GoalReadError> {
+    if !file.is_some_and(|file| file.for_project(project).next().is_some()) { return Ok(Vec::new()) }
+    let dates = match period {
+        ReviewPeriod::Week => {
+            let end = before(date, u64::from(date.weekday().num_days_from_monday()));
+            Some((before(end, 14), before(end, 7), end))
+        }
+        ReviewPeriod::Quarter => {
+            let end = NaiveDate::from_ymd_opt(date.year(), (date.month0() / 3) * 3 + 1, 1);
+            end.zip(end.and_then(|date| date.checked_sub_months(chrono::Months::new(3))))
+                .and_then(|(end, start)| Some((start.checked_sub_months(chrono::Months::new(3))?, start, end)))
+        }
+    };
+    let Some((prior, start, end)) = dates else { return Ok(Vec::new()) };
+    daily_goals(pool, file, org, project, (due(prior, zone), due(start, zone), due(end, zone))).await
+}
+
 async fn daily_goals(
     pool: &PgPool,
     file: Option<&scarlett_core::goals::GoalsFile>,
     org_id: &str,
     project_id: &str,
-    from: DateTime<Utc>,
-    to: DateTime<Utc>,
+    (prior, from, to): (DateTime<Utc>, DateTime<Utc>, DateTime<Utc>),
 ) -> Result<Vec<DailyGoal>, GoalReadError> {
     let Some(file) = file else {
         return Ok(Vec::new());
     };
     let now = goals::measure(pool, file, org_id, project_id, Some(to)).await?;
     let then = goals::measure(pool, file, org_id, project_id, Some(from)).await?;
+    let ids: Vec<_> = now.goals.iter().filter(|goal| goal.since < to).map(|goal| goal.id.as_str()).collect();
+    let mut by_goal = goal_flow::report(pool, org_id, project_id, prior, from, to, &ids).await?;
     Ok(now.goals.into_iter().filter_map(|goal| {
         if goal.since >= to { return None; }
-        let previous = then.goals.iter().find(|old| old.id == goal.id && old.since == goal.since);
-        let key_results = goal.key_results.into_iter().filter_map(|result| {
-            let target_percent = result.target_percent?;
-            let previous_percent = previous.and_then(|old| old.key_results.iter().find(|item| item.id == result.id)).and_then(|item| item.current_percent);
-            Some(scarlett_core::daily::DailyKeyResult { id: result.id, project_wide: result.project_wide, target_percent, current_percent: result.current_percent, previous_percent })
-        }).collect::<Vec<_>>();
-        (!key_results.is_empty()).then_some(DailyGoal { id: goal.id, title: goal.title, key_results })
+        let previous = then.goals.iter().find(|old| old.id == goal.id && old.since == goal.since && old.since < from);
+        let key_results = goal.key_results.into_iter().map(|result| {
+            let last = previous.and_then(|old| old.key_results.iter().find(|item| item.id == result.id));
+            scarlett_core::daily::DailyKeyResult {
+                id: result.id, project_wide: result.project_wide, target_percent: result.target_percent,
+                current_percent: result.current_percent, previous_percent: last.and_then(|old| old.current_percent),
+                assessment: result.assessment, previous_assessment: last.and_then(|old| old.assessment.clone()),
+            }
+        }).collect();
+        let flow = by_goal.remove(&goal.id)?;
+        Some(DailyGoal { id: goal.id, title: goal.title, key_results, flow })
     }).collect())
 }
 

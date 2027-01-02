@@ -69,31 +69,6 @@ impl Fixture {
     }
 }
 
-async fn send_with_retry_after(
-    router: &Router,
-    raw: Body,
-) -> TestResult<(StatusCode, Value, Option<String>)> {
-    let request = Request::builder()
-        .extension(crate::connection_metadata::loopback())
-        .method(Method::POST)
-        .uri(PATH)
-        .header("origin", "http://localhost")
-        .header(header::HOST, "localhost")
-        .header("x-scarlett-project", "00000000-0000-4000-8000-000000000001")
-        .header(header::CONTENT_TYPE, "application/json")
-        .body(raw)?;
-    let response = timeout(LIMIT, router.clone().oneshot(request)).await??;
-    let status = response.status();
-    let retry_after = response
-        .headers()
-        .get(header::RETRY_AFTER)
-        .and_then(|value| value.to_str().ok())
-        .map(str::to_owned);
-    let bytes = timeout(LIMIT, to_bytes(response.into_body(), 64 * 1024)).await??;
-    let value = serde_json::from_slice(&bytes)
-        .map_err(|err| format!("{status}: {err}: {}", String::from_utf8_lossy(&bytes)))?;
-    Ok((status, value, retry_after))
-}
 
 async fn send(router: &Router, raw: Body, origin: Option<&str>) -> TestResult<(StatusCode, Value)> {
     send_request(router, PATH, "application/json", raw, origin).await
@@ -592,25 +567,13 @@ async fn queued_admission_returns_retry_after_when_deadline_expires() -> TestRes
         .await;
     let router = f.router(true);
     let body = r#"{"scorerId":"judge","percentiles":[0.5],"interval":"1h"}"#;
-    use crate::units::observability_analytics::{
-        OBSERVABILITY_ADMISSION, OBSERVABILITY_ADMISSION_LIMIT,
-    };
-    let permits = OBSERVABILITY_ADMISSION
-        .acquire_many(OBSERVABILITY_ADMISSION_LIMIT as u32)
-        .await?;
-    tokio::time::pause();
-    let queued = send_with_retry_after(&router, Body::from(body));
-    tokio::pin!(queued);
-    assert!(futures_util::poll!(&mut queued).is_pending());
-    tokio::time::advance(std::time::Duration::from_secs(5)).await;
-    let result = queued.await;
-    tokio::time::resume();
-    let (status, result, retry_after) = result?;
-    drop(permits);
-    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{result}");
-    assert_eq!(retry_after.as_deref(), Some("1"));
-    assert_eq!(result, json!({"error":"Score percentiles is busy"}));
-    Ok(())
+    super::observability_analytics::assert_queued_admission_busy(
+        &router,
+        PATH,
+        body,
+        json!({"error":"Score percentiles is busy"}),
+    )
+    .await
 }
 
 #[tokio::test]

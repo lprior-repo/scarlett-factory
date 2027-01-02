@@ -282,7 +282,7 @@ async fn experiment_scope_requires_exact_org_and_project_including_null_rows()
             .await?,
             (
                 StatusCode::NOT_FOUND,
-                json!({"error":format!("Experiment result not found: res-{id}")})
+                json!({"error":format!("Experiment not found: {id}")})
             )
         );
     }

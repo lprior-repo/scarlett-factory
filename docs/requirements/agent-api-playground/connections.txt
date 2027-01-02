@@ -1,1 +1,1 @@
-agent-api-playground:/connections | approved-exclusion | connections | packages/playground/src/App.tsx:410 | - | - | U-3
+agent-api-playground:/connections | approved-exclusion | connections | docs/requirements/source/agent-and-screen-behaviors.txt:12 | Open /connections | - | U-3

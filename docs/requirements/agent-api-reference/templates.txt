@@ -1,1 +1,1 @@
-agent-api-reference:https://docs.example.com/reference/templates/overview | pending | templates | docs/src/content/en/reference/sidebars.js:810 | Overview | - | built, needs test: Assert configured template sources return and install a real template.
+agent-api-reference:https://docs.example.com/reference/templates/overview | pending | templates | docs/requirements/source/agent-and-screen-behaviors.txt:499 | Overview | - | built, needs test: Assert configured template sources return and install a real template.

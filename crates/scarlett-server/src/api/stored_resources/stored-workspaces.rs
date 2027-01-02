@@ -248,13 +248,13 @@ where
         .bind(scope.project_key())
         .fetch_optional(executor)
         .await?;
-    Ok(row.map(|row| {
-        let mut parent = value(&row, "parent");
-        let version = value(&row, "version");
+    row.map(|row| {
+        let mut parent = value(&row, "parent")?;
+        let version = value(&row, "version")?;
         merge_workspace_record(&mut parent, &version);
         strip_nulls(&mut parent, &["metadata"]);
-        parent
-    }))
+        Ok(parent)
+    }).transpose()
 }
 
 fn denied(headers: &HeaderMap) -> Response {
@@ -420,21 +420,30 @@ async fn collection_workspace(
         Ok(rows) => rows,
         Err(error) => return storage_failure(&error, headers),
     };
-    let total = rows.first().map_or(0, |row| row.get::<i64, _>("total"));
-    let workspaces = rows
-        .iter()
-        .filter_map(|row| {
-            let mut parent = value(row, "parent");
-            if parent.is_null() {
-                return None;
-            }
-            merge_workspace_record(&mut parent, &value(row, "version"));
-            Some(project_workspace(parent, true))
-        })
-        .collect::<Result<Vec<_>, _>>();
-    let Ok(workspaces) = workspaces else {
-        return corrupt(headers);
+    let total = match rows.first().map(|row| row.try_get::<i64, _>("total")).transpose() {
+        Ok(Some(total)) => total,
+        Ok(None) => 0,
+        Err(error) => return storage_failure(&error, headers),
     };
+    let mut workspaces = Vec::with_capacity(rows.len());
+    for row in &rows {
+        let mut parent = match value(row, "parent") {
+            Ok(value) => value,
+            Err(error) => return storage_failure(&error, headers),
+        };
+        if parent.is_null() {
+            continue;
+        }
+        let version = match value(row, "version") {
+            Ok(value) => value,
+            Err(error) => return storage_failure(&error, headers),
+        };
+        merge_workspace_record(&mut parent, &version);
+        match project_workspace(parent, true) {
+            Ok(workspace) => workspaces.push(workspace),
+            Err(()) => return corrupt(headers),
+        }
+    }
     native_json(
         StatusCode::OK,
         json!({

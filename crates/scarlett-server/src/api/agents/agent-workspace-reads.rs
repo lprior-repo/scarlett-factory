@@ -22,7 +22,6 @@ pub(super) async fn execute(
     request: axum::extract::Request,
 ) -> Response {
     use crate::units::request_auth::{RequestAuthError, resolve_request_auth};
-    use crate::units::workspaces::registrations;
     let auth = match resolve_request_auth(&request) {
         Ok(auth) => auth,
         Err(RequestAuthError::AuthRequired) => {
@@ -40,39 +39,69 @@ pub(super) async fn execute(
             );
         }
     };
-    let workspace_id = {
-        let pairs = crate::units::query_pairs(&request);
-        let mut ids = pairs
-            .into_iter()
-            .flatten()
-            .filter_map(|(k, v)| (k == "workspaceId").then_some(v));
-        let Some(id) = ids
-            .next()
-            .filter(|id| !id.is_empty() && ids.next().is_none())
-        else {
-            return native_json(
-                StatusCode::BAD_REQUEST,
-                json!({"error":"A single workspaceId is required"}),
-                request.headers(),
-            );
-        };
-        id.into_owned()
+    let id = match workspace_id(&request) {
+        Ok(id) => id,
+        Err(response) => return response,
     };
     let (data, headers, _) = match super::tool_calls::read_tool_call(request).await {
         Ok(call) => call,
         Err(response) => return response,
     };
+    perform_call(storage, &auth, None, tool_id, &headers, id, data).await
+}
+
+pub(super) async fn execute_call(
+    storage: &ProjectReads, auth: &crate::units::request_auth::RequestAuth,
+    scope: Option<&super::StoredScope>, tool_id: &str, request: axum::extract::Request, data: Value,
+) -> Response {
+    let id = match workspace_id(&request) {
+        Ok(id) => id,
+        Err(response) => return response,
+    };
+    let (parts, _) = request.into_parts();
+    perform_call(storage, auth, scope, tool_id, &parts.headers, id, data).await
+}
+
+pub(super) fn workspace_id(request: &axum::extract::Request) -> Result<String, Response> {
+    let mut ids = crate::units::query_pairs(request)
+        .into_iter().flatten().filter_map(|(key, value)| (key == "workspaceId").then_some(value));
+    ids.next().filter(|id| !id.is_empty() && ids.next().is_none()).map(|id| id.into_owned())
+        .ok_or_else(|| native_json(StatusCode::BAD_REQUEST, json!({"error":"A single workspaceId is required"}), request.headers()))
+}
+
+pub(super) async fn authorize_replay(
+    storage: &ProjectReads, auth: &crate::units::request_auth::RequestAuth,
+    scope: &super::StoredScope, id: &str, headers: &HeaderMap,
+) -> Result<(), Response> {
+    use crate::units::workspaces::registrations;
+    match registrations::read_scoped(storage, auth, scope, id, |_| ()).await {
+        Ok(Some(())) => Ok(()),
+        Ok(None) => Err(native_json(StatusCode::NOT_FOUND, json!({"error":"Workspace not available"}), headers)),
+        Err(error) => Err(registrations::unavailable(headers, error)),
+    }
+}
+
+async fn perform_call(
+    storage: &ProjectReads, auth: &crate::units::request_auth::RequestAuth,
+    scope: Option<&super::StoredScope>, tool_id: &str, headers: &HeaderMap,
+    workspace_id: String, data: Value,
+) -> Response {
+    use crate::units::workspaces::registrations;
+    if tool_id == "search_content" && data.get("decisionPackage") == Some(&Value::Bool(true)) {
+        return search::decision::execute(storage, auth, scope, headers, workspace_id, data).await;
+    }
     let operation = match parse(tool_id, &data) {
         Ok(op) => op,
         Err(message) => {
             return native_json(StatusCode::BAD_REQUEST, json!({"error":message}), &headers);
         }
     };
-    match registrations::read(storage, &auth, &workspace_id, move |checkout| {
-        perform(checkout, operation)
-    })
-    .await
-    {
+    let operation = move |checkout: &Checkout| perform(checkout, operation);
+    let result = match scope {
+        Some(scope) => registrations::read_scoped(storage, auth, scope, &workspace_id, operation).await,
+        None => registrations::read(storage, auth, &workspace_id, operation).await,
+    };
+    match result {
         Ok(Some(Ok(value))) => native_json(StatusCode::OK, value, &headers),
         Ok(Some(Err(cause))) => filesystem_failure(tool_id, cause, &data, &headers),
         Ok(None) => native_json(
@@ -87,7 +116,6 @@ pub(super) async fn execute(
 enum Operation {
     Read(Tool, Arguments),
     Search(search::Query),
-    Decision(Vec<(&'static str, search::Query)>),
 }
 
 #[derive(Clone, Copy)]
@@ -114,9 +142,6 @@ enum Encoding {
 
 fn parse(tool_id: &str, data: &Value) -> Result<Operation, &'static str> {
     let tool = match tool_id {
-        "search_content" if data.get("decisionPackage") == Some(&Value::Bool(true)) => {
-            return search::decision_queries(data).map(Operation::Decision);
-        }
         "find_files" | "search_content" => {
             return search::parse(tool_id, data).map(Operation::Search);
         }
@@ -201,16 +226,6 @@ fn optional_encoding(object: &Map<String, Value>) -> Result<Option<Encoding>, &'
 fn perform(checkout: &Checkout, operation: Operation) -> Result<Value, FsError> {
     let (tool, arguments) = match operation {
         Operation::Search(query) => return search::run(checkout, query).map(Value::String),
-        Operation::Decision(queries) => {
-            let mut results = serde_json::Map::new();
-            for (kind, query) in queries {
-                results.insert(kind.to_owned(), Value::String(search::run(checkout, query)?));
-            }
-            return Ok(serde_json::json!({
-                "results": results,
-                "unavailable": ["resolved_symbols", "ranked", "vector", "dependency", "type", "dataflow", "trace", "history", "proof"]
-            }));
-        }
         Operation::Read(tool, args) => (tool, args),
     };
     let path = checkout.resolve_path(&arguments.path)?;

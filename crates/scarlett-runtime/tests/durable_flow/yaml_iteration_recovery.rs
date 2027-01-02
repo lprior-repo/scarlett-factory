@@ -1,9 +1,24 @@
-use scarlett_runtime::flow::owner::{self, Resumed};
+use scarlett_runtime::flow::{
+    owner::{self, Resumed},
+    steps::Worker,
+};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
 
 use super::agent_api_support::{PROJECT, Test, drive, lapse, owner as driver, result, status};
+
+fn recovery_worker(pool: &PgPool) -> Worker {
+    Worker {
+        pool: pool.clone(),
+        machine: PROJECT.to_owned(),
+        owner: "iteration-recovery-worker".to_owned(),
+        model: None,
+        judge: None,
+        publish: None,
+        remote: None,
+    }
+}
 
 fn repeat_source(condition: &str, max: u32) -> String {
     format!("version: scarlett/v1\nname: bounded\nsteps:\n  - id: again\n    repeat:\n      initial: '0'\n      value: 'acc + 1'\n      {condition}\n      max_iterations: {max}\n      output: out\n  - id: done\n    finish: {{result: out}}\n")
@@ -33,8 +48,10 @@ async fn repeat_after_takeover(condition: &str, max: u32, succeeds: bool) -> Tes
     drop(first);
     lapse(pool).await?;
     let mut second = driver(pool, run, "repeat-second").await?;
+    let worker = recovery_worker(pool);
     for _ in 0..200 {
         second.tick().await?;
+        worker.tick("local_lease").await?;
         if status(pool, run).await? != "running" { break; }
     }
     assert_eq!(status(pool, run).await?, if succeeds { "success" } else { "failed" });
@@ -61,7 +78,7 @@ steps:
       max_items: 4
       concurrency: 2
       step: ask
-      config: {question: '${{ item }}', position: '${{ index }}'}
+      config: {question: '${{ item }}', label: '${{ index }}'}
       output: out
   - id: done
     finish: {result: out}
@@ -79,19 +96,22 @@ async fn each_recovers_inflight_items_without_exceeding_its_limit() -> Test {
     assert_eq!(pending.len(), 2);
     let mut indices = Vec::new();
     let first_item = &pending[0];
-    let index = first_item.payload["position"].as_u64().ok_or("missing index")?;
+    let index = first_item.payload["label"].as_u64().ok_or("missing index")?;
+    assert_eq!(first_item.payload["question"], ["a", "b", "c", "d"][index as usize]);
     assert_eq!(owner::resume(pool, PROJECT, first_item.key, json!(index)).await?, Resumed::Accepted);
     indices.push(index);
     drop(first);
     lapse(pool).await?;
     let mut second = driver(pool, run, "each-second").await?;
-    for _ in 0..8 {
-        drive(&mut second, pool, run).await?;
+    let worker = recovery_worker(pool);
+    for _ in 0..200 {
+        second.tick().await?;
+        worker.tick("local_lease").await?;
         let pending = owner::suspensions(pool, PROJECT, run).await?;
         assert!(pending.len() <= 2);
-        if pending.is_empty() { break; }
+        if status(pool, run).await? != "running" { break; }
         for item in pending {
-            let index = item.payload["position"].as_u64().ok_or("missing index")?;
+            let index = item.payload["label"].as_u64().ok_or("missing index")?;
             assert_eq!(item.payload["question"], ["a", "b", "c", "d"][index as usize]);
             assert_eq!(owner::resume(pool, PROJECT, item.key, json!(index)).await?, Resumed::Accepted);
             indices.push(index);

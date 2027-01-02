@@ -1,1 +1,1 @@
-run-api-web-v2:page:settings | covered | settings | apps/run-api-web-v2/src/shell/pages.ts:16 | settings | scarlett-server::ui_e2e$platform_sections_switch_without_a_panic | The shared platform settings index restores its full link set after section visits.
+run-api-web-v2:page:settings | covered | settings | docs/requirements/source/agent-and-screen-behaviors.txt:575 | settings | scarlett-server::ui_e2e$platform_sections_switch_without_a_panic | The shared platform settings index restores its full link set after section visits.

@@ -11,6 +11,8 @@ use sqlx::{PgConnection, PgPool};
 
 #[path = "improvement_capacity.rs"]
 mod improvement_capacity;
+#[path = "goal_dispatch.rs"]
+mod goal_dispatch;
 
 #[derive(Clone, Copy, Debug)]
 pub struct CycleLease<'a> {
@@ -70,14 +72,49 @@ pub async fn claim_scoped_cycle(
     org_id: Option<&str>,
     scope: ClaimScope,
 ) -> Result<CycleClaims, sqlx::Error> {
-    let share = match std::env::var_os(crate::goals::GOALS_FILE_ENV) {
-        Some(path) => crate::goals::load(std::path::Path::new(&path)).await
-            .map_err(|error| sqlx::Error::Protocol(error.to_string()))?.improvement_share_percent,
-        None => 20,
+    let audience = org_id.map_or(ClaimAudience::Unfiltered, ClaimAudience::Organization);
+    claim_cycle_for(pool, lease, in_use, limits, audience, scope).await
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum ClaimAudience<'a> {
+    Unfiltered,
+    Supported,
+    Organization(&'a str),
+}
+
+impl<'a> ClaimAudience<'a> {
+    fn org(self) -> Option<&'a str> {
+        match self {
+            Self::Organization(org) => Some(org),
+            _ => None,
+        }
+    }
+
+    fn supported(self) -> bool {
+        !matches!(self, Self::Unfiltered)
+    }
+}
+
+pub(crate) async fn claim_cycle_for(
+    pool: &PgPool, lease: CycleLease<'_>, in_use: SlotsInUse, limits: DispatchLimits,
+    audience: ClaimAudience<'_>, scope: ClaimScope,
+) -> Result<CycleClaims, sqlx::Error> {
+    let goals = match std::env::var_os(crate::goals::GOALS_FILE_ENV) {
+        Some(path) => Some(crate::goals::load(std::path::Path::new(&path)).await
+            .map_err(|error| sqlx::Error::Protocol(error.to_string()))?),
+        None => None,
     };
+    claim_configured_cycle(pool, lease, in_use, limits, audience, scope, goals.as_ref()).await
+}
+
+async fn claim_configured_cycle(
+    pool: &PgPool, lease: CycleLease<'_>, in_use: SlotsInUse, limits: DispatchLimits,
+    audience: ClaimAudience<'_>, scope: ClaimScope, goals: Option<&scarlett_core::goals::GoalsFile>,
+) -> Result<CycleClaims, sqlx::Error> {
     let mut tx = pool.begin().await?;
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('factory-dispatch-capacity', 0))").execute(&mut *tx).await?;
-    let claims = claim_stages(&mut tx, lease, in_use, limits, org_id, scope, share).await?;
+    let claims = claim_stages(&mut tx, lease, in_use, limits, audience, scope, goals).await?;
     tx.commit().await?;
     Ok(claims)
 }
@@ -87,10 +124,11 @@ async fn claim_stages(
     lease: CycleLease<'_>,
     in_use: SlotsInUse,
     limits: DispatchLimits,
-    org_id: Option<&str>,
+    audience: ClaimAudience<'_>,
     scope: ClaimScope,
-    share: u8,
+    goals: Option<&scarlett_core::goals::GoalsFile>,
 ) -> Result<CycleClaims, sqlx::Error> {
+    let share = goals.map_or(20, |file| file.improvement_share_percent);
     let mut cycle = Cycle::with_limits(in_use, limits);
     let mut claims = CycleClaims {
         pending_starts: Vec::with_capacity(
@@ -108,7 +146,7 @@ async fn claim_stages(
         let claim = stage_claim(lease, request)?;
         match stage.decision_lane() {
             None => {
-                claim_pending_stage(conn, &mut cycle, &mut claims, request, claim, org_id, scope, limits, share)
+                claim_pending_stage(conn, &mut cycle, &mut claims, request, claim, audience, scope, limits, share)
                     .await?;
             }
             Some(lane) => {
@@ -119,10 +157,10 @@ async fn claim_stages(
                     request,
                     claim,
                     lane,
-                    org_id,
+                    audience,
                     scope,
                     limits,
-                    share,
+                    goals,
                 )
                 .await?;
             }
@@ -150,16 +188,21 @@ async fn claim_pending_stage(
     claims: &mut CycleClaims,
     request: Request,
     claim: LeaseClaim<'_>,
-    org_id: Option<&str>,
+    audience: ClaimAudience<'_>,
     scope: ClaimScope,
     limits: DispatchLimits,
     share: u8,
 ) -> Result<(), sqlx::Error> {
+    let org_id = audience.org();
     let rows = if scope == ClaimScope::ExecutedRuns {
         claim_executed_starts(&mut *conn, claim, org_id).await?
     } else {
         let predicate = improvement_capacity::predicate(conn, improvement_capacity::ClaimKind::Pending, limits.max_in_flight, share).await?;
-        let filter = match org_id { Some(_) => format!("org_id=$5 AND message IS NOT NULL AND ({predicate})"), None => predicate };
+        let filter = match audience {
+            ClaimAudience::Organization(_) => format!("org_id=$5 AND message IS NOT NULL AND ({predicate})"),
+            ClaimAudience::Supported => format!("message IS NOT NULL AND ({predicate})"),
+            ClaimAudience::Unfiltered => predicate,
+        };
         let mut rows = Vec::new();
         for _ in 0..claim.limit {
             let one = LeaseClaim { limit: 1, ..claim };
@@ -196,29 +239,43 @@ async fn claim_decision_stage(
     request: Request,
     claim: LeaseClaim<'_>,
     lane: DecisionLane,
-    org_id: Option<&str>,
+    audience: ClaimAudience<'_>,
     scope: ClaimScope,
     limits: DispatchLimits,
-    share: u8,
+    goals: Option<&scarlett_core::goals::GoalsFile>,
 ) -> Result<(), sqlx::Error> {
+    let share = goals.map_or(20, |file| file.improvement_share_percent);
     let decision_claim = DecisionClaim {
         lease: claim,
         lane: Some(lane),
     };
+    let org_id = audience.org();
     let rows = if scope == ClaimScope::ExecutedRuns {
-        claim_executed_decisions(&mut *conn, decision_claim, org_id).await?
+        claim_executed_decisions(&mut *conn, decision_claim, org_id, audience.supported()).await?
     } else if lane == DecisionLane::Bookkeeping {
-        match org_id {
-            Some(org) => claim_supported_decisions(&mut *conn, decision_claim, org).await?,
-            None => claim_deferred_decisions(&mut *conn, decision_claim).await?,
+        if audience.supported() {
+            claim_supported_decisions(&mut *conn, decision_claim, org_id).await?
+        } else {
+            claim_deferred_decisions(&mut *conn, decision_claim).await?
         }
     } else {
         let predicate = improvement_capacity::predicate(conn, improvement_capacity::ClaimKind::Decision, limits.max_in_flight, share).await?;
         let lane_filter = crate::pg::factory_dispatch_leases::lane_predicate(Some(lane));
-        let supported = if org_id.is_some() { crate::pg::factory_dispatch_leases::SUPPORTED } else { "TRUE" };
-        let filter = format!("({lane_filter}) AND ({supported}) AND ({predicate})");
+        let supported = if audience.supported() { crate::pg::factory_dispatch_leases::SUPPORTED } else { "TRUE" };
+        let organization = if org_id.is_some() { "org_id = $5" } else { "TRUE" };
+        let filter = format!("({lane_filter}) AND ({supported}) AND ({organization}) AND ({predicate})");
+        let ranked = if let Some(goals) = goals {
+            let limit = u16::try_from(claim.limit).map_err(|error| sqlx::Error::Protocol(error.to_string()))?;
+            goal_dispatch::rank(conn, goals, org_id, &filter, claim.now_ms, limit).await?
+        } else { Vec::new() };
         let mut rows = Vec::new();
-        for _ in 0..claim.limit {
+        for id in ranked {
+            if rows.len() == request.limit { break; }
+            let exact = format!("({filter}) AND id='{id}'::uuid");
+            let one = LeaseClaim { limit: 1, ..claim };
+            rows.extend(crate::pg::factory_dispatch_leases::claim_decisions(&mut *conn, one, &exact, org_id).await?);
+        }
+        for _ in rows.len()..request.limit {
             let one = LeaseClaim { limit: 1, ..claim };
             let next = crate::pg::factory_dispatch_leases::claim_decisions(&mut *conn, one, &filter, org_id).await?;
             if next.is_empty() { break; }
@@ -226,6 +283,7 @@ async fn claim_decision_stage(
         }
         rows
     };
+
     let slots = cycle.record_batch(request, rows.len());
     if rows.len() > request.limit || slots.len() != rows.len() {
         return Err(sqlx::Error::Protocol(
@@ -247,6 +305,10 @@ async fn claim_decision_stage(
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "goal_dispatch_tests.rs"]
+mod goal_dispatch_tests;
 
 pub async fn cycle_delay_ms(
     pool: &PgPool,

@@ -35,7 +35,7 @@ impl ScreenKind {
         Self::Settings,
     ];
 
-    pub fn path(self) -> &'static str {
+    pub const fn path(self) -> &'static str {
         match self {
             Self::Files => "files",
             Self::Artifacts => "artifacts",
@@ -45,7 +45,7 @@ impl ScreenKind {
         }
     }
 
-    pub fn title(self) -> &'static str {
+    pub const fn title(self) -> &'static str {
         match self {
             Self::Files => "Files Changed",
             Self::Artifacts => "Artifacts",
@@ -64,38 +64,15 @@ pub struct Registration {
 }
 
 pub const REGISTRATIONS: [Registration; 5] = [
-    Registration {
-        kind: ScreenKind::Files,
-        path: "files",
-        title: "Files Changed",
-    },
-    Registration {
-        kind: ScreenKind::Artifacts,
-        path: "artifacts",
-        title: "Artifacts",
-    },
-    Registration {
-        kind: ScreenKind::Logs,
-        path: "logs",
-        title: "Run Logs",
-    },
-    Registration {
-        kind: ScreenKind::Events,
-        path: "events",
-        title: "Run Events",
-    },
-    Registration {
-        kind: ScreenKind::Settings,
-        path: "settings",
-        title: "Run Settings",
-    },
+    registration(ScreenKind::Files),
+    registration(ScreenKind::Artifacts),
+    registration(ScreenKind::Logs),
+    registration(ScreenKind::Events),
+    registration(ScreenKind::Settings),
 ];
 
-pub fn registration(kind: ScreenKind) -> Registration {
-    REGISTRATIONS
-        .into_iter()
-        .find(|registration| registration.kind == kind)
-        .expect("every screen has a registration")
+pub const fn registration(kind: ScreenKind) -> Registration {
+    Registration { kind, path: kind.path(), title: kind.title() }
 }
 
 pub fn render(kind: ScreenKind, context: ScreenContext) -> Element {
@@ -119,11 +96,8 @@ mod tests {
             "run/1".to_owned(),
             client::Api::new("factory one".to_owned()),
         );
-        let paths = ScreenKind::ALL.map(|kind| {
-            let registration = registration(kind);
-            assert_eq!(registration.path, kind.path());
-            context.path(registration.path)
-        });
+        assert_eq!(REGISTRATIONS.map(|entry| entry.kind), ScreenKind::ALL);
+        let paths = REGISTRATIONS.map(|entry| context.path(entry.path));
         assert_eq!(
             paths,
             [
@@ -137,21 +111,30 @@ mod tests {
     }
 
     #[test]
-    fn evidence_nav_targets_stay_inside_the_app_for_special_ids() {
-        use std::str::FromStr;
+    fn evidence_nav_targets_stay_inside_the_app_for_special_ids() -> Result<(), String> {
+        use crate::routes::Route;
+        use shell::EvidenceTab;
 
         let context = shell::ScreenContext::new(
             "factory one".to_owned(),
-            "run/1".to_owned(),
+            "run/1%2F".to_owned(),
             client::Api::new("factory one".to_owned()),
         );
         for tab in [None].into_iter().chain(shell::TABS.map(Some)) {
-            let route = shell::evidence_route(&context, tab);
-            let path = route.to_string();
-            assert!(path.starts_with("/factories/factory%20one/runs/run/1/"), "{path}");
-            let parsed = crate::routes::Route::from_str(&path)
-                .unwrap_or_else(|error| panic!("{path} should parse: {error}"));
-            assert_eq!(parsed, route, "evidence link for {route:?}");
+            let path = shell::evidence_route(&context, tab);
+            assert!(path.starts_with("/factories/factory%20one/runs/run%2F1%252F/"), "{path}");
+            let parsed = path.parse::<Route>().map_err(|error| format!("{path}: {error:?}"))?;
+            let (project_id, run_id) = match (tab, parsed) {
+                (None, Route::RunFiles { project_id, run_id, scope: None, commit: None })
+                | (Some(EvidenceTab::Artifacts), Route::RunArtifacts { project_id, run_id })
+                | (Some(EvidenceTab::Logs), Route::RunLogs { project_id, run_id })
+                | (Some(EvidenceTab::Events), Route::RunEvents { project_id, run_id, view: None })
+                | (Some(EvidenceTab::Settings), Route::RunSettings { project_id, run_id, view: None }) => (project_id, run_id),
+                (tab, parsed) => return Err(format!("evidence link for {tab:?} parsed as {parsed:?}")),
+            };
+            assert_eq!(project_id, context.project_id);
+            assert_eq!(run_id, context.run_id);
         }
+        Ok(())
     }
 }

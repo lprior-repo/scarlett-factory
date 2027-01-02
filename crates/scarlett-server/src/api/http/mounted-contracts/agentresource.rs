@@ -58,8 +58,8 @@ async fn stored_agent_tools_read_and_validate_before_dispatch() -> TestResult {
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     assert_eq!(body["issues"][0]["field"], "requestContext");
     let (status, body) = send(&router, Method::POST, execute, Some(json!({"data":{}}))).await?;
-    assert_eq!(status, StatusCode::NOT_IMPLEMENTED, "{body}");
-    assert_eq!(body, json!({"error":"native_route_unavailable"}));
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    assert_eq!(body, json!({"error":"Tool not found"}));
 
     let (status, body) = send(
         &router,

@@ -871,6 +871,7 @@ mod tests {
             Some(br#"{"toolCallId":"ts-glm-call-1","runId":"ts-glm-r1-run-1","resumeData":"yes"}"#),
             &headers,
             None,
+            None,
         )
         .await;
         assert_eq!(response.status(), StatusCode::OK);

@@ -65,6 +65,8 @@ mod tests {
         #[cfg(target_os = "linux")]
         "scarlett_session_pull_receipts",
         "scarlett_gitlab_action_receipts",
+        "scarlett_gitlab_pipeline_deliveries",
+        "scarlett_gitlab_pipeline_states",
         "custom_providers",
         "user_custom_providers",
         "model_provider_credentials",

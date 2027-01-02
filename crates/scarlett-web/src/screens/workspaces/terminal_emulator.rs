@@ -559,7 +559,7 @@ mod tests {
 
     #[test]
     fn scrollback_frame_contains_earlier_rows() {
-        let mut terminal = TerminalEmulator::new(2, 4);
+        let mut terminal = TerminalEmulator::new(2, 5);
         terminal.process(b"zero\r\none\r\ntwo\r\nthree");
         assert_eq!(terminal.frame().rows[0].cells[0].text, "t");
         terminal.scroll(1);

@@ -10,11 +10,11 @@ fn message_ids(events: &[Value]) -> Vec<&str> {
 }
 
 #[test]
-fn request_run_id_preserves_opaque_and_empty_strings() {
-    for supplied in ["run/opaque ?#%", ""] {
-        let input = json!({"runId":supplied});
-        let run_id = request_run_id(&input).expect("string run IDs are accepted");
-        assert_eq!(run_id, supplied);
+fn request_run_id_preserves_valid_opaque_strings() {
+    let supplied = "run/opaque ?#%";
+    assert_eq!(request_run_id(&json!({"runId":supplied})), Ok(supplied.to_owned()));
+    for invalid in ["", "  ", "with\ncontrol", &"x".repeat(257)] {
+        assert!(request_run_id(&json!({"runId":invalid})).is_err(), "{invalid:?}");
     }
 }
 

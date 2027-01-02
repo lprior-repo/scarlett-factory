@@ -184,7 +184,13 @@ async fn fresh_factory_pool_with_schema(
         Ok(pool) => pool,
         Err(error) => return Err(report_setup_failure(&url, &schema, error).await),
     };
-    if let Err(error) = sqlx::raw_sql(ddl).execute(&pool).await {
+    let setup = async {
+        sqlx::raw_sql(ddl).execute(&pool).await?;
+        sqlx::raw_sql(include_str!("dispatch_capacity_schema.sql")).execute(&pool).await?;
+        sqlx::raw_sql(include_str!("../../../../../migrations/0567-planning-deferrals.sql")).execute(&pool).await?;
+        Ok::<_, sqlx::Error>(())
+    };
+    if let Err(error) = setup.await {
         pool.close().await;
         return Err(report_setup_failure(&url, &schema, error).await);
     }

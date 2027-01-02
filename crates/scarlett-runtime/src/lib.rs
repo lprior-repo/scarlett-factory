@@ -38,6 +38,7 @@ pub mod cli {
     pub mod verify;
 }
 pub mod daily;
+pub mod digital_twin;
 pub mod dispatcher;
 pub mod embed;
 pub mod events;
@@ -50,6 +51,7 @@ pub mod fleet_metrics;
 pub mod fleet_pressure;
 pub mod fleet_schema;
 pub mod fleet_turn_lease;
+pub mod fleet_workflow_route;
 pub mod fleet_workspace;
 pub mod flow;
 pub mod funding_policy;
@@ -68,6 +70,7 @@ pub mod mcp;
 pub mod memory;
 pub mod metrics;
 pub mod observation;
+pub mod outbound_http;
 pub mod pg;
 pub mod processors;
 pub mod providers;

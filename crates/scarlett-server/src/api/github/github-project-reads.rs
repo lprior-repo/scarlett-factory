@@ -15,16 +15,16 @@ pub(super) mod git;
 
 const PROJECT_REPOSITORY_SQL: &str = "SELECT ci.external_id AS installation_id, r.slug, \
     r.external_id, r.id::text AS repository_id, c.factory_project_id AS project_id, \
-    COALESCE(pr.branch, r.default_branch) AS default_branch \
+    COALESCE(pr.branch, r.default_branch) AS default_branch, c.id::text AS connection_id, ci.id::text AS installation_row \
     FROM factory_project_repositories pr \
     JOIN factory_project_source_control_connections c \
-      ON c.id::text = pr.connection_id AND c.integration_id = 'github' \
+      ON c.id::text = pr.connection_id AND c.integration_id = $3 \
     JOIN projects p ON p.id::text = c.factory_project_id AND p.org_id = $1 \
     JOIN source_control_repositories r ON r.id::text = pr.repository_id \
     JOIN source_control_installations ci ON ci.id::text = c.installation_id \
-      AND ci.org_id = p.org_id AND ci.integration_id = 'github' \
+      AND ci.org_id = p.org_id AND ci.integration_id = c.integration_id \
     JOIN source_control_installations ri ON ri.id::text = r.installation_id \
-      AND ri.org_id = p.org_id AND ri.integration_id = 'github' AND ri.id = ci.id \
+      AND ri.org_id = p.org_id AND ri.integration_id = c.integration_id AND ri.id = ci.id \
     WHERE pr.id::text = $2";
 
 #[derive(sqlx::FromRow)]
@@ -35,6 +35,8 @@ struct ProjectRepository {
     project_id: String,
     external_id: String,
     default_branch: String,
+    connection_id: String,
+    installation_row: String,
 }
 
 pub(in crate::units) async fn handle(
@@ -63,7 +65,7 @@ pub(in crate::units) async fn handle(
         return request_gate::not_found(&request);
     };
     let repository =
-        match project_repository(&storage.pool, &auth.org_id, &project_repository_id).await {
+        match project_repository(&storage.pool, &auth.org_id, &project_repository_id, "github").await {
             Ok(Some(repository)) if auth.project_id.is_none_or(|id| repository.project_id == id.to_string()) => repository,
             Ok(_) => {
                 return native_json(
@@ -199,10 +201,12 @@ async fn project_repository(
     pool: &sqlx::PgPool,
     org_id: &str,
     project_repository_id: &str,
+    provider: &str,
 ) -> Result<Option<ProjectRepository>, sqlx::Error> {
     sqlx::query_as::<_, ProjectRepository>(PROJECT_REPOSITORY_SQL)
         .bind(org_id)
         .bind(project_repository_id)
+        .bind(provider)
         .fetch_optional(pool)
         .await
 }

@@ -4,6 +4,7 @@ use super::factory_js_text;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct GitLabConfig {
+    pub(super) base_url: Url,
     pub(super) user_url: Url,
     pub(super) projects_url: Url,
     pub(super) endpoint_host: String,
@@ -69,6 +70,7 @@ pub(super) fn parse_gitlab_config(raw_base_url: &str) -> Option<GitLabConfig> {
     let user_url = api_url(&base_url, "user")?;
     let projects_url = api_url(&base_url, "projects")?;
     Some(GitLabConfig {
+        base_url,
         user_url,
         projects_url,
         endpoint_host,

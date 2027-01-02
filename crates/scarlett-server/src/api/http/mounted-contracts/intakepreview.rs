@@ -680,8 +680,8 @@ async fn intake_dry_run_test_history_skipped_and_route_again_use_local_state_onl
     assert_eq!(sources.len(), 1);
     let (source_key, work_item_id) = &sources[0];
     assert_eq!(source_key, "github:issue:mounted:route-again:issue:2");
-    let cards: Vec<(String, String, String, Value)> = sqlx::query_as(
-        "SELECT id::text, work_item_id, board, stages FROM factory_board_items
+    let cards: Vec<(String, String, String, Value, Value)> = sqlx::query_as(
+        "SELECT id::text, work_item_id, board, stages, metadata FROM factory_board_items
          WHERE org_id = 'local' AND factory_project_id = $1 AND work_item_id = $2",
     )
     .bind(PROJECT)
@@ -689,10 +689,12 @@ async fn intake_dry_run_test_history_skipped_and_route_again_use_local_state_onl
     .fetch_all(&fx.pool)
     .await?;
     assert_eq!(cards.len(), 1);
-    let (card_id, card_work_item, board, stages) = &cards[0];
+    let (card_id, card_work_item, board, stages, tags) = &cards[0];
     assert_eq!(card_work_item, work_item_id);
     assert_eq!(board, "work");
     assert_eq!(stages, &json!(["intake"]));
+    assert_eq!(tags["flowItem"], "triage");
+    assert_eq!(tags["planType"], "unplanned");
 
     let replayed = crate::units::intake_route_again_worker::step(
         &fx.pool,
@@ -719,8 +721,8 @@ async fn intake_dry_run_test_history_skipped_and_route_again_use_local_state_onl
     .await?;
     assert_eq!(source_count, 1);
     assert_eq!(card_count, 1);
-    let stable_card: (String, String, String, Value) = sqlx::query_as(
-        "SELECT id::text, work_item_id, board, stages FROM factory_board_items
+    let stable_card: (String, String, String, Value, Value) = sqlx::query_as(
+        "SELECT id::text, work_item_id, board, stages, metadata FROM factory_board_items
          WHERE org_id = 'local' AND factory_project_id = $1 AND id = $2::uuid",
     )
     .bind(PROJECT)

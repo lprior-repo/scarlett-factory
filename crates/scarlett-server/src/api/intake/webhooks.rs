@@ -241,9 +241,9 @@ async fn github_ingress(
     let Some(ingest) = linked_ingest(parsed, &installation_id, &repository_id) else {
         return Ok(dispatch(pool, app, parsed).await?);
     };
-    let GithubIngress::Acknowledged(ignored) = dispatch(pool, app, parsed).await?;
     let synchronized =
         github_pull_request::sync(pool, feed, &linked, parsed, &repository_id, &ingest).await?;
+    let GithubIngress::Acknowledged(ignored) = dispatch(pool, app, parsed).await?;
     let recorded = if synchronized {
         true
     } else {
@@ -319,19 +319,19 @@ fn linked_ingest(
 mod github_delivery;
 #[path = "../github/github-issue-intake.rs"]
 mod github_issues;
+pub(super) use github_issues::subscribed as github_issue_subscribed;
 #[path = "../github/github-pull-request.rs"]
 mod github_pull_request;
 
-fn intake_selects(config: &Value, repository: &str) -> Option<bool> {
+fn intake_selects(config: &Value, repository: &str, source: &str) -> Option<bool> {
     let Some(github) = config.get("github") else {
         return Some(false);
     };
     if !selection_enabled(github).ok()? {
         return Some(false);
     }
-    let slug = repository.to_lowercase();
     let ids = selection_source_ids(github).ok()?;
-    Some(ids.iter().any(|id| id.to_lowercase() == slug))
+    Some(ids.iter().any(|id| id.eq_ignore_ascii_case(repository) || *id == source))
 }
 
 async fn routes_elsewhere(
@@ -496,6 +496,15 @@ pub(super) async fn gitlab(
         }
     };
     match parse_gitlab(secret, &parts.headers, &body) {
+        Ok(event) if event.event == "Pipeline Hook" => {
+            match pipeline::apply(&projects.pool, &feed, &event).await {
+                Ok(ignored) => response(StatusCode::ACCEPTED, json!({"ok":true,"ignored":ignored}), &parts.headers),
+                Err(error) => {
+                    tracing::error!(%error, "GitLab pipeline delivery failed");
+                    response(StatusCode::INTERNAL_SERVER_ERROR, json!({"error":"internal_error"}), &parts.headers)
+                }
+            }
+        }
         Ok(event) if SUPPORTED_GITLAB_WEBHOOK_EVENTS.contains(&event.event.as_str()) => {
             let metadata = normalize_gitlab_webhook_metadata(&json!({
                 "event": &event.event,
@@ -576,7 +585,7 @@ fn gitlab_repository(event: &ParsedGitLabWebhook) -> Option<(String, String, &st
 }
 
 async fn resolve_gitlab_actor(
-    storage: &ProjectReads,
+    client: Option<&crate::units::gitlab::DirectGitLab>,
     event: &ParsedGitLabWebhook,
     host: &str,
     repository: &str,
@@ -585,7 +594,7 @@ async fn resolve_gitlab_actor(
 ) -> Value {
     let mut trusted = false;
     let mut factory_authored = false;
-    if let Some(client) = storage.gitlab.as_ref().filter(|client| client.serves(host))
+    if let Some(client) = client
         && let Some(iid) = event.payload["object_attributes"]["iid"].as_u64()
     {
         let kind = if decision["source"] == "gitlab-pr" {
@@ -617,6 +626,7 @@ struct IntakePlan<'a> {
     org: &'a str,
     project: &'a str,
     decision: Value,
+    actor: Value,
     proposal: Option<(Value, &'static str)>,
     resolution: Resolution,
     evaluator: &'static str,
@@ -641,10 +651,10 @@ async fn gitlab_plan<'a>(
     org: &'a str,
     project: &'a str,
     arrival: &Value,
-    trusted: bool,
+    actor: Value,
 ) -> Result<Option<IntakePlan<'a>>, OrderError> {
     let mut decision = arrival.clone();
-    if trusted
+    if actor["trusted"] == true
         && decision["metadata"]["authorTrusted"] == true
         && let Some(created) = decision["metadata"]["sourceCreatedAt"]
             .as_str()
@@ -684,6 +694,7 @@ async fn gitlab_plan<'a>(
         org,
         project,
         decision,
+        actor,
         proposal,
         resolution: Resolution::Placed(site),
         evaluator: if ordered {
@@ -732,12 +743,29 @@ async fn review_start(
         .map(|(runner, automatic)| ReviewStart { runner, automatic }))
 }
 
+async fn gitlab_candidate_head(storage: &ProjectReads, feed: &Feed, event: &ParsedGitLabWebhook, polled_project: Option<&str>) -> Result<(), OrderError> {
+    use super::run_api::board_requests::heads::Push;
+    if event_name(event) != Some("mergeRequestUpdated") { return Ok(()); }
+    let Some((host, repository, _)) = gitlab_repository(event) else { return Ok(()); };
+    let Some(id) = event.payload["project"]["id"].as_i64().filter(|id| *id > 0) else { return Ok(()); };
+    let mr = &event.payload["object_attributes"];
+    let (Some(number), Some(branch), Some(before), Some(after)) = (mr["iid"].as_i64().filter(|id| *id > 0), mr["source_branch"].as_str(), mr["oldrev"].as_str(), mr["last_commit"]["id"].as_str()) else { return Ok(()); };
+    if mr["state"] != "opened" || mr["source_project_id"] != id || mr["target_project_id"] != id { return Ok(()); }
+    let push = Push { provider: "gitlab", repository: id, number, branch, host: &host, installation: None, before, after };
+    for (org, project) in linked_projects(&storage.pool, "gitlab", None, &repository, Some(&host)).await? {
+        if polled_project.is_some_and(|expected| org != "local" || project != expected) { continue; }
+        push.apply(&storage.pool, feed, &org, &project).await?;
+    }
+    Ok(())
+}
+
 async fn gitlab_ignored(
     storage: &ProjectReads,
     feed: &Feed,
     event: &ParsedGitLabWebhook,
     polled_project: Option<&str>,
 ) -> Result<bool, OrderError> {
+    gitlab_candidate_head(storage, feed, event, polled_project).await?;
     if gitlab_intake_requires_original(storage, feed, event, polled_project).await? {
         return Ok(true);
     }
@@ -929,15 +957,14 @@ async fn gitlab_comment_requires_original(
         return Ok(true);
     };
     let note = &event.payload["object_attributes"];
-    let (trusted, factory_authored) = match (branch, storage.gitlab.as_ref()) {
-        (Some(_), Some(client)) if client.serves(host) => {
-            client.webhook_actor(host, repository, username).await
-        }
-        _ => (false, false),
-    };
-    let mut tx = storage.pool.begin().await?;
     if let Some(branch) = branch {
         for (org, project) in targets {
+            let client = crate::units::gitlab::linked_client(storage, org, project, host, repository).await?;
+            let (trusted, factory_authored) = match client {
+                Some(client) => client.webhook_actor(host, repository, username).await,
+                None => (false, false),
+            };
+            let mut tx = storage.pool.begin().await?;
             let mut owners =
                 branch_owners(&mut tx, (org, project), (host, repository), branch, &key)
                     .await?
@@ -973,6 +1000,7 @@ async fn gitlab_comment_requires_original(
             .await;
         }
     }
+    let mut tx = storage.pool.begin().await?;
     let card = if let [(org, project)] = targets
         && branch.is_some()
         && note["note"].is_string()
@@ -1081,19 +1109,20 @@ async fn gitlab_intake_requires_original(
         )
         .await;
     }
-    let Some(mut decision) = untrusted_arrival(event, &host, username, &identity) else {
+    let Some(decision) = untrusted_arrival(event, &host, username, &identity) else {
         return Ok(true);
     };
-    let actor =
-        resolve_gitlab_actor(storage, event, &host, &repository, username, &mut decision).await;
-    let Ok(arrival) = super::intake_route_again_arrival::normalize(decision) else {
-        return Ok(true);
-    };
-    let arrival = arrival.value();
     let mut plans = Vec::new();
     for (org, project) in &targets {
+        let mut decision = decision.clone();
+        let client = crate::units::gitlab::linked_client(storage, org, project, &host, &repository).await?;
+        let actor = resolve_gitlab_actor(client.as_deref(), event, &host, &repository, username, &mut decision).await;
+        let Ok(arrival) = super::intake_route_again_arrival::normalize(decision) else {
+            return Ok(true);
+        };
+        let arrival = arrival.value();
         let Some(mut plan) =
-            gitlab_plan(pool, org, project, arrival, actor["trusted"] == true).await?
+            gitlab_plan(pool, org, project, arrival, actor).await?
         else {
             return Ok(true);
         };
@@ -1105,14 +1134,13 @@ async fn gitlab_intake_requires_original(
         }
         plans.push(plan);
     }
-    apply_intake(pool, feed, &identity, &actor, &plans).await
+    apply_intake(pool, feed, &identity, &plans).await
 }
 
 async fn apply_intake(
     pool: &PgPool,
     feed: &Feed,
     identity: &str,
-    actor: &Value,
     plans: &[IntakePlan<'_>],
 ) -> Result<bool, OrderError> {
     let now = Utc::now().trunc_subsecs(3);
@@ -1123,6 +1151,7 @@ async fn apply_intake(
             org,
             project,
             decision: arrival,
+            actor,
             proposal,
             resolution,
             evaluator,
@@ -1230,7 +1259,13 @@ pub(super) mod authoring;
 mod delivery;
 #[path = "../gitlab/gitlab-origin.rs"]
 mod origin;
+#[path = "../gitlab/gitlab-pipeline-hook.rs"]
+mod pipeline;
 pub(crate) use delivery::run as run_notifications;
+#[path = "../github/github-issue-import.rs"]
+mod issue_import;
+pub(in crate::units) use issue_import::import_github_issue;
+
 #[path = "../github/github-backlog.rs"]
 mod backlog;
 pub(crate) use backlog::run as run_github_backlog;
@@ -1498,7 +1533,7 @@ mod tests {
             lease_expires_at_ms: now_ms + 60_000,
             limit: 1,
         };
-        let row = claim_gitlab_authoring(&held.storage.pool, claim, "local")
+        let row = claim_gitlab_authoring(&held.storage.pool, claim, Some("local"))
             .await?
             .pop()
             .ok_or("the held comment was not claimable")?;

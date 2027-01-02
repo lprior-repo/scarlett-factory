@@ -31,7 +31,8 @@ fn only_the_status_a_provider_answered_with_is_kept() {
 #[test]
 fn openai_thinking_uses_rig_capabilities_before_the_unknown_model_fallback() {
     for (model, supported) in [
-        ("o3", true),
+        ("gpt-6.2-sol", true),
+        ("o3", false),
         ("gpt-5.3-chat-latest", false),
         ("gpt-5-private-deployment", true),
         ("private-deployment", false),

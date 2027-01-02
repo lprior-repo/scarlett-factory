@@ -1,6 +1,8 @@
 use dioxus::prelude::*;
 mod assessment;
 mod candidates;
+mod roadmap;
+mod laboratory;
 use assessment::OwnerAssessment;
 use scarlett_core::goals::{GoalReport, GoalsReport, KeyResultReport, Metric, NonRegression};
 
@@ -31,6 +33,9 @@ pub(super) fn percent(value: f64) -> String {
 fn progress(result: &KeyResultReport) -> &'static str {
     match result.current_percent {
         None => "Waiting for measurements",
+        Some(current) if result.direction == Some(scarlett_core::goals::GoalDirection::Decrease) => {
+            if result.target_percent.is_some_and(|target| current <= target) { "Target met" } else { "Above target" }
+        }
         Some(current) if result.target_percent.is_some_and(|target| current >= target) => "Target met",
         Some(_) => "Below target",
     }
@@ -46,6 +51,8 @@ pub(super) fn GoalsPanel(project_id: String) -> Element {
     rsx! {
         section { class: "operations-goals", "data-testid": "factory-goals", aria_labelledby: "goals-title",
             h2 { id: "goals-title", "Goals" }
+            roadmap::RoadmapPanel { key: "roadmap:{project_id}", project_id: project_id.clone(), refresh_goals: move |_| goals.restart() }
+            laboratory::Laboratory { key: "laboratory:{project_id}", project_id: project_id.clone() }
             match &*state {
                 None => rsx! { p { role: "status", "Loading goals…" } },
                 Some(Err(error)) => rsx! {
@@ -77,6 +84,16 @@ fn Goal(goal: GoalReport, project_id: String, refresh: EventHandler<()>) -> Elem
             if let Some(owner) = &goal.owner { p { "Owner: {owner}" } }
             if goal.uncertain {
                 p { "Uncertain goal" }
+            }
+            if let Some(policy) = goal.loop_preset {
+                details {
+                    summary { "Inherited loop settings · {domain}" }
+                    p { {scarlett_core::goals::preset::LoopPreset::example(goal.domain)} }
+                    p { "Gates: {policy.gates()}" }
+                    p { "Variants: {policy.variant_label()}" }
+                    p { "Review: {policy.reviewers()}" }
+                    p { "Starting route: {policy.starting_route()}" }
+                }
             }
             if let Some(quality) = &goal.rust_quality {
                 details {

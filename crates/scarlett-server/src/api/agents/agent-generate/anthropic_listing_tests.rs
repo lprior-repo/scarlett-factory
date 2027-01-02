@@ -151,7 +151,11 @@ async fn child() -> TestResult {
             .any(|event| event["type"] == "text-delta"
                 && event["payload"]["text"] == "Listed agents.")
     );
-    assert!(events.iter().any(|event| event["type"] == "finish"));
+    let terminal = events.last().ok_or_else(|| std::io::Error::other("missing stream completion"))?;
+    assert_eq!(terminal["type"], "finish");
+    assert_eq!(terminal["payload"]["stopCause"], "model_finished");
+    assert_eq!(events.iter().filter(|event| event["type"] == "finish").count(), 1);
+    assert_eq!(text.lines().filter(|line| *line == "data: [DONE]").count(), 1);
     assert!(text.ends_with("data: [DONE]\n\n"));
     let saved=client.post(format!("http://{addr}/api/stored/workflows"))
         .header(header::CONTENT_TYPE,"application/json")

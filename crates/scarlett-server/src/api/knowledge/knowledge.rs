@@ -14,6 +14,8 @@ mod common;
 mod events;
 #[path = "knowledge/evidence.rs"]
 mod evidence;
+#[path = "knowledge/findings.rs"]
+mod findings;
 #[path = "knowledge/graph_access.rs"]
 mod graph_access;
 #[path = "knowledge/item_links.rs"]
@@ -66,6 +68,9 @@ pub(crate) async fn handle(
         project,
         key,
     };
+    if matches!(segments.as_slice(), [_, "findings"]) {
+        return findings::handle(&storage.pool, &tenant, principal.user_id(), request, &params).await;
+    }
     match instance_exists(&storage.pool, &tenant).await {
         Ok(true) => {}
         Ok(false) => return error(StatusCode::NOT_FOUND, format!("Knowledge {} not found", tenant.key)),

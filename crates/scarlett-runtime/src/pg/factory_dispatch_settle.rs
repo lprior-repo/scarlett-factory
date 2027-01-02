@@ -93,8 +93,10 @@ pub trait DecisionEffects {
     ) -> impl Future<Output = Result<Admission, AttemptError>> + Send;
     fn prepare(
         &self,
-        row: &DeferredDecisionRow,
-    ) -> impl Future<Output = Result<(), AttemptError>> + Send;
+        _row: &DeferredDecisionRow,
+    ) -> impl Future<Output = Result<(), AttemptError>> + Send {
+        std::future::ready(Ok(()))
+    }
     fn execute(
         &self,
         row: &DeferredDecisionRow,

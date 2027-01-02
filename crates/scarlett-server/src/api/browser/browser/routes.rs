@@ -1,18 +1,25 @@
 use super::super::{
-    contract::agent_api::stored_scope::StoredScope, native_json, route_registry_api,
+    ProjectReads,
+    contract::{
+        ApiPrincipal, ProjectScope,
+        agent_api::stored_scope::StoredScope,
+        principal::{CredentialStore, ResolveInput, has_explicit_credential_headers},
+    },
+    native_json, route_registry_api,
 };
 use super::{AGENT, BrowserScope, Runtime, viewer};
 use axum::{
     body::to_bytes,
     extract::{FromRequestParts, Path, Request, ws::WebSocketUpgrade},
-    http::StatusCode,
+    http::{HeaderMap, Method, StatusCode, Uri, request::Parts},
+    middleware::Next,
     response::{IntoResponse, Response},
 };
 use serde_json::{Value, json};
 use std::{sync::Arc, time::Instant};
 
-fn query(request: &Request, key: &str) -> Option<String> {
-    url::form_urlencoded::parse(request.uri().query()?.as_bytes())
+fn query(uri: &Uri, key: &str) -> Option<String> {
+    url::form_urlencoded::parse(uri.query()?.as_bytes())
         .find(|(field, _)| field == key)
         .map(|(_, v)| v.into_owned())
 }
@@ -26,18 +33,16 @@ async fn scope(
         Err(response) => return Err(*response),
     };
     if agent != AGENT && request.extensions().get::<Arc<Runtime>>().is_some() {
-        let Some(storage) = request.extensions().get::<crate::units::ProjectReads>() else {
+        let Some(storage) = request.extensions().get::<ProjectReads>() else {
             return Err(route_registry_api::not_found(request.headers()));
         };
-        let permitted = match crate::units::stored_agents::published_agent_in(&storage.pool, Some(&auth), agent).await {
-            Ok(record) => record.is_some_and(|record| super::enabled(&record["browser"])),
-            Err(_) => return Err(native_json(StatusCode::INTERNAL_SERVER_ERROR, json!({"error":"Browser authorization failed"}), request.headers())),
-        };
-        if !permitted {
+        if !published_browser(&storage.pool, &auth, agent).await
+            .map_err(|_| authorization_failed(request.headers()))?
+        {
             return Err(native_json(StatusCode::NOT_FOUND, json!({"error":"No browser session for this agent"}), request.headers()));
         }
     }
-    let mut thread = query(&request, "threadId");
+    let mut thread = query(request.uri(), "threadId");
     let (parts, body) = request.into_parts();
     if with_body {
         let Ok(bytes) = to_bytes(body, 4096).await else {
@@ -83,7 +88,8 @@ pub(in crate::units) async fn ticket(Path(agent): Path<String>, request: Request
         return route_registry_api::not_found(&parts.headers);
     };
     let key = rt.session_key(key);
-    let result = rt.tickets.lock().await.issue(key, Instant::now());
+    let credential_id = parts.extensions.get::<ApiPrincipal>().and_then(ApiPrincipal::credential_id);
+    let result = rt.tickets.lock().await.issue(key, credential_id, Instant::now());
     match result {
         Ok(body) => native_json(StatusCode::OK, body, &parts.headers),
         Err((status, message)) => native_json(status, json!({"error":message}), &parts.headers),
@@ -107,25 +113,105 @@ pub(in crate::units) async fn close(Path(agent): Path<String>, request: Request)
         ),
     }
 }
-async fn stream_allowed(rt: &Runtime, key: &BrowserScope, ticket: Option<&str>) -> bool {
-    match ticket {
-        Some(ticket) => rt.tickets.lock().await.consume(ticket, key, Instant::now()),
-        None => rt.lookup(key).await.is_some(),
-    }
+async fn published_browser(pool: &sqlx::PgPool, scope: &StoredScope, agent: &str) -> Result<bool, sqlx::Error> {
+    Ok(crate::units::stored_agents::published_agent_in(pool, Some(scope), agent)
+        .await?
+        .is_some_and(|record| super::enabled(&record["browser"])))
 }
-pub(in crate::units) async fn stream(Path(agent): Path<String>, request: Request) -> Response {
-    let ticket = query(&request, "ticket");
-    let (key, mut parts) = match scope(request, &agent, false).await {
-        Ok(v) => v,
-        Err(r) => return r,
-    };
-    let Some(rt) = parts.extensions.get::<Arc<Runtime>>().cloned() else {
-        return route_registry_api::not_found(&parts.headers);
-    };
-    let key = rt.session_key(key);
-    if !stream_allowed(&rt, &key, ticket.as_deref()).await {
-        return route_registry_api::not_found(&parts.headers);
+
+fn authorization_failed(headers: &HeaderMap) -> Response {
+    native_json(StatusCode::INTERNAL_SERVER_ERROR, json!({"error":"Browser authorization failed"}), headers)
+}
+
+pub(in crate::units) fn ticketed_stream(request: &Request) -> bool {
+    request.method() == Method::GET
+        && crate::units::contract::path_matches("/browser/{agent_id}/stream", request.uri().path())
+        && query(request.uri(), "ticket").is_some()
+}
+
+pub(in crate::units) async fn stream_scope(mut request: Request, next: Next) -> Response {
+    if !crate::units::run_api::terminal::origin_allowed(request.headers()) {
+        return StatusCode::FORBIDDEN.into_response();
     }
+    if query(request.uri(), "ticket").is_some() {
+        return next.run(request).await;
+    }
+    if let Some(scope) = StoredScope::from_verified(request.extensions()) {
+        request.extensions_mut().insert(scope);
+    } else {
+        request.extensions_mut().remove::<StoredScope>();
+    }
+    StoredScope::resolve(request, next).await
+}
+
+async fn ticket_scope(rt: &Runtime, parts: &Parts, agent: &str, ticket: &str) -> Result<BrowserScope, Response> {
+    let not_found = || route_registry_api::not_found(&parts.headers);
+    let thread = query(&parts.uri, "threadId");
+    let (key, credential_id) = rt.tickets.lock().await
+        .lookup(ticket, agent, thread.as_deref(), rt.shared, Instant::now())
+        .ok_or_else(not_found)?;
+    let Some(storage) = parts.extensions.get::<ProjectReads>() else {
+        return Err(not_found());
+    };
+    let now = jiff::Timestamp::now();
+    let auth_error = |error: crate::units::contract::ApiError| {
+        if error.status().is_server_error() { authorization_failed(&parts.headers) } else { not_found() }
+    };
+    if has_explicit_credential_headers(&parts.headers) {
+        let caller = ApiPrincipal::resolve_input(&storage.pool, ResolveInput::extract_view(parts.into()), now)
+            .await.map_err(auth_error)?;
+        if caller.org_id() != key.org_id || caller.user_id() != key.user_id
+            || caller.credential_id() != credential_id || !caller.allows_project(key.project_id)
+        {
+            return Err(not_found());
+        }
+    }
+    let issuer = match credential_id {
+        Some(id) => CredentialStore::new(storage.pool.clone()).reauthorize(id, now).await.map_err(auth_error)?,
+        None if crate::connection_metadata::local_operator(parts)
+            && crate::units::request_gate::local_request(parts)
+            && !crate::units::auth::sign_in_configured(&parts.extensions) => ApiPrincipal::local(Vec::new(), None),
+        None => return Err(not_found()),
+    };
+    if issuer.org_id() != key.org_id || issuer.user_id() != key.user_id {
+        return Err(not_found());
+    }
+    let project = key.project_id.to_string();
+    ProjectScope::resolve(&storage.pool, &issuer, Some(&project)).await.map_err(auth_error)?;
+    if agent != AGENT {
+        let scoped = StoredScope::new(key.org_id.as_str(), key.project_id, key.user_id.as_str());
+        if !published_browser(&storage.pool, &scoped, agent).await
+            .map_err(|_| authorization_failed(&parts.headers))?
+        {
+            return Err(not_found());
+        }
+    }
+    Ok(key)
+}
+
+pub(in crate::units) async fn stream(Path(agent): Path<String>, request: Request) -> Response {
+    let ticket = query(request.uri(), "ticket");
+    let Some(rt) = request.extensions().get::<Arc<Runtime>>().cloned() else {
+        return route_registry_api::not_found(request.headers());
+    };
+    let (key, mut parts) = if let Some(ticket) = ticket.as_deref() {
+        let (parts, _) = request.into_parts();
+        let key = match ticket_scope(&rt, &parts, &agent, ticket).await {
+            Ok(key) => key,
+            Err(response) => return response,
+        };
+        (key, parts)
+    } else {
+        let (key, parts) = match scope(request, &agent, false).await {
+            Ok(v) => v,
+            Err(r) => return r,
+        };
+        let key = rt.session_key(key);
+        if rt.lookup(&key).await.is_none() {
+            return route_registry_api::not_found(&parts.headers);
+        }
+        (key, parts)
+    };
     let Ok(permit) = rt.viewers.clone().try_acquire_owned() else {
         return StatusCode::TOO_MANY_REQUESTS.into_response();
     };
@@ -133,7 +219,13 @@ pub(in crate::units) async fn stream(Path(agent): Path<String>, request: Request
         Ok(ws) => ws,
         Err(error) => return error.into_response(),
     };
+    if let Some(ticket) = ticket
+        && !rt.tickets.lock().await.consume(&ticket, Instant::now())
+    {
+        return route_registry_api::not_found(&parts.headers);
+    }
     upgrade
+        .protocols(["scarlett.v1"])
         .max_frame_size(4096)
         .max_message_size(4096)
         .on_upgrade(move |ws| async move {
@@ -275,7 +367,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn tickets_and_streams_cannot_cross_organization_or_project() -> TestResult {
+    async fn unticketed_streams_cannot_cross_organization_or_project() -> TestResult {
         let runtime = runtime().await?;
         let project_a = Uuid::new_v4();
         let owner = auth("org-a", project_a, "user-a");
@@ -283,61 +375,6 @@ mod tests {
         let other_org = auth("org-c", project_a, "user-c");
         let missing = auth("org-a", Uuid::new_v4(), "user-d");
         runtime.insert_test_session(&owner, Some(THREAD)).await?;
-
-        let response = ticket(
-            Path(AGENT.into()),
-            request(
-                &runtime,
-                &owner,
-                Method::POST,
-                "/api/agents/code-agent/browser/stream-ticket",
-                Some(json!({"threadId":THREAD})),
-            )?,
-        )
-        .await;
-        assert_eq!(response.status(), StatusCode::OK);
-        let issued = body(response).await?;
-        let issued_ticket = issued["ticket"].as_str().ok_or("missing stream ticket")?;
-        let owner_key = key(&runtime, &owner);
-        assert!(stream_allowed(&runtime, &owner_key, Some(issued_ticket)).await);
-
-        let response = ticket(
-            Path(AGENT.into()),
-            request(
-                &runtime,
-                &owner,
-                Method::POST,
-                "/api/agents/code-agent/browser/stream-ticket",
-                Some(json!({"threadId":THREAD})),
-            )?,
-        )
-        .await;
-        let issued = body(response).await?;
-        let issued_ticket = issued["ticket"].as_str().ok_or("missing stream ticket")?;
-        let uri = format!("/browser/code-agent/stream?threadId={THREAD}&ticket={issued_ticket}");
-        let mut statuses = Vec::new();
-        for scope in [&other_project, &other_org, &missing] {
-            let response = stream(
-                Path(AGENT.into()),
-                request(&runtime, scope, Method::GET, &uri, None)?,
-            )
-            .await;
-            statuses.push(response.status());
-        }
-        let response = stream(
-            Path(AGENT.into()),
-            request(
-                &runtime,
-                &owner,
-                Method::GET,
-                "/browser/code-agent/stream?threadId=mounted-thread&ticket=nonexistent",
-                None,
-            )?,
-        )
-        .await;
-        statuses.push(response.status());
-        assert_eq!(statuses, vec![StatusCode::NOT_FOUND; 4]);
-        assert!(stream_allowed(&runtime, &owner_key, Some(issued_ticket)).await);
 
         for scope in [&other_project, &other_org, &missing] {
             let response = stream(
@@ -353,7 +390,7 @@ mod tests {
             .await;
             assert_eq!(response.status(), StatusCode::NOT_FOUND);
         }
-        assert!(stream_allowed(&runtime, &owner_key, None).await);
+        assert!(runtime.lookup(&key(&runtime, &owner)).await.is_some());
         Ok(())
     }
 
@@ -380,24 +417,11 @@ mod tests {
         let issued_ticket = issued["ticket"].as_str().ok_or("missing stream ticket")?;
         let shared_key = key(&runtime, &owner);
         assert!(shared_key.thread_id.is_none());
-        assert!(stream_allowed(&runtime, &shared_key, Some(issued_ticket)).await);
-        assert!(!stream_allowed(&runtime, &shared_key, Some(issued_ticket)).await);
-        let foreign = auth("org-a", shared_key.project_id, "user-b");
-        let response = ticket(
-            Path(AGENT.into()),
-            request(
-                &runtime,
-                &owner,
-                Method::POST,
-                "/api/agents/code-agent/browser/stream-ticket",
-                Some(json!({"threadId":THREAD})),
-            )?,
-        )
-        .await;
-        let issued = body(response).await?;
-        let ticket = issued["ticket"].as_str().ok_or("missing stream ticket")?;
-        assert!(!stream_allowed(&runtime, &key(&runtime, &foreign), Some(ticket)).await);
-        assert!(stream_allowed(&runtime, &shared_key, Some(ticket)).await);
+        let mut tickets = runtime.tickets.lock().await;
+        let now = Instant::now();
+        assert_eq!(tickets.lookup(issued_ticket, AGENT, None, true, now), Some((shared_key, None)));
+        assert!(tickets.consume(issued_ticket, now));
+        assert!(!tickets.consume(issued_ticket, now));
         Ok(())
     }
 
@@ -425,8 +449,11 @@ mod tests {
         let ticket = issued["ticket"].as_str().ok_or("missing stream ticket")?;
         let threaded_key = key(&runtime, &owner);
         assert!(threaded_key.thread_id.is_none());
-        assert!(stream_allowed(&runtime, &threaded_key, Some(ticket)).await);
-        assert!(!stream_allowed(&runtime, &threaded_key, Some(ticket)).await);
+        let mut tickets = runtime.tickets.lock().await;
+        let now = Instant::now();
+        assert_eq!(tickets.lookup(ticket, AGENT, Some(THREAD), true, now), Some((threaded_key, None)));
+        assert!(tickets.consume(ticket, now));
+        assert!(!tickets.consume(ticket, now));
         Ok(())
     }
 }

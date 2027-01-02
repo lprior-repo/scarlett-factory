@@ -1,7 +1,7 @@
 use super::*;
 use axum::http::header::COOKIE;
 use crate::launch_environment::var;
-use crate::units::{contract::principal::{hash_token, tokens_equal}, oauth_random::{pkce, random_uuid}};
+use crate::units::{contract::principal::{hash_token, tokens_equal}, oauth_random::{RandomError, pkce, random_uuid}};
 
 const COOKIE_NAME: &str = "__Host-scarlett_github_install";
 
@@ -14,9 +14,9 @@ pub(in crate::units) struct GithubOAuth {
 }
 
 impl GithubOAuth {
-    fn configured(request: &Request) -> Option<Self> {
+    fn configured(request: &Parts) -> Option<Self> {
         #[cfg(test)]
-        if let Some(config) = request.extensions().get::<Self>() {
+        if let Some(config) = request.extensions.get::<Self>() {
             return Some(config.clone());
         }
         let _ = request;
@@ -38,7 +38,7 @@ pub(super) fn set_cookie(response: &mut Response, state: &str, seconds: u64) -> 
     super::login::cookie(response, COOKIE_NAME, state, seconds)
 }
 
-pub(super) async fn start(storage: &ProjectReads, request: &Request, state: &str) -> Option<String> {
+pub(super) async fn start(storage: &ProjectReads, request: &Parts, identity: &crate::units::contract::ApiPrincipal, state: &str) -> Option<String> {
     let app = storage.github_app.as_ref()?;
     let config = GithubOAuth::configured(request)?;
     let redirect = redirect_uri(request)?;
@@ -46,31 +46,25 @@ pub(super) async fn start(storage: &ProjectReads, request: &Request, state: &str
     url.path_segments_mut().ok()?.pop_if_empty().extend([app.slug.as_str(), "installations", "new"]);
     sqlx::query("DELETE FROM oauth_login_sessions WHERE provider='github' AND expires_at<=now()")
         .execute(&storage.pool).await.ok()?;
-    sqlx::query("INSERT INTO oauth_login_sessions (session_id,org_id,user_id,provider,kind,pending,expires_at,created_at) VALUES ($1,'local','local','github','authorization-code',$2,now()+interval '10 minutes',now())")
+    sqlx::query("INSERT INTO oauth_login_sessions (session_id,org_id,user_id,provider,kind,pending,expires_at,created_at) VALUES ($1,$3,$4,'github','authorization-code',$2,now()+interval '10 minutes',now())")
         .bind(state_key(state)).bind(json!({"client":config.client,"slug":app.slug,"redirect":redirect}))
+        .bind(identity.org_id()).bind(identity.user_id())
         .execute(&storage.pool).await.ok()?;
     url.query_pairs_mut().append_pair("state", state);
     Some(url.into())
 }
 
-fn redirect_uri(request: &Request) -> Option<String> {
-    let mut hosts = request.headers().get_all(axum::http::header::HOST).iter();
-    let host = hosts.next()?.to_str().ok()?;
-    if hosts.next().is_some() { return None; }
-    let authority = host.parse::<axum::http::uri::Authority>().ok()?;
-    if request.uri().authority().is_some_and(|request_authority| request_authority != &authority) {
-        return None;
-    }
-    let scheme = request.uri().scheme_str().unwrap_or("http");
-    Some(format!("{scheme}://{authority}/auth/github/callback"))
+fn redirect_uri(request: &Parts) -> Option<String> {
+    let origin = crate::units::public_origin::trusted_origin(&request.headers)?;
+    Some(format!("{origin}/auth/github/callback"))
 }
 
 fn state_key(state: &str) -> String {
     hex::encode(hash_token(state))
 }
 
-fn cookie_matches(request: &Request, state: &str) -> bool {
-    let mut cookies = request.headers().get_all(COOKIE).iter().filter_map(|h| h.to_str().ok())
+fn cookie_matches(request: &Parts, state: &str) -> bool {
+    let mut cookies = request.headers.get_all(COOKIE).iter().filter_map(|h| h.to_str().ok())
         .flat_map(|s| s.split(';')).filter_map(|s| s.trim().split_once('='))
         .filter_map(|(key, value)| (key == COOKIE_NAME).then_some(value));
     cookies.next().is_some_and(|value| tokens_equal(value, state)) && cookies.next().is_none()
@@ -109,6 +103,7 @@ fn params(query: &str) -> Option<CallbackParams> {
 
 struct Flow<'a> {
     storage: &'a ProjectReads,
+    identity: &'a crate::units::contract::ApiPrincipal,
     config: GithubOAuth,
     redirect: String,
     slug: &'a str,
@@ -116,34 +111,50 @@ struct Flow<'a> {
 
 impl Flow<'_> {
     async fn claim(&self, state: &str, authorization: bool) -> Option<serde_json::Value> {
-        sqlx::query_scalar("DELETE FROM oauth_login_sessions WHERE session_id=$1 AND org_id='local' AND user_id='local' AND provider='github' AND kind='authorization-code' AND expires_at>now() AND pending->>'client'=$2 AND pending->>'slug'=$3 AND pending->>'redirect'=$4 AND (pending ? 'verifier')=$5 RETURNING pending")
+        sqlx::query_scalar("DELETE FROM oauth_login_sessions WHERE session_id=$1 AND org_id=$6 AND user_id=$7 AND provider='github' AND kind='authorization-code' AND expires_at>now() AND pending->>'client'=$2 AND pending->>'slug'=$3 AND pending->>'redirect'=$4 AND (pending ? 'verifier')=$5 RETURNING pending")
             .bind(state_key(state)).bind(&self.config.client).bind(self.slug).bind(&self.redirect)
-            .bind(authorization).fetch_optional(&self.storage.pool).await.ok()?
+            .bind(authorization).bind(self.identity.org_id()).bind(self.identity.user_id())
+            .fetch_optional(&self.storage.pool).await.ok()?
     }
 
-    async fn authorize(&self, initial: &str, id: u64) -> Option<Callback> {
-        self.claim(initial, false).await?;
-        let state = random_uuid();
-        let (verifier, challenge) = pkce();
+    async fn authorize(&self, initial: &str, id: u64) -> Result<Option<Callback>, RandomError> {
+        if self.claim(initial, false).await.is_none() {
+            return Ok(None);
+        }
+        let state = random_uuid()?;
+        let (verifier, challenge) = pkce()?;
         let pending = json!({"client":self.config.client,"slug":self.slug,"redirect":self.redirect,"installation":id,"verifier":verifier});
-        sqlx::query("INSERT INTO oauth_login_sessions (session_id,org_id,user_id,provider,kind,pending,expires_at,created_at) VALUES ($1,'local','local','github','authorization-code',$2,now()+interval '10 minutes',now())")
-            .bind(state_key(&state)).bind(pending).execute(&self.storage.pool).await.ok()?;
-        let mut url = url::Url::parse("https://github.com/login/oauth/authorize").ok()?;
+        let Ok(mut url) = url::Url::parse("https://github.com/login/oauth/authorize") else {
+            return Ok(None);
+        };
+        if sqlx::query("INSERT INTO oauth_login_sessions (session_id,org_id,user_id,provider,kind,pending,expires_at,created_at) VALUES ($1,$3,$4,'github','authorization-code',$2,now()+interval '10 minutes',now())")
+            .bind(state_key(&state)).bind(pending).bind(self.identity.org_id()).bind(self.identity.user_id())
+            .execute(&self.storage.pool).await.is_err()
+        {
+            return Ok(None);
+        }
         url.query_pairs_mut().extend_pairs([
             ("client_id", self.config.client.as_str()), ("redirect_uri", self.redirect.as_str()),
             ("state", state.as_str()), ("code_challenge", challenge.as_str()), ("code_challenge_method", "S256"),
         ]);
-        Some(Callback::Authorize { url, state })
+        Ok(Some(Callback::Authorize { url, state }))
     }
 }
 
-pub(super) async fn complete(storage: &ProjectReads, request: &Request) -> Option<Callback> {
-    let app = storage.github_app.as_ref()?;
-    let params = params(request.uri().query()?)?;
-    let flow = Flow { storage, config: GithubOAuth::configured(request)?, redirect: redirect_uri(request)?, slug: &app.slug };
+pub(super) async fn complete(
+    storage: &ProjectReads,
+    request: &Parts,
+    identity: &crate::units::contract::ApiPrincipal,
+) -> Result<Option<Callback>, RandomError> {
+    let Some(app) = storage.github_app.as_ref() else { return Ok(None) };
+    let Some(params) = request.uri.query().and_then(params) else { return Ok(None) };
+    let (Some(config), Some(redirect)) = (GithubOAuth::configured(request), redirect_uri(request)) else {
+        return Ok(None);
+    };
+    let flow = Flow { storage, identity, config, redirect, slug: &app.slug };
     match params {
         CallbackParams::Setup { state, id } if cookie_matches(request, &state) => flow.authorize(&state, id).await,
-        CallbackParams::Code { state, code } if cookie_matches(request, &state) => {
+        CallbackParams::Code { state, code } if cookie_matches(request, &state) => Ok(async {
             let pending = flow.claim(&state, true).await?;
             let (id, name, kind) = app.authorized_installation(
                 (&flow.config.client, &flow.config.secret),
@@ -152,7 +163,7 @@ pub(super) async fn complete(storage: &ProjectReads, request: &Request) -> Optio
                 pending["installation"].as_u64()?,
             ).await?;
             Some(Callback::Installed { id, name, kind })
-        }
-        _ => None,
+        }.await),
+        _ => Ok(None),
     }
 }

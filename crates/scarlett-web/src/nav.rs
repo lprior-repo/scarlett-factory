@@ -450,7 +450,7 @@ pub(crate) static NAV: &[NavEntry] = &[
         Group::Run,
         "Schedules",
         Some(Icon::Calendar),
-        |project_id| Route::Schedules { project_id },
+        |project_id| Route::Schedules { project_id, query: String::new() },
         |route| {
             matches!(
                 route,

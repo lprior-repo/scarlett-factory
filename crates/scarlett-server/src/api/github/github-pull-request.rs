@@ -3,8 +3,29 @@ use super::{
 };
 use crate::units::work_item_patch_source;
 use chrono::{SubsecRound as _, Utc};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use sqlx::PgPool;
+
+fn field<'a>(payload: &'a Map<String, Value>, key: &str) -> &'a Value {
+    payload.get(key).unwrap_or(&Value::Null)
+}
+
+async fn synchronize(pool: &PgPool, feed: &Feed, linked: &[(String, String)], payload: &Map<String, Value>) -> sqlx::Result<bool> {
+    use crate::units::run_api::board_requests::heads::Push;
+    let pull = field(payload, "pull_request");
+    let Some(repository) = field(payload, "repository")["id"].as_i64().filter(|id| *id > 0) else { return Ok(false); };
+    let Some(number) = pull["number"].as_i64().filter(|id| *id > 0) else { return Ok(false); };
+    let Some(installation) = field(payload, "installation")["id"].as_u64() else { return Ok(false); };
+    if pull["state"] != "open" || pull["base"]["repo"]["id"] != repository
+        || pull["head"]["repo"]["id"] != repository { return Ok(false); }
+    let (Some(branch), Some(before), Some(after)) = (pull["head"]["ref"].as_str(), field(payload, "before").as_str(), pull["head"]["sha"].as_str()) else { return Ok(false); };
+    if field(payload, "after") != after { return Ok(false); }
+    let installation = installation.to_string();
+    let push = Push { provider: "github", repository, number, branch, host: "github.com", installation: Some(&installation), before, after };
+    let mut changed = false;
+    for (org, project) in linked { changed |= push.apply(pool, feed, org, project).await?; }
+    Ok(changed)
+}
 
 const OWN_CARD: &str = r#"
     SELECT b.id::text, b.revision, to_jsonb(b), to_jsonb(s)
@@ -27,8 +48,12 @@ pub(super) async fn sync(
     ingest: &LinkedIngest,
 ) -> sqlx::Result<bool> {
     let payload = &parsed.payload;
-    let pull = &payload["pull_request"];
-    let patch = match (parsed.event.as_str(), payload["action"].as_str()) {
+    let pull = field(payload, "pull_request");
+    let action = field(payload, "action").as_str();
+    if parsed.event == "pull_request" && action == Some("synchronize") {
+        return synchronize(pool, feed, linked, payload).await;
+    }
+    let patch = match (parsed.event.as_str(), action) {
         ("pull_request", Some("closed")) => {
             let Some(merged) = pull["merged"].as_bool() else {
                 return Ok(false);
@@ -47,7 +72,7 @@ pub(super) async fn sync(
     let Some(number) = pull["number"].as_u64().filter(|n| *n > 0) else {
         return Ok(false);
     };
-    let Some(repo) = payload["repository"]["full_name"].as_str() else {
+    let Some(repo) = field(payload, "repository")["full_name"].as_str() else {
         return Ok(false);
     };
     let by_repo = format!("github:{repository_id}:pull-request:{number}");
@@ -80,8 +105,9 @@ pub(super) async fn sync(
         let mut updated = false;
         for (id, revision, board, source) in cards.iter_mut() {
             let meta = &source["metadata"];
-            if !payload["repository"]["id"].is_u64()
-                || meta["githubRepositoryId"] != payload["repository"]["id"]
+            let repository = &field(payload, "repository")["id"];
+            if !repository.is_u64()
+                || meta["githubRepositoryId"] != *repository
                 || meta["githubPullRequestNumber"] != number
                 || source["url"].as_str().is_some_and(|url| {
                     !url::Url::parse(url).is_ok_and(|url| url.path().trim_end_matches('/') == path)

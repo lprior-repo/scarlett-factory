@@ -27,6 +27,8 @@ const FINAL_STREAM: &str = "data: {\"choices\":[{\"delta\":{\"content\":\"Done.\
 const EXHAUSTED: &str = "controller turn budget exhausted";
 const PENDING: &str = "b7e1c1f0-0000-4000-8000-000000000001";
 const RESOURCE: &str = "local";
+const PROJECT: &str = "00000000-0000-4000-8000-000000000001";
+const MARKET_CHILD: &str = "SCARLETT_TEST_CONTROLLER_DESTINATION_CHILD";
 
 fn pending(id: &str, attempts: i64) -> PendingStart {
     PendingStart {
@@ -118,7 +120,7 @@ async fn prompt(router: &Router, session: &str, message: &str) -> TestResult<(St
             .extension(crate::connection_metadata::loopback())
             .header("host", "localhost")
             .header("origin", "http://localhost")
-            .header("x-scarlett-project", "00000000-0000-4000-8000-000000000001")
+            .header("x-scarlett-project", PROJECT)
             .header("content-type", "application/json")
             .body(Body::from(json!({ "message": message }).to_string()))?,
         )
@@ -137,6 +139,52 @@ async fn settled(runs: &LiveRunRegistry, thread: &str) -> TestResult {
     })
     .await
     .map_err(|_| "controller turn did not settle within 30s")?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn mounted_controller_uses_the_verified_project_on_cold_and_warm_turns() -> TestResult {
+    use crate::model_router::tests::{ScopedMarket, scoped_market, scoped_market_child};
+    if std::env::var_os(MARKET_CHILD).is_some() {
+        return mounted_destination_child().await;
+    }
+    let ScopedMarket { router, calls, market, state: _state } =
+        scoped_market(["local", PROJECT, "local"])
+            .await
+            .map_err(std::io::Error::other)?;
+    scoped_market_child(&router.base_url(), MARKET_CHILD).await.map_err(std::io::Error::other)?;
+    assert_eq!(calls.load(Ordering::SeqCst), 3);
+    router.shutdown().await?;
+    market.abort();
+    Ok(())
+}
+
+async fn mounted_destination_child() -> TestResult {
+    let db = replay_db_rs::ReplayDb::start(replay_db_rs::ToolPaths::from_path()?).await?;
+    let storage = storage_at(&db.url());
+    crate::fresh_schema::ensure_public_schema(&mut *storage.pool.acquire().await?).await?;
+    crate::fresh_schema::reconcile_scarlett_tables(&storage.pool).await?;
+    let session = "scoped-market-controller-session";
+    sqlx::query("INSERT INTO projects (id,org_id,created_by,name,created_at,updated_at) VALUES ($1::uuid,'local','local','Fixture',now(),now())")
+        .bind(PROJECT).execute(&storage.pool).await?;
+    ensure_thread(&storage.pool, session, RESOURCE, "").await?;
+    sqlx::query("UPDATE scarlett_threads SET org_id='local', project_id=$2::uuid WHERE id=$1")
+        .bind(session).bind(PROJECT).execute(&storage.pool).await?;
+    let pool = storage.pool.clone();
+    let (_stop, stopped) = tokio::sync::watch::channel(false);
+    let runtime = crate::units::DispatchRuntime::with_fleet_config(pool.clone(), stopped, None, None);
+    let runs = Arc::clone(&runtime.live_runs);
+    let router = crate::units::router(
+        storage, Arc::default(), Arc::default(), crate::units::Original::Disabled, runtime,
+    );
+    for (message, expected) in [("first", 1_i64), ("second", 2)] {
+        assert_eq!(prompt(&router, session, message).await?, (StatusCode::OK, json!({"ok":true})));
+        settled(&runs, session).await?;
+        let replies: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM scarlett_messages WHERE thread_id=$1 AND content::text LIKE '%gpt-6.2-sol answered%'",
+        ).bind(session).fetch_one(&pool).await?;
+        assert_eq!(replies, expected, "turn did not persist the approved seller's response");
+    }
     Ok(())
 }
 

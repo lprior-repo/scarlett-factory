@@ -34,7 +34,7 @@ async fn fixture() -> TestResult<Fixture> {
         sqlx::query("INSERT INTO scarlett_knowledge_scope_declarations (org_id,project_id,instance_key,declaration_key,config) VALUES ('local',$1,'main','org:$orgId', $2)")
             .bind(id.to_string()).bind(json!({"access": [{"principal": "self", "role": "owner"}]})).execute(&pool).await?;
         sqlx::query("INSERT INTO scarlett_knowledge_scope_declarations (org_id,project_id,instance_key,declaration_key,config) VALUES ('local',$1,'main','team:$orgId:$teamId', $2)")
-            .bind(id.to_string()).bind(json!({"access": [{"principal": "self", "role": "editor"}], "belongsTo": "org:$orgId"})).execute(&pool).await?;
+            .bind(id.to_string()).bind(json!({"access": [{"principal": "self", "role": "editor"}, {"principal": "org:$orgId", "role": "viewer"}], "belongsTo": "org:$orgId"})).execute(&pool).await?;
     }
     let router = super::test_app(super::agent_controller::test_support::storage_at(&db.url()));
     Ok(Fixture { _db: db, pool, project, other_project, router })

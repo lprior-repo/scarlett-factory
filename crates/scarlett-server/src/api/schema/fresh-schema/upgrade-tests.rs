@@ -483,9 +483,8 @@ async fn workflow_project_backfill_uses_only_unambiguous_stored_bindings() -> Te
         snapshot.as_deref(),
         Some("00000000-0000-4000-8000-000000000401")
     );
-    let schedules: Vec<(String, Option<String>, String, i64, bool)> = sqlx::query_as(
-        "SELECT id, target ->> 'projectId', status, next_fire_at, \
-                metadata ->> 'scarlettLegacyProjectError' IS NOT NULL \
+    let schedules: Vec<(String, Option<String>, String, i64, Option<String>)> = sqlx::query_as(
+        "SELECT id, target ->> 'projectId', status, next_fire_at, owner_user_id \
          FROM scarlett_schedules ORDER BY id",
     )
     .fetch_all(&mut db)
@@ -497,15 +496,15 @@ async fn workflow_project_backfill_uses_only_unambiguous_stored_bindings() -> Te
                 "orphan-schedule".to_owned(),
                 None,
                 "paused".to_owned(),
-                62000,
-                true
+                2000,
+                None
             ),
             (
                 "proven-schedule".to_owned(),
                 Some("00000000-0000-4000-8000-000000000401".to_owned()),
-                "active".to_owned(),
+                "paused".to_owned(),
                 1000,
-                false
+                None
             ),
         ]
     );
@@ -592,7 +591,10 @@ async fn workflow_project_backfill_tolerates_a_missing_bindings_table() -> TestR
     )
     .await?;
     ensure_public_schema(&mut db).await?;
-    run(&mut db, "DROP TABLE factory_run_bindings").await?;
+    run(
+        &mut db,
+        "DROP TABLE public.factory_board_run_change_requests, public.factory_run_bindings",
+    ).await?;
     run(
         &mut db,
         "UPDATE scarlett_workflow_runs SET project_id = NULL WHERE run_id = 'orphan'",

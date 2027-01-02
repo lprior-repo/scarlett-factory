@@ -1,5 +1,5 @@
 use super::*;
-use crate::units::contract::agent_api::stored_scope::StoredScope;
+
 use scarlett_runtime::{
     pg::workflow_execution_lease::{
         LeasedWorkflowRun, WorkflowLeaseRequest, with_workflow_run_lease,
@@ -142,6 +142,7 @@ async fn raw_body(router: &Router, path: &str, body: &str) -> TestResult<(Status
         .header(header::HOST, "localhost")
         .header(header::ORIGIN, "http://localhost")
         .header(header::CONTENT_TYPE, "application/json")
+        .header("x-scarlett-project", V1_PROJECT)
         .body(Body::from(body.to_owned()))?;
     let response = router.clone().oneshot(request).await?;
     let status = response.status();
@@ -481,11 +482,14 @@ async fn stored_restart_validates_scope_pin_and_run_state() -> TestResult {
     .await?;
     assert_eq!(status, StatusCode::CONFLICT, "{pending}");
 
-    let foreign = integration_router(&fx, &[]).layer(axum::Extension(StoredScope::new(
-        "foreign-org",
-        uuid::Uuid::from_u128(0x0340_0000_0000_4000_8000_0000_0000_0002),
-        "local",
-    )));
+    let foreign_project = "03400000-0000-4000-8000-000000000002";
+    seed_mcp_project(&fx, "local", foreign_project).await?;
+    let foreign = integration_router(&fx, &[]).layer(axum::middleware::map_request(
+        move |mut request: Request<Body>| async move {
+            request.headers_mut().insert("x-scarlett-project", header::HeaderValue::from_static(foreign_project));
+            request
+        },
+    ));
     save(&foreign).await?;
     create(&router, "mounted-restart-foreign").await?;
     let (status, foreign_run) = send(

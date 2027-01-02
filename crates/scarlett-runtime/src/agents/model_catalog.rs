@@ -309,53 +309,54 @@ mod tests {
     }
 
     #[test]
-    fn resolve_rig_model_spec_handles_aliases_fast_suffix_and_bedrock_regions() {
-        let fast = resolve_rig_model_spec("openai/gpt-5.4:fast").expect("gpt-5.4:fast");
+    fn resolve_rig_model_spec_handles_aliases_fast_suffix_and_bedrock_regions() -> Result<(), Box<dyn std::error::Error>> {
+        let fast = resolve_rig_model_spec("openai/gpt-5.4:fast").ok_or("gpt-5.4:fast")?;
         assert_eq!(fast.provider.vendor(), "openai");
         assert_eq!(fast.id, "gpt-5.4");
 
         let bedrock_us =
             resolve_rig_model_spec("amazon-bedrock/us.anthropic.claude-sonnet-4-5-20250929-v1:0")
-                .expect("bedrock us");
+                .ok_or("bedrock us")?;
         assert_eq!(bedrock_us.provider.vendor(), "aws_bedrock");
         assert_eq!(bedrock_us.id, "anthropic.claude-sonnet-4-5-20250929-v1:0");
 
         let bedrock_apac = resolve_rig_model_spec("amazon-bedrock/apac.anthropic.claude-sonnet-5")
-            .expect("bedrock apac stripped");
+            .ok_or("bedrock apac stripped")?;
         assert_eq!(bedrock_apac.provider.vendor(), "aws_bedrock");
         assert_eq!(bedrock_apac.id, "anthropic.claude-sonnet-5");
 
         let bedrock_eu = resolve_rig_model_spec("amazon-bedrock/eu.anthropic.claude-opus-4-6-v1")
-            .expect("bedrock eu");
+            .ok_or("bedrock eu")?;
         assert_eq!(bedrock_eu.id, "anthropic.claude-opus-4-6-v1");
 
         let bedrock_global =
             resolve_rig_model_spec("amazon-bedrock/global.anthropic.claude-sonnet-5")
-                .expect("bedrock global");
+                .ok_or("bedrock global")?;
         assert_eq!(bedrock_global.id, "anthropic.claude-sonnet-5");
 
-        let google = resolve_rig_model_spec("google/gemini-2.5-flash").expect("google alias");
+        let google = resolve_rig_model_spec("google/gemini-2.5-flash").ok_or("google alias")?;
         assert_eq!(google.provider.vendor(), "gcp.gemini");
 
         let vertex =
-            resolve_rig_model_spec("google-vertex/gemini-2.5-flash").expect("vertex alias");
+            resolve_rig_model_spec("google-vertex/gemini-3-flash-preview").ok_or("vertex alias")?;
         assert_eq!(vertex.provider.vendor(), "vertexai");
 
         let copilot =
-            resolve_rig_model_spec("github-copilot/claude-opus-4.6").expect("copilot alias");
+            resolve_rig_model_spec("github-copilot/claude-opus-4.6").ok_or("copilot alias")?;
         assert_eq!(copilot.provider.vendor(), "copilot");
 
-        let codex = resolve_rig_model_spec("openai-codex/gpt-6.2-sol").expect("codex alias");
+        let codex = resolve_rig_model_spec("openai-codex/gpt-6.2-sol").ok_or("codex alias")?;
         assert_eq!(codex.provider.vendor(), "chatgpt");
 
         assert!(resolve_rig_model_spec("").is_none());
         assert!(resolve_rig_model_spec(":fast").is_none());
         assert!(resolve_rig_model_spec("openai/:fast").is_none());
         assert!(resolve_rig_model_spec("openai/no-such-model").is_none());
+        Ok(())
     }
 
     #[test]
-    fn resolve_rig_model_spec_strips_legacy_format_prefixes() {
+    fn resolve_rig_model_spec_strips_legacy_format_prefixes() -> Result<(), Box<dyn std::error::Error>> {
         let cases = [
             ("openai/openai:gpt-5.4", "openai", "gpt-5.4"),
             (
@@ -370,7 +371,7 @@ mod tests {
             ),
         ];
         for (model_id, vendor, model) in cases {
-            let spec = resolve_rig_model_spec(model_id).expect(model_id);
+            let spec = resolve_rig_model_spec(model_id).ok_or(model_id)?;
             assert_eq!(spec.provider.vendor(), vendor);
             assert_eq!(spec.id, model);
         }
@@ -378,24 +379,26 @@ mod tests {
         for model_id in ["openai/openai:", "openai/anthropic:", "openai/gemini:"] {
             assert_eq!(resolve_rig_model_spec(model_id), None);
         }
+        Ok(())
     }
 
     #[test]
-    fn resolve_rig_model_spec_checks_unqualified_providers_in_deterministic_order() {
-        let claude = resolve_rig_model_spec("claude-sonnet-4-5").expect("anthropic");
+    fn resolve_rig_model_spec_checks_unqualified_providers_in_deterministic_order() -> Result<(), Box<dyn std::error::Error>> {
+        let claude = resolve_rig_model_spec("claude-sonnet-4-6").ok_or("anthropic")?;
         assert_eq!(claude.provider.vendor(), "anthropic");
 
-        let gpt = resolve_rig_model_spec("gpt-5.4").expect("openai");
+        let gpt = resolve_rig_model_spec("gpt-5.4").ok_or("openai")?;
         assert_eq!(gpt.provider.vendor(), "openai");
 
-        let gemini = resolve_rig_model_spec("gemini-2.5-flash").expect("gemini");
+        let gemini = resolve_rig_model_spec("gemini-2.5-flash").ok_or("gemini")?;
         assert_eq!(gemini.provider.vendor(), "gcp.gemini");
 
-        let deepseek = resolve_rig_model_spec("deepseek-v4-pro").expect("deepseek");
+        let deepseek = resolve_rig_model_spec("deepseek-v4-pro").ok_or("deepseek")?;
         assert_eq!(deepseek.provider.vendor(), "deepseek");
 
-        let grok = resolve_rig_model_spec("grok-3").expect("xai");
+        let grok = resolve_rig_model_spec("grok-3").ok_or("xai")?;
         assert_eq!(grok.provider.vendor(), "xai");
+        Ok(())
     }
 
     #[test]
@@ -441,9 +444,9 @@ mod tests {
         );
         assert_eq!(model_openai_prompt_cache_retention("openai/dall-e-3"), None);
 
-        assert!(model_supports_long_cache("anthropic/claude-sonnet-4-5"));
+        assert!(model_supports_long_cache("anthropic/claude-sonnet-4-6"));
         assert_eq!(
-            model_openai_prompt_cache_retention("anthropic/claude-sonnet-4-5"),
+            model_openai_prompt_cache_retention("anthropic/claude-sonnet-4-6"),
             None
         );
 

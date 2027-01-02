@@ -137,6 +137,11 @@ async fn insert_project(pool: &sqlx::PgPool, id: &str) -> TestResult {
     Ok(())
 }
 
+async fn read_project_route(router: &Router, path: &str) -> TestResult<(StatusCode, Value)> {
+    let (status, _, bytes) = raw_project(router, Method::GET, path, Some(PROJECT), None).await?;
+    Ok((status, serde_json::from_slice(&bytes)?))
+}
+
 #[tokio::test]
 async fn gitlab_status_projects_and_registration_are_served_by_the_configured_router() -> TestResult
 {
@@ -217,7 +222,7 @@ async fn gitlab_issue_detail_reads_the_routed_issue_and_user_notes() -> TestResu
     .await?;
 
     let path = format!("/web/gitlab/issues/{issue_id}?factoryProjectId={PROJECT}");
-    let (status, issue) = send(&router, Method::GET, &path, None).await?;
+    let (status, issue) = read_project_route(&router, &path).await?;
     assert_eq!(status, StatusCode::OK, "{issue}");
     assert_eq!(issue["id"], "7");
     assert_eq!(issue["identifier"], "group/zeta#7");
@@ -272,6 +277,112 @@ async fn link_merge_request_repository(fx: &Fixture, host: &str) -> TestResult {
     Ok(())
 }
 
+const OAUTH_CHILD: &str = "SCARLETT_GITLAB_OAUTH_MOUNTED_CHILD";
+const OAUTH_REDIRECT: &str = "http://localhost/auth/gitlab/callback";
+
+async fn oauth_project_request(request: axum::extract::Request) -> (StatusCode, axum::Json<Value>) {
+    let authorization = request.headers().get(header::AUTHORIZATION).and_then(|value| value.to_str().ok());
+    let response = match (request.method().as_str(), request.uri().path(), authorization) {
+        ("GET", "/api/v4/user", Some("Bearer fixture-approved")) => json!({"username":"owner"}),
+        ("GET", "/api/v4/user", Some("Bearer fixture-replacement")) => json!({"username":"replacement"}),
+        ("GET", "/api/v4/projects/9901/merge_requests/8", Some("Bearer fixture-approved")) =>
+            json!({"iid":8,"title":"Approved credential used","web_url":"https://gitlab.example/group/zeta/-/merge_requests/8"}),
+        _ => return (StatusCode::UNAUTHORIZED, axum::Json(json!({}))),
+    };
+    (StatusCode::OK, axum::Json(response))
+}
+
+async fn oauth_exchange(headers: HeaderMap, body: String) -> Result<axum::Json<Value>, StatusCode> {
+    if headers.get(header::CONTENT_TYPE).is_none_or(|value| value != "application/x-www-form-urlencoded") {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let fields: std::collections::BTreeMap<_, _> = form_urlencoded::parse(body.as_bytes()).collect();
+    let field = |key: &str| fields.get(key).map(|value| value.as_ref());
+    if fields.len() != 5 || field("client_id") != Some("fixture-client")
+        || field("client_secret") != Some("fixture-secret") || field("redirect_uri") != Some(OAUTH_REDIRECT)
+        || field("grant_type") != Some("authorization_code")
+    {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let token = match field("code") {
+        Some("approved") => "fixture-approved",
+        Some("replacement") => "fixture-replacement",
+        _ => return Err(StatusCode::BAD_REQUEST),
+    };
+    Ok(axum::Json(json!({"access_token":token,"refresh_token":"fixture-refresh","expires_in":3600,"token_type":"Bearer"})))
+}
+
+async fn oauth_callback_path(router: &Router, code: &str) -> TestResult<String> {
+    let (status, headers, _) = raw(router, Method::GET, "/auth/gitlab/connect", None).await?;
+    assert_eq!(status, StatusCode::FOUND);
+    let url = url::Url::parse(headers[header::LOCATION].to_str()?)?;
+    assert_eq!(url.path(), "/oauth/authorize");
+    let state = url.query_pairs().find_map(|(key, value)| (key == "state").then(|| value.into_owned()))
+        .ok_or("GitLab authorization state missing")?;
+    Ok(format!("/auth/gitlab/callback?state={state}&code={code}"))
+}
+
+async fn authorize(router: &Router, code: &str) -> TestResult {
+    let path = oauth_callback_path(router, code).await?;
+    let (status, headers, _) = raw(router, Method::GET, &path, None).await?;
+    assert_eq!(status, StatusCode::FOUND);
+    assert_eq!(headers[header::LOCATION], "/?gitlab=connected");
+    assert_eq!(send(router, Method::GET, &path, None).await?, (StatusCode::BAD_REQUEST, json!({"error":"invalid_or_expired_gitlab_oauth_state"})));
+    Ok(())
+}
+
+#[tokio::test]
+async fn live_gitlab_oauth_activation_replacement_and_disconnect_are_project_bound() -> TestResult {
+    if let Some(base) = std::env::var_os(OAUTH_CHILD) {
+        return check_oauth_lifecycle(base.to_str().ok_or("invalid GitLab fixture address")?).await;
+    }
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let address = listener.local_addr()?;
+    let app = Router::new().route("/oauth/token", axum::routing::post(oauth_exchange)).fallback(oauth_project_request);
+    let task = tokio::spawn(async move { let _ = axum::serve(listener, app).await; });
+    let upstream = GitLabServer { base_url: format!("http://{address}"), task };
+    let (_, module) = module_path!().split_once("::").ok_or("missing test module")?;
+    let test = format!("{module}::live_gitlab_oauth_activation_replacement_and_disconnect_are_project_bound");
+    let output = timeout(Duration::from_secs(60), tokio::process::Command::new(std::env::current_exe()?)
+        .args(["--exact", &test]).env_clear()
+        .env("PATH", std::env::var_os("PATH").ok_or("missing PostgreSQL tool path")?)
+        .env(OAUTH_CHILD, &upstream.base_url).env("GITLAB_BASE_URL", &upstream.base_url)
+        .env("GITLAB_OAUTH_CLIENT_ID", "fixture-client").env("GITLAB_OAUTH_CLIENT_SECRET", "fixture-secret")
+        .kill_on_drop(true).output()).await??;
+    assert!(output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+        "{}", String::from_utf8_lossy(&output.stdout));
+    Ok(())
+}
+
+async fn check_oauth_lifecycle(base: &str) -> TestResult {
+    let fx = fixture().await?;
+    let router = integration_router(&fx, &["gitlab"]);
+    let host = url::Url::parse(base)?;
+    let host = &host[url::Position::BeforeHost..url::Position::AfterPort];
+    link_merge_request_repository(&fx, host).await?;
+    let path = format!("/web/gitlab/projects/{PROJECT_REPOSITORY}/prs/8?factoryProjectId={PROJECT}");
+    let test = "/auth/gitlab/test";
+    assert_eq!(send(&router, Method::POST, test, None).await?.0, StatusCode::NOT_FOUND);
+    authorize(&router, "approved").await?;
+    let id: uuid::Uuid = sqlx::query_scalar("SELECT id FROM integration_connections WHERE integration_id='gitlab' AND org_id='local'")
+        .fetch_one(&fx.pool).await?;
+    sqlx::query("UPDATE source_control_installations SET external_id = $1, provider_metadata = provider_metadata::jsonb || jsonb_build_object('oauthConnectionId', $2::uuid) WHERE id = $3::uuid")
+        .bind(format!("oauth:{id}")).bind(id).bind(INSTALLATION).execute(&fx.pool).await?;
+    let (status, result) = read_project_route(&router, &path).await?;
+    assert_eq!(status, StatusCode::OK, "{result}");
+    assert_eq!(result["title"], "Approved credential used");
+    assert_eq!(send(&router, Method::POST, test, None).await?, (StatusCode::OK, json!({"connected":true})));
+    authorize(&router, "replacement").await?;
+    assert_eq!(read_project_route(&router, &path).await?.0, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(send(&router, Method::POST, test, None).await?, (StatusCode::OK, json!({"connected":true})));
+    let callback = oauth_callback_path(&router, "replacement").await?;
+    assert_eq!(send(&router, Method::POST, "/auth/gitlab/disconnect", None).await?, (StatusCode::OK, json!({"connected":false})));
+    assert_eq!(send(&router, Method::GET, &callback, None).await?, (StatusCode::BAD_REQUEST, json!({"error":"invalid_or_expired_gitlab_oauth_state"})));
+    assert_eq!(send(&router, Method::POST, test, None).await?.0, StatusCode::NOT_FOUND);
+    assert_eq!(read_project_route(&router, &path).await?.0, StatusCode::SERVICE_UNAVAILABLE);
+    Ok(())
+}
+
 #[tokio::test]
 async fn gitlab_merge_request_detail_uses_the_linked_project_repository() -> TestResult {
     let fx = fixture().await?;
@@ -280,7 +391,7 @@ async fn gitlab_merge_request_detail_uses_the_linked_project_repository() -> Tes
     link_merge_request_repository(&fx, &upstream.host()?).await?;
     let path =
         format!("/web/gitlab/projects/{PROJECT_REPOSITORY}/prs/8?factoryProjectId={PROJECT}");
-    let (status, merge_request) = send(&router, Method::GET, &path, None).await?;
+    let (status, merge_request) = read_project_route(&router, &path).await?;
     assert_eq!(status, StatusCode::OK, "{merge_request}");
     assert_eq!(merge_request["number"], 8);
     assert_eq!(merge_request["title"], "Fixture merge request");

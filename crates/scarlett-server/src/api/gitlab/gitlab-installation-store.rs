@@ -43,7 +43,7 @@ pub(super) async fn register_direct(
           provider_metadata = EXCLUDED.provider_metadata, \
           created_at = EXCLUDED.created_at \
          WHERE source_control_installations.provider_metadata->>'host' = $7 \
-          AND source_control_installations.provider_metadata->>'oauthConnectionId' IS NOT DISTINCT FROM $9::text \
+          AND source_control_installations.provider_metadata->>'oauthConnectionId' IS NOT DISTINCT FROM $9::uuid::text \
          RETURNING id::text",
     )
     .bind(INTEGRATION_ID)

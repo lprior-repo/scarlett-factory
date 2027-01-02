@@ -1,3 +1,5 @@
+ALTER TABLE public.scarlett_post_merge_checks DROP CONSTRAINT IF EXISTS scarlett_post_merge_checks_status_check;
+ALTER TABLE public.scarlett_post_merge_checks ADD CONSTRAINT scarlett_post_merge_checks_status_check CHECK (status IN ('pending','running','passed','failed','skipped'));
 ALTER TABLE public.scarlett_post_merge_checks ADD COLUMN IF NOT EXISTS lease_token uuid;
 ALTER TABLE public.scarlett_post_merge_checks ADD COLUMN IF NOT EXISTS available_at timestamptz NOT NULL DEFAULT now();
 CREATE INDEX IF NOT EXISTS post_merge_check_ready ON public.scarlett_post_merge_checks (available_at, created_at, id) WHERE status IN ('pending','running');

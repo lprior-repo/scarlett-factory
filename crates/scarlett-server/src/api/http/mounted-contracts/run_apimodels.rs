@@ -87,7 +87,7 @@ async fn models_routes_require_a_known_project() -> TestResult {
     let (status, _, body) = raw_project(&router, Method::GET, "/api/v1/models", None, None).await?;
     let body: Value = serde_json::from_slice(&body)?;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
-    assert!(body["error"].as_str().is_some(), "{body}");
+    assert_eq!(body["errors"][0]["code"], "project_required", "{body}");
 
     // Unknown project id.
     let (status, body) = with_project(

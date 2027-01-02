@@ -1,7 +1,7 @@
 use std::future::Future;
 
 use axum::extract::{Path, State};
-use axum::http::StatusCode;
+use axum::http::{HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response, Sse};
 use jiff::Timestamp;
 use serde_json::{Value, json};
@@ -11,7 +11,7 @@ use tokio::sync::Semaphore;
 use super::json::*;
 use super::*;
 use crate::domain::{BackgroundStatus, Status};
-use crate::ports::{ScheduleFilter, TaskFilter, TaskStreamFilter, TriggerFilter};
+use crate::ports::{MAX_SCHEDULE_PAGE, ScheduleCursor, ScheduleFilter, TaskFilter, TaskStreamFilter, TriggerFilter};
 
 static READ_ADMISSION: Semaphore = Semaphore::const_new(2);
 
@@ -255,14 +255,48 @@ pub(super) async fn list_schedules(State(state): State<HttpState>, request: Requ
         thread_id: optional_string(&fields, "threadId"),
         resource_id: optional_string(&fields, "resourceId"),
         name: optional_string(&fields, "name"),
+        limit: parse_u32(&fields, "limit", true, &mut issues),
+        cursor: fields.get("cursor").and_then(|value| parse_schedule_cursor(value, &mut issues)),
     };
+    if filter.limit.is_some_and(|limit| limit > MAX_SCHEDULE_PAGE) {
+        issues.push(issue("limit", &format!("Too big: expected number to be <= {MAX_SCHEDULE_PAGE}")));
+    }
     if !issues.is_empty() {
         return query_error(issues);
     }
     match state.schedules.list(&context.principal, &context.scope, &filter).await {
-        Ok(schedules) => axum::Json(json!({"schedules": schedules.iter().map(|(schedule, run)| schedule_json(schedule, run.as_ref())).collect::<Vec<_>>()})).into_response(),
+        Ok(page) => {
+            let schedules = page.schedules.iter().map(|(schedule, run)| schedule_json(schedule, run.as_ref())).collect::<Vec<_>>();
+            let mut response = axum::Json(json!({"schedules": schedules})).into_response();
+            if let Some(cursor) = page.next_cursor {
+                let mut id = form_urlencoded::Serializer::new(String::new());
+                id.append_pair("id", &cursor.id);
+                let id = id.finish();
+                let encoded = format!("{}.{id}", cursor.created_at);
+                let Ok(value) = HeaderValue::from_str(&encoded) else {
+                    return error_response(PortError::Internal("Invalid schedule cursor header".to_owned()));
+                };
+                response.headers_mut().insert("x-next-cursor", value);
+            }
+            response
+        }
         Err(error) => error_response(error),
     }
+}
+
+fn parse_schedule_cursor(value: &str, issues: &mut Vec<Value>) -> Option<ScheduleCursor> {
+    if let Some((created_at, id)) = value.split_once('.')
+        && let Ok(created_at) = created_at.parse()
+    {
+        let mut fields = form_urlencoded::parse(id.as_bytes());
+        if let Some((name, id)) = fields.next()
+            && name == "id" && !id.is_empty() && !id.contains('\0') && fields.next().is_none()
+        {
+            return Some(ScheduleCursor { created_at, id: id.into_owned() });
+        }
+    }
+    issues.push(issue("cursor", "Invalid schedule cursor"));
+    None
 }
 
 pub(super) async fn get_schedule(
@@ -432,7 +466,10 @@ pub(super) async fn list_triggers(
         Ok(context) => context,
         Err(response) => return response,
     };
-    let id = id;
+    let schedule = match state.schedules.trigger_schedule(&context.principal, &context.scope, &id).await {
+        Ok(schedule) => schedule,
+        Err(error) => return error_response(error),
+    };
     let fields = query(&request);
     let mut issues = Vec::new();
     let filter = TriggerFilter {
@@ -445,7 +482,7 @@ pub(super) async fn list_triggers(
     }
     match state
         .schedules
-        .triggers(&context.principal, &context.scope, &id, &filter)
+        .triggers_for_schedule(&context.scope, &schedule, &filter)
         .await
     {
         Ok(triggers) => axum::Json(

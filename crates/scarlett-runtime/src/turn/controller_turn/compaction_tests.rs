@@ -165,10 +165,11 @@ async fn a_large_context_is_replaced_by_a_summary_asked_over_the_cached_prefix()
     assert!(summary.contains("fix the failing build"));
     assert_eq!(
         compacted.len(),
-        4,
-        "system, summary and the latest exchange"
+        6,
+        "system, summary and two complete recent exchanges"
     );
-    assert_eq!(compacted[3]["tool_call_id"], "c4");
+    assert_eq!(compacted[3]["tool_call_id"], "c3");
+    assert_eq!(compacted[5]["tool_call_id"], "c4");
     assert_exchanges_whole(compacted);
 }
 

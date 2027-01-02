@@ -1,7 +1,7 @@
 use super::super::super::{
     agents::builder_name,
     scarlett_task_state::{Snapshot, to_llm_message},
-    scarlett_task_store::answer,
+    scarlett_task_store::answer_for_run,
     scarlett_task_tools::TaskTool,
 };
 use super::super::{task_events::Steps, task_wire};
@@ -251,7 +251,9 @@ async fn resolve_task(
         ));
     }
     let result = match memory.and_then(|memory| memory.task_scope()) {
-        Some((pool, scope, thread)) => answer(pool, scope, thread, tool, args).await,
+        Some((pool, scope, thread)) => {
+            answer_for_run(pool, scope, thread, tool, args, memory.and_then(StreamTurn::tool_lease)).await
+        }
         None => {
             serde_json::from_str(&tool.http_answer(args)).map_err(|_| StreamFailure::Invalid)?
         }
@@ -266,11 +268,14 @@ struct StreamToolScope<'a> {
 }
 
 impl Resolver for StreamToolScope<'_> {
-    fn decision(&self, round: usize, id: &str, name: &str) -> Decision<'_> {
-        self.gate.map_or(Decision::Execute, |gate| gate.decision(round, id, name))
+    fn decision(&self, round: usize, id: &str, name: &str, arguments: &str) -> Decision<'_> {
+        self.gate.map_or(Decision::Execute, |gate| gate.decision(round, id, name, arguments))
     }
 
     async fn resolve(&self, name: &str, arguments: &str) -> Resolution {
+        if let Some(lease) = self.memory.and_then(StreamTurn::tool_lease) {
+            lease.ensure_live().await.map_err(|_| FactoryError::new("Agent run lease lost"))?;
+        }
         let args: Value = serde_json::from_str(arguments)
             .map_err(|_| FactoryError::new("Invalid stream tool arguments"))?;
         let result = if let Some(tool) = TaskTool::parse(name) {
@@ -286,15 +291,15 @@ impl Resolver for StreamToolScope<'_> {
 
     async fn resolve_for_call(&self, round: usize, id: &str, name: &str, arguments: &str) -> Resolution {
         let Some(gate) = self.gate else { return self.resolve(name, arguments).await };
-        if let Some(result) = gate.executed_result(round, id, name) {
+        if let Some(result) = gate.executed_result(round, id, name, arguments) {
             return Ok(Some(result));
         }
         gate.start_tool().await.map_err(|error| FactoryError::database(&error))?;
         let result = self.resolve(name, arguments).await?;
         if let Some(result) = &result
-            && gate.call_decision(round, id, name).is_some()
+            && gate.call_decision(round, id, name, arguments)
         {
-            gate.persist_executed(round, id, name, result).await
+            gate.persist_executed(round, id, name, arguments, result).await
                 .map_err(|error| FactoryError::database(&error))?;
         }
         Ok(result)
@@ -425,6 +430,17 @@ impl Relay {
         }
     }
 
+    pub(super) async fn settle_task_runner(&mut self, completion: &Completion) -> Result<(), StreamFailure> {
+        let Some(turn) = self.projection.tasks.as_mut() else { return Ok(()) };
+        let Some(mut runner) = turn.runner.take() else { return Ok(()) };
+        let StreamOutcome::Reply { response, text } = completion.outcome() else {
+            return Err(StreamFailure::Invalid);
+        };
+        let round = MAX_STEPS + 1 - usize::from(turn.remaining);
+        let scope = StreamToolScope { memory: self.memory.as_ref(), builder: self.builder.as_ref(), gate: self.approval.as_ref() };
+        runner.finish(round, text, response, &scope).await.map_err(|_| StreamFailure::Invalid)
+    }
+
     pub(super) async fn run_tasks(
         &mut self,
         completion: Completion,
@@ -491,7 +507,7 @@ impl Relay {
             Err(RoundError::Suspended) => {
                 let gate = self.approval.as_ref().ok_or(invalid)?;
                 let calls = turn.calls.iter().map(|call| payload(call, provider)).collect();
-                let state = gate.save(round, retry.wire.body.take(), response, calls, Some((text, positions)))
+                let state = gate.save(round, retry.wire.body.take(), response, calls, Some((text, positions)), Vec::new(), retry.http.funded_round(), Vec::new())
                     .await.map_err(|error| {
                         tracing::warn!(%error, "Could not persist stream approval");
                         StreamFailure::Storage
@@ -591,6 +607,7 @@ impl Relay {
                         .map_err(|_| StreamFailure::Storage)?;
                 }
             }
+            retry.http.advance_funded_call().map_err(|_| StreamFailure::Invalid)?;
             retry.pending = true;
             retry.remaining = 1;
             turn.frames = TaskFrames::default();
@@ -790,6 +807,9 @@ mod tests {
             status: "suspended".into(),
             claim: None,
             network: None,
+            completed_steps: Vec::new(),
+            funding_round: None,
+            delivered: Vec::new(),
         }
     }
 

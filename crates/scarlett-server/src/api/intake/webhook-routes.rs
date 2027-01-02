@@ -58,10 +58,18 @@ pub(super) fn router(integration_readiness: Arc<IntegrationReadiness>) -> Router
             "/web/gitlab/projects/{id}/prs/{number}/pipelines",
             integration_readiness.guard("gitlab", axum::routing::get(gitlab::handle_merge_request_action)
                 .post(gitlab::handle_merge_request_action)),
+        )
+        .route(
+            "/web/gitlab/projects/{id}/pipelines/{pipeline}/jobs",
+            integration_readiness.guard("gitlab", axum::routing::get(gitlab::handle_merge_request_action)),
         );
 
     #[cfg(target_os = "linux")]
     let routes = routes
+        .route(
+            "/web/gitlab/projects/{id}/push",
+            integration_readiness.guard("gitlab", axum::routing::post(github_project_reads::git::handle)),
+        )
         .route(
             "/web/github/projects/{id}/commit",
             integration_readiness.guard(

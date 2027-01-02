@@ -233,7 +233,8 @@ impl RigChatProvider {
         )
     }
 
-    pub fn custom(base_url: &str, headers: HeaderMap) -> Result<Self, FactoryError> {
+    #[cfg(test)]
+    fn custom(base_url: &str, headers: HeaderMap) -> Result<Self, FactoryError> {
         let base_url = normalize_base_url(base_url)?;
         let client = reqwest::Client::builder()
             .no_proxy()
@@ -257,11 +258,12 @@ impl RigChatProvider {
         })
     }
 
-    pub fn custom_scoped(
+    fn custom_scoped(
         base_url: &str,
         headers: HeaderMap,
         tenant: &str,
         policy: &str,
+        pinned: &crate::outbound_http::PinnedEndpoint,
     ) -> Result<Self, FactoryError> {
         let base_url = normalize_base_url(base_url)?;
         let mut credential_hasher = blake3::Hasher::new();
@@ -279,17 +281,15 @@ impl RigChatProvider {
             credential_hasher.update(value.as_bytes());
         }
         let credential = credential_hasher.finalize();
+        let transport_policy = format!("rig-chat-custom-pinned-v1:{}", pinned.address_scope());
         let client = crate::turn::rig_http::pooled_transport_client(
             &base_url,
             tenant,
             credential.to_hex().as_str(),
             policy,
-            "rig-chat-custom-v1:no-proxy:no-redirect:never-retry",
+            &transport_policy,
             || {
-                reqwest::Client::builder()
-                    .no_proxy()
-                    .redirect(reqwest::redirect::Policy::none())
-                    .retry(reqwest::retry::never())
+                pinned.apply(reqwest::Client::builder())
                     .default_headers(headers)
                     .build()
                     .map_err(|error| FactoryError::new(error.to_string()))
@@ -312,7 +312,8 @@ impl RigChatProvider {
         })
     }
 
-    pub fn custom_with_error_redactor(
+    #[cfg(test)]
+    fn custom_with_error_redactor(
         base_url: &str,
         headers: HeaderMap,
         redactor: ErrorRedactor,
@@ -336,10 +337,11 @@ impl RigChatProvider {
         headers: HeaderMap,
         tenant: &str,
         policy: &str,
+        pinned: &crate::outbound_http::PinnedEndpoint,
         redactor: ErrorRedactor,
         stream_redactor: StreamRedactorFactory,
     ) -> Result<Self, FactoryError> {
-        let mut provider = Self::custom_scoped(base_url, headers, tenant, policy)?;
+        let mut provider = Self::custom_scoped(base_url, headers, tenant, policy, pinned)?;
         if let RigChatRoute::Custom {
             redactor: destination,
             stream_redactor: stream_destination,

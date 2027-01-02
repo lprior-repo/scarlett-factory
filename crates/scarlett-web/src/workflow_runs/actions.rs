@@ -134,7 +134,8 @@ pub(super) fn active(status: Option<&str>) -> bool {
 }
 
 const MAX_POLL_ATTEMPTS: u32 = 180;
-const POLL_INTERVAL_MS: u32 = 2000;
+#[cfg(target_arch = "wasm32")]
+const POLL_INTERVAL_MS: i32 = 2000;
 
 pub(super) fn poll_exhausted(attempts: u32) -> bool {
     attempts >= MAX_POLL_ATTEMPTS
@@ -143,13 +144,10 @@ pub(super) fn poll_exhausted(attempts: u32) -> bool {
 #[cfg_attr(not(target_arch = "wasm32"), expect(unused_mut, unused_variables))]
 pub(super) async fn poll_active_runs(mut run: Resource<Result<Option<RunDetail>, RunReadError>>) {
     #[cfg(target_arch = "wasm32")]
-    let mut attempts: u32 = 0;
-    #[cfg(target_arch = "wasm32")]
-    while let Some(window) = web_sys::window() {
-        attempts = attempts.saturating_add(1);
-        if poll_exhausted(attempts) {
+    for attempts in 0..MAX_POLL_ATTEMPTS {
+        let Some(window) = web_sys::window() else {
             return;
-        }
+        };
         let timer = js_sys::Promise::new(&mut |resolve, reject| {
             if let Err(error) =
                 window.set_timeout_with_callback_and_timeout_and_arguments_0(&resolve, POLL_INTERVAL_MS)
@@ -161,11 +159,17 @@ pub(super) async fn poll_active_runs(mut run: Resource<Result<Option<RunDetail>,
             return;
         }
         if run.finished() {
-            match &*run.peek() {
-                Some(Ok(Some(detail))) if !active(detail.status.as_deref()) => return,
-                Some(Ok(None)) => return,
-                _ => run.restart(),
+            let still_active = matches!(
+                &*run.peek(),
+                Some(Ok(Some(detail))) if active(detail.status.as_deref())
+            );
+            if !still_active {
+                return;
             }
+            run.restart();
+        }
+        if poll_exhausted(attempts + 1) {
+            return;
         }
     }
 }

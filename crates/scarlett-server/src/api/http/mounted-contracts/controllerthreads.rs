@@ -364,8 +364,8 @@ async fn clone_binding_prepare_failure_rolls_back_before_retry() -> TestResult {
 #[tokio::test]
 async fn workspace_draft_resumes_before_its_first_message() -> TestResult {
     let fx = fixture().await?;
-    let project = "00000000-0000-4000-8000-000000000092";
-    sqlx::query("INSERT INTO projects (id, org_id, created_by, name, model_scope, created_at, updated_at) VALUES ($1::uuid, 'local', 'local', 'Workspace draft', 'factory', now(), now())")
+    let project = V1_PROJECT;
+    sqlx::query("UPDATE projects SET model_scope='factory' WHERE id=$1::text::uuid AND org_id='local'")
         .bind(project).execute(&fx.pool).await?;
     let thread = "new-workspace-thread";
     let (status, started) = send(
@@ -393,6 +393,7 @@ async fn workspace_draft_resumes_before_its_first_message() -> TestResult {
         ))
         .header("origin", "http://localhost")
         .header(header::HOST, "localhost")
+        .header("x-scarlett-project", project)
         .body(Body::empty())?;
     let stream = timeout(Duration::from_secs(5), catalog_router(&fx).oneshot(request)).await??;
     assert_eq!(stream.status(), StatusCode::OK);
@@ -402,10 +403,10 @@ async fn workspace_draft_resumes_before_its_first_message() -> TestResult {
 
 #[tokio::test]
 async fn explicit_model_choices_are_independent_across_cloned_threads() -> TestResult {
-    const PROJECT: &str = "00000000-0000-4000-8000-000000000091";
+    const PROJECT: &str = V1_PROJECT;
     let fx = fixture().await?;
     let router = catalog_router(&fx);
-    sqlx::query("INSERT INTO projects (id, org_id, created_by, name, model_scope, created_at, updated_at) VALUES ($1::uuid, 'local', 'local', 'Thread selection', 'factory', now(), now())")
+    sqlx::query("UPDATE projects SET model_scope='factory' WHERE id=$1::text::uuid AND org_id='local'")
         .bind(PROJECT).execute(&fx.pool).await?;
     let path = format!("/api/agent-controller/code/sessions/{PROJECT}");
     let source = "mounted-controllerthreads-model-source";
@@ -873,10 +874,11 @@ async fn ma06_op10_rename_switches_to_a_noncurrent_thread() -> TestResult {
     .await?;
     assert_eq!(status, StatusCode::OK, "{created}");
     sqlx::query(
-        r#"INSERT INTO scarlett_threads (id, "resourceId", title, metadata, "createdAt", "updatedAt")
-           VALUES ($1, 'local', 'Other', '{}', now(), now())"#,
+        r#"INSERT INTO scarlett_threads (id, "resourceId", title, metadata, "createdAt", "updatedAt", org_id, project_id)
+           VALUES ($1, 'local', 'Other', '{}', now(), now(), 'local', $2::text::uuid)"#,
     )
     .bind(other)
+    .bind(V1_PROJECT)
     .execute(&fx.pool)
     .await?;
 
@@ -922,10 +924,11 @@ async fn ma06_op22_switch_updates_current_thread_and_rejects_missing() -> TestRe
     .await?;
     assert_eq!(status, StatusCode::OK, "{created}");
     sqlx::query(
-        r#"INSERT INTO scarlett_threads (id, "resourceId", title, metadata, "createdAt", "updatedAt")
-           VALUES ($1, 'local', 'Other', '{}', now(), now())"#,
+        r#"INSERT INTO scarlett_threads (id, "resourceId", title, metadata, "createdAt", "updatedAt", org_id, project_id)
+           VALUES ($1, 'local', 'Other', '{}', now(), now(), 'local', $2::text::uuid)"#,
     )
     .bind(other)
+    .bind(V1_PROJECT)
     .execute(&fx.pool)
     .await?;
 

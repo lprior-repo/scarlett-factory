@@ -118,22 +118,30 @@ async fn seed_second_project(pool: &sqlx::PgPool) -> TestResult {
 }
 
 async fn seed_registered_run_target(pool: &sqlx::PgPool) -> TestResult {
+    seed_scoped_run_target(pool, "local", "local").await
+}
+
+async fn seed_scoped_run_target(pool: &sqlx::PgPool, org: &str, user: &str) -> TestResult {
     sqlx::query(
         "INSERT INTO projects (id, org_id, created_by, name, model_scope, \
-         created_at, updated_at) VALUES ($1::uuid, 'local', 'local', 'Run-start fixture', \
+         created_at, updated_at) VALUES ($1::uuid, $2, $3, 'Run-start fixture', \
          'factory', now(), now())",
     )
     .bind(PROJECT)
+    .bind(org)
+    .bind(user)
     .execute(pool)
     .await?;
     sqlx::query(
         "INSERT INTO source_control_installations \
          (id, integration_id, org_id, connected_by_user_id, external_id, account_name, \
           account_type, provider_metadata, created_at) \
-         VALUES ($1::uuid, 'github', 'local', 'local', 'runstart-install', \
+         VALUES ($1::uuid, 'github', $2, $3, 'runstart-install', \
                  'Run-start fixture', 'Organization', '{}'::jsonb, now())",
     )
     .bind(INSTALLATION)
+    .bind(org)
+    .bind(user)
     .execute(pool)
     .await?;
     sqlx::query(
@@ -150,11 +158,12 @@ async fn seed_registered_run_target(pool: &sqlx::PgPool) -> TestResult {
     sqlx::query(
         "INSERT INTO factory_project_source_control_connections \
          (id, factory_project_id, integration_id, installation_id, created_by_user_id, created_at) \
-         VALUES ($1::uuid, $2::uuid, 'github', $3::text, 'local', now())",
+         VALUES ($1::uuid, $2::uuid, 'github', $3::text, $4, now())",
     )
     .bind(CONNECTION)
     .bind(PROJECT)
     .bind(INSTALLATION)
+    .bind(user)
     .execute(pool)
     .await?;
     sqlx::query(
@@ -173,52 +182,62 @@ async fn seed_registered_run_target(pool: &sqlx::PgPool) -> TestResult {
         "INSERT INTO source_control_sessions \
          (id, session_id, project_repository_id, factory_project_id, org_id, user_id, \
           branch, base_branch, title, visibility, created_at, updated_at) \
-         VALUES ($1::uuid, $2, $3::text, $4::uuid, 'local', 'local', \
+         VALUES ($1::uuid, $2, $3::text, $4::uuid, $5, $6, \
                  'feature/run-start', 'main', 'Run-start session', 'org', now(), now())",
     )
     .bind(SESSION_ROW)
     .bind(SESSION)
     .bind(LINK)
     .bind(PROJECT)
+    .bind(org)
+    .bind(user)
     .execute(pool)
     .await?;
     sqlx::query(
         r#"INSERT INTO source_control_sessions
            (id, session_id, project_repository_id, factory_project_id, org_id, user_id,
             branch, base_branch, title, visibility, created_at, updated_at)
-           VALUES ($1::uuid, $2, $3::text, $4::uuid, 'local', 'local',
+           VALUES ($1::uuid, $2, $3::text, $4::uuid, $5, $6,
                    'feature/run-start-alt', 'main', 'Alternate attempt session', 'org', now(), now())"#,
     )
     .bind(ALT_SESSION_ROW)
     .bind(ALT_SESSION)
     .bind(LINK)
     .bind(PROJECT)
+    .bind(org)
+    .bind(user)
     .execute(pool)
     .await?;
     sqlx::query(
         r#"INSERT INTO factory_work_items
            (id, org_id, factory_project_id, title, created_at, updated_at)
-           VALUES ($1::uuid, 'local', $2, 'Run-start work item', now(), now())"#,
+           VALUES ($1::uuid, $3, $2, 'Run-start work item', now(), now())"#,
     )
     .bind(WORK_ITEM)
     .bind(PROJECT)
+    .bind(org)
     .execute(pool)
     .await?;
     sqlx::query(
         "INSERT INTO factory_board_items \
          (id, org_id, factory_project_id, work_item_id, board, stages, stage_history, sessions, \
           metadata, revision, created_by, created_at, updated_at, changed_at) \
-         VALUES ($1::uuid, 'local', $2, $3, 'work', '[\"planning\"]'::jsonb, \
-                 '[{\"stage\":\"planning\",\"enteredAt\":\"2026-03-07T00:00:00.000Z\",\"by\":\"local\"}]'::jsonb, \
-                 '{}'::jsonb, '{\"flowItem\":\"feature\",\"planType\":\"planned\"}'::jsonb, 7, 'local', now(), now(), now())",
+         VALUES ($1::uuid, $4, $2, $3, 'work', '[\"planning\"]'::jsonb, \
+                 '[{\"stage\":\"planning\",\"enteredAt\":\"2026-03-07T00:00:00.000Z\",\"by\":\"fixture\"}]'::jsonb, \
+                 '{}'::jsonb, '{\"flowItem\":\"feature\",\"planType\":\"planned\"}'::jsonb, 7, $5, now(), now(), now())",
     )
     .bind(CARD)
     .bind(PROJECT)
     .bind(WORK_ITEM)
+    .bind(org)
+    .bind(user)
     .execute(pool)
     .await?;
     Ok(())
 }
+
+#[path = "manualrunstart-signed.rs"]
+mod signed;
 
 #[tokio::test]
 async fn assigned_gpu_survives_controller_restart_and_kickoff_replay() -> TestResult {
@@ -304,6 +323,34 @@ async fn private_session_keeps_its_owner_scope_when_a_run_starts() -> TestResult
                 .await?;
         assert_eq!(resource, "local", "restarted={restarted}");
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn manual_start_refuses_a_paused_goal_before_registering_the_kickoff() -> TestResult {
+    let fx = fixture().await?;
+    seed_registered_run_target(&fx.pool).await?;
+    crate::units::intake_registry::registry_snapshot(&fx.pool, "local", PROJECT).await?;
+    let router = integration_router(&fx, &["github"]);
+    let path = format!("/web/factory/projects/{PROJECT}/runs/start");
+    let body = json!({"sessionId":SESSION,"threadTitle":"Budget check","kickoffKey":KICKOFF,
+        "workItem":{"id":CARD,"role":"work","input":{"title":"Budget check"}}});
+    sqlx::query("UPDATE factory_board_items SET metadata=$3 WHERE id=$1::uuid AND org_id='local' AND factory_project_id=$2")
+        .bind(CARD).bind(PROJECT).bind(json!({"flowItem":"feature","planType":"planned","objectiveId":"objective"}))
+        .execute(&fx.pool).await?;
+    sqlx::query("INSERT INTO factory_goal_budget_states (org_id,project_id,goal_id,status,approval_id,blocked_work_item_id)
+                 VALUES ('local',$1::uuid,'objective','needs_owner',gen_random_uuid(),'other')")
+        .bind(PROJECT).execute(&fx.pool).await?;
+    let (status, refusal) = send(&router, Method::POST, &path, Some(body.clone())).await?;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refusal}");
+    let starts: i64 = sqlx::query_scalar("SELECT count(*) FROM factory_pending_starts WHERE kickoff_key=$1")
+        .bind(KICKOFF).fetch_one(&fx.pool).await?;
+    assert_eq!(starts, 0);
+    sqlx::query("UPDATE factory_goal_budget_states SET status='active' WHERE project_id=$1::uuid AND goal_id='objective'")
+        .bind(PROJECT).execute(&fx.pool).await?;
+    let (status, prepared) = send(&router, Method::POST, &path, Some(body)).await?;
+    assert_eq!(status, StatusCode::ACCEPTED, "{prepared}");
+    assert_eq!(prepared["prepared"]["replayed"], false);
     Ok(())
 }
 

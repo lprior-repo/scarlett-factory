@@ -560,11 +560,11 @@ async fn knowledge_search_canonical_name_gets_tier_zero() -> TestResult {
 #[tokio::test]
 async fn knowledge_search_full_width_phrase_does_not_match_canonical_name() -> TestResult {
     let fixture = fixture().await?;
-    sqlx::query("INSERT INTO scarlett_knowledge_pages (org_id,project_id,instance_key,id,scope_id,is_scope,name) VALUES ('local',$1,'main','aa-m','aa-m',FALSE,'Refund ticket'),('local',$1,'main','zz-w','zz-w',FALSE,'ticket Ｒｅｆｕｎｄ')")
+    sqlx::query("INSERT INTO scarlett_knowledge_pages (org_id,project_id,instance_key,id,scope_id,is_scope,name) VALUES ('local',$1,'main','aa-m','aa-m',FALSE,'Refund ticket'),('local',$1,'main','zz-w','zz-w',FALSE,'ticket ｒｅｆｕｎｄ')")
         .bind(&fixture.project).execute(&fixture.pool).await?;
     let (status, body) = request(
         &fixture,
-        "/api/knowledge/main/search?q=%EF%BC%B2%EF%BD%85%EF%BD%86%EF%BD%95%EF%BD%8E%EF%BD%84%20ticket",
+        "/api/knowledge/main/search?q=%EF%BD%92%EF%BD%85%EF%BD%86%EF%BD%95%EF%BD%8E%EF%BD%84%20ticket",
     )
     .await?;
     assert_eq!(status, 200);

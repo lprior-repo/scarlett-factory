@@ -9,6 +9,7 @@ use axum::{
 use scarlett_runtime::turn::responses_tool_loop::{Decision, Step};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 use std::sync::{
     Arc,
@@ -49,6 +50,35 @@ pub(in crate::units) use scarlett_runtime::pg::workflow_history_import::NATIVE_A
 const MAX_SNAPSHOT_BYTES: usize = 4 * 1024 * 1024;
 const DENIED: &str = "Tool call was not approved by the user";
 
+fn arguments_digest(mut args: Value) -> String {
+    args.sort_all_objects();
+    format!("{:x}", Sha256::digest(args.to_string()))
+}
+
+pub(in crate::units) fn bind_legacy_calls(run_id: &str, round: usize, calls: &mut [Value]) {
+    for call in calls {
+        if call.is_object() && call["requiresApproval"] == true && call["approvalBinding"].is_null() {
+            let nonce = format!("legacy:{run_id}:{}", call["toolCallId"]);
+            bind_call(call, round, nonce);
+        }
+    }
+}
+
+fn bind_call(call: &mut Value, round: usize, nonce: String) {
+    let digest = arguments_digest(call["args"].clone());
+    call["approvalBinding"] = json!({
+        "round": round,
+        "toolName": call["toolName"],
+        "argumentsDigest": digest,
+        "nonce": nonce,
+    });
+}
+
+fn same_call(left: &Value, right: &Value) -> bool {
+    left["toolCallId"] == right["toolCallId"] && left["toolName"] == right["toolName"]
+        && left["args"] == right["args"]
+}
+
 pub(super) fn global_approval(config: &Value) -> bool {
     config.get("requireToolApproval").and_then(Value::as_bool) == Some(true)
         || config
@@ -57,7 +87,7 @@ pub(super) fn global_approval(config: &Value) -> bool {
             == Some(true)
 }
 
-pub(super) fn needs_approval(config: &Value, name: &str) -> bool {
+pub(in crate::units) fn needs_approval(config: &Value, name: &str) -> bool {
     global_approval(config)
         || config
             .get("approvalTools")
@@ -93,12 +123,18 @@ pub(in crate::units) struct Cursor {
     pub claim: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub network: Option<super::network::PendingTool>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub completed_steps: Vec<Step>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub funding_round: Option<u32>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub delivered: Vec<super::super::agent_subscribe::FollowUp>,
 }
 impl Cursor {
     pub fn pending(&self) -> impl Iterator<Item = &Value> {
         self.calls
             .iter()
-            .filter(|c| c["requiresApproval"] == true && c["approved"].is_null())
+            .filter(|c| c["requiresApproval"] == true && c["approved"].is_null() && c.get("executionResult").is_none())
     }
     pub fn output(&self) -> Value {
         let pending: Vec<_> = self.pending().collect();
@@ -142,6 +178,7 @@ pub(in crate::units) struct Gate {
     pub round: usize,
     previous: Option<String>,
     decisions: Vec<Value>,
+    completed_steps: Vec<Step>,
     execution: tokio::sync::Mutex<Option<String>>,
 }
 impl Gate {
@@ -178,6 +215,7 @@ impl Gate {
             "activeTools",
             "versions",
             "requireToolApproval",
+            "structuredOutput",
         ] {
             if let Some(v) = input.get(key) {
                 saved[key] = v.clone();
@@ -198,19 +236,11 @@ impl Gate {
             state
                 .calls
                 .iter()
-                .filter(|call| call["approved"].is_boolean() || call["requiresApproval"] == false)
-                .map(|call| {
-                    let mut decision = json!({
-                        "id": call["toolCallId"],
-                        "name": call["toolName"],
-                        "approved": call["approved"] == true || call["requiresApproval"] == false,
-                        "reason": call["reason"],
-                    });
-                    if let Some(result) = call.get("executionResult") {
-                        decision["executionResult"] = result.clone();
-                    }
-                    decision
-                })
+                .filter(|call| call["approved"].is_boolean()
+                    || call.get("executionResult").is_some()
+                    || (call["requiresApproval"] == false
+                        && !protected.iter().any(|name| call["toolName"] == *name)))
+                .cloned()
                 .collect()
         });
         let previous = resume.and_then(|state| state.claim.clone());
@@ -224,28 +254,29 @@ impl Gate {
             round: resume.map_or(1, |state| state.round),
             previous,
             decisions,
+            completed_steps: resume.map_or_else(Vec::new, |state| state.completed_steps.clone()),
             execution: tokio::sync::Mutex::new(None),
         })
     }
-    pub fn call_decision(
-        &self,
-        round: usize,
-        call_id: &str,
-        name: &str,
-    ) -> Option<Result<(), String>> {
-        if round == self.round
-            && let Some(call) = self
-                .decisions
-                .iter()
-                .find(|call| call["id"] == call_id && call["name"] == name)
-        {
-            return Some(if call["approved"] == true {
-                Ok(())
-            } else {
-                Err(call["reason"].as_str().unwrap_or(DENIED).to_owned())
-            });
+    fn recorded_call(&self, round: usize, id: &str, name: &str, arguments: &str) -> Option<&Value> {
+        if round != self.round || self.decisions.is_empty() {
+            return None;
         }
-        None
+        let args: Value = serde_json::from_str(arguments).ok()?;
+        self.decisions.iter().find(|call| matches_arguments(call, id, name, &args))
+    }
+
+    pub fn call_decision(&self, round: usize, id: &str, name: &str, arguments: &str) -> bool {
+        self.recorded_call(round, id, name, arguments).is_some()
+    }
+
+    pub(super) fn project_steps(&self, steps: &mut scarlett_runtime::turn::responses_tool_loop::Steps) {
+        steps.prepend(self.completed_steps.clone());
+    }
+
+    pub(super) fn prior_steps(&self) -> Option<scarlett_runtime::turn::responses_tool_loop::Steps> {
+        let mut prior = self.completed_steps.iter().cloned();
+        Some(scarlett_runtime::turn::responses_tool_loop::Steps::new(prior.next()?, prior.collect()))
     }
 
     pub fn executed_result(
@@ -253,13 +284,9 @@ impl Gate {
         round: usize,
         id: &str,
         name: &str,
+        arguments: &str,
     ) -> Option<Result<Value, String>> {
-        if round != self.round {
-            return None;
-        }
-        self.decisions
-            .iter()
-            .find(|call| call["id"] == id && call["name"] == name)
+        self.recorded_call(round, id, name, arguments)
             .and_then(|call| call.get("executionResult"))
             .map(|result| {
                 if result["ok"] == true {
@@ -309,8 +336,11 @@ impl Gate {
         round: usize,
         id: &str,
         name: &str,
+        arguments: &str,
         result: &Result<Value, String>,
     ) -> Result<(), sqlx::Error> {
+        let args: Value = serde_json::from_str(arguments)
+            .map_err(|error| sqlx::Error::Encode(Box::new(error)))?;
         let token = self.execution_token().await.ok_or_else(|| {
             sqlx::Error::Protocol("Approved tool result has no active claim".into())
         })?;
@@ -344,7 +374,7 @@ impl Gate {
             .calls
             .iter_mut()
             .find(|call| {
-                call["toolCallId"] == id && call["toolName"] == name
+                matches_arguments(call, id, name, &args)
                     && (call["approved"] == true || call["requiresApproval"] == false)
             })
             .ok_or_else(|| {
@@ -385,14 +415,9 @@ impl Gate {
         tx.commit().await
     }
 
-    pub fn decision(&self, round: usize, id: &str, name: &str) -> Decision<'_> {
-        if round == self.round
-            && let Some(call) = self
-                .decisions
-                .iter()
-                .find(|call| call["id"] == id && call["name"] == name)
-        {
-            return if call["approved"] == true {
+    pub fn decision(&self, round: usize, id: &str, name: &str, arguments: &str) -> Decision<'_> {
+        if let Some(call) = self.recorded_call(round, id, name, arguments) {
+            return if call["approved"] != false {
                 Decision::Execute
             } else {
                 Decision::Deny(call["reason"].as_str().unwrap_or(DENIED))
@@ -408,7 +433,10 @@ impl Gate {
         &self,
         step: Step,
         round: usize,
+        completed: Vec<Step>,
         headers: &HeaderMap,
+        funding_round: u32,
+        delivered: Vec<super::super::agent_subscribe::FollowUp>,
     ) -> Result<Value, Response> {
         let invalid = || super::response_text::invalid_response(headers);
         let mut calls = Vec::new();
@@ -431,7 +459,7 @@ impl Gate {
             calls.push(json!({"toolCallId":id,"toolName":name,"args":args}));
         }
         let state = self
-            .save(round, step.request_body, step.response, calls, None)
+            .save(round, step.request_body, step.response, calls, None, completed, funding_round, delivered)
             .await
             .map_err(|e| storage_error(e, headers))?;
         Ok(state.output())
@@ -443,24 +471,33 @@ impl Gate {
         response: Value,
         mut calls: Vec<Value>,
         stream: Option<(String, Vec<usize>)>,
+        completed: Vec<Step>,
+        funding_round: u32,
+        delivered: Vec<super::super::agent_subscribe::FollowUp>,
     ) -> Result<Cursor, sqlx::Error> {
         for call in &mut calls {
             call["requiresApproval"] =
                 json!(self.protected.iter().any(|name| call["toolName"] == *name));
             if round == self.round
-                && let Some(decision) = self.decisions.iter().find(|decision| {
-                    decision["id"] == call["toolCallId"] && decision["name"] == call["toolName"]
-                })
+                && let Some(decision) = self.decisions.iter().find(|decision| same_call(decision, call))
             {
-                if call["requiresApproval"] == true {
+                if decision["approved"].is_boolean() {
                     call["approved"] = decision["approved"].clone();
                     call["reason"] = decision["reason"].clone();
                 }
                 if let Some(result) = decision.get("executionResult") {
                     call["executionResult"] = result.clone();
                 }
+                if let Some(binding) = decision.get("approvalBinding") {
+                    call["approvalBinding"] = binding.clone();
+                }
+            }
+            if call["requiresApproval"] == true && call["approvalBinding"].is_null() {
+                bind_call(call, round, uuid::Uuid::new_v4().to_string());
             }
         }
+        let mut completed_steps = self.completed_steps.clone();
+        completed_steps.extend(completed);
         let is_stream = stream.is_some();
         let (text, positions) = stream.unwrap_or_default();
         let run_id = self.input["runId"].as_str().unwrap_or_default();
@@ -480,6 +517,9 @@ impl Gate {
             status: "suspended".into(),
             claim: None,
             network: None,
+            completed_steps,
+            funding_round: Some(funding_round),
+            delivered,
         };
         let previous = self.execution_token().await;
         state
@@ -487,6 +527,10 @@ impl Gate {
             .await?;
         Ok(state)
     }
+}
+
+fn matches_arguments(call: &Value, id: &str, name: &str, args: &Value) -> bool {
+    call["toolCallId"] == id && call["toolName"] == name && call["args"].eq(args)
 }
 
 impl Cursor {
@@ -620,6 +664,9 @@ pub(in crate::units) async fn decide_native(
     if resume && !input["resumeData"]["toolCallId"].is_null() && input.get("toolCallId").is_none() {
         input["toolCallId"] = input["resumeData"]["toolCallId"].take();
     }
+    if resume && input.get("approvalBinding").is_none() && !input["resumeData"]["approvalBinding"].is_null() {
+        input["approvalBinding"] = input["resumeData"]["approvalBinding"].take();
+    }
     if recover {
         input = json!({"runId":input["runId"].take()});
     }
@@ -664,6 +711,25 @@ pub(in crate::units) async fn decide_native(
                 &parts.headers,
             );
         }
+    }
+    if let (Some(run), Some(call), Some(verdict), Some(stored_scope)) = (
+        input["runId"].as_str(), input["toolCallId"].as_str(), approved,
+        crate::units::contract::agent_api::stored_scope::StoredScope::of(&parts.extensions),
+    ) && run.starts_with("direct-tool-") && (fixed.is_some() || acknowledge) {
+        return match crate::units::agents::tool_direct_store::decide(
+            &storage.pool, stored_scope, &agent, run, call, verdict,
+        ).await {
+            Ok(true) => accepted(run, &input, &parts.headers),
+            Ok(false) => native_json(StatusCode::NOT_FOUND, json!({"error":"No pending tool approval"}), &parts.headers),
+            Err(error) => storage_error(error, &parts.headers),
+        };
+    }
+    if approved.is_some() && !input["approvalBinding"].is_object() {
+        return native_json(
+            StatusCode::BAD_REQUEST,
+            json!({"error":"approvalBinding is required; copy it from the pending tool call"}),
+            &parts.headers,
+        );
     }
     let headers = parts.headers.clone();
     let pending = Arc::new(std::sync::Mutex::new(None));

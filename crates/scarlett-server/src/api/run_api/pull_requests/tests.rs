@@ -236,7 +236,25 @@ async fn mounted_pull_requests_scope_writes_reconcile_lost_replies_and_apply_web
     let (status, _) = call(&app,"POST",&path,scope.clone(),json!({"force":false})).await?;
     assert_eq!(status,StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(remote.posts.load(Ordering::SeqCst),0);
+    sqlx::query("WITH replacement AS (UPDATE factory_project_source_control_connections
+        SET id=gen_random_uuid() WHERE id=$1 RETURNING id)
+        UPDATE factory_project_repositories SET connection_id=replacement.id::text
+        FROM replacement WHERE connection_id=$2")
+        .bind(connection).bind(connection.to_string()).execute(&lab.pool).await?;
     drop(permits);
+    let received = remote.received.load(Ordering::SeqCst);
+    assert_eq!(call(&app,"POST",&path,scope.clone(),json!({"force":false})).await?.0,StatusCode::ACCEPTED);
+    let rejected = tokio::time::timeout(std::time::Duration::from_secs(5),async {
+        loop {
+            let (_,record) = call(&app,"GET",&creation,scope.clone(),Value::Null).await?;
+            if record["status"] != "pending" { break Ok::<_,Error>(record); }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    }).await??;
+    assert_eq!(rejected["status"], "failed", "{rejected}");
+    assert_eq!(remote.received.load(Ordering::SeqCst), received);
+    assert_eq!(remote.posts.load(Ordering::SeqCst),0);
+    captured(&lab.pool,&project,id).await?;
     let merge = format!("{path}/merge");
     let close = format!("{path}/close");
     for target in [&path,&merge,&close] {

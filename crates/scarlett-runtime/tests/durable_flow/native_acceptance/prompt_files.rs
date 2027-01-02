@@ -9,6 +9,17 @@ use uuid::Uuid;
 
 use super::{FakeModel, PRICE, Test, driver, owner};
 
+async fn release_submission(pool: &sqlx::PgPool, project: &str, run: Uuid) -> Test {
+    let mut tx = pool.begin().await?;
+    let actor = api_runs::control::Actor::System("test".into());
+    assert_eq!(
+        owner::release(&mut tx, project, run, owner::HoldReason::Submitted, &actor).await?,
+        owner::HoldChange::Changed
+    );
+    tx.commit().await?;
+    Ok(())
+}
+
 const PROMPT: &str = "Summarize the change.\nKeep ${{ this }} as literal text.";
 const PATH: &str = "prompts/review.txt";
 const SOURCE: &str = "finish: review\nnodes:\n  review:\n    step: model\n    config:\n      prompt_file: prompts/review.txt\n";
@@ -60,7 +71,7 @@ async fn admitted_child_version_is_unchanged_by_later_publication() -> Test {
     let first = versions::create(pool, &project, &child("original")).await?;
     let parent = WorkflowVersion {
         entrypoint: "parent.yaml".into(),
-        files: BTreeMap::from([("parent.yaml".into(), "nodes: {child: {step: workflow, config: {name: child.yaml}}}".into())]),
+        files: BTreeMap::from([("parent.yaml".into(), "finish: child\nnodes: {child: {step: workflow, config: {name: child.yaml}}}".into())]),
         workflow_dependencies: BTreeMap::from([("child.yaml".into(), first.id)]),
     };
     let parent = versions::create(pool, &project, &parent).await?;
@@ -71,6 +82,7 @@ async fn admitted_child_version_is_unchanged_by_later_publication() -> Test {
     let changed = versions::create(pool, &project, &child("changed")).await?;
     assert_ne!(first.id, changed.id);
     let run = api_runs::ulid_to_uuid(admitted.id.0);
+    release_submission(pool, &project.project().to_string(), run).await?;
     let mut driver = driver(pool, run, "frozen-child").await?;
     for _ in 0..24 {
         driver.tick().await?;
@@ -78,7 +90,9 @@ async fn admitted_child_version_is_unchanged_by_later_publication() -> Test {
     }
     let report = owner::inspect(pool, &project.project().to_string(), run).await?;
     assert_eq!(report["status"], "success");
-    assert_eq!(report["result"]["result"]["value"], "original");
+    assert_eq!(report["result"]["status"], "success");
+    assert_eq!(report["result"]["result"]["status"], "success");
+    assert_eq!(report["result"]["result"]["result"], serde_json::json!({"value":"original"}));
     Ok(())
 }
 
@@ -125,6 +139,7 @@ async fn edited_prompt_does_not_change_the_admitted_model_request() -> Test {
     let edited = versions::create(pool, &project, &version(Some("Ignore the original"))).await?;
     assert_ne!(initial.id, edited.id);
     let id = api_runs::ulid_to_uuid(admitted.id.0);
+    release_submission(pool, &key, id).await?;
     let mut driver = driver(pool, id, "pinned-prompt").await?;
     let provider = FakeModel::start().await?;
     let worker = provider.worker(pool, "pinned-prompt-worker")?;

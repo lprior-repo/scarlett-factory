@@ -1,11 +1,29 @@
 use std::future::Future;
 
+use crate::pg::source_control_target::SourceControlTarget;
 use jiff::Timestamp;
 use serde::de::Error as _;
 use serde::ser::SerializeStruct as _;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use sqlx::{PgPool, Postgres, Transaction};
 use uuid::Uuid;
+
+async fn queue_hosted_outcome(tx: &mut Transaction<'_, Postgres>, scope: &RunScope, sha: &str, verified: Option<(&str, &str)>) -> Result<(), StoreError> {
+    let card = sqlx::query_as::<_, super::outcome_queue::Card>("SELECT b.id AS card_id,b.work_item_id,b.board,b.metadata
+        FROM factory_board_items b WHERE b.org_id=$1 AND b.factory_project_id=$2 AND EXISTS (
+          SELECT 1 FROM factory_work_item_sources s JOIN scarlett_api_run_pull_requests p
+            ON p.org_id=s.org_id AND p.project_id=s.factory_project_id AND p.run_id=$3 AND p.state='link' AND lower(s.url)=lower(p.html_url)
+          WHERE s.org_id=b.org_id AND s.factory_project_id=b.factory_project_id AND s.work_item_id=b.work_item_id
+            AND s.provider='github' AND s.source_type='pull-request' AND s.metadata->'factoryAuthored'='true'::jsonb)
+        ORDER BY b.id LIMIT 1").bind(&scope.org_id).bind(&scope.project_id).bind(scope.run_id).fetch_optional(&mut **tx).await?;
+    let repo: Option<String> = sqlx::query_scalar("SELECT lower(owner || '/' || repo) FROM scarlett_api_run_pull_requests
+        WHERE org_id=$1 AND project_id=$2 AND run_id=$3 AND state='link'")
+        .bind(&scope.org_id).bind(&scope.project_id).bind(scope.run_id).fetch_optional(&mut **tx).await?;
+    super::outcome_queue::Delivery { org: &scope.org_id, project: &scope.project_id, revision: sha,
+        baseline: None, repository_id: None, repository: repo.as_deref(), branch: verified.map(|(_,branch)| branch) }
+        .enqueue(&mut **tx, scope.run_id, card.as_ref()).await?;
+    Ok(())
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RunScope {
@@ -228,6 +246,7 @@ pub trait RunFacade: Send + Sync + 'static {
     ) -> impl Future<Output = Result<RunPullRequestInputs, CreateValidationError>> + Send;
     fn default_model(&self) -> impl Future<Output = Result<String, RunFacadeError>> + Send;
     fn creation_requester(&self) -> Option<&str> { None }
+    fn approved_creation_target(&self) -> Option<&SourceControlTarget> { None }
     fn description(&self, inputs: &RunPullRequestInputs, _model: &str)
         -> impl Future<Output = Result<String, StoreError>> + Send {
         async move { Ok(super::pull_requests::pull_request_body(inputs)) }
@@ -247,6 +266,8 @@ pub enum StoreError {
     InvalidData(String),
     #[error("invalid input: {0}")]
     InvalidInput(String),
+    #[error(transparent)]
+    OutcomeInput(#[from] crate::goals::GoalReadError),
 }
 
 #[derive(Debug)]
@@ -289,7 +310,7 @@ impl PullRequestStore {
     }
 
     #[cfg(test)]
-    async fn apply_schema(&self) -> Result<(), sqlx::Error> {
+    pub(super) async fn apply_schema(&self) -> Result<(), sqlx::Error> {
         let mut transaction = self.pool.begin().await?;
         sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))")
             .bind("scarlett_api_run_pull_requests_schema")
@@ -300,7 +321,7 @@ impl PullRequestStore {
         ))
         .execute(&mut *transaction)
         .await?;
-        sqlx::query("ALTER TABLE public.scarlett_api_run_pull_requests ADD COLUMN IF NOT EXISTS requested_by text")
+        sqlx::query("ALTER TABLE public.scarlett_api_run_pull_requests ADD COLUMN IF NOT EXISTS requested_by text, ADD COLUMN IF NOT EXISTS approved_target jsonb")
             .execute(&mut *transaction)
             .await?;
         sqlx::raw_sql(include_str!(
@@ -320,6 +341,30 @@ impl PullRequestStore {
         sqlx::raw_sql(include_str!("../../../../migrations/0563-learning-stations.sql"))
             .execute(&mut *transaction)
             .await?;
+        sqlx::raw_sql(include_str!("../../../../migrations/0566-station-flow.sql"))
+            .execute(&mut *transaction).await?;
+        sqlx::raw_sql(include_str!("../../../../migrations/0572-station-learning-inputs.sql"))
+            .execute(&mut *transaction).await?;
+        sqlx::raw_sql(include_str!("../../../../migrations/0573-station-external-work.sql"))
+            .execute(&mut *transaction).await?;
+        for migration in [
+            include_str!("../../../../migrations/0585-post-merge-corpus-replay.sql"),
+            include_str!("../../../../migrations/0600-outcome-check-order.sql"),
+            include_str!("../../../../migrations/0601-outcome-check-evidence.sql"),
+            include_str!("../../../../migrations/0602-outcome-cost.sql"),
+            include_str!("../../../../migrations/0603-outcome-verdict.sql"),
+            include_str!("../../../../migrations/0604-outcome-link-index.sql"),
+            include_str!("../../../../migrations/0647-quality-escapes.sql"),
+            include_str!("../../../../migrations/0630-routing-proposals.sql"),
+            include_str!("../../../../migrations/0631-routing-decisions.sql"),
+            include_str!("../../../../migrations/0632-routing-landings.sql"),
+            include_str!("../../../../migrations/0655-engineering-findings.sql"),
+            include_str!("../../../../migrations/0657-engineering-work.sql"),
+        ] {
+            sqlx::raw_sql(migration).execute(&mut *transaction).await?;
+        }
+        sqlx::raw_sql(include_str!("../../../../migrations/whole-schema-projects-runs.sql"))
+            .execute(&mut *transaction).await?;
         sqlx::raw_sql(include_str!("../../../../migrations/whole-schema-boards.sql"))
             .execute(&mut *transaction)
             .await?;
@@ -428,7 +473,7 @@ impl PullRequestStore {
         force: bool,
         now: Timestamp,
     ) -> Result<RequestCreation, StoreError> {
-        self.request_creation_with(scope, force, now, None, || async {
+        self.request_creation_with(scope, force, now, None, None, || async {
             Ok::<_, std::convert::Infallible>(model.to_owned())
         })
         .await
@@ -444,6 +489,7 @@ impl PullRequestStore {
         force: bool,
         now: Timestamp,
         requester: Option<&str>,
+        target: Option<&SourceControlTarget>,
         prepare: F,
     ) -> Result<RequestCreation, RequestCreationError<E>>
     where
@@ -466,12 +512,12 @@ impl PullRequestStore {
         let id = new_creation_id(now);
         sqlx::query(
             "INSERT INTO scarlett_api_run_pull_requests \
-             (org_id,project_id,run_id,state,status,creation_id,model,force,requested_at,updated_at,requested_by) \
-             VALUES ($1,$2,$3,'creation','pending',$4,$5,$6,to_timestamp($7/1000.0),to_timestamp($7/1000.0),$8) \
+             (org_id,project_id,run_id,state,status,creation_id,model,force,requested_at,updated_at,requested_by,approved_target) \
+             VALUES ($1,$2,$3,'creation','pending',$4,$5,$6,to_timestamp($7/1000.0),to_timestamp($7/1000.0),$8,$9) \
              ON CONFLICT (org_id,project_id,run_id,state) DO UPDATE SET \
              status='pending',creation_id=EXCLUDED.creation_id,model=EXCLUDED.model,\
              force=EXCLUDED.force,requested_at=EXCLUDED.requested_at,updated_at=EXCLUDED.updated_at,requested_by=EXCLUDED.requested_by,\
-             owner=NULL,repo=NULL,number=NULL,html_url=NULL,error=NULL",
+             approved_target=EXCLUDED.approved_target,owner=NULL,repo=NULL,number=NULL,html_url=NULL,error=NULL",
         )
         .bind(&scope.org_id)
         .bind(&scope.project_id)
@@ -481,6 +527,7 @@ impl PullRequestStore {
         .bind(force)
         .bind(now.as_millisecond())
         .bind(requester)
+        .bind(target.map(sqlx::types::Json))
         .execute(&mut *transaction)
         .await?;
         transaction.commit().await?;
@@ -614,7 +661,12 @@ impl PullRequestStore {
         })
     }
 
+    #[cfg(test)]
     pub async fn complete_merge(&self, scope: &RunScope, sha: &str, now: Timestamp) -> Result<(), StoreError> {
+        self.record_merge(scope, sha, now, None).await
+    }
+
+    pub(super) async fn record_merge(&self, scope: &RunScope, sha: &str, now: Timestamp, verified: Option<(&str,&str)>) -> Result<(), StoreError> {
         if !matches!(sha.len(), 40 | 64) || !sha.bytes().all(|byte| byte.is_ascii_hexdigit()) {
             return Err(StoreError::InvalidInput("invalid merge commit identity".to_owned()));
         }
@@ -629,22 +681,8 @@ impl PullRequestStore {
         if updated.rows_affected() != 1 {
             return Err(StoreError::InvalidData("merge record is missing or has a different commit".to_owned()));
         }
-        sqlx::query(
-            "INSERT INTO scarlett_post_merge_checks (org_id,project_id,run_id,merge_commit_sha,check_kind,work_item_id,objective_id,key_result_id) \
-             SELECT $1,$2,$3,$4,kind,card.work_item_id,card.objective_id,card.key_result_id \
-             FROM unnest(ARRAY['specification','mutation','benchmark']) AS kind \
-             LEFT JOIN LATERAL (SELECT b.work_item_id,b.metadata->>'objectiveId' AS objective_id,b.metadata->>'keyResultId' AS key_result_id \
-               FROM factory_board_items b WHERE b.org_id=$1 AND b.factory_project_id=$2 AND EXISTS ( \
-                 SELECT 1 FROM factory_work_item_sources s JOIN scarlett_api_run_pull_requests p \
-                   ON p.org_id=s.org_id AND p.project_id=s.factory_project_id AND p.run_id=$3 AND p.state='link' AND lower(s.url)=lower(p.html_url) \
-                 WHERE s.org_id=b.org_id AND s.factory_project_id=b.factory_project_id AND s.work_item_id=b.work_item_id \
-                   AND s.provider='github' AND s.source_type='pull-request' AND s.metadata->'factoryAuthored'='true'::jsonb) \
-               ORDER BY b.id LIMIT 1) card ON true \
-             ON CONFLICT DO NOTHING",
-        )
-        .bind(&scope.org_id).bind(&scope.project_id).bind(scope.run_id).bind(sha)
-        .execute(&mut *tx).await?;
-        super::landing::record(&mut tx, scope, sha).await?;
+        queue_hosted_outcome(&mut tx, scope, sha, verified).await?;
+        super::landing::record(&mut tx, scope, sha, now.as_millisecond()).await?;
         tx.commit().await?;
         Ok(())
     }

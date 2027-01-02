@@ -11,25 +11,25 @@ use sqlx::PgConnection;
 use super::projects::is_uuid;
 use super::{ProjectReads, native_json};
 
-const LOCAL: &str = "local";
-const PROJECT_EXISTS: &str =
-    "SELECT EXISTS (SELECT 1 FROM projects WHERE org_id = $1 AND id = $2::uuid)";
 
 const CARD: &str = "\
-    SELECT w.id IS NOT NULL AS joined, b.work_item_id, w.description,
+    SELECT w.id IS NOT NULL AS joined, b.work_item_id,
+           CASE WHEN b.metadata ? 'variantGroup' THEN concat_ws(E'\\n',w.description,'Variant approach: ' || (b.metadata->>'approach'))
+                ELSE w.description END AS description,
            b.metadata::jsonb -> 'repository' AS repository,
            b.metadata::jsonb -> 'repositoryChoice' AS repository_choice,
            s.metadata::jsonb AS source_metadata, s.url AS source_url,
            jsonb_build_object('integrationId', s.integration_id, 'type', s.source_type) AS branch_source,
            b.factory_project_id AS stored_project, b.board, b.stages ->> 0 AS stage,
            coalesce(s.source_type = 'pull-request', false) AS primary_pull_request,
-           coalesce(s.integration_id = 'gitlab' OR
+           coalesce(b.metadata ? 'variantGroup' OR s.integration_id = 'gitlab' OR
                     (s.integration_id = 'github' AND s.source_type <> 'dependabot-alert'), false)
                AS external_author,
-           ($2::text IS NULL AND EXISTS (
+           EXISTS (
                SELECT 1 FROM factory_work_item_sources a
-               WHERE a.work_item_id = w.id::text AND a.source_type = 'pull-request'
-           )) AS has_pull_request,
+               WHERE a.work_item_id = w.id::text AND a.org_id = b.org_id
+                 AND a.factory_project_id = b.factory_project_id AND a.source_type = 'pull-request'
+           ) AS has_pull_request,
            (coalesce(s.metadata::jsonb -> 'authorTrusted', b.metadata::jsonb -> 'authorTrusted')
                 IS NOT DISTINCT FROM 'true'::jsonb
             OR coalesce(s.metadata::jsonb -> 'factoryAuthored', b.metadata::jsonb -> 'factoryAuthored')
@@ -42,10 +42,11 @@ const CARD: &str = "\
         AND w.org_id = b.org_id AND w.factory_project_id = b.factory_project_id
     LEFT JOIN LATERAL (
         SELECT metadata, url, integration_id, source_type FROM factory_work_item_sources
-        WHERE work_item_id = w.id::text
+        WHERE work_item_id = w.id::text AND org_id = b.org_id
+          AND factory_project_id = b.factory_project_id
         ORDER BY (role IS NOT DISTINCT FROM 'attached'), created_at, id LIMIT 1
     ) s ON true
-    WHERE b.org_id = $1 AND ($2::text IS NULL OR b.factory_project_id = $2)
+    WHERE b.org_id = $1 AND b.factory_project_id = $2
         AND b.id = $3::uuid";
 
 pub(super) async fn resource_can_be_shared(
@@ -142,40 +143,34 @@ pub(super) async fn handle(
             request.headers(),
         );
     };
-    match read(&storage, &project, &card).await {
-        Ok(Read::Native(status, value)) => native_json(status, value, request.headers()),
+    let auth = super::request_auth::resolve_request_auth(&request);
+    let (parts, _) = request.into_parts();
+    let principal = parts.extensions.get::<super::contract::ApiPrincipal>();
+    let scope = match super::manual_run_preflight::caller_scope(&storage.pool, auth, principal, &project).await {
+        Ok(scope) => scope,
+        Err(status) => return native_json(status, json!({"error": "Project not found"}), &parts.headers),
+    };
+    match read(&storage, scope.org_id(), scope.project_key(), &card).await {
+        Ok(Read::Native(status, value)) => native_json(status, value, &parts.headers),
         Err(error) => {
             tracing::error!("Native session repository lookup failed: {error}");
             native_json(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 json!({"error":"Internal Server Error"}),
-                request.headers(),
+                &parts.headers,
             )
         }
     }
 }
 
-async fn read(storage: &ProjectReads, project: &str, card: &str) -> Result<Read, sqlx::Error> {
-    let pool = &storage.pool;
-    let project_not_found = || Read::error(StatusCode::NOT_FOUND, "Project not found");
+async fn read(storage: &ProjectReads, org: &str, project: &str, card: &str) -> Result<Read, sqlx::Error> {
+    let mut conn = storage.pool.acquire().await?;
     let card_not_found = || Read::error(StatusCode::NOT_FOUND, "Work item not found");
-    if !is_uuid(project) {
-        return Ok(project_not_found());
-    }
-    let mut conn = pool.acquire().await?;
-    if !sqlx::query_scalar::<_, bool>(PROJECT_EXISTS)
-        .bind(LOCAL)
-        .bind(project)
-        .fetch_one(&mut *conn)
-        .await?
-    {
-        return Ok(project_not_found());
-    }
     if !is_uuid(card) {
         return Ok(card_not_found());
     }
     let stored = sqlx::query_as::<_, Card>(CARD)
-        .bind(LOCAL)
+        .bind(org)
         .bind(project)
         .bind(card)
         .fetch_optional(&mut *conn)
@@ -197,7 +192,7 @@ async fn read(storage: &ProjectReads, project: &str, card: &str) -> Result<Read,
         ));
     }
     let links = sqlx::query_as::<_, Link>(LINKS)
-        .bind(LOCAL)
+        .bind(org)
         .bind(project)
         .bind(storage.integrations)
         .fetch_all(&mut *conn)
@@ -221,7 +216,7 @@ async fn read(storage: &ProjectReads, project: &str, card: &str) -> Result<Read,
         ));
     }
     Ok(
-        match resolve(&mut conn, &card_row, &links, provider).await? {
+        match resolve(&mut conn, org, &card_row, &links, provider).await? {
             Resolution::Resolved(link) => resolved(link),
             Resolution::Unlinked(hint) => unlinked(hint),
             Resolution::Ambiguous => environment(&links, provider),
@@ -238,7 +233,8 @@ pub(super) enum RunTarget {
     Ready(Box<RunCard>),
     Conflict(RunRejection),
     BoundRepositoryMissing,
-    Orphan(Option<String>),
+    Missing,
+    Orphan(String),
 }
 
 pub(super) struct RunCard {
@@ -278,10 +274,10 @@ impl RunRepository {
     }
 }
 
-async fn load_run_card(conn: &mut PgConnection, item: &str) -> Result<Option<Card>, sqlx::Error> {
+async fn load_run_card(conn: &mut PgConnection, org: &str, project: &str, item: &str) -> Result<Option<Card>, sqlx::Error> {
     sqlx::query_as::<_, Card>(CARD)
-        .bind(LOCAL)
-        .bind(None::<&str>)
+        .bind(org)
+        .bind(project)
         .bind(item)
         .fetch_optional(conn)
         .await
@@ -304,17 +300,18 @@ fn ready(card: Card, repository: RunRepository) -> RunTarget {
     }))
 }
 
-pub(super) async fn local_run_target(
+pub(super) async fn repositoryless_run_target(
     conn: &mut PgConnection,
+    org: &str,
     project: &str,
     item: &str,
 ) -> Result<RunTarget, sqlx::Error> {
-    let card = load_run_card(conn, item).await?;
-    let Some(card) =
-        card.filter(|card| card.joined && card.stored_project.as_deref() == Some(project))
-    else {
-        return Ok(RunTarget::Orphan(None));
+    let Some(card) = load_run_card(conn, org, project, item).await? else {
+        return Ok(RunTarget::Missing);
     };
+    if !card.joined {
+        return Ok(RunTarget::Orphan(card.work_item_id.unwrap_or_default()));
+    }
     if card
         .repository
         .as_ref()
@@ -351,34 +348,22 @@ pub(super) struct StoredRunCard {
     pub(super) metadata: Option<Value>,
 }
 
-pub(super) struct CardSeed<'a> {
-    pub(super) id: &'a str,
-    pub(super) metadata: Option<&'a Value>,
-}
-
 pub(super) async fn run_target(
     conn: &mut PgConnection,
+    org: &str,
     project: &str,
     provider: &str,
     bound_link: &str,
-    seed: CardSeed<'_>,
+    item: &str,
 ) -> Result<RunTarget, sqlx::Error> {
-    let card = load_run_card(conn, seed.id).await?;
-    let card = match card {
-        Some(card) if card.joined => card,
-        Some(card) => {
-            let missing = card
-                .work_item_id
-                .filter(|_| card.stored_project.as_deref() == Some(project));
-            return Ok(RunTarget::Orphan(missing));
-        }
-        None => Card {
-            source_metadata: seed.metadata.cloned(),
-            ..Card::default()
-        },
+    let Some(card) = load_run_card(conn, org, project, item).await? else {
+        return Ok(RunTarget::Missing);
     };
+    if !card.joined {
+        return Ok(RunTarget::Orphan(card.work_item_id.unwrap_or_default()));
+    }
     let links = sqlx::query_as::<_, Link>(LINKS)
-        .bind(LOCAL)
+        .bind(org)
         .bind(project)
         .bind(&[provider][..])
         .fetch_all(&mut *conn)
@@ -392,7 +377,7 @@ pub(super) async fn run_target(
                 && link.slug.is_some()
         })
         .and_then(|link| link.slug.clone());
-    let repository = match resolve(conn, &card, &links, provider).await? {
+    let repository = match resolve(conn, org, &card, &links, provider).await? {
         Resolution::Unlinked(message) => {
             return Ok(RunTarget::Conflict(RunRejection {
                 code: "repository_unlinked",
@@ -493,6 +478,7 @@ enum Resolution<'a> {
 
 async fn resolve<'a>(
     conn: &mut PgConnection,
+    org: &str,
     card: &Card,
     links: &'a [Link],
     integration: &str,
@@ -557,7 +543,7 @@ async fn resolve<'a>(
             "SELECT config::jsonb -> 'linear' -> 'repositoryByLinearProject' -> $2::text \
              FROM intake_org_settings WHERE org_id = $1",
         )
-        .bind(LOCAL)
+        .bind(org)
         .bind(project)
         .fetch_optional(conn)
         .await?

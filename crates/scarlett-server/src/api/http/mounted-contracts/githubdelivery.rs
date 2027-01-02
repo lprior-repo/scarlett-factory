@@ -253,6 +253,8 @@ async fn configured_signed_github_issue_delivery_is_filed_once_and_bad_json_is_r
     assert_eq!(source["providerMetadata"]["githubRepositoryId"], 9901);
     assert_eq!(source["providerMetadata"]["githubIssueNumber"], 731);
     assert_eq!(source["metadata"]["authorTrusted"], false);
+    assert_eq!(source["metadata"]["flowItem"], "triage");
+    assert_eq!(source["metadata"]["planType"], "unplanned");
     assert_eq!(source["author"], "alice");
     assert_eq!(source["metadata"]["autoStartCandidate"], false);
     let actor:Value=sqlx::query_scalar("SELECT actor FROM factory_deferred_decisions WHERE factory_project_id=$1 AND idempotency_key=$2").bind(PROJECT).bind(format!("{INSTALLATION_ID}:{DELIVERY_ID}:issue-intake")).fetch_one(&fx.pool).await?;

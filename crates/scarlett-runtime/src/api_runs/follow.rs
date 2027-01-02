@@ -138,7 +138,7 @@ impl GuardError {
     }
 }
 
-pub trait StreamGuard: Send {
+pub trait StreamGuard: Send + Sync {
     fn check(&self) -> Pin<Box<dyn Future<Output = Result<(), GuardError>> + Send + '_>>;
 }
 
@@ -186,24 +186,52 @@ pub struct Following {
     end: Option<oneshot::Receiver<Option<FollowEnd>>>,
     task: JoinHandle<()>,
     cursor: u64,
+    guard: Option<Box<dyn StreamGuard>>,
+    pending_item: Option<StreamItem>,
+    poll: Duration,
 }
 
 impl Following {
     pub async fn next(&mut self) -> Result<Option<StreamItem>, FollowEnd> {
-        match self.receiver.recv().await {
-            Some(item) => {
-                self.cursor = item.seq;
-                Ok(Some(item))
-            }
-            None => match self.end.take() {
-                Some(end) => match end.await {
-                    Ok(None) => Ok(None),
-                    Ok(Some(end)) => Err(end),
-                    Err(_) => Err(FollowEnd::Stopped),
-                },
-                None => Ok(None),
-            },
+        if self.end.is_none() {
+            return Ok(None);
         }
+        if let Err(error) = self.receive_authorized().await {
+            self.task.abort();
+            self.receiver.close();
+            self.pending_item = None;
+            self.end = None;
+            return Err(error.into());
+        }
+        if let Some(item) = self.pending_item.take() {
+            self.cursor = item.seq;
+            return Ok(Some(item));
+        }
+        let result = match self.end.as_mut() {
+            Some(end) => match end.await {
+                Ok(None) => Ok(None),
+                Ok(Some(end)) => Err(end),
+                Err(_) => Err(FollowEnd::Stopped),
+            },
+            None => Ok(None),
+        };
+        self.end = None;
+        result
+    }
+
+    async fn receive_authorized(&mut self) -> Result<(), GuardError> {
+        let Some(guard) = &self.guard else {
+            self.pending_item = self.receiver.recv().await;
+            return Ok(());
+        };
+        while self.pending_item.is_none() {
+            match tokio::time::timeout(self.poll, self.receiver.recv()).await {
+                Ok(Some(item)) => self.pending_item = Some(item),
+                Ok(None) => return Ok(()),
+                Err(_) => guard.check().await?,
+            }
+        }
+        guard.check().await
     }
 
     pub fn resume_after(&self) -> u64 {
@@ -280,7 +308,6 @@ where
         end: end_sender,
         subscription,
         pending,
-        guard,
         head_started: matches!(from, FollowFrom::Head),
     };
     let handle = crate::background::spawn(task.run(cursor));
@@ -289,6 +316,9 @@ where
         end: Some(end),
         task: handle,
         cursor,
+        guard,
+        pending_item: None,
+        poll: config.poll,
     })
 }
 
@@ -326,7 +356,6 @@ struct Task<S: EventSource> {
     end: oneshot::Sender<Option<FollowEnd>>,
     subscription: S::Subscription,
     pending: Option<StreamPage>,
-    guard: Option<Box<dyn StreamGuard>>,
     head_started: bool,
 }
 
@@ -347,9 +376,6 @@ where
     async fn drive(&mut self, mut cursor: u64) -> Result<(), FollowEnd> {
         let mut terminal_seen_without_item = 0u32;
         loop {
-            if let Some(guard) = &self.guard {
-                guard.check().await?;
-            }
             let page = match self.pending.take() {
                 Some(page) => page,
                 None => read_task_page(&self.source, self.run, cursor, self.config.batch).await?,

@@ -36,43 +36,60 @@ pub(super) async fn get_config(
     let stored = stored.flatten();
     Ok(config_for(stored.as_deref(), integration_ids))
 }
+pub(super) async fn get_scoped_config(
+    pool: &PgPool,
+    org: &str,
+    project: Option<&str>,
+    integrations: &[&str],
+) -> Result<Option<Value>, sqlx::Error> {
+    let Some(project) = project else {
+        return get_config(pool, org, integrations, true).await;
+    };
+    let stored: Option<String> = sqlx::query_scalar(
+        "SELECT (COALESCE((SELECT config FROM intake_org_settings WHERE org_id=$1), '{}'::jsonb)
+              || COALESCE((SELECT config FROM intake_project_settings WHERE org_id=$1 AND factory_project_id=$2), '{}'::jsonb))::text",
+    )
+    .bind(org).bind(project).fetch_one(pool).await?;
+    Ok(config_for(stored.as_deref(), integrations))
+}
+
+pub(super) async fn github_import_config(
+    pool: &PgPool,
+    org: &str,
+    project: &str,
+) -> Result<Option<Value>, sqlx::Error> {
+    let stored: Option<String> = sqlx::query_scalar(
+        "SELECT COALESCE(
+            (SELECT config->'github' FROM intake_project_settings WHERE org_id=$1 AND factory_project_id=$2),
+            (SELECT config->'github' FROM intake_org_settings WHERE org_id=$1)
+         )::text",
+    )
+    .bind(org).bind(project).fetch_one(pool).await?;
+    Ok(stored.as_deref().and_then(|value| serde_json::from_str(value).ok())
+        .map(|selection: Value| json!({"github": selection})))
+}
+
 pub(super) async fn merge_config(
     pool: &PgPool,
     org_id: &str,
-    config: &Value,
+    project: Option<&str>,
+    config: Value,
 ) -> Result<(), sqlx::Error> {
-    let mut transaction = pool.begin().await?;
-    sqlx::query("SET TRANSACTION ISOLATION LEVEL SERIALIZABLE")
-        .execute(&mut *transaction)
-        .await?;
-    let stored: Option<String> = sqlx::query_scalar(
-        "SELECT config::text FROM intake_org_settings WHERE org_id = $1 FOR UPDATE",
-    )
-    .bind(org_id)
-    .fetch_optional(&mut *transaction)
-    .await?;
-    let mut merged = match stored
-        .as_deref()
-        .and_then(|text| serde_json::from_str::<Value>(text).ok())
-        .and_then(|value| value.as_object().cloned())
-    {
-        Some(object) => object,
-        None => Map::new(),
+    match project {
+        Some(project) => sqlx::query(
+            "INSERT INTO intake_project_settings AS s (id, org_id, config, factory_project_id, created_at, updated_at)
+             VALUES (gen_random_uuid(), $1, $2, $3, statement_timestamp(), statement_timestamp())
+             ON CONFLICT (org_id, factory_project_id) DO UPDATE
+             SET config=s.config || EXCLUDED.config, updated_at=statement_timestamp()",
+        ).bind(org_id).bind(config).bind(project).execute(pool).await?,
+        None => sqlx::query(
+            "INSERT INTO intake_org_settings AS s (id, org_id, config, created_at, updated_at)
+             VALUES (gen_random_uuid(), $1, $2, statement_timestamp(), statement_timestamp())
+             ON CONFLICT (org_id) DO UPDATE
+             SET config=(CASE WHEN jsonb_typeof(s.config)='object' THEN s.config ELSE '{}'::jsonb END)
+                 || EXCLUDED.config, updated_at=statement_timestamp()",
+        ).bind(org_id).bind(config).execute(pool).await?,
     };
-    if let Some(patch) = config.as_object() {
-        merged.extend(patch.clone());
-    }
-    let merged = Value::Object(merged);
-    sqlx::query(
-        "INSERT INTO intake_org_settings (id, org_id, config, created_at, updated_at) \
-         VALUES (gen_random_uuid(), $1, $2, statement_timestamp(), statement_timestamp()) \
-         ON CONFLICT (org_id) DO UPDATE SET config = EXCLUDED.config, updated_at = statement_timestamp()",
-    )
-    .bind(org_id)
-    .bind(merged)
-    .execute(&mut *transaction)
-    .await?;
-    transaction.commit().await?;
     Ok(())
 }
 

@@ -124,6 +124,45 @@ async fn request_gate(mut request: Request, next: Next) -> Response {
     if request.uri().path() == "/api" || request.uri().path().starts_with("/api/") {
         return super::gate::handle(request, next).await;
     }
+    let path = request.uri().path();
+    if signed_browser_origin_refused(&request) {
+        return native_json(StatusCode::FORBIDDEN, json!({"error":"origin_not_allowed"}), request.headers());
+    }
+    let manual_start = request.method() == Method::POST
+        && super::contract::path_matches("/web/factory/projects/{id}/runs/start", path);
+    let source_sessions = matches!(*request.method(), Method::GET | Method::HEAD | Method::POST)
+        && super::contract::path_matches("/web/source-control/projects/{id}/sessions", path);
+    let user_mutation = scoped_web_mutation(request.method(), path);
+    let metrics_read = matches!(*request.method(), Method::GET | Method::HEAD)
+        && super::contract::path_matches("/web/factory/projects/{id}/metrics", path);
+    let needs_user = manual_start || source_sessions || user_mutation || metrics_read;
+    if needs_user
+        && super::contract::principal::has_explicit_credential(&request)
+        && request.extensions().get::<super::contract::ApiPrincipal>().is_none()
+    {
+        let Some(storage) = request.extensions().get::<ProjectReads>() else {
+            return internal_error(request.headers());
+        };
+        let principal = match super::contract::ApiPrincipal::resolve(&storage.pool, &request, jiff::Timestamp::now()).await {
+            Ok(principal) => principal,
+            Err(error) => return error.encode_agent_api(),
+        };
+        request.extensions_mut().insert(principal);
+    }
+    if needs_user {
+        if let Some(principal) = request.extensions().get::<contract::ApiPrincipal>() {
+            if let Err(error) = principal.require_user() {
+                return error.encode_agent_api();
+            }
+        } else if auth::sign_in_configured(request.extensions()) {
+            return unauthorized(request.headers());
+        }
+    }
+    if intake_catalog::scoped_path(request.uri().path()) {
+        if let Err(response) = intake_catalog::authenticate(&mut request).await {
+            return response;
+        }
+    }
     if request_gate::rejects_remote_loopback_impersonation(&request) {
         return unauthorized(request.headers());
     }
@@ -146,6 +185,30 @@ async fn request_gate(mut request: Request, next: Next) -> Response {
         *response.body_mut() = head_body();
     }
     response
+}
+
+fn scoped_web_mutation(method: &Method, path: &str) -> bool {
+    let matches = |pattern| contract::path_matches(pattern, path);
+    match *method {
+        Method::POST => [
+            "/web/factory/projects/{id}/decisions/{decision_id}/approve",
+            "/web/factory/projects/{id}/decisions/{decision_id}/dismiss",
+            "/web/factory/projects/{id}/decisions/{decision_id}/retry",
+            "/web/factory/projects/{id}/source-control-connections/{connection_id}/repositories",
+        ].into_iter().any(matches),
+        Method::PATCH => matches("/web/factory/work-items/{id}"),
+        Method::DELETE => matches("/web/factory/work-items/{id}")
+            || matches("/web/factory/projects/{id}/source-control-connections/{connection_id}"),
+        _ => false,
+    }
+}
+
+pub(super) fn signed_browser_origin_refused(request: &Request) -> bool {
+    !matches!(*request.method(), Method::GET | Method::HEAD | Method::OPTIONS | Method::QUERY)
+        && (contract::principal::has_session_cookie(request.headers())
+            || request.extensions().get::<contract::ApiPrincipal>()
+                .is_some_and(|principal| matches!(principal.kind(), contract::PrincipalKind::Session { .. })))
+        && !run_api::terminal::origin_allowed(request.headers())
 }
 
 async fn projects_or_original(
@@ -284,12 +347,20 @@ async fn source_control_catalog(
     if !plain_loopback_request(&request) {
         return native_json(StatusCode::FORBIDDEN, json!({"error":"Forbidden"}), headers);
     }
+    let gitlab = match storage.live_gitlab("local").await {
+        Ok(client) => client,
+        Err(error) => {
+            tracing::error!(%error, "GitLab catalog credential lookup failed");
+            None
+        }
+    };
     match source_control_reads::catalog(
         &storage.pool,
         "local",
         &project_id,
         storage.integrations,
-        storage.gitlab.as_ref().map(|client| client.endpoint_host()),
+        gitlab.as_ref().map(|client| client.endpoint_host()),
+        gitlab.as_ref().and_then(|client| client.oauth_connection_id()),
     )
     .await
     {
@@ -297,7 +368,7 @@ async fn source_control_catalog(
             if storage.github_token.is_some() {
                 body["githubTokenConfigured"] = json!(true);
             }
-            if storage.gitlab.is_some() {
+            if gitlab.is_some() {
                 body["gitlabTokenConfigured"] = json!(true);
             }
             native_json(StatusCode::OK, body, headers)
@@ -877,7 +948,17 @@ async fn metrics_route(
             request.headers(),
         );
     };
-    match metrics_route::get(&storage.pool, "local", &id, request.uri().query()).await {
+    let Ok(auth) = request_auth::resolve_request_auth(&request) else {
+        return unauthorized(request.headers());
+    };
+    let Some(project) = uuid::Uuid::parse_str(&id).ok().filter(|project| {
+        auth.project_id.is_none_or(|scope| scope == *project)
+            && request.extensions().get::<contract::ApiPrincipal>()
+                .is_none_or(|principal| principal.allows_project(*project))
+    }) else {
+        return native_json(StatusCode::NOT_FOUND, json!({"error":"Project not found"}), request.headers());
+    };
+    match metrics_route::get(&storage.pool, &auth.org_id, &project.to_string(), request.uri().query()).await {
         Ok(Overview::Native(body)) => native_json(StatusCode::OK, body, request.headers()),
         Ok(Overview::NotFound) => native_json(
             StatusCode::NOT_FOUND,
@@ -978,14 +1059,9 @@ pub fn router(
     original: Original,
     runtime: super::DispatchRuntime,
 ) -> Router {
-    router_with_provider_registry(
-        projects,
-        feed,
-        stage_wake,
-        original,
-        runtime,
-        providers::ProviderRegistryConfig::from_launch_environment(),
-    )
+    let config = providers::ProviderRegistryConfig::from_launch_environment();
+    config.start_revocation_retries(projects.pool.clone(), runtime.registry.shutdown_receiver());
+    router_with_provider_registry(projects, feed, stage_wake, original, runtime, config)
 }
 
 pub(super) fn router_with_provider_registry(
@@ -1081,11 +1157,11 @@ pub(super) fn router_with_provider_registry(
         .merge(super::run_api::system_operations::router(&projects).with_state(()))
         .merge(super::run_api::sandbox_operations::production_router(projects.pool.clone()))
         .merge(super::run_api::pull_requests::router(projects.pool.clone()))
+        .merge(super::run_api::board_outcomes::router())
         .merge(super::run_api::automations::router(projects.pool.clone()))
         .merge(vault.with_state(()))
         .merge(crate::vault::production(&projects.pool).with_state(()))
-        .merge(Router::new().nest(
-            "/api/v1",
+        .merge(
             super::run_api::runs::router(super::run_api::runs::RunsState {
                 access: Arc::new(factory_run_api_run_production::ProductionAccess),
                 store: Arc::new(super::run_api::runs_store::PgRunStore::new(
@@ -1093,7 +1169,7 @@ pub(super) fn router_with_provider_registry(
                 )),
             })
             .with_state(()),
-        ))
+        )
         .merge(
             super::run_api::control::routes(super::run_api::control::ControlApi::production(
                 Arc::new(scarlett_runtime::api_runs::pg_control::PgControlStore::new(

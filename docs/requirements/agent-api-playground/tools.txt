@@ -1,1 +1,1 @@
-agent-api-playground:/tools | pending | tools | packages/playground/src/App.tsx:402 | - | - | built, needs test: Assert navigation opens the /tools equivalent and renders its data and controls.
+agent-api-playground:/tools | pending | tools | docs/requirements/source/agent-and-screen-behaviors.txt:44 | Open /tools | - | built, needs test: Assert navigation opens the /tools equivalent and renders its data and controls.

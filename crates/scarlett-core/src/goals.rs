@@ -2,8 +2,12 @@ mod assessment;
 pub use assessment::{Assessment, Judgment, RecordAssessment};
 mod improvement;
 mod planning;
+pub mod roadmap;
+pub mod preset;
 mod rust_quality;
 mod executable_spec;
+mod performance_budget;
+pub use performance_budget::PerformanceBudget;
 pub use executable_spec::{ExecutableSpec, SpecKind, SpecThreshold};
 pub use rust_quality::{RustQualityGoals, RustQualityResult};
 #[cfg(test)]
@@ -24,6 +28,8 @@ const MAX_TEXT: usize = 256;
 #[serde(deny_unknown_fields)]
 pub struct GoalsFile {
     pub objectives: Vec<Objective>,
+    #[serde(default)]
+    pub project_performance_budgets: std::collections::BTreeMap<String, PerformanceBudget>,
     #[serde(default = "default_improvement_share")]
     pub improvement_share_percent: u8,
 }
@@ -190,6 +196,9 @@ impl GoalsFile {
         if !(15..=20).contains(&file.improvement_share_percent) {
             return Err(GoalsError::InvalidImprovementShare);
         }
+        for project in file.project_performance_budgets.keys() {
+            check_text("a performance budget project", project)?;
+        }
         let mut ids = BTreeSet::new();
         for objective in &file.objectives {
             check_text("an objective id", &objective.id)?;
@@ -311,6 +320,8 @@ impl CardPublishes {
 #[serde(rename_all = "camelCase")]
 pub struct GoalReport {
     pub domain: Domain,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub loop_preset: Option<preset::LoopPreset>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rust_quality: Option<RustQualityGoals>,
     #[serde(default)]

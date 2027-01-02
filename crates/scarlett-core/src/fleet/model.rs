@@ -4,6 +4,9 @@ use thiserror::Error;
 pub enum ModelTier {
     Auto,
     SolLow,
+    LocalGpu,
+    Mid,
+    Smart,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

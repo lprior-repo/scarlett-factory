@@ -2,28 +2,22 @@ use crate::error::{RequirementError, Result, io_error};
 use crate::source::{SOURCES, Source};
 use crate::text::count_in;
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 pub const MANIFEST_FILE: &str = "requirements/sources.txt";
 
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct Manifest {
-    pub run_api_pin: String,
-    pub agent_api_pin: String,
+    pub catalog_sha256: String,
     pub design_sha256: String,
     pub counts: BTreeMap<Source, usize>,
-}
-
-pub fn manifest_path(docs: &Path) -> PathBuf {
-    docs.join(MANIFEST_FILE)
 }
 
 impl Manifest {
     pub fn render(&self) -> String {
         let mut lines = vec![
-            format!("pin run_api {}", self.run_api_pin),
-            format!("pin agent_api {}", self.agent_api_pin),
             format!("design-sha256 {}", self.design_sha256),
+            format!("catalog-sha256 {}", self.catalog_sha256),
         ];
         for source in SOURCES {
             lines.push(format!(
@@ -48,8 +42,7 @@ impl Manifest {
         {
             let words: Vec<&str> = line.split_whitespace().collect();
             match words.as_slice() {
-                ["pin", "run_api", sha] => manifest.run_api_pin = sha.to_string(),
-                ["pin", "agent_api", sha] => manifest.agent_api_pin = sha.to_string(),
+                ["catalog-sha256", sha] => manifest.catalog_sha256 = sha.to_string(),
                 ["design-sha256", sha] => manifest.design_sha256 = sha.to_string(),
                 ["count", name, number] => {
                     let source = Source::parse(name).ok_or_else(|| {
@@ -71,16 +64,8 @@ impl Manifest {
         Ok(manifest)
     }
 
-    pub fn load_optional(docs: &Path) -> Result<Option<Manifest>> {
-        if manifest_path(docs).is_file() {
-            Manifest::load(docs).map(Some)
-        } else {
-            Ok(None)
-        }
-    }
-
     pub fn load(docs: &Path) -> Result<Manifest> {
-        let path = manifest_path(docs);
+        let path = docs.join(MANIFEST_FILE);
         let text = std::fs::read_to_string(&path).map_err(|error| io_error(&path, error))?;
         Manifest::parse(&path, &text)
     }
@@ -94,8 +79,7 @@ mod tests {
     #[test]
     fn render_then_parse_round_trips() {
         let mut manifest = Manifest {
-            run_api_pin: "a".into(),
-            agent_api_pin: "b".into(),
+            catalog_sha256: "a".into(),
             design_sha256: "c".into(),
             ..Manifest::default()
         };

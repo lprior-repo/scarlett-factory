@@ -39,7 +39,7 @@ pub(super) async fn dispatch(
         "SELECT jsonb_build_object('id', id, 'orgId', org_id, 'targetKey', target_key,
           'sessionId', session_id, 'resourceId', resource_id, 'threadId', thread_id,
           'status', status, 'data', data), xmin::text
-         FROM integration_subscriptions WHERE integration_id='gitlab' AND target_key=$1
+         FROM integration_subscriptions WHERE integration_id='gitlab' AND org_id='local' AND target_key=$1
           AND (status='open' OR $2) ORDER BY created_at,id",
     )
     .bind(key)
@@ -50,10 +50,12 @@ pub(super) async fn dispatch(
         return Ok(());
     }
     let gated = requires_member(note.kind);
+    let mut installation = None;
     if gated {
-        let (Some(client), Some(sender)) = (&storage.gitlab, &meta.sender) else {
+        let (Some(client), Some(sender)) = (storage.live_gitlab("local").await?, &meta.sender) else {
             return Ok(());
         };
+        installation = client.oauth_connection_id().map(|id| format!("oauth:{id}"));
         if !client.webhook_actor(&meta.host, &project, sender).await.0 {
             return Ok(());
         }
@@ -67,7 +69,7 @@ pub(super) async fn dispatch(
             }
         };
         let data = &subscription.fields.data;
-        if (gated && data.installation_external_id != "direct")
+        if (gated && data.installation_external_id != installation.as_deref().unwrap_or("direct"))
             || data.project_id.to_string() != project
             || data.host != meta.host
             || data.change_request_id.to_string() != js_number_string(meta.merge_request_iid)

@@ -5,7 +5,7 @@ use super::super::super::{
     request_auth::RequestAuth, stored_judge_runtime::resolve_experiment_judges,
     contract::agent_api::stored_scope::StoredScope,
 };
-use super::super::lock_dataset;
+use super::super::{lock_dataset, lock_dataset_scoped};
 use super::super::targeted_scoring::{self, Admission, ItemAttempt};
 use super::{PgPool, Value, output_processor::ProcessorError};
 
@@ -21,8 +21,8 @@ pub(in super::super) struct Binding {
     pub target_type: Option<String>,
     pub target_id: Option<String>,
     pub pin: Option<i32>,
-    organization_id: Option<String>,
-    project_id: Option<String>,
+    pub(in super::super) organization_id: Option<String>,
+    pub(in super::super) project_id: Option<String>,
     dataset_organization_id: Option<String>,
     dataset_project_id: Option<String>,
     pub scorer_ids: Option<Value>,
@@ -102,8 +102,9 @@ impl Capture {
 
 pub(in super::super) type Inspection<T> = sqlx::Result<Result<T, Rejected>>;
 
-async fn inspect(tx: &mut Transaction<'_, Postgres>, key: RunKey<'_>) -> Inspection<Capture> {
-    let Some(parent) = lock_experiment(tx, key).await? else {
+
+async fn inspect(tx: &mut Transaction<'_, Postgres>, key: RunKey<'_>, scope: Option<&StoredScope>) -> Inspection<Capture> {
+    let Some(parent) = lock_experiment(tx, key, scope).await? else {
         return Ok(Err(Rejected::ExperimentMissing));
     };
     let binding = parent.binding;
@@ -139,6 +140,7 @@ async fn inspect(tx: &mut Transaction<'_, Postgres>, key: RunKey<'_>) -> Inspect
 async fn lock_experiment(
     tx: &mut Transaction<'_, Postgres>,
     key: RunKey<'_>,
+    scope: Option<&StoredScope>,
 ) -> sqlx::Result<Option<Parent>> {
     sqlx::query_as(
         r#"SELECT e."targetType" AS target_type,e."targetId" AS target_id,e.status,
@@ -149,10 +151,14 @@ async fn lock_experiment(
                   d."scorerIds" AS dataset_scorer_ids,
                   d."createdAt"::timestamp AS dataset_created_at
            FROM scarlett_experiments e JOIN scarlett_datasets d ON d.id=e."datasetId"
-           WHERE e.id=$1 AND e."datasetId"=$2 FOR UPDATE OF e"#,
+           WHERE e.id=$1 AND e."datasetId"=$2
+             AND ($3::text IS NULL OR (e."organizationId"=$3 AND e."projectId"=$4))
+           FOR UPDATE OF e"#,
     )
     .bind(key.experiment)
     .bind(key.dataset)
+    .bind(scope.map(StoredScope::org_id))
+    .bind(scope.map(StoredScope::project_key))
     .fetch_optional(&mut **tx)
     .await
 }
@@ -183,32 +189,34 @@ pub(in super::super) async fn capture(pool: &PgPool, key: RunKey<'_>) -> Inspect
         tx.rollback().await?;
         return Ok(Err(Rejected::DatasetMissing));
     }
-    let captured = inspect(&mut tx, key).await?;
+    let captured = inspect(&mut tx, key, None).await?;
     tx.commit().await?;
     Ok(captured)
 }
 
-pub(super) async fn capture_manual(pool: &PgPool, key: RunKey<'_>) -> Inspection<Capture> {
+pub(super) async fn capture_manual(pool: &PgPool, key: RunKey<'_>, scope: &StoredScope) -> Inspection<Capture> {
     let mut tx = pool.begin().await?;
-    if !lock_dataset(&mut tx, key.dataset).await? {
+    if !lock_dataset_scoped(&mut tx, key.dataset, scope).await? {
         tx.rollback().await?;
         return Ok(Err(Rejected::DatasetMissing));
     }
     let managed = sqlx::query_scalar::<_, bool>(
         r#"SELECT EXISTS(
-        SELECT 1 FROM scarlett_dataset_run_jobs
-        WHERE "datasetId"=$1 AND "experimentId"=$2
+        SELECT 1 FROM scarlett_dataset_run_jobs j JOIN scarlett_experiments e ON e.id=j."experimentId"
+        WHERE j."datasetId"=$1 AND j."experimentId"=$2 AND e."organizationId"=$3 AND e."projectId"=$4
     )"#,
     )
     .bind(key.dataset)
     .bind(key.experiment)
+    .bind(scope.org_id())
+    .bind(scope.project_key())
     .fetch_one(&mut *tx)
     .await?;
     if managed {
         tx.rollback().await?;
         return Ok(Err(Rejected::Managed));
     }
-    match inspect(&mut tx, key).await? {
+    match inspect(&mut tx, key, Some(scope)).await? {
         Ok(capture) => {
             tx.commit().await?;
             Ok(Ok(capture))
@@ -242,7 +250,7 @@ pub(in super::super) async fn settle_managed(
         tx.rollback().await?;
         return Ok(false);
     }
-    let current = match inspect(&mut tx, key).await? {
+    let current = match inspect(&mut tx, key, None).await? {
         Ok(current) => current,
         Err(_) => {
             tx.rollback().await?;
@@ -319,11 +327,11 @@ pub(super) async fn settle(
     auth: Option<&RequestAuth>,
 ) -> Inspection<Settled> {
     let mut tx = pool.begin().await?;
-    if !lock_dataset(&mut tx, key.dataset).await? {
+    if !lock_dataset_scoped(&mut tx, key.dataset, scope).await? {
         tx.rollback().await?;
         return Ok(Err(Rejected::DatasetMissing));
     }
-    let current = match inspect(&mut tx, key).await? {
+    let current = match inspect(&mut tx, key, Some(scope)).await? {
         Ok(current) => current,
         Err(rejection) => {
             tx.rollback().await?;
@@ -426,6 +434,8 @@ async fn write_result(
         .await?;
     let projection = experiment_result_projection(match current.binding.target_type.as_deref() {
         Some("agent") => "'agent'::text",
+        Some("agent-controller") => "'agent-controller'::text",
+        Some("scorer") => "'scorer'::text",
         _ => "'workflow'::text",
     });
     let query = format!(

@@ -100,8 +100,16 @@ pub(super) fn router() -> Router<Original> {
         )
         .route("/web/factory/projects/{id}/metrics", any(metrics_route))
         .route(
+            "/web/factory/projects/{id}/interviews",
+            any(route_registry_api::fallback).get(clarity::handle).post(clarity::handle),
+        )
+        .route(
             "/web/factory/projects/{id}/goals",
             any(goals_route::handle),
+        )
+        .route(
+            "/web/factory/projects/{id}/goals/roadmap",
+            any(route_registry_api::fallback).get(goals_route::roadmap::handle).post(goals_route::roadmap::handle),
         )
         .route(
             "/web/factory/projects/{id}/goals/assessments",
@@ -122,6 +130,10 @@ pub(super) fn router() -> Router<Original> {
         .route(
             "/web/factory/projects/{id}/daily",
             any(goals_route::daily),
+        )
+        .route(
+            "/web/factory/projects/{id}/review-decisions",
+            any(route_registry_api::fallback).post(goals_route::review_decisions::record),
         )
         .route(
             "/web/factory/projects/{id}/events",

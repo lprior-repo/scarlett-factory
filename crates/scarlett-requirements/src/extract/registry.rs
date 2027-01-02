@@ -2,7 +2,6 @@ use super::{Collector, SourceSet, read_text};
 use crate::error::Result;
 use crate::source::Source;
 use crate::text::{between, strip_or_same};
-use std::collections::HashMap;
 use std::path::Path;
 
 pub const REGISTRY_FILE: &str = "crates/scarlett-server/src/api/contract/operations.rs";
@@ -40,22 +39,6 @@ pub fn parse(text: &str, location: &str) -> Vec<SourceSet> {
 
 pub fn extract(registry: &Path) -> Result<Vec<SourceSet>> {
     Ok(parse(&read_text(registry)?, REGISTRY_FILE))
-}
-
-pub fn name_rows(sets: &mut [SourceSet], registry: &[SourceSet]) {
-    let titles: HashMap<(Source, &str), &str> = registry
-        .iter()
-        .flat_map(|set| {
-            set.rows
-                .iter()
-                .map(|row| ((row.source, row.key.as_str()), row.title.as_str()))
-        })
-        .collect();
-    for row in sets.iter_mut().flat_map(|set| set.rows.iter_mut()) {
-        if let Some(title) = titles.get(&(row.source, row.key.as_str())) {
-            row.title = (*title).to_string();
-        }
-    }
 }
 
 #[cfg(test)]

@@ -11,6 +11,8 @@ async fn post(fixture: &Fixture, body: Value) -> TestResult<u16> {
 #[tokio::test]
 async fn evidence_links_require_write_access_and_are_visible_in_both_directions() -> TestResult {
     let fixture = fixture().await?;
+    sqlx::query("INSERT INTO scarlett_knowledge_scope_declarations (org_id,project_id,instance_key,declaration_key,config) VALUES ('local',$1,'main','resource:$resourceId','{}')")
+        .bind(&fixture.project).execute(&fixture.pool).await?;
     for (key, role) in [("area:$id", "editor"), ("view:$id", "viewer")] {
         sqlx::query("INSERT INTO scarlett_knowledge_scope_declarations (org_id,project_id,instance_key,declaration_key,config) VALUES ('local',$1,'main',$2,$3)")
             .bind(&fixture.project).bind(key).bind(json!({"access":[{"principal":"resource:local","role":role}]}))

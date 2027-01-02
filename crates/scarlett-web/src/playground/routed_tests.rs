@@ -2,7 +2,7 @@ use std::{rc::Rc, sync::{Arc, Mutex}};
 
 use dioxus::prelude::*;
 use dioxus::core::{AttributeValue, DynamicNode, ElementId, TemplateAttribute, TemplateNode, VNode};
-use dioxus::html::{geometry::{ClientPoint, ElementPoint, PagePoint, ScreenPoint}, input_data::{MouseButton, MouseButtonSet}, HasMouseData, InteractionElementOffset, InteractionLocation, Modifiers, ModifiersInteraction, PointerInteraction};
+use dioxus::html::{self, geometry::{ClientPoint, ElementPoint, PagePoint, ScreenPoint}, input_data::{MouseButton, MouseButtonSet}, HasMouseData, InteractionElementOffset, InteractionLocation, Modifiers, ModifiersInteraction, PointerInteraction, PlatformEventData};
 use serde_json::{json, Value};
 use crate::screens::agent_builder::{ClientError, RequestSpec, StreamEvent, Transport};
 
@@ -24,6 +24,8 @@ impl Transport for FixtureTransport {
             Ok(json!({"project":{"id":"alpha","name":"Alpha"}}))
         } else if url == "/web/factory/projects/alpha/boards" {
             Ok(json!({"boards":[]}))
+        } else if url.starts_with("/web/factory/projects/alpha/session-rows?") {
+            Ok(json!({"groups":[{"rows":[{"session":{"sessionId":"session-one","title":"Release review"},"updatedAt":"2027-01-01T10:00:00Z"}]}]}))
         } else if url == "/api/agents?partial=true" {
             Ok(json!({"writer":{"id":"writer","name":"Writer","description":"Writes reports"}}))
         } else if url == "/api/agents/writer" {
@@ -46,6 +48,8 @@ impl Transport for FixtureTransport {
             Ok(json!({"schedules":[]}))
         } else if url == "/api/workflows/review" {
             Ok(json!({"name":"review"}))
+        } else if url == "/api/workflows/review/runs/run-1" {
+            Ok(json!({"runId":"run-1","status":"success"}))
         } else if url == "/api/auth/capabilities" {
             Ok(json!({"login":{"signUp":true}}))
         } else {
@@ -113,6 +117,7 @@ fn target(dom: &VirtualDom, tag: &str, label: &str, event: &str) -> ElementId {
     root.template.roots.iter().find_map(|node| find_listener(node, root, dom, tag, label, event)).unwrap_or_else(|| panic!("missing {event} on {tag}: {label}"))
 }
 
+#[derive(Clone, Copy)]
 struct Mouse;
 impl InteractionLocation for Mouse {
     fn client_coordinates(&self) -> ClientPoint { ClientPoint::new(0.0, 0.0) }
@@ -127,11 +132,73 @@ impl PointerInteraction for Mouse {
 }
 impl HasMouseData for Mouse { fn as_any(&self) -> &dyn std::any::Any { self } }
 
-fn click(dom: &VirtualDom, label: &str) {
-    dom.handle_event("onclick", Rc::new(dioxus::html::MouseData::new(Mouse)), target(dom, "button", label, "onclick"), true);
+#[derive(Clone)]
+struct TextInput(String);
+
+impl html::HasFormData for TextInput {
+    fn value(&self) -> String { self.0.clone() }
+    fn valid(&self) -> bool { true }
+    fn values(&self) -> Vec<(String, html::FormValue)> { Vec::new() }
+    fn as_any(&self) -> &dyn std::any::Any { self }
 }
 
-fn settle(dom: &mut VirtualDom) { for _ in 0..20 { dom.process_events(); dom.render_immediate_to_vec(); } }
+impl html::HasFileData for TextInput {
+    fn files(&self) -> Vec<html::FileData> { Vec::new() }
+}
+
+struct NativeEventConverter;
+
+macro_rules! convert_event {
+    (convert_mouse_data, MouseData, $event:ident) => {
+        html::MouseData::new(*$event.downcast::<Mouse>().expect("mouse payload"))
+    };
+    (convert_form_data, FormData, $event:ident) => {
+        html::FormData::new($event.downcast::<TextInput>().expect("form payload").clone())
+    };
+    ($method:ident, $data:ident, $event:ident) => {
+        panic!("unsupported test event conversion: {}", stringify!($method))
+    };
+}
+
+macro_rules! impl_native_event_converter {
+    (enum Event {
+        $(
+            #[convert = $method:ident]
+            #[events = [$($events:tt)*]]
+            $(#[raw = [$($raw:tt)*]])?
+            $group:ident($data:ident),
+        )*
+    }) => {
+        impl html::HtmlEventConverter for NativeEventConverter {
+            $(fn $method(&self, _event: &PlatformEventData) -> html::$data {
+                convert_event!($method, $data, _event)
+            })*
+        }
+    };
+}
+
+html::with_html_event_groups!(impl_native_event_converter);
+
+fn dispatch(dom: &VirtualDom, name: &str, element: ElementId, data: impl std::any::Any) {
+    static CONVERTER: std::sync::Once = std::sync::Once::new();
+    CONVERTER.call_once(|| html::set_event_converter(Box::new(NativeEventConverter)));
+    let data = Rc::new(PlatformEventData::new(Box::new(data)));
+    dom.runtime().handle_event(name, Event::new(data, true).into_any(), element);
+}
+
+pub(crate) fn click(dom: &VirtualDom, label: &str) {
+    dispatch(dom, "click", target(dom, "button", label, "onclick"), Mouse);
+}
+
+pub(crate) fn input(dom: &VirtualDom, tag: &str, value: &str) {
+    dispatch(dom, "input", target(dom, tag, "", "oninput"), TextInput(value.to_owned()));
+}
+
+pub(crate) fn change(dom: &VirtualDom, tag: &str, value: &str) {
+    dispatch(dom, "change", target(dom, tag, "", "onchange"), TextInput(value.to_owned()));
+}
+
+pub(crate) fn settle(dom: &mut VirtualDom) { for _ in 0..20 { dom.process_events(); dom.render_immediate_to_vec(); } }
 
 fn mounted(path: &str, failure: Option<&str>) -> (VirtualDom, Arc<FixtureTransport>) {
     let transport = Arc::new(FixtureTransport { failure: failure.map(str::to_owned), ..Default::default() });
@@ -147,7 +214,7 @@ fn render(path: &str, failure: Option<&str>) -> (String, Arc<FixtureTransport>) 
     crate::api::set_test_transport(Some(transport.clone()));
     let mut dom = VirtualDom::new_with_props(fixture, path.to_owned());
     dom.rebuild_in_place();
-    for _ in 0..20 { dom.process_events(); dom.render_immediate_to_vec(); }
+    settle(&mut dom);
     let html = dioxus_ssr::render(&dom);
     drop(dom);
     crate::api::set_test_transport(None);
@@ -221,6 +288,8 @@ fn routed_logs_show_page_and_scoped_requests() {
     let (mut dom, calls) = mounted("/logs?project=alpha", None);
     let html = dioxus_ssr::render(&dom);
     assert!(html.contains("entry") && html.contains("Next page") && html.contains("/spans?project=alpha"), "{html}");
+    #[cfg(not(target_arch = "wasm32"))]
+    assert!(html.contains("Release review") && html.contains(">2027-01-01T10:00:00Z</time>"), "{html}");
     assert!(calls.requests.lock().unwrap().iter().any(|r| r.url.contains("/api/logs?") && r.url.contains("page=1") && r.project_id.as_deref() == Some("alpha")));
     click(&dom, "Next page");
     settle(&mut dom);
@@ -236,9 +305,11 @@ fn routed_logs_show_page_and_scoped_requests() {
 #[test]
 fn routed_workflow_traces_keep_run_in_link_and_request() {
     let (run, _) = render("/workflows/review/graph/run-1?project=alpha", None);
-    assert!(run.contains("/workflows/review/traces?project=alpha&amp;run_id=run-1") || run.contains("/workflows/review/traces?project=alpha&run_id=run-1"), "{run}");
+    assert!(run.contains("Run run-1") && run.contains("Status: success"), "{run}");
+    let run = run.replace("&#38;", "&").replace("&amp;", "&");
+    assert!(run.contains("href=\"/workflows/review/traces?project=alpha&run_id=run-1\""), "{run}");
     let (traces, calls) = render("/workflows/review/traces?project=alpha&run_id=run-1", None);
-    assert!(traces.contains("Current run") && traces.contains("No traces found."), "{traces}");
+    assert!(traces.contains("Current run: run-1") && traces.contains("No traces found."), "{traces}");
     assert!(calls.requests.lock().unwrap().iter().any(|r| r.url.contains("/api/observability/traces?") && r.url.contains("runId=run-1") && r.project_id.as_deref() == Some("alpha")));
     let (error, _) = render("/workflows/review/traces?project=alpha&run_id=run-1", Some("/api/observability/traces?"));
     assert!(error.contains("fixture failure"), "{error}");

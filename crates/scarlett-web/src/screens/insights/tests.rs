@@ -151,7 +151,9 @@ fn editor_retries_the_captured_request_not_the_edited_draft() {
 
     let mut model = EditorModel::new(EditorDraft::default());
     model.query_id = Some("query-a".to_owned());
+    assert_eq!(model.request_delete(), Ok("query-a".to_owned()));
     model.finish_delete(Err(ApiError::transport("connection lost")));
+    model.draft.name = "Changed after delete failure".to_owned();
     assert_eq!(
         model.begin_retry(),
         Ok(EditorRetry::Delete("query-a".to_owned()))
@@ -207,8 +209,8 @@ fn editor_rejects_a_new_save_after_an_unknown_create() {
 fn chart_scales_all_rows_and_signed_values() {
     let result = QueryResult {
         columns: vec!["name".to_owned(), "value".to_owned()],
-        rows: (0..20)
-            .map(|index| vec![json!(index.to_string()), json!(index as f64 - 10.0)])
+        rows: (0..=20)
+            .map(|index| vec![json!(index.to_string()), json!(f64::from(index) - 10.0)])
             .collect(),
         ..QueryResult::default()
     };
@@ -249,8 +251,9 @@ fn editor_supports_table_chart_and_tab_insertion() {
     };
     assert_eq!(numeric_column(&late_numeric), Some(1));
     assert_eq!(insert_tab("ab", 1, 1), ("a  b".to_owned(), 3));
-    assert_eq!(utf16_offset("a😀b", 3), 3);
-    assert_eq!(utf16_offset("a😀b", 5), 5);
+    assert_eq!(utf16_offset("a😀b", 3), 1);
+    assert_eq!(utf16_offset("a😀b", 5), 3);
+    assert_eq!(utf16_offset("a😀b", 6), 4);
     assert_eq!(ResultView::default(), ResultView::Chart);
 }
 

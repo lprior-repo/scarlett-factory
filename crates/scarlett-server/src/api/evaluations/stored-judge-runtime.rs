@@ -389,19 +389,31 @@ pub(super) async fn score_candidates(
         let scorer = resolve_trace_scorer(pool, config, scope, reference).await
             .map_err(|_| "Scorer unavailable in this project")?;
         use futures_util::{StreamExt, TryStreamExt, stream};
-        stream::iter(candidates.iter().map(|candidate| async {
-            let definition = &scorer.definition;
-            if builtin::registered(&definition.id) {
-                return builtin::score(definition, scorer.gateway.as_deref(), query, candidate, &Value::Null)
-                    .await.map(|(output, _)| output.score);
-            }
-            let prompt = scoring_prompt(query, candidate).map_err(|_| "Scoring input too large")?;
-            evaluate(scorer.gateway.as_deref().ok_or("Scorer unavailable")?,
-                definition.model().ok_or("Invalid scorer model")?, &definition.id,
-                definition.instructions.trim(), &prompt, scope.org_id(), scope.project_key(),
-                definition.range().ok_or("Invalid scorer range")?).await.map(|(output, _)| output.score)
-        })).buffered(3).try_collect().await
+        let mut candidates = candidates.iter();
+        let scores = std::iter::from_fn(|| {
+            let candidate = candidates.next()?;
+            Some(score_candidate(&scorer, scope, query, candidate))
+        });
+        stream::iter(scores).buffered(3).try_collect().await
     }).await.map_err(|_| "Scoring deadline expired")?
+}
+
+async fn score_candidate(
+    scorer: &TraceScorer,
+    scope: &StoredScope,
+    query: &Value,
+    candidate: &Value,
+) -> Result<f64, &'static str> {
+    let definition = &scorer.definition;
+    if builtin::registered(&definition.id) {
+        return builtin::score(definition, scorer.gateway.as_deref(), query, candidate, &Value::Null)
+            .await.map(|(output, _)| output.score);
+    }
+    let prompt = scoring_prompt(query, candidate).map_err(|_| "Scoring input too large")?;
+    evaluate(scorer.gateway.as_deref().ok_or("Scorer unavailable")?,
+        definition.model().ok_or("Invalid scorer model")?, &definition.id,
+        definition.instructions.trim(), &prompt, scope.org_id(), scope.project_key(),
+        definition.range().ok_or("Invalid scorer range")?).await.map(|(output, _)| output.score)
 }
 
 pub(super) async fn execute_trace_scoring(

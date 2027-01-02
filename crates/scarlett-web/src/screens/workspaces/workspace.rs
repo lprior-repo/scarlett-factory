@@ -3,6 +3,9 @@ use serde::Deserialize;
 
 use super::{empty_state, error_state, loading_state};
 
+#[path = "decision_search.rs"]
+mod decision_search;
+
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Workspace {
@@ -386,6 +389,7 @@ fn WorkspaceBrowser(
         .and_then(|result| result.as_ref().ok())
         .cloned();
     let mut search_open = use_signal(|| false);
+    let mut decision_open = use_signal(|| false);
     let mut folder_dialog = use_signal(|| None::<Option<String>>);
     let mut add_skill_open = use_signal(|| false);
     let mut revision = use_signal(|| 0_u64);
@@ -415,7 +419,10 @@ fn WorkspaceBrowser(
     let open_project_id = project_id.clone();
     let open_workspace_id = active_id.clone();
     let skill_project_id = project_id.clone();
+    let decision_project = project_id.clone();
+    let can_investigate = permissions.can_search && info.capabilities.has_filesystem;
     let open_file = EventHandler::new(move |path: String| {
+        decision_open.set(false);
         selected_file.set(Some(path.clone()));
         navigator.push(super::routes::workspace_path(
             &open_project_id,
@@ -447,6 +454,13 @@ fn WorkspaceBrowser(
                     }
                 }
                 if info.safety.read_only { span { class: "rounded bg-overlay px-2 py-1 text-xs", "Read-only" } }
+                if can_investigate {
+                    button { r#type: "button", class: "inline-flex items-center gap-2 rounded border border-line px-3 py-2 text-sm",
+                        aria_pressed: if *decision_open.read() { "true" } else { "false" },
+                        onclick: move |_| decision_open.toggle(),
+                        {crate::ui::Icon::Search.draw()} "Code search"
+                    }
+                }
             }
             div { class: "grid min-h-0 flex-1 grid-cols-1 gap-4 lg:grid-cols-[minmax(200px,1fr)_2fr]",
                 aside { class: "min-w-0 overflow-auto rounded-md border border-line",
@@ -488,7 +502,12 @@ fn WorkspaceBrowser(
                     }
                 }
                 main { class: "min-w-0 overflow-auto rounded-md border border-line",
-                    if let Some(file) = selected_file.read().clone() {
+                    if can_investigate && *decision_open.read() {
+                        decision_search::DecisionSearch {
+                            key: "{decision_project}/{active_id}",
+                            project: decision_project.clone(), workspace: active_id.clone(), onopen: open_file,
+                        }
+                    } else if let Some(file) = selected_file.read().clone() {
                         WorkspaceFilePreview { registration: registration.clone(), workspace_id: selected_id.read().clone(), path: file }
                     } else {
                         {empty_state("No file selected", "Select a file from the workspace tree to preview its contents.")}

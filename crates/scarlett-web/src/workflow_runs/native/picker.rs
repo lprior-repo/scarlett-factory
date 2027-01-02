@@ -51,7 +51,8 @@ pub(super) fn RunPicker(project: String, onselect: EventHandler<RunTarget>) -> E
     let page = use_resource(move || {
         let key = (status(), before(), revision());
         let path = page_path(&request_project, &key.0, key.1.as_deref());
-        async move { (key, api::get::<RunPage>(&path).await) }
+        let project = request_project.clone();
+        async move { (key, api::get_project::<RunPage>(&path, &project).await) }
     });
     rsx! {
         label { r#for: "native-run-status", "Native run status" }

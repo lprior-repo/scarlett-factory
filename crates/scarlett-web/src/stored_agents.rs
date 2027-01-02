@@ -1,21 +1,15 @@
 mod mutations;
-mod stream;
 
 use dioxus::prelude::*;
 use gloo_net::http::Request;
-use js_sys::{Reflect, Uint8Array};
 use serde::Deserialize;
-use wasm_bindgen::{JsCast, JsValue};
-use wasm_bindgen_futures::JsFuture;
-use web_sys::{ReadableStreamDefaultReader, TextDecodeOptions, TextDecoder};
 
-use crate::{api, routes::Route, shell::ErrorNotice};
-use mutations::{Change, CreateAgent, DeleteAgent, Selection};
-use stream::read_preview;
-#[cfg(test)]
-use stream::{
-    MAX_EVENT_BYTES, accept_sse_frame, drain_frames, next_sse_frame, successful_terminal,
+use crate::{
+    agent_approvals::{AgentApprovals, ApprovalQueue, ApprovalScope, use_approval_queue},
+    api, pages::live_chats::stream::{self as native_stream, StreamTurn, StreamUpdate},
+    routes::Route, shell::ErrorNotice,
 };
+use mutations::{Change, CreateAgent, DeleteAgent, Selection};
 
 const AGENTS: &str = "/api/stored/agents";
 const AGENT_PAGE_SIZE: u32 = 100;
@@ -23,8 +17,33 @@ const VERSION_PAGE_SIZE: u32 = 20;
 const MAX_INSTRUCTIONS_CHARS: usize = 32_000;
 const MAX_MODEL_CHARS: usize = 256;
 const MAX_PROMPT_CHARS: usize = 8_192;
-const MAX_STREAM_BYTES: usize = 1_048_576;
-const MAX_REPLY_CHARS: usize = 262_144;
+
+#[cfg(target_arch = "wasm32")]
+const PREVIEW_AGENT_KEY: &str = "scarlett.stored-agent-preview.agent";
+
+#[cfg(target_arch = "wasm32")]
+fn remember_preview_agent(agent: Option<&str>) {
+    if let Some(storage) = web_sys::window().and_then(|window| window.session_storage().ok().flatten()) {
+        let _ = match agent {
+            Some(agent) => storage.set_item(PREVIEW_AGENT_KEY, agent),
+            None => storage.remove_item(PREVIEW_AGENT_KEY),
+        };
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn remember_preview_agent(_agent: Option<&str>) {}
+
+fn remembered_preview_agent() -> Option<String> {
+    #[cfg(target_arch = "wasm32")]
+    {
+        web_sys::window()?.session_storage().ok().flatten()?.get_item(PREVIEW_AGENT_KEY).ok().flatten()
+            .filter(|id| !id.is_empty() && id.len() <= 512)
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    { None }
+}
+
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -263,8 +282,8 @@ async fn preview(
     agent_id: &str,
     prompt: &str,
     draft_version_id: Option<&str>,
-    on_text: impl FnMut(&str),
-) -> Result<(), String> {
+    mut on_text: impl FnMut(&str),
+) -> Result<StreamTurn, String> {
     if prompt.trim().is_empty() {
         return Err("Enter a prompt before starting a preview.".into());
     }
@@ -279,44 +298,9 @@ async fn preview(
     } else {
         serde_json::json!({"messages":prompt})
     };
-    let response = Request::post(&url)
-        .header("accept", "text/event-stream")
-        .json(&body)
-        .map_err(|error| error.to_string())?
-        .send()
-        .await
-        .map_err(|error| format!("Could not start the stored-agent preview: {error}"))?;
-    if !response.ok() {
-        let status = response.status();
-        #[derive(Deserialize)]
-        struct PreviewFailure {
-            error: Option<String>,
-            message: Option<String>,
-        }
-        let message = response
-            .json::<PreviewFailure>()
-            .await
-            .ok()
-            .and_then(|body| body.error.or(body.message));
-        return Err(
-            message.unwrap_or_else(|| format!("Stored-agent preview returned HTTP {status}."))
-        );
-    }
-    if !response
-        .headers()
-        .get("content-type")
-        .unwrap_or_default()
-        .to_ascii_lowercase()
-        .starts_with("text/event-stream")
-    {
-        return Err("Stored-agent preview returned an unexpected response type.".into());
-    }
-    let body = response
-        .body()
-        .ok_or_else(|| "Stored-agent preview returned no stream body.".to_owned())?;
-    let reader = ReadableStreamDefaultReader::new(&body)
-        .map_err(|_| "Could not read the stored-agent preview stream.".to_owned())?;
-    read_preview(reader, on_text).await
+    native_stream::preview(&url, &body, |update| {
+        if let StreamUpdate::Text(text) = update { on_text(&text); }
+    }).await.map_err(|error| error.to_string())
 }
 
 #[derive(Clone, Copy)]
@@ -338,8 +322,34 @@ struct AgentPanel {
     draft_preview_output: Signal<String>,
     draft_preview_status: Signal<Option<Result<String, String>>>,
     preview_busy: Signal<bool>,
+    approvals: ApprovalQueue,
+    draft_active: Signal<bool>,
 }
 impl AgentPanel {
+    fn preview_result(self, result: Result<StreamTurn, String>, mut status: Signal<Option<Result<String, String>>>, completed: &str) {
+        match result {
+            Ok(turn) if !turn.pending.is_empty() => {
+                self.approvals.paused(turn.pending);
+                status.set(Some(Ok("Waiting for tool approval.".into())));
+            }
+            Ok(_) => status.set(Some(Ok(completed.to_owned()))),
+            Err(error) => {
+                status.set(Some(Err(error)));
+                self.approvals.refresh();
+            }
+        }
+    }
+
+    fn resume_preview(self, text: String, finished: bool) {
+        let (mut output, mut status) = if *self.draft_active.peek() {
+            (self.draft_preview_output, self.draft_preview_status)
+        } else {
+            (self.preview_output, self.preview_status)
+        };
+        output.write().push_str(&text);
+        if finished { status.set(Some(Ok("Preview completed.".into()))); }
+    }
+
     fn fetch_draft(self, agent_id: String) {
         let Self {
             selected,
@@ -391,14 +401,20 @@ impl AgentPanel {
                         li { key: "{agent.id}", "data-agent-id": "{agent.id}",
                             button {
                                 r#type: "button",
-                                disabled: busy() || preview_busy(),
+                                disabled: busy() || preview_busy() || (selected.peek().as_deref().is_some() && self.approvals.is_busy()),
                                 aria_pressed: selected.read().as_deref() == Some(agent.id.as_str()),
                                 onclick: {
                                     let id = agent.id.clone();
                                     move |_| {
-                                        if busy() || preview_busy() { return; }
+                                        if busy() || preview_busy() || (selected.peek().as_deref().is_some() && self.approvals.is_busy()) { return; }
+                                        if selected.peek().as_deref() == Some(id.as_str()) {
+                                            self.approvals.refresh();
+                                            return;
+                                        }
                                         let request = versions_request() + 1;
                                         versions_request.set(request);
+                                        self.approvals.reset();
+                                        remember_preview_agent(Some(&id));
                                         selected.write().select(id.clone());
                                         versions_state.set(None);
                                         notice.set(None);
@@ -602,11 +618,13 @@ impl AgentPanel {
                 }
                 button {
                     r#type: "button",
-                    disabled: preview_busy() || busy() || prompt().trim().is_empty(),
+                    disabled: preview_busy() || busy() || self.approvals.is_blocked() || prompt().trim().is_empty(),
                     onclick: {
                         let agent_id = agent_id.clone();
                         move |_| {
-                            if preview_busy() || busy() { return; }
+                            if preview_busy() || busy() || self.approvals.is_blocked() { return; }
+                            let mut draft_active = self.draft_active;
+                            draft_active.set(false);
                             preview_busy.set(true);
                             preview_output.set(String::new());
                             preview_status.set(None);
@@ -617,7 +635,7 @@ impl AgentPanel {
                                     preview_output.write().push_str(text);
                                 }).await;
                                 if selected.read().as_deref() == Some(agent_id.as_str()) {
-                                    preview_status.set(Some(result.map(|()| "Preview completed.".to_owned())));
+                                    self.preview_result(result, preview_status, "Preview completed.");
                                 }
                                 preview_busy.set(false);
                             });
@@ -654,9 +672,11 @@ impl AgentPanel {
             ..
         } = self;
 
-        if preview_busy() || busy() {
+        if preview_busy() || busy() || self.approvals.is_blocked() {
             return;
         }
+        let mut draft_active = self.draft_active;
+        draft_active.set(true);
         preview_busy.set(true);
         draft_preview_output.set(String::new());
         draft_preview_status.set(None);
@@ -687,8 +707,7 @@ impl AgentPanel {
             })
             .await;
             if selected.read().as_deref() == Some(agent_id.as_str()) {
-                draft_preview_status
-                    .set(Some(result.map(|()| "Draft preview completed.".to_owned())));
+                self.preview_result(result, draft_preview_status, "Draft preview completed.");
             }
             preview_busy.set(false);
         });
@@ -718,7 +737,7 @@ impl AgentPanel {
                 }
                 button {
                     r#type: "button",
-                    disabled: preview_busy() || busy() || prompt().trim().is_empty(),
+                    disabled: preview_busy() || busy() || self.approvals.is_blocked() || prompt().trim().is_empty(),
                     onclick: move |_| self.start_draft_preview(agent_id.clone()),
                     if preview_busy() { "Streaming draft preview…" } else { "Preview saved draft" }
                 }
@@ -806,10 +825,22 @@ impl AgentPanel {
 }
 fn use_agent_panel() -> AgentPanel {
     let catalog = use_resource(agents);
-    let selected = use_signal(Selection::default);
-    let versions_state = use_signal(|| None::<Result<Vec<Version>, String>>);
+    let mut selected = use_signal(Selection::default);
+    let mut versions_state = use_signal(|| None::<Result<Vec<Version>, String>>);
     let busy = use_signal(|| false);
     let notice = use_signal(|| None::<Result<String, String>>);
+    use_effect(move || {
+        let Some(agent_id) = remembered_preview_agent() else { return; };
+        let available = catalog.read().as_ref().is_some_and(|result| {
+            result.as_ref().is_ok_and(|agents| agents.iter().any(|agent| agent.id == agent_id))
+        });
+        if !available || selected.peek().as_deref().is_some() { return; }
+        selected.write().select(agent_id.clone());
+        spawn(async move {
+            let result = load_versions(&agent_id).await.map_err(|error| error.to_string());
+            if selected.peek().as_deref() == Some(agent_id.as_str()) { versions_state.set(Some(result)); }
+        });
+    });
     let versions_request = use_signal(|| 0_u64);
     let editor_open = use_signal(|| false);
     let editor_state = use_signal(|| None::<Result<AgentConfig, String>>);
@@ -840,6 +871,8 @@ fn use_agent_panel() -> AgentPanel {
         draft_preview_output,
         draft_preview_status,
         preview_busy,
+        approvals: use_approval_queue(),
+        draft_active: use_signal(|| false),
     }
 }
 #[component]
@@ -863,6 +896,7 @@ pub(super) fn StoredAgents() -> Element {
             catalog.restart();
         }
         if update.cleared {
+            remember_preview_agent(None);
             versions_state.set(None);
             editor_open.set(false);
             editor_state.set(None);
@@ -878,12 +912,21 @@ pub(super) fn StoredAgents() -> Element {
             p { "Choose a published stored agent to review versions, edit a durable draft, or preview its published version." }
             CreateAgent { on_change: move |change| on_change.call(change) }
             {panel.picker()}
-            DeleteAgent { selection: selected, blocked: busy() || preview_busy(), on_change: move |change| on_change.call(change) }
+            DeleteAgent { selection: selected, blocked: busy() || preview_busy() || panel.approvals.is_blocked(), on_change: move |change| on_change.call(change) }
             if let Some(agent_id) = selected.read().as_deref().map(str::to_owned) {
                 h2 { "Stored agent: {agent_id}" }
                 {panel.settings(agent_id.clone())}
                 {panel.published_preview(agent_id.clone())}
                 {panel.draft_preview(agent_id.clone())}
+                AgentApprovals {
+                    key: "{agent_id}",
+                    scope: ApprovalScope { agent: agent_id.clone(), project: None, thread: None },
+                    agent_name: catalog.read().as_ref().and_then(|result| result.as_ref().ok())
+                        .and_then(|agents| agents.iter().find(|agent| agent.id == agent_id))
+                        .and_then(|agent| agent.name.clone()).map_or_else(|| agent_id.clone(), |name| name),
+                    queue: panel.approvals, run_busy: preview_busy(),
+                    on_reply: move |(text, finished): (String, bool)| panel.resume_preview(text, finished),
+                }
                 {panel.versions(agent_id.clone())}
             }
             if let Some(Ok(text)) = notice.read().as_ref() {
@@ -896,19 +939,6 @@ pub(super) fn StoredAgents() -> Element {
     }
 }
 
-#[test]
-fn preview_drains_complete_frames_once_and_bounds_completed_events() -> Result<(), String> {
-    let mut text = String::from("one\n\ntwo\r\n\r\npartial");
-    let mut received = Vec::new();
-    drain_frames(&mut text, |frame| {
-        received.push(frame.to_owned());
-        Ok(())
-    })?;
-    assert_eq!(received, ["one", "two"]);
-    assert_eq!(text, "partial");
-    let mut large = format!("{}\n\n", "x".repeat(MAX_EVENT_BYTES + 1));
-    assert!(drain_frames(&mut large, |_| Ok(())).is_err());
-    Ok(())
-}
+
 #[cfg(test)]
 mod tests;

@@ -1,1 +1,1 @@
-agent-api-playground:/threads | pending | threads | packages/playground/src/App.tsx:329 | - | - | built, needs test: Assert navigation opens the /threads equivalent and renders its data and controls.
+agent-api-playground:/threads | pending | threads | docs/requirements/source/agent-and-screen-behaviors.txt:43 | Open /threads | - | built, needs test: Assert navigation opens the /threads equivalent and renders its data and controls.

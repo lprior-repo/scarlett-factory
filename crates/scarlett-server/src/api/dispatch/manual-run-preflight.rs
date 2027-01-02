@@ -16,17 +16,17 @@ use super::manual_run_start::{
 };
 use super::projects::is_uuid;
 use super::run_review_scope::{is_own_publication, is_pull_request_review};
-use super::session_repository::{CardSeed, RunRejection, RunTarget, run_target};
+use super::session_repository::{RunRejection, RunTarget, run_target};
 use super::work_item_patch_input::parse_create;
-use super::work_item_reads::scoped_project_exists;
+use super::contract::{ApiPrincipal, ProjectScope, agent_api::stored_scope::StoredScope};
+use super::request_auth::resolve_request_auth;
 use super::{ProjectReads, native_json};
 
-const LOCAL: &str = "local";
 const BODY_LIMIT: usize = 4_718_592;
 
 const SOURCE_CHECK: &str = "
     WITH session AS (
-        SELECT s.org_id, s.user_id, c.factory_project_id,
+        SELECT s.org_id, s.user_id, c.factory_project_id, s.factory_project_id::text AS session_project,
             c.integration_id, r.id::text AS link, s.branch, s.base_branch,
             EXISTS (SELECT 1 FROM source_control_installations i
                 WHERE i.id::text = c.installation_id AND i.org_id = $1
@@ -39,10 +39,11 @@ const SOURCE_CHECK: &str = "
         WHERE s.session_id = $3 AND (c.integration_id = 'github' OR c.integration_id = ANY($4::text[]))
     )
     SELECT CASE WHEN EXISTS (SELECT 1 FROM session) THEN (
-        SELECT CASE WHEN org_id IS DISTINCT FROM $1 OR user_id IS DISTINCT FROM $1
+        SELECT CASE WHEN org_id IS DISTINCT FROM $1 OR user_id IS DISTINCT FROM $5
                 THEN 'Factory session not found'
             WHEN NOT owned_link THEN 'Factory session repository not found'
-            WHEN factory_project_id <> $2 THEN 'Factory session does not belong to this project'
+            WHEN factory_project_id <> $2 OR COALESCE(session_project, factory_project_id) <> $2
+                THEN 'Factory session not found'
             END FROM session
     ) ELSE 'Factory session not found' END AS refusal,
     (SELECT integration_id FROM session) AS provider, (SELECT link FROM session) AS link,
@@ -92,25 +93,20 @@ pub(super) async fn handle(
             request.headers(),
         );
     };
-    match project_exists(&storage.pool, &project).await {
-        Ok(true) => {}
-        Ok(false) => {
-            return error(
-                StatusCode::NOT_FOUND,
-                "Project not found",
-                request.headers(),
-            );
-        }
-        Err(failure) => {
-            tracing::error!("Native run start project lookup failed: {failure}");
-            return error(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Internal server error",
-                request.headers(),
-            );
-        }
-    }
+    let auth = resolve_request_auth(&request);
     let (parts, body) = request.into_parts();
+    let scope = match caller_scope(&storage.pool, auth, parts.extensions.get::<ApiPrincipal>(), &project).await {
+        Ok(scope) => scope,
+        Err(status) => {
+            let message = match status {
+                StatusCode::NOT_FOUND => "Project not found",
+                StatusCode::UNAUTHORIZED => "Unauthorized",
+                StatusCode::FORBIDDEN => "Forbidden",
+                _ => "Internal server error",
+            };
+            return error(status, message, &parts.headers);
+        }
+    };
     let Ok(bytes) = to_bytes(body, BODY_LIMIT).await else {
         return error(
             StatusCode::PAYLOAD_TOO_LARGE,
@@ -133,7 +129,7 @@ pub(super) async fn handle(
             &parts.headers,
         );
     };
-    let verdict = match check_run(&storage.pool, &project, &start, storage.integrations).await {
+    let verdict = match check_run(&storage.pool, &scope, &start, storage.integrations).await {
         Ok(verdict) => verdict,
         Err(failure) => {
             tracing::error!("Native run start preflight lookup failed: {failure}");
@@ -158,13 +154,13 @@ pub(super) async fn handle(
             (source, accepted)
         }
     };
-    match super::intake_registry::work_definition_ready(&storage.pool, LOCAL, &project)
+    match super::intake_registry::work_definition_ready(&storage.pool, scope.org_id(), scope.project_key())
         .await
     {
         Ok(true) => {}
         Ok(false) => {
             if let Err(failure) =
-                super::intake_registry::registry_snapshot(&storage.pool, LOCAL, &project)
+                super::intake_registry::registry_snapshot(&storage.pool, scope.org_id(), scope.project_key())
                     .await
             {
                 tracing::error!("Native run start board seed failed: {failure}");
@@ -186,7 +182,7 @@ pub(super) async fn handle(
     }
     let controller = LiveController::new(&storage.pool, Arc::clone(&storage.sessions));
     let request = StartRequest {
-        project: &project,
+        scope: &scope,
         session: start.session,
         thread_title: start.thread_title,
         kickoff_key: start.kickoff_key,
@@ -209,6 +205,7 @@ pub(super) async fn handle(
     .await
     {
         Ok(Started::Prepared(body)) => native_json(StatusCode::ACCEPTED, body, &parts.headers),
+        Ok(Started::NotFound) => error(StatusCode::NOT_FOUND, "Work item not found", &parts.headers),
         Ok(Started::Refused(message)) => native_json(
             StatusCode::UNPROCESSABLE_ENTITY,
             json!({"error":"start_refused","message":message}),
@@ -237,16 +234,19 @@ pub(super) async fn handle(
 
 async fn check_run(
     pool: &PgPool,
-    project: &str,
+    scope: &StoredScope,
     start: &Start<'_>,
     integrations: &[&str],
 ) -> Result<Verdict, PreflightError> {
+    let project = scope.project_key();
+    let org = scope.org_id();
     let mut conn = pool.acquire().await?;
     let source = sqlx::query_as::<_, SourceCheck>(SOURCE_CHECK)
-        .bind(LOCAL)
+        .bind(org)
         .bind(project)
         .bind(start.session)
         .bind(integrations)
+        .bind(scope.user_id())
         .fetch_one(&mut *conn)
         .await?;
     if let Some(message) = source.refusal {
@@ -261,21 +261,21 @@ async fn check_run(
         return Ok(Verdict::Refused(Box::new(session_not_found())));
     };
     let external_source = start.input.get("externalSource");
-    let metadata = start.input.get("metadata");
-    let draft_is_external = externally_authored(external_source, metadata);
     let target = run_target(
         &mut conn,
+        org,
         project,
         &provider,
         &link,
-        CardSeed {
-            id: start.card,
-            metadata,
-        },
+        start.card,
     )
     .await?;
     let card = match target {
         RunTarget::Ready(card) => *card,
+        RunTarget::Missing => return Ok(Verdict::Refused(Box::new((
+            StatusCode::NOT_FOUND,
+            RunRejection { code: "work_item_not_found", message: "Work item not found".to_owned() },
+        )))),
         RunTarget::Conflict(error) => {
             return Ok(Verdict::Refused(Box::new((StatusCode::CONFLICT, error))));
         }
@@ -284,18 +284,13 @@ async fn check_run(
                 "Factory session repository not found".to_owned(),
             ))));
         }
-        RunTarget::Orphan(Some(work_item)) => {
+        RunTarget::Orphan(work_item) => {
             return Ok(Verdict::Refused(Box::new(internal_refusal(format!(
                 "Board item {} has no work item {work_item}.",
                 start.card
             )))));
         }
-        RunTarget::Orphan(None) => {
-            return Ok(Verdict::Refused(Box::new(internal_refusal(format!(
-                "Board item {} has no work item.",
-                start.card
-            )))));
-        }
+
     };
 
     let mut untrusted_checkout =
@@ -304,12 +299,12 @@ async fn check_run(
         Some(stored) => {
             if start.role == "review" && stored.has_pull_request {
                 untrusted_checkout |=
-                    is_pull_request_review(pool, &mut conn, LOCAL, project, stored).await?
-                        && !is_own_publication(&mut conn, LOCAL, project, start.card).await?;
+                    is_pull_request_review(pool, &mut conn, org, project, stored).await?
+                        && !is_own_publication(&mut conn, org, project, start.card).await?;
             }
             stored.externally_authored
         }
-        None => draft_is_external,
+        None => false,
     };
     if (untrusted_checkout || externally_authored)
         && sqlx::query_scalar::<_, bool>(
@@ -327,7 +322,7 @@ async fn check_run(
     }
     Ok(Verdict::Accepted(Box::new((
         SourceSession {
-            owner: LOCAL.to_owned(),
+            owner: scope.user_id().to_owned(),
             link,
             branch: source.branch,
             base_branch: source.base_branch,
@@ -338,21 +333,6 @@ async fn check_run(
             externally_authored,
         },
     ))))
-}
-
-fn externally_authored(source: Option<&Value>, metadata: Option<&Value>) -> bool {
-    let Some(source) = source else {
-        return false;
-    };
-    let external = match source["integrationId"].as_str() {
-        Some("gitlab") => true,
-        Some("github") => source["type"] != "dependabot-alert",
-        _ => false,
-    };
-    external
-        && !metadata.is_some_and(|metadata| {
-            metadata["authorTrusted"] == true || metadata["factoryAuthored"] == true
-        })
 }
 
 fn internal_refusal(message: String) -> (StatusCode, RunRejection) {
@@ -375,12 +355,38 @@ fn session_not_found() -> (StatusCode, RunRejection) {
     )
 }
 
-async fn project_exists(pool: &PgPool, project: &str) -> Result<bool, sqlx::Error> {
+pub(super) async fn caller_scope(
+    pool: &PgPool,
+    auth: Result<super::request_auth::RequestAuth, super::request_auth::RequestAuthError>,
+    principal: Option<&ApiPrincipal>,
+    project: &str,
+) -> Result<StoredScope, StatusCode> {
     if !is_uuid(project) {
-        return Ok(false);
+        return Err(StatusCode::NOT_FOUND);
     }
-    let mut connection = pool.acquire().await?;
-    scoped_project_exists(&mut connection, LOCAL, project).await
+    let auth = auth.map_err(|_| StatusCode::UNAUTHORIZED)?;
+    let project_id = uuid::Uuid::parse_str(project).map_err(|_| StatusCode::NOT_FOUND)?;
+    if auth.project_id.is_some_and(|verified| verified != project_id) {
+        return Err(StatusCode::NOT_FOUND);
+    }
+    if let Some(principal) = principal {
+        principal.require_user().map_err(|error| error.status())?;
+        ProjectScope::resolve(pool, principal, Some(project)).await.map_err(|error| error.status())?;
+    } else {
+        let found: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM projects WHERE id = $1 AND org_id = $2)")
+            .bind(project_id)
+            .bind(&auth.org_id)
+            .fetch_one(pool)
+            .await
+            .map_err(|error| {
+                tracing::error!(%error, "Manual dispatch project lookup failed");
+                StatusCode::INTERNAL_SERVER_ERROR
+            })?;
+        if !found {
+            return Err(StatusCode::NOT_FOUND);
+        }
+    }
+    Ok(StoredScope::new(auth.org_id, project_id, auth.user_id))
 }
 
 fn parse_start(body: &Value) -> Option<Start<'_>> {

@@ -5,7 +5,7 @@ async fn configured_browser_is_offered_only_to_authorized_stored_agents() -> Res
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let (router, pool) = fixture(&db).await?;
     seed(&pool).await?;
-    let scope = crate::units::contract::agent_api::stored_scope::test_support::scope();
+    let scope = crate::units::contract::agent_api::stored_scope::StoredScope::new("local", crate::units::contract::agent_api::stored_scope::test_support::PROJECT, "local");
     sqlx::query(r#"UPDATE scarlett_agent_versions SET browser=$1 WHERE id IN ('ver-stored-native','ver-stored-foreign') AND org_id=$2 AND project_id=$3"#)
         .bind(json!({"enabled":true})).bind(scope.org_id()).bind(scope.project_id()).execute(&pool).await?;
     let runtime = crate::units::browser::Runtime::configured(&json!({"enabled":true,"headless":true})).ok_or("browser runtime unavailable")?;

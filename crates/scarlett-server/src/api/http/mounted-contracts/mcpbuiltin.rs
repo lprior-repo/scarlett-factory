@@ -184,7 +184,7 @@ async fn tool_execution_rejects_unverified_projects() -> TestResult {
     let router = with_mcp_credential(hosted(router_for(&fx).await?, HostOptions::default()), PROJECT)?;
     let path = "/api/mcp/scarlett/tools/list_agents/execute";
     for (project, expected) in [(None, StatusCode::BAD_REQUEST), (Some(OTHER_PROJECT), StatusCode::NOT_FOUND), (Some(PROJECT), StatusCode::OK)] {
-        let (status, _, bytes) = raw_project(&router, Method::POST, path, Some(json!({"data":{}})), project).await?;
+        let (status, _, bytes) = raw_project(&router, Method::POST, path, project, Some(json!({"data":{}}))).await?;
         assert_eq!(status, expected, "{}", String::from_utf8_lossy(&bytes));
         if expected == StatusCode::OK {
             let body: Value = serde_json::from_slice(&bytes)?;

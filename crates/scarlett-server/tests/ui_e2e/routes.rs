@@ -80,6 +80,16 @@ fn override_pattern(variant: &str) -> Option<&'static str> {
         "AutomationDetail" => "/factories/:project_id/automations/:automation_id",
         "S19EditSkill" => "/agent-builder/skills/:skill_id/edit",
         "S19ViewSkill" => "/agent-builder/skills/:skill_id/view",
+        "PlaygroundAgents" => "/agents?project={project_id}",
+        "AgentIndex" => "/agents/:agent_id?project={project_id}",
+        "AgentPage" => "/agents/:agent_id/settings?project={project_id}",
+        "AgentConversation" => "/agents/:agent_id/threads/:playground_thread?project={project_id}",
+        "SharedResources" => "/shared?project={project_id}",
+        "SharedInstructions" => "/shared/instruction-blocks?project={project_id}",
+        "SharedMemory" => "/shared/memory?project={project_id}",
+        "Logs" => "/logs?project={project_id}",
+        "RunReport" => "/factories/:project_id/runs/:report_run/report",
+        "RunSource" => "/factories/:project_id/runs/:report_run/source",
         "NotFound" => "/no/such/page/anywhere",
         _ => return None,
     })
@@ -159,6 +169,8 @@ pub async fn check_once(
     world: &World,
     path: &str,
     kind: &Kind,
+    variant: &str,
+    empty: bool,
     reload: bool,
 ) -> anyhow::Result<()> {
     let ui = &world.ui;
@@ -172,6 +184,30 @@ pub async fn check_once(
         world.goto(path).await?;
     }
     world.settled().await?;
+    if !empty {
+        if let Some((heading, caption)) = match variant {
+            "PlaygroundAgents" => Some(("h1", "Agents")),
+            "AgentIndex" => Some(("h2", "Overview")),
+            "AgentPage" => Some(("h2", "Agent settings")),
+            "AgentConversation" => Some(("h1", "Route coverage conversation")),
+            "SharedResources" => Some(("h1", "Shared resources")),
+            "SharedInstructions" => Some(("h1", "Instruction blocks")),
+            "SharedMemory" => Some(("h1", "Memory")),
+            "Logs" => Some(("h1", "Logs")),
+            "FactoryKnowledgeExplorer" => Some(("h1", "Knowledge")),
+            "RunSource" => Some(("h1", "Run source")),
+            _ => None,
+        } {
+            world.find(&format!("//{heading}[normalize-space(.)='{caption}']")).await?;
+        }
+        match variant {
+            "RunReport" => { world.find("//h1[starts-with(normalize-space(.), 'Report: ')]").await?; }
+            "RunSource" => { world.find("//pre/code[contains(., 'name: route-coverage')]").await?; }
+            "AgentIndex" | "AgentPage" => { world.find("//h1[normalize-space(.)='E2E Agent']").await?; }
+            "AgentConversation" => { world.find("//textarea[@id='live-chat-prompt']").await?; }
+            _ => {}
+        }
+    }
     let text = world.body_text().await?.to_lowercase();
     let not_found_page = text.contains("does not match any scarlett page");
     if *kind == Kind::NotFoundPage {
@@ -222,7 +258,7 @@ pub async fn run_all(world: &World) -> Report {
                 Target::Visit(path, kind) => {
                     let mut failure = None;
                     for reload in [false, true] {
-                        if let Err(error) = check_once(world, &path, &kind, reload).await {
+                        if let Err(error) = check_once(world, &path, &kind, &def.variant, empty, reload).await {
                             failure = Some(format!(
                                 "{label} {path} ({}): {error:#}",
                                 if reload { "after reload" } else { "direct" }

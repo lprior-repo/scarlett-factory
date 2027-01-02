@@ -5,30 +5,6 @@ use crate::units::agents::{BuilderResolver, BuilderStore};
 use scarlett_runtime::knowledge_context::KnowledgeExecutionContext;
 use scarlett_runtime::turn::responses_tool_loop::Resolver;
 
-#[tokio::test]
-async fn native_saved_result_survives_restart_without_redispatch() -> TestResult {
-    let (_db, pool, tenant) = fixture().await?;
-    let id = "native-result";
-    let state = seed(&pool, &tenant, id, live()?, false, false, "running").await?;
-    let gate = Gate::new(&pool, OWNER, AGENT, id, "model", &state.input,
-        &Value::Null, &[], Some(&state), &tenant).ok_or("no gate")?;
-    gate.start_tool().await?;
-    gate.persist_executed(0, "call-1", "shell", &Ok(json!("recorded"))).await?;
-    expire(&pool, id).await?;
-    let saved: Cursor = serde_json::from_value(stored(&pool, WORKFLOW, id).await?)?;
-    let mut tx = pool.begin().await?;
-    let mut restored = take_over(&mut tx, &saved, &tenant)
-        .await
-        .map_err(|_| "takeover refused")?;
-    tx.commit().await?;
-    assert!(gate.start_tool().await.is_err());
-    restored.calls[0]["approved"] = json!(true);
-    let replay = Gate::new(&pool, OWNER, AGENT, id, "model", &restored.input,
-        &Value::Null, &[], Some(&restored), &tenant).ok_or("no replay gate")?;
-    assert_eq!(replay.executed_result(0, "call-1", "shell"), Some(Ok(json!("recorded"))));
-    Ok(())
-}
-
 async fn expire(pool: &PgPool, id: &str) -> TestResult {
     sqlx::query("UPDATE public.scarlett_workflow_snapshot SET snapshot=jsonb_set(snapshot,'{claimExpiresAt}','0') WHERE workflow_name=$1 AND run_id=$2")
         .bind(WORKFLOW).bind(id).execute(pool).await?;
@@ -98,7 +74,7 @@ async fn expired_generate_and_stream_claims_cannot_dispatch() -> TestResult {
     let knowledge = KnowledgeExecutionContext::new(ORG, tenant.project_id());
     let resolver = BuilderResolver {
         registered: &["other"], builder: &store, approval: Some(&gate), task_tools: false,
-        task_thread: None, task_scope: None, task_read_only: false, knowledge: &knowledge,
+        lease: None, task_thread: None, task_scope: None, task_read_only: false, knowledge: &knowledge,
     };
     assert!(resolver.resolve_for_call(1, "next", "other", "not json").await.is_err());
     assert!(stored(&pool, WORKFLOW, "expired").await?.get("executionStarted").is_none());

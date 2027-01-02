@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use crate::cadence::{following_fire, initial_fire};
+use crate::cadence::{following_fire, initial_fire, validate_timezone};
 use crate::domain::*;
 use crate::ports::*;
 
@@ -37,10 +37,19 @@ impl ScheduleService {
         principal: &Principal,
         scope: &ProjectScope,
         filter: &ScheduleFilter,
-    ) -> Result<Vec<(Schedule, Option<RunSummary>)>, PortError> {
+    ) -> Result<SchedulePage, PortError> {
         principal.require(READ_SCHEDULES)?;
-        let schedules = self.store.list(scope, filter).await?;
-        let mut visible = Vec::new();
+        let mut schedules = self.store.list(scope, filter).await?;
+        let limit = filter.page_size() as usize;
+        let mut next_cursor = None;
+        if schedules.len() > limit {
+            schedules.truncate(limit);
+            next_cursor = schedules.last().map(|schedule| ScheduleCursor {
+                created_at: schedule.created_at,
+                id: schedule.id.clone(),
+            });
+        }
+        let mut visible = Vec::with_capacity(schedules.len());
         for schedule in schedules {
             if self
                 .catalog
@@ -56,7 +65,7 @@ impl ScheduleService {
                 visible.push(self.hydrate(scope, schedule).await?);
             }
         }
-        Ok(visible)
+        Ok(SchedulePage { schedules: visible, next_cursor })
     }
 
     pub async fn get(
@@ -216,6 +225,10 @@ impl ScheduleService {
         let schedule = self
             .load(principal, scope, id, TargetAccess::Execute)
             .await?;
+        if let Target::Agent(agent) = &schedule.target {
+            validate_target(&schedule.target)?;
+            self.catalog.require(scope, principal, TargetKind::Agent, &agent.agent_id).await?;
+        }
         let now = self.clock.now_ms();
         let prefix = match schedule.target {
             Target::Agent(_) => "manual",
@@ -275,29 +288,32 @@ impl ScheduleService {
         id: &str,
         filter: &TriggerFilter,
     ) -> Result<Vec<HydratedTrigger>, PortError> {
+        let schedule = self.trigger_schedule(principal, scope, id).await?;
+        self.triggers_for_schedule(scope, &schedule, filter).await
+    }
+
+    pub(crate) async fn trigger_schedule(
+        &self,
+        principal: &Principal,
+        scope: &ProjectScope,
+        id: &str,
+    ) -> Result<Schedule, PortError> {
         principal.require(READ_SCHEDULES)?;
-        let schedule = self.store.get(scope, id).await?;
-        if let Some(schedule) = &schedule {
-            if !self
-                .catalog
-                .authorize(
-                    scope,
-                    principal,
-                    schedule.target.kind(),
-                    schedule.target.id(),
-                    TargetAccess::Read,
-                )
-                .await?
-            {
-                return Err(PortError::NotFound("Schedule not found".to_owned()));
-            }
-        }
-        let triggers = self.store.list_triggers(scope, id, filter).await?;
+        self.load(principal, scope, id, TargetAccess::Read).await
+    }
+
+    pub(crate) async fn triggers_for_schedule(
+        &self,
+        scope: &ProjectScope,
+        schedule: &Schedule,
+        filter: &TriggerFilter,
+    ) -> Result<Vec<HydratedTrigger>, PortError> {
+        let triggers = self.store.list_triggers_for_schedule(scope, schedule, filter).await?;
         let mut hydrated = Vec::with_capacity(triggers.len());
         for trigger in triggers {
-            let run = match (schedule.as_ref().map(|schedule| &schedule.target), &trigger) {
+            let run = match (&schedule.target, &trigger) {
                 (
-                    Some(Target::Workflow(target)),
+                    Target::Workflow(target),
                     Trigger {
                         outcome: TriggerOutcome::Published | TriggerOutcome::Succeeded,
                         run_id: Some(run_id),
@@ -355,11 +371,10 @@ impl ScheduleService {
         scope: &ProjectScope,
         claim_id: Option<&str>,
     ) -> Result<Option<PendingFire>, PortError> {
-        let now = self.clock.now_ms();
         if claim_id.is_none() {
-            self.store.enqueue_due(scope, now, CLAIM_LIMIT).await?;
+            self.store.enqueue_due(scope, self.clock.now_ms(), CLAIM_LIMIT).await?;
         }
-        self.store.take_pending(scope, now, claim_id).await
+        self.store.take_pending(scope, self.clock.now_ms(), claim_id).await
     }
 
     pub async fn execute_pending(
@@ -471,9 +486,6 @@ impl ScheduleService {
         let Some(schedule) = schedule else {
             return Err(PortError::NotFound("Schedule not found".to_owned()));
         };
-        if access == TargetAccess::Execute && schedule.owner.is_none() {
-            return Err(PortError::Forbidden("Schedule needs an owner".to_owned()));
-        }
         if !self
             .catalog
             .authorize(
@@ -486,6 +498,12 @@ impl ScheduleService {
             .await?
         {
             return Err(PortError::NotFound("Schedule not found".to_owned()));
+        }
+        if access == TargetAccess::Execute {
+            let owner = schedule.owner.as_deref().ok_or_else(|| PortError::Forbidden("Schedule needs an owner".to_owned()))?;
+            if owner != principal.user && !principal.admin {
+                return Err(PortError::NotFound("Schedule not found".to_owned()));
+            }
         }
         Ok(schedule)
     }
@@ -606,6 +624,9 @@ fn apply_patch(
         next.end_at = end_at;
     }
     if let Some(timezone) = patch.timezone {
+        if one_off {
+            validate_timezone(timezone.as_deref()).map_err(|error| invalid_update(&error.to_string()))?;
+        }
         next.timezone = timezone;
     }
     if let Some(metadata) = patch.metadata {

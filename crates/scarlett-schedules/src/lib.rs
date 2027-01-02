@@ -2,7 +2,6 @@ pub mod cadence;
 pub mod domain;
 pub mod events;
 pub mod http;
-pub mod memory;
 pub mod metadata;
 pub mod ports;
 pub mod postgres;

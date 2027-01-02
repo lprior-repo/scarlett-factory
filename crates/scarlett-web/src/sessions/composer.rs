@@ -9,12 +9,8 @@ struct Accepted {
     ok: bool,
 }
 
-fn draft_after_send(current: &str, submitted: &str, succeeded: bool) -> String {
-    if succeeded && current == submitted {
-        String::new()
-    } else {
-        current.to_owned()
-    }
+fn should_clear_draft(current: &str, submitted: &str) -> bool {
+    current == submitted
 }
 
 #[cfg(test)]
@@ -22,29 +18,32 @@ mod tests {
     use super::*;
 
     #[test]
-    fn draft_clears_only_on_success_with_unchanged_text() {
-        assert_eq!(draft_after_send("hello", "hello", true), "");
-        assert_eq!(draft_after_send("hello", "hello", false), "hello");
-        assert_eq!(draft_after_send("edited", "hello", true), "edited");
+    fn acknowledged_send_preserves_newer_draft_text() {
+        assert!(should_clear_draft("hello", "hello"));
+        assert!(!should_clear_draft("edited", "hello"));
+        assert!(!should_clear_draft(" hello", "hello"));
     }
 }
 
 #[component]
 pub(super) fn Composer(
+    project_id: String,
     session_id: String,
     thread_id: String,
     active: bool,
     running: bool,
+    #[props(default)] queue: bool,
     on_sent: EventHandler<()>,
 ) -> Element {
     let mut draft = use_signal(String::new);
     let mut sending = use_signal(|| false);
     let mut stopping = use_signal(|| false);
     let mut error = use_signal(|| None::<String>);
-    let action = if running { "steer" } else { "messages" };
+    let action = if queue { "follow-up" } else if running { "steer" } else { "messages" };
     let url = format!("{}/{action}", super::session_url(&session_id));
     let abort_url = format!("{}/abort", super::session_url(&session_id));
     let stop_thread = thread_id.clone();
+    let stop_project = project_id.clone();
 
     rsx! {
         form { class: "session-composer",
@@ -60,28 +59,24 @@ pub(super) fn Composer(
                 let url = url.clone();
                 let body = json!({"message": message});
                 let thread_id = thread_id.clone();
+                let project_id = project_id.clone();
                 spawn(async move {
-                    let current = draft.peek().clone();
-                    match api::thread_request::<Accepted>(gloo_net::http::Request::post(&url), &thread_id, Some(&body)).await {
+                    match api::thread_request::<Accepted>(gloo_net::http::Request::post(&url), &project_id, &thread_id, Some(&body)).await {
                         Ok(response) if response.ok => {
-                            draft.set(draft_after_send(&current, &submitted, true));
+                            if should_clear_draft(&draft.peek(), &submitted) {
+                                draft.set(String::new());
+                            }
                             on_sent.call(());
                         }
-                        Ok(_) => {
-                            draft.set(draft_after_send(&current, &submitted, false));
-                            error.set(Some("The session did not accept the message.".into()));
-                        }
-                        Err(failure) => {
-                            draft.set(draft_after_send(&current, &submitted, false));
-                            error.set(Some(failure.to_string()));
-                        }
+                        Ok(_) => error.set(Some("The session did not accept the message.".into())),
+                        Err(failure) => error.set(Some(failure.to_string())),
                     }
                     sending.set(false);
                 });
             },
             label { r#for: "session-message", "Message" }
             textarea { id: "session-message", rows: 3, value: "{draft}",
-                placeholder: if running { "Steer the agent" } else { "Message" },
+                placeholder: if queue { "Follow up without interrupting the current turn" } else if running { "Steer the agent" } else { "Message" },
                 oninput: move |event| draft.set(event.value()),
             }
             div { class: "session-page-nav",
@@ -95,8 +90,9 @@ pub(super) fn Composer(
                         error.set(None);
                         let abort_url = abort_url.clone();
                         let thread_id = stop_thread.clone();
+                        let project_id = stop_project.clone();
                         spawn(async move {
-                            match api::thread_request::<Accepted>(gloo_net::http::Request::post(&abort_url), &thread_id, None).await {
+                            match api::thread_request::<Accepted>(gloo_net::http::Request::post(&abort_url), &project_id, &thread_id, None).await {
                                 Ok(response) if response.ok => on_sent.call(()),
                                 Ok(_) => error.set(Some("The turn could not be stopped.".into())),
                                 Err(failure) => error.set(Some(failure.to_string())),
@@ -108,7 +104,7 @@ pub(super) fn Composer(
                     }
                 }
                 crate::ui::Button { primary: true, submit: true, disabled: (!active && !running) || sending() || stopping() || draft.read().trim().is_empty(),
-                    if sending() { "Sending…" } else { "Send message" }
+                    if sending() { "Sending…" } else if queue { "Queue follow-up" } else { "Send message" }
                 }
             }
             if let Some(message) = error() {

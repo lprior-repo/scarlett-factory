@@ -105,6 +105,7 @@ pub(super) struct Context {
 }
 
 pub(super) struct Gate<'a> {
+    pub(super) grant: Option<&'a scarlett_runtime::pg::fleet::scheduler::Grant>,
     pub(super) live: ParkingApprovalGate,
     pub(super) pool: &'a PgPool,
     pub(super) ctx: &'a Context,
@@ -165,6 +166,10 @@ impl AsyncApprovalGate for Gate<'_> {
         state: TurnCheckpoint,
     ) -> TurnFuture<'a, Result<(), FactoryError>> {
         Box::pin(async move {
+            if let Some(grant) = self.grant {
+                grant.enter(scarlett_runtime::pg::fleet::scheduler::Execution::Approval).await
+                    .map_err(|_| FactoryError::new("Approval grant is no longer current"))?;
+            }
             let binding = self.ctx.binding.lock().await;
             if self.live.cancelled()
                 || !binding.get(&self.ctx.session).is_some_and(|session| {

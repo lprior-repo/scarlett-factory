@@ -89,11 +89,12 @@ async fn mounted_responses_create_get_and_delete_use_the_production_router() -> 
 
     sqlx::query(
         r#"INSERT INTO public.scarlett_agents
-           (id,status,"activeVersionId","authorId",visibility,"createdAt","updatedAt")
-           VALUES ($1,'published',$2,'local','private',now(),now())"#,
+           (id,status,"activeVersionId","authorId",visibility,"organizationId","projectId","createdAt","updatedAt")
+           VALUES ($1,'published',$2,'local','private','local',$3,now(),now())"#,
     )
     .bind(AGENT_ID)
     .bind("route-evidence-agent-v1")
+    .bind(V1_PROJECT)
     .execute(&fx.pool)
     .await?;
     sqlx::query(

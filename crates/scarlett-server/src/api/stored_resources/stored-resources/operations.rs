@@ -274,13 +274,9 @@ impl Call<'_> {
         let body = body::read(request).await?;
         let message = validate::change_message(body.as_ref()).map_err(Problem::Body)?;
         let mut transaction = self.pool.begin().await?;
-        let parent = self.lock(&mut transaction, id).await?;
+        self.lock(&mut transaction, id).await?;
         let latest = store::latest_version(&mut transaction, self.kind, &self.scope, id).await?;
-        let active = match parent.active.as_deref() {
-            Some(version) => Some(store::get_version(&mut transaction, self.kind, &self.scope, id, version).await?),
-            None => None,
-        };
-        let config = active.as_ref().or(latest.as_ref())
+        let config = latest.as_ref()
             .map(|version| version.config(self.kind.snapshot_fields()))
             .unwrap_or_default();
         let created = self

@@ -5,9 +5,9 @@ use super::{report, schema};
 
 #[sqlx::test(migrations = false)]
 #[ignore = "needs DATABASE_URL"]
-async fn scoped_goal_reports_apply_the_domain_quality_targets(pool: PgPool) {
+async fn scoped_goal_reports_apply_the_domain_quality_targets(pool: PgPool) -> Result<(), Box<dyn std::error::Error>> {
     schema(&pool).await;
-    let temp = tempfile::tempdir().unwrap();
+    let temp = tempfile::tempdir()?;
     let path = temp.path().join("goals.json");
     let objective = |project: &str, domain: &str| {
         json!({
@@ -18,9 +18,9 @@ async fn scoped_goal_reports_apply_the_domain_quality_targets(pool: PgPool) {
     };
     std::fs::write(&path, json!({"objectives": [
         objective("p1", "incubation"), objective("p2", "platform")
-    ]}).to_string()).unwrap();
-    let incubation = serde_json::to_value(report(&pool, &path, "org", "p1").await.unwrap()).unwrap();
-    let platform = serde_json::to_value(report(&pool, &path, "org", "p2").await.unwrap()).unwrap();
+    ]}).to_string())?;
+    let incubation = serde_json::to_value(report(&pool, &path, "org", "p1").await?)?;
+    let platform = serde_json::to_value(report(&pool, &path, "org", "p2").await?)?;
     assert_eq!(incubation["goals"].as_array().map(Vec::len), Some(1));
     assert_eq!(incubation["goals"][0]["rustQuality"], json!({
         "domain": "incubation", "keyResults": [
@@ -32,7 +32,8 @@ async fn scoped_goal_reports_apply_the_domain_quality_targets(pool: PgPool) {
     assert_eq!(goal["id"], "p2-goal");
     assert_eq!(goal["keyResults"][0]["targetPercent"], 95.0);
     assert_eq!(goal["rustQuality"]["domain"], "platform");
-    let targets = goal["rustQuality"]["keyResults"].as_array().unwrap();
+    let targets = goal["rustQuality"]["keyResults"].as_array().ok_or("expected JSON array")?;
     assert!(targets.contains(&json!({"metric":"Changed-code mutation score", "target":"At least 90% caught"})));
     assert!(targets.contains(&json!({"metric":"Public Rust API", "target":"Zero unplanned breaking changes"})));
+    Ok(())
 }

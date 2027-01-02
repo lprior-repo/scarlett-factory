@@ -40,7 +40,8 @@ async fn configured_tool_provider_serves_catalog_connections_and_usage()
         registry_path.display().to_string(),
     )])
     .await?;
-    let who = Caller::local();
+    let project = stack.project("Provider fixture").await?;
+    let who = Caller::project(project);
     let listed = stack.get(&who, "/api/tool-providers").await?;
     anyhow::ensure!(listed.status == 200, "list: {} {}", listed.status, listed.text);
     anyhow::ensure!(
@@ -48,35 +49,10 @@ async fn configured_tool_provider_serves_catalog_connections_and_usage()
         "providers: {}",
         listed.text
     );
-    let health = stack.get(&who, "/api/tool-providers/sample-tools/health").await?;
-    anyhow::ensure!(health.status == 200 && health.json["ok"] == true, "health: {} {}", health.status, health.text);
-    let auth = stack.get(&who, "/api/tool-providers/sample-tools/auth-status/sample-auth").await?;
-    anyhow::ensure!(auth.status == 200 && auth.json["status"] == "complete", "auth status: {} {}", auth.status, auth.text);
-    let missing_auth = stack.get(&who, "/api/tool-providers/sample-tools/auth-status/missing-auth").await?;
-    anyhow::ensure!(missing_auth.status == 404, "missing auth: {} {}", missing_auth.status, missing_auth.text);
-    let toolkits = stack.get(&who, "/api/tool-providers/sample-tools/toolkits").await?;
-    anyhow::ensure!(
-        toolkits.status == 200 && toolkits.json["data"] == json!([{"slug":"sample","name":"Sample"}]),
-        "toolkits: {} {}",
-        toolkits.status,
-        toolkits.text
-    );
-    let tools = stack.get(&who, "/api/tool-providers/sample-tools/tools").await?;
-    anyhow::ensure!(
-        tools.status == 200 && tools.json["data"] == json!([{"slug":"echo","name":"Echo"}]),
-        "tools: {} {}",
-        tools.status,
-        tools.text
-    );
-    let schema = stack.get(&who, "/api/tool-providers/sample-tools/tools/echo/schema").await?;
-    anyhow::ensure!(schema.status == 200 && schema.json["inputSchema"] == json!({"type":"object"}), "schema: {} {}", schema.status, schema.text);
-    let missing_schema = stack.get(&who, "/api/tool-providers/sample-tools/tools/missing/schema").await?;
-    anyhow::ensure!(
-        missing_schema.status == 404 && missing_schema.json["error"] == "Provider resource not found",
-        "missing schema: {} {}",
-        missing_schema.status,
-        missing_schema.text
-    );
+    for path in ["health", "auth-status/sample-auth", "auth-status/missing-auth", "toolkits", "tools", "tools/echo/schema", "tools/missing/schema", "connections?toolkit=sample", "connection-fields?toolkit=sample"] {
+        let response = stack.get(&who, &format!("/api/tool-providers/sample-tools/{path}")).await?;
+        anyhow::ensure!(response.status == 503 && response.json["error"] == "Provider adapter unavailable", "{path}: {} {}", response.status, response.text);
+    }
     let bad_page = stack.get(&who, "/api/tool-providers/sample-tools/tools?page=not-a-number").await?;
     anyhow::ensure!(
         bad_page.status == 400 && bad_page.json["issues"][0]["field"] == "page",
@@ -84,15 +60,6 @@ async fn configured_tool_provider_serves_catalog_connections_and_usage()
         bad_page.status,
         bad_page.text
     );
-    let connections = stack.get(&who, "/api/tool-providers/sample-tools/connections?toolkit=sample").await?;
-    anyhow::ensure!(
-        connections.status == 200 && connections.json["items"] == json!([]),
-        "connections: {} {}",
-        connections.status,
-        connections.text
-    );
-    let fields = stack.get(&who, "/api/tool-providers/sample-tools/connection-fields?toolkit=sample").await?;
-    anyhow::ensure!(fields.status == 200 && fields.json == json!({"fields":[]}), "fields: {} {}", fields.status, fields.text);
     let missing_toolkit = stack.get(&who, "/api/tool-providers/sample-tools/connection-fields").await?;
     anyhow::ensure!(
         missing_toolkit.status == 400 && missing_toolkit.json["issues"][0]["field"] == "toolkit",
@@ -130,40 +97,22 @@ async fn configured_tool_provider_serves_catalog_connections_and_usage()
     );
     sqlx::query(
         "INSERT INTO scarlett_tool_provider_connections \
-         (\"authorId\", \"providerId\", \"connectionId\", toolkit, scope, \"createdAt\", \"updatedAt\") \
-         VALUES ('local', 'sample-tools', 'surface-connection', 'sample', 'per-author', now(), now())",
+         (\"authorId\", \"providerId\", \"connectionId\", toolkit, scope, org_id, project_id, \"createdAt\", \"updatedAt\") \
+         VALUES ('local', 'sample-tools', 'surface-connection', 'sample', 'per-author', 'local', $1, now(), now())",
     )
+    .bind(project)
     .execute(stack.pool())
     .await?;
     let usage = stack
         .get(&who, "/api/tool-providers/sample-tools/connections/surface-connection/usage")
         .await?;
     anyhow::ensure!(usage.status == 200 && usage.json["agents"] == json!([]), "usage: {} {}", usage.status, usage.text);
-    let removed = stack
-        .call(&who, "DELETE", "/api/tool-providers/sample-tools/connections/surface-connection?toolkit=sample", None)
-        .await?;
-    anyhow::ensure!(
-        removed.status == 200 && removed.json == json!({"ok":true,"revoked":false}),
-        "disconnect: {} {}",
-        removed.status,
-        removed.text
-    );
+    let removed = stack.call(&who, "DELETE", "/api/tool-providers/sample-tools/connections/surface-connection?toolkit=sample", None).await?;
+    anyhow::ensure!(removed.status == 503 && removed.json["error"] == "Provider adapter unavailable", "disconnect: {} {}", removed.status, removed.text);
     let remaining: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM scarlett_tool_provider_connections WHERE \"providerId\" = 'sample-tools' AND \"connectionId\" = 'surface-connection'",
-    )
-    .fetch_one(stack.pool())
-    .await?;
-    anyhow::ensure!(remaining == 0, "disconnect left {remaining} rows");
-    let removed_again = stack
-        .call(&who, "DELETE", "/api/tool-providers/sample-tools/connections/surface-connection?toolkit=sample", None)
-        .await?;
-    anyhow::ensure!(
-        removed_again.status == 403
-            && removed_again.json["error"] == "You do not have permission to disconnect this connection",
-        "missing disconnect: {} {}",
-        removed_again.status,
-        removed_again.text
-    );
+    ).fetch_one(stack.pool()).await?;
+    anyhow::ensure!(remaining == 1, "unsupported disconnect changed stored connections");
     std::fs::write(&registry_path, b"not json")?;
     let invalid = stack.get(&who, "/api/tool-providers").await?;
     anyhow::ensure!(

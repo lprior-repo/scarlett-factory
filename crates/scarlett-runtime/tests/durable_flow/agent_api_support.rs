@@ -172,7 +172,7 @@ pub async fn lapse(pool: &PgPool) -> Result<(), sqlx::Error> {
     sqlx::query("UPDATE flow.shard SET lease_until = clock_timestamp() - interval '1 second'")
         .execute(pool)
         .await?;
-    sqlx::query("UPDATE flow.step SET claim_until = clock_timestamp() - interval '1 second' WHERE state = 'running'")
+    sqlx::query("UPDATE flow.step SET claim_until = clock_timestamp() - interval '1 second' WHERE state = 'running' AND claim_until IS NOT NULL")
         .execute(pool)
         .await?;
     Ok(())

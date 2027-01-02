@@ -20,10 +20,18 @@ const AUTOMATION_ACTORS: [&str; 5] = [
 
 type People<'a> = IndexMap<String, (&'a str, &'static str)>;
 
+#[derive(Clone, Debug, thiserror::Error)]
+pub(super) enum SnapshotError {
+    #[error(transparent)]
+    Js(#[from] JsFault),
+    #[error("could not load en-US collation data: {0}")]
+    Collation(String),
+}
+
 pub(super) fn snapshot<'a>(
     cards: impl IntoIterator<Item = &'a Value>,
-) -> Result<Arc<Snapshot>, JsFault> {
-    let collation = collation();
+) -> Result<Arc<Snapshot>, SnapshotError> {
+    let collation = collation()?;
     let mut labels = IndexSet::new();
     let mut people = People::new();
     let mut actors = Vec::new();
@@ -75,12 +83,12 @@ pub(super) fn snapshot<'a>(
     Ok(Arc::new(http_snapshot::hashed_snapshot(out)))
 }
 
-fn collation() -> &'static CollatorBorrowed<'static> {
-    static COLLATOR: LazyLock<CollatorBorrowed<'static>> = LazyLock::new(|| {
+fn collation() -> Result<&'static CollatorBorrowed<'static>, SnapshotError> {
+    static COLLATOR: LazyLock<Result<CollatorBorrowed<'static>, SnapshotError>> = LazyLock::new(|| {
         Collator::try_new(locale!("en-US").into(), Default::default())
-            .expect("en-US collation data is compiled into icu_collator")
+            .map_err(|error| SnapshotError::Collation(error.to_string()))
     });
-    &COLLATOR
+    COLLATOR.as_ref().map_err(Clone::clone)
 }
 
 fn card_options<'a>(

@@ -923,7 +923,7 @@ async fn project_isolation_foreign_run_returns_404() {
     parts.extensions.insert(Principal::new(
         "local",
         "user",
-        vec![test_project_id()],
+        vec![test_project_id(), uuid::Uuid::from_u128(2)],
         Some(test_project_id()),
         crate::units::contract::PrincipalKind::Session {
             credential_id: uuid::Uuid::from_u128(3),

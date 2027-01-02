@@ -13,8 +13,8 @@ pub(crate) async fn metric_percent(
 ) -> Result<Option<f64>, GoalReadError> {
     if from >= to { return Ok(None); }
     match metric {
-        Metric::RunSuccess => Ok(finished_runs(pool, org_id, project_id, from, Some(to), Some(objective_id)).await?.success_percent()),
-        Metric::CardsPublishedUnaided => Ok(objective_card_publishes(pool, org_id, project_id, from, Some(to), Some(objective_id)).await?.unaided_percent()),
+        Metric::RunSuccess => Ok(finished_runs(pool, org_id, project_id, from, Some(to), Some(objective_id)).await?.0.success_percent()),
+        Metric::CardsPublishedUnaided => Ok(objective_card_publishes(pool, org_id, project_id, from, Some(to), Some(objective_id)).await?.0.unaided_percent()),
         Metric::HumanJudgment => Ok(None),
     }
 }

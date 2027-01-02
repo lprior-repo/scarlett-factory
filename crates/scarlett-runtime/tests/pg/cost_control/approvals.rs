@@ -58,10 +58,18 @@ async fn exhausted_goal_budget_requests_owner_and_blocks_linked_work() -> TestRe
         schema(&pool).await?;
         let project = id(1);
         seed_project(&pool, 1).await?;
-        sqlx::query("INSERT INTO factory_board_items VALUES ($1,$2,'item','{\"objectiveId\":\"goal-a\"}')")
+        sqlx::query("INSERT INTO factory_board_items (org_id,factory_project_id,work_item_id,metadata)
+                     SELECT $1,$2,item,jsonb_build_object('objectiveId','goal-a','flowItem','feature','planType','planned')
+                     FROM unnest(ARRAY['item','peer','scheduled','automatic']) AS items(item)")
             .bind(work_item_funding::ORG).bind(project.to_string()).execute(&pool).await?;
         let mut tx = pool.begin().await?;
         create_budget(&mut tx, work_item_funding::ORG, project, &BudgetInput { id: id(2), owner_id: OWNER.into(), goal_id: Some("goal-a".into()), tier: "mid".into(), unit: "microUsd".into(), period: "daily".into(), limit_amount: GRANT / 2 }, Timestamp::now()).await?;
+        tx.commit().await?;
+        let mut tx = pool.begin().await?;
+        let org = work_item_funding::ORG;
+        let key = project.to_string();
+        let revision = scarlett_runtime::adapters::work_plan_admission::admit(&mut tx, org, &key, "item").await?;
+        assert!(revision.is_some());
         tx.commit().await?;
         let identity = start(&pool, 10, project, "item", 500).await?;
         let mut tx = pool.begin().await?;
@@ -73,11 +81,48 @@ async fn exhausted_goal_budget_requests_owner_and_blocks_linked_work() -> TestRe
         assert_eq!(state, ("needs_owner".into(), approval.approval_id, "item".into()));
         assert_eq!(approval.spent, Some(0));
         let mut tx = pool.begin().await?;
-        let admitted = scarlett_runtime::adapters::work_plan_admission::admit(&mut tx, work_item_funding::ORG, &project.to_string(), "item").await?;
-        assert!(admitted.is_none());
-        tx.rollback().await?;
+        let admitted = scarlett_runtime::adapters::work_plan_admission::admit(&mut tx, org, &key, "item").await?;
+        assert_eq!(admitted, revision);
+        assert!(scarlett_runtime::adapters::work_plan_admission::admit(&mut tx, org, &key, "peer").await?.is_none());
+        tx.commit().await?;
+        for origin in ["scheduled", "automatic"] {
+            blocked_decision(&pool, org, &key, origin).await?;
+        }
+        fail_for_approval(&pool, &identity).await?;
+        approve(&pool, project, &approval, "goal-owner").await?;
+        lease_again(&pool, &identity).await?;
+        let mut retry = identity;
+        retry.claim_generation += 1;
+        let mut tx = pool.begin().await?;
+        let outcome = authorize_or_request_dispatch_in(&mut tx, &retry, context(project, Uuid::nil(), Timestamp::now())).await?;
+        assert!(matches!(outcome, DispatchAuthorization::Authorized));
+        tx.commit().await?;
+        let resumed: (String, bool, i64) = sqlx::query_as(
+            "SELECT s.status,a.consumed_at IS NOT NULL,g.remaining FROM factory_goal_budget_states s
+             JOIN factory_cost_approvals a ON a.id=s.approval_id
+             JOIN factory_cost_attempt_grants g ON g.pending_start_id=a.pending_start_id AND g.budget_id=a.budget_id
+             WHERE s.approval_id=$1",
+        ).bind(approval.approval_id).fetch_one(&pool).await?;
+        assert_eq!(resumed, ("active".into(), true, GRANT));
         Ok(())
     }).await
+}
+
+async fn blocked_decision(pool: &PgPool, org: &str, project: &str, item: &str) -> TestResult {
+    use scarlett_runtime::adapters::work_plan_admission::{Decision, insert};
+    let mut tx = pool.begin().await?;
+    let id = insert(&mut tx, Decision {
+        org, project, evaluation: "evaluation", work_item: Some(item), identity: item,
+        source: Some(item), chain: &serde_json::json!([]), actor: None,
+        decision: &serde_json::json!({"type":"invokeSkill","role":"work","skillName":"factory-build"}),
+        status: "pending", now: now_dt(), completed: false,
+    }).await?;
+    tx.commit().await?;
+    let stored: (String, Option<String>) = sqlx::query_as(
+        "SELECT status,plan_revision FROM factory_deferred_decisions WHERE id=$1::uuid",
+    ).bind(id).fetch_one(pool).await?;
+    assert_eq!(stored, ("failed".into(), None));
+    Ok(())
 }
 
 #[tokio::test]

@@ -431,6 +431,8 @@ async fn revoked_access_stops_the_stream_with_a_non_retryable_end() {
         following.next().await,
         Err(FollowEnd::Access(GuardError::Revoked))
     );
+    assert_eq!(following.resume_after(), 1);
+    assert_eq!(following.next().await, Ok(None));
     assert!(!FollowEnd::Access(GuardError::Revoked).retryable());
     assert!(FollowEnd::Access(GuardError::Unavailable).retryable());
     assert!(checks.load(Ordering::SeqCst) >= 2);

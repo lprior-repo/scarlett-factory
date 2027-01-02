@@ -17,7 +17,7 @@ use scarlett_schedules::http::HttpState;
 use scarlett_schedules::ports::{
     Clock, Fire, FireOutcome, Ids, PortError, Principal, PrincipalPort, ProjectResolver,
     ProjectScope, Projects, Scheduler, SystemClock, TargetAccess, TargetCatalog, TaskEvents,
-    TaskStreamFilter,
+    TaskStreamFilter, CLAIM_LIMIT, RECOVERY_LEASE_MS,
 };
 use scarlett_schedules::postgres::{PostgresStore, PostgresTaskRunner};
 use scarlett_schedules::service::ScheduleService;
@@ -34,7 +34,7 @@ use super::super::workflows::{
 };
 use super::super::contract::agent_api::stored_scope::StoredScope;
 use super::super::contract::{ApiPrincipal, PrincipalKind, ProjectScope as VerifiedProjectScope};
-use super::{ProjectReads, native_json};
+use super::super::{ProjectReads, native_json};
 
 const CROSS_PROCESS_RECHECK: Duration = Duration::from_secs(5);
 const DISPATCH_DEADLINE: Duration = Duration::from_secs(30);
@@ -109,7 +109,7 @@ fn http_state(projects: &ProjectReads, dispatch: ScheduleDispatch) -> HttpState 
         projects: Arc::new(ProductionProjectResolver {
             pool: projects.pool.clone(),
         }),
-        principals: Arc::new(LocalPrincipal),
+        principals: Arc::new(SchedulePrincipal),
     }
 }
 
@@ -121,21 +121,29 @@ pub(in crate::units) fn service(projects: &ProjectReads) -> Arc<ScheduleService>
 // Principal / project resolution
 // ---------------------------------------------------------------------------
 
-/// The local single-tenant deployment authenticates as the loopback user and grants
-/// every MA18 permission; project membership is enforced by `ProductionProjectResolver`
-/// against `projects` rather than by trusting client-supplied headers.
-struct LocalPrincipal;
+struct SchedulePrincipal;
 
-impl PrincipalPort for LocalPrincipal {
+const SCHEDULE_SCOPES: [&str; 2] = ["schedules:*", "background-tasks:*"];
+
+impl PrincipalPort for SchedulePrincipal {
     fn from_request(request: &Request) -> Result<Principal, PortError> {
         let auth = resolve_request_auth(request)
             .map_err(|_| PortError::Forbidden("unauthorized".to_owned()))?;
+        let projects = match request.extensions().get::<ApiPrincipal>() {
+            Some(principal) if principal.require_user().is_err() => {
+                return Err(PortError::Forbidden("Workers cannot manage schedules".to_owned()));
+            }
+            Some(principal) if !matches!(principal.kind(), PrincipalKind::Local) => {
+                Projects::Only(principal.projects().iter().map(ToString::to_string).collect())
+            }
+            _ => Projects::Any,
+        };
         Ok(Principal {
             org: auth.org_id,
             user: auth.user_id,
-            projects: Projects::Any,
-            scopes: vec!["*".to_owned()],
-            admin: true,
+            projects,
+            scopes: SCHEDULE_SCOPES.map(str::to_owned).into(),
+            admin: false,
             resource_id: None,
         })
     }
@@ -206,16 +214,24 @@ impl TargetCatalog for ProductionCatalog {
         kind: TargetKind,
         id: &str,
     ) -> Result<(), PortError> {
-        if self
-            .authorize(scope, principal, kind, id, TargetAccess::Execute)
-            .await?
-        {
-            Ok(())
-        } else {
-            Err(PortError::TargetNotFound(
-                "Schedule target not found".to_owned(),
-            ))
+        if !self.authorize(scope, principal, kind, id, TargetAccess::Execute).await? {
+            return Err(PortError::TargetNotFound("Schedule target not found".to_owned()));
         }
+        if kind != TargetKind::Agent || agent_is_registered(id) {
+            return Ok(());
+        }
+        use super::super::stored_agents::{resolve_in, tool_policy::{ToolPolicy, ToolSupport}};
+        let stored = StoredScope::new(scope.org.clone(), scope.project, principal.user.as_str());
+        let config = resolve_in(&self.pool, &stored, id, "published", None).await
+            .map_err(|error| PortError::Internal(error.to_string()))?
+            .filter(|config| config["status"] == "published")
+            .ok_or_else(|| PortError::TargetNotFound("Schedule target not found".to_owned()))?;
+        if !config["resolvedVersionId"].as_str().is_some_and(|version| !version.is_empty()) {
+            return Err(PortError::Unsupported("Unsupported native generation option: published agent version".to_owned()));
+        }
+        ToolPolicy::resolve(&config, ToolSupport::NativeListings)
+            .map_err(|field| PortError::Unsupported(format!("Unsupported native generation option: {field}")))?;
+        Ok(())
     }
 
     async fn authorize(
@@ -226,7 +242,7 @@ impl TargetCatalog for ProductionCatalog {
         id: &str,
         access: TargetAccess,
     ) -> Result<bool, PortError> {
-        if kind == TargetKind::Report { return Ok(matches!(id, "daily" | "weekly")); }
+        if kind == TargetKind::Report { return Ok(matches!(id, "hourly" | "daily" | "weekly" | "monthly" | "quarterly")); }
         if match kind {
             TargetKind::Workflow => workflow_is_registered(id),
             TargetKind::Agent => agent_is_registered(id),
@@ -264,11 +280,6 @@ impl TargetCatalog for ProductionCatalog {
         let visibility: Option<String> = row
             .try_get("visibility")
             .map_err(|error| PortError::Internal(error.to_string()))?;
-        if matches!(kind, TargetKind::Agent) {
-            return Ok(author.is_none()
-                || visibility.as_deref() == Some("public")
-                || author.as_deref() == Some(principal.user.as_str()));
-        }
         Ok(author.is_none()
             || visibility.as_deref() == Some("public")
             || author.as_deref() == Some(principal.user.as_str())
@@ -322,11 +333,18 @@ impl Scheduler for ProductionScheduler {
         schedule: &Schedule,
         fire: &Fire,
     ) -> Result<FireOutcome, PortError> {
+        let Some(owner) = schedule.owner.as_deref() else {
+            return Ok(failed_fire("Schedule needs an owner"));
+        };
+        let Some(principal) = active_schedule_owner(&self.projects.pool, scope, owner).await? else {
+            return Ok(failed_fire("Scheduled owner no longer has access to the project"));
+        };
         match &schedule.target {
             Target::Workflow(target) => fire_workflow(&self.projects, schedule, target, fire).await,
             Target::Agent(target) => fire_agent(
                 &self.projects,
                 scope,
+                principal,
                 target,
                 fire,
                 #[cfg(test)]
@@ -335,6 +353,32 @@ impl Scheduler for ProductionScheduler {
             Target::Report(kind) => fire_report(&self.projects, scope, kind, fire).await,
         }
     }
+}
+
+async fn active_schedule_owner(pool: &PgPool, scope: &ProjectScope, owner: &str) -> Result<Option<ApiPrincipal>, PortError> {
+    let project_owner: Option<String> = sqlx::query_scalar("SELECT created_by FROM projects WHERE org_id = $1 AND id = $2")
+        .bind(&scope.org).bind(scope.project).fetch_optional(pool).await
+        .map_err(|error| PortError::Internal(error.to_string()))?;
+    let Some(project_owner) = project_owner else { return Ok(None); };
+    if scope.org == "local" && owner == "local" && project_owner == "local" {
+        return Ok(Some(ApiPrincipal::local(vec![scope.project], Some(scope.project))));
+    }
+    let id: Option<uuid::Uuid> = sqlx::query_scalar(
+        "SELECT id FROM scarlett_api_credentials WHERE org_id = $1 AND user_id = $2
+         AND $3 = ANY(project_ids) AND kind IN ('session', 'token') AND revoked_at IS NULL
+         AND expires_at > now() ORDER BY expires_at DESC, id LIMIT 1",
+    ).bind(&scope.org).bind(owner).bind(scope.project).fetch_optional(pool).await
+        .map_err(|error| PortError::Internal(error.to_string()))?;
+    let Some(id) = id else { return Ok(None); };
+    let principal = crate::units::contract::principal::CredentialStore::new(pool.clone())
+        .reauthorize(id, jiff::Timestamp::now()).await;
+    Ok(principal.ok().filter(|principal| principal.org_id() == scope.org
+        && principal.user_id() == owner && principal.allows_project(scope.project)
+        && principal.require_user().is_ok()))
+}
+
+fn failed_fire(reason: &str) -> FireOutcome {
+    FireOutcome { run_id: None, outcome: TriggerOutcome::Failed, error: Some(reason.to_owned()) }
 }
 
 async fn fire_report(projects: &ProjectReads, scope: &ProjectScope, kind: &str, fire: &Fire) -> Result<FireOutcome, PortError> {
@@ -459,6 +503,7 @@ async fn existing_workflow_outcome(
 async fn fire_agent(
     projects: &ProjectReads,
     scope: &ProjectScope,
+    principal: ApiPrincipal,
     target: &AgentTarget,
     fire: &Fire,
     #[cfg(test)] endpoint: Option<&generate::ProviderEndpointOverride>,
@@ -475,23 +520,14 @@ async fn fire_agent(
             error: Some("Invalid scheduled agent ID".to_owned()),
         });
     }
-    if !agent_is_registered(&target.agent_id) {
-        let available: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM public.scarlett_agents WHERE id=$1 AND org_id=$2 AND project_id=$3 AND status='published' AND (visibility='public' OR \"authorId\"='local' OR \"authorId\" IS NULL))",
-        )
-        .bind(&target.agent_id)
-        .bind(&scope.org)
-        .bind(scope.project)
-        .fetch_one(&projects.pool)
-        .await
-        .map_err(|error| PortError::Internal(error.to_string()))?;
-        if !available {
-            return Ok(FireOutcome {
-                run_id: None,
-                outcome: TriggerOutcome::Failed,
-                error: Some("Scheduled agent is no longer available to its owner".to_owned()),
-            });
-        }
+    let owner = principal.user_id();
+    let owner_permissions = Principal {
+        org: scope.org.clone(), user: owner.to_owned(), projects: Projects::Any,
+        scopes: Vec::new(), admin: false, resource_id: None,
+    };
+    let catalog = ProductionCatalog { pool: projects.pool.clone() };
+    if !catalog.authorize(scope, &owner_permissions, TargetKind::Agent, &target.agent_id, TargetAccess::Execute).await? {
+        return Ok(failed_fire("Scheduled agent is no longer available to its owner"));
     }
     let mut input = serde_json::json!({
         "messages": target.prompt,
@@ -511,16 +547,9 @@ async fn fire_agent(
     request
         .extensions_mut()
         .insert(VerifiedProjectScope::new(scope.org.clone(), scope.project));
-    request.extensions_mut().insert(ApiPrincipal::new(
-        scope.org.clone(),
-        "local",
-        vec![scope.project],
-        Some(scope.project),
-        PrincipalKind::Local,
-    ));
-    request
-        .extensions_mut()
-        .insert(StoredScope::new(scope.org.clone(), scope.project, "local"));
+    let stored_scope = StoredScope::new(scope.org.clone(), scope.project, owner);
+    request.extensions_mut().insert(principal);
+    request.extensions_mut().insert(stored_scope);
     #[cfg(test)]
     if let Some(endpoint) = endpoint {
         request.extensions_mut().insert(endpoint.clone());
@@ -571,8 +600,24 @@ fn agent_result(value: &Value, claim_id: &str) -> FireOutcome {
 }
 
 #[cfg(test)]
-#[path = "schedules-project-result-tests.rs"]
-mod result_tests;
+mod result_tests {
+    use super::{TriggerOutcome, agent_result};
+    use serde_json::json;
+
+    #[test]
+    fn agent_error_with_partial_text_is_not_recorded_as_success() {
+        let failed = agent_result(&json!({
+            "runId": "claim-1", "text": "partial response", "finishReason": "error"
+        }), "claim-1");
+        assert_eq!(failed.outcome, TriggerOutcome::Failed);
+        assert!(failed.run_id.is_none());
+        let completed = agent_result(&json!({
+            "runId": "claim-1", "text": "complete response", "finishReason": "stop"
+        }), "claim-1");
+        assert_eq!(completed.outcome, TriggerOutcome::Succeeded);
+        assert_eq!(completed.run_id.as_deref(), Some("claim-1"));
+    }
+}
 
 // ---------------------------------------------------------------------------
 // IDs
@@ -622,8 +667,6 @@ pub(super) async fn run_due(
 enum DispatchError {
     #[error(transparent)]
     Store(#[from] sqlx::Error),
-    #[error("scoped schedule dispatch failed: {0}")]
-    Service(String),
     #[error("scoped schedule dispatch exceeded its deadline")]
     Deadline,
 }
@@ -633,6 +676,12 @@ async fn attempt(
     pool: &PgPool,
     fires: &Arc<tokio::sync::Mutex<tokio::task::JoinSet<()>>>,
 ) -> Result<PumpOutcome, DispatchError> {
+    let mut fired = fires.lock().await;
+    while let Some(result) = fired.try_join_next() {
+        if let Err(error) = result {
+            tracing::error!(%error, "Supervised schedule fire task failed");
+        }
+    }
     let scopes = tokio::time::timeout(DISPATCH_DEADLINE, due_scopes(pool))
         .await
         .map_err(|_| DispatchError::Deadline)??;
@@ -649,16 +698,15 @@ async fn attempt(
     }
     let mut dispatched = 0usize;
     for scope in scopes {
-        let pending = tokio::time::timeout(DISPATCH_DEADLINE, service.claim_next(&scope, None))
-            .await
-            .map_err(|_| DispatchError::Deadline)?
-            .map_err(|error| DispatchError::Service(format!("{error:?}")))?;
-        let Some(pending) = pending else {
+        if fired.len() >= CLAIM_LIMIT as usize {
+            break;
+        }
+        let Some(pending) = claim_for_worker(service, &scope).await else {
             continue;
         };
         dispatched += 1;
         let service = Arc::clone(service);
-        fires.lock().await.spawn(async move {
+        fired.spawn(async move {
             if let Err(error) = service.execute_pending(&scope, pending).await {
                 tracing::error!(?error, "Supervised schedule fire settlement failed");
             }
@@ -671,16 +719,34 @@ async fn attempt(
     })
 }
 
+async fn claim_for_worker(
+    service: &ScheduleService,
+    scope: &ProjectScope,
+) -> Option<scarlett_schedules::PendingFire> {
+    match tokio::time::timeout(DISPATCH_DEADLINE, service.claim_next(scope, None)).await {
+        Ok(Ok(pending)) => pending,
+        Ok(Err(error)) => {
+            tracing::warn!(project = %scope.project, %error, "Could not claim a schedule trigger");
+            None
+        }
+        Err(error) => {
+            tracing::warn!(project = %scope.project, %error, "Schedule trigger claim timed out");
+            None
+        }
+    }
+}
+
 async fn due_scopes(pool: &PgPool) -> Result<Vec<ProjectScope>, sqlx::Error> {
     let rows: Vec<(String, uuid::Uuid)> = sqlx::query_as(
         "SELECT org_id, project_id FROM public.scarlett_schedules \
-         WHERE org_id IS NOT NULL AND project_id IS NOT NULL AND status = 'active' \
+         WHERE org_id IS NOT NULL AND project_id IS NOT NULL AND owner_user_id IS NOT NULL AND status = 'active' \
          AND next_fire_at <= (extract(epoch FROM transaction_timestamp()) * 1000)::bigint \
-         UNION SELECT org_id, project_id FROM public.scarlett_schedule_triggers \
-         WHERE org_id IS NOT NULL AND project_id IS NOT NULL AND (outcome = 'pending' \
-         OR (outcome = 'running' AND actual_fire_at + 180000 <= \
-         (extract(epoch FROM transaction_timestamp()) * 1000)::bigint))",
+         UNION SELECT t.org_id, t.project_id FROM public.scarlett_schedule_triggers t \
+         WHERE t.org_id IS NOT NULL AND t.project_id IS NOT NULL AND t.owner_user_id IS NOT NULL \
+         AND (t.outcome = 'pending' OR (t.outcome = 'running' AND t.actual_fire_at <= \
+         (extract(epoch FROM transaction_timestamp()) * 1000)::bigint - $1))",
     )
+    .bind(RECOVERY_LEASE_MS)
     .fetch_all(pool)
     .await?;
     Ok(rows
@@ -692,12 +758,13 @@ async fn due_scopes(pool: &PgPool) -> Result<Vec<ProjectScope>, sqlx::Error> {
 async fn earliest_due(pool: &PgPool) -> Result<Option<i64>, sqlx::Error> {
     sqlx::query_scalar::<_, Option<i64>>(
         "SELECT MIN(due) FROM (SELECT next_fire_at AS due FROM public.scarlett_schedules \
-         WHERE org_id IS NOT NULL AND project_id IS NOT NULL AND status = 'active' \
+         WHERE org_id IS NOT NULL AND project_id IS NOT NULL AND owner_user_id IS NOT NULL AND status = 'active' \
          UNION ALL SELECT CASE WHEN outcome = 'pending' THEN actual_fire_at \
-         ELSE actual_fire_at + 180000 END FROM public.scarlett_schedule_triggers \
-         WHERE org_id IS NOT NULL AND project_id IS NOT NULL \
+         ELSE actual_fire_at + $1 END FROM public.scarlett_schedule_triggers t \
+         WHERE t.org_id IS NOT NULL AND t.project_id IS NOT NULL AND t.owner_user_id IS NOT NULL \
          AND outcome IN ('pending','running')) pending",
     )
+    .bind(RECOVERY_LEASE_MS)
     .fetch_one(pool)
     .await
 }

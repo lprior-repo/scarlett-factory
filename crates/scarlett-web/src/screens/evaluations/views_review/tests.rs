@@ -47,11 +47,11 @@ fn tag_filter_supports_all_untagged_and_named_tags() {
 #[test]
 fn tag_options_are_most_used_first_with_alphabetical_ties() {
     let items = vec![
-        item("r1", REVIEW_STATUS, &["beta", "alpha"]),
-        item("r2", REVIEW_STATUS, &["beta"]),
-        item("r3", REVIEW_STATUS, &["alpha"]),
+        item("r1", REVIEW_STATUS, &["beta", "alpha", "zeta"]),
+        item("r2", REVIEW_STATUS, &["beta", "zeta"]),
+        item("r3", REVIEW_STATUS, &["alpha", "zeta"]),
     ];
-    assert_eq!(tag_options(&items), ["beta", "alpha"]);
+    assert_eq!(tag_options(&items), ["zeta", "alpha", "beta"]);
 }
 
 #[test]

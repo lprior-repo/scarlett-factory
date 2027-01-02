@@ -208,7 +208,9 @@ async fn agent_chats_streams_approves_a_tool_and_resumes_after_restart() -> anyh
     stack
         .provider()
         .script([Reply::text("approved and finished")]);
-    let approval = json!({"runId":run_id,"toolCallId":tool_call});
+    let binding = again.json.pointer("/runs/0/toolCalls/0/approvalBinding")
+        .ok_or_else(|| anyhow::anyhow!("missing binding after restart: {}", again.text))?;
+    let approval = json!({"runId":run_id,"toolCallId":tool_call,"approvalBinding":binding});
     let foreign = stack
         .post(
             &stranger,

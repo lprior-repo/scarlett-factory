@@ -6,7 +6,7 @@ use futures::{Stream, StreamExt, stream};
 use rig_agent::agent::{
     AgentBuilder, AgentHook, DispatchAction, DispatchEvent, HookAction, HookContext,
     InvalidToolCallAction, InvalidToolCallContext, InvalidToolCallReason, ModelTurnFinished,
-    RetryRequest,
+    MultiTurnStreamItem, RetryRequest,
 };
 use rig_agent::handlers::Handlers;
 use rig_agent::run::PromptError;
@@ -15,6 +15,7 @@ use rig_core::effect::{Answered, EffectKind, FamilyDescriptor, HandlerDescriptor
 use rig_core::error::{ErrorKind, ErrorReport};
 use rig_core::message::{AssistantContent, Origin, ToolCall as RigCall, ToolFunction, ToolName};
 use rig_core::serve::{Dispatch, Reply, Serve};
+use rig_core::tool::feedback::TOOL_NOT_EXECUTED_DUE_TO_INVALID_PEER;
 use rig_core::tool::{DynamicTool, ToolExecutionError, ToolOutput};
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot};
@@ -22,10 +23,15 @@ use tokio::sync::{mpsc, oneshot};
 use super::responses_tool_loop::{Decision, MAX_STEPS, Resolver, ToolCall};
 use crate::turn::FactoryError;
 
-const MAX_CALLS_PER_ROUND: usize = 128;
+pub(super) const MAX_CALLS_PER_ROUND: usize = 128;
 
 type ToolResult = Result<Value, String>;
-type Driver = Pin<Box<dyn Stream<Item = Result<(), PromptError>> + Send>>;
+type Driver = Pin<Box<dyn Stream<Item = Result<DriverEvent, PromptError>> + Send>>;
+
+enum DriverEvent {
+    Progress,
+    Settled,
+}
 
 #[derive(Clone, Debug)]
 pub struct PendingCall {
@@ -77,6 +83,7 @@ pub struct ToolRun {
     batch: Arc<Mutex<Batch>>,
     model: Model,
     available: Arc<str>,
+    settled: bool,
 }
 
 #[derive(Default)]
@@ -84,6 +91,20 @@ struct Batch {
     calls: Vec<PendingCall>,
     results: HashMap<String, ToolResult>,
     dispatch: Option<PendingCall>,
+    skipped: bool,
+}
+
+impl Batch {
+    fn take_results(&mut self, complete: bool) -> Vec<ToolCall> {
+        let mut results = std::mem::take(&mut self.results);
+        let skipped = self.skipped && complete;
+        std::mem::take(&mut self.calls).into_iter().filter_map(|call| {
+            let result = results.remove(&call.call_id).or_else(|| {
+                skipped.then(|| Err(TOOL_NOT_EXECUTED_DUE_TO_INVALID_PEER.to_owned()))
+            })?;
+            Some(call.answer(result))
+        }).collect()
+    }
 }
 
 enum Request {
@@ -210,6 +231,7 @@ impl AgentHook for Hooks {
             return Some(InvalidToolCallAction::stop("Tool round unavailable"));
         };
         batch.results.insert(id.as_str().to_owned(), Err(reason.clone()));
+        batch.skipped = true;
         Some(InvalidToolCallAction::skip(reason))
     }
 }
@@ -272,11 +294,14 @@ impl ToolRun {
             available: Arc::clone(&available),
         }).prompt(prompt).tool_concurrency(1).max_turns(MAX_STEPS + 1 - first_round);
         let driver: Driver = if streaming {
-            Box::pin(runner.stream().map(|event| event.map(|_| ())))
+            Box::pin(runner.stream().map(|event| event.map(|event| match event {
+                MultiTurnStreamItem::FinalResponse(_) => DriverEvent::Settled,
+                _ => DriverEvent::Progress,
+            })))
         } else {
-            Box::pin(stream::once(async move { runner.run().await.map(|_| ()) }))
+            Box::pin(stream::once(async move { runner.run().await.map(|_| DriverEvent::Settled) }))
         };
-        Ok(Self { driver, requests, next: None, batch, model, available })
+        Ok(Self { driver, requests, next: None, batch, model, available, settled: false })
     }
 
     pub async fn round(
@@ -304,12 +329,33 @@ impl ToolRun {
         reply.send(model).map_err(|_| RoundError::Invalid(invalid(closed())))?;
         let continued = self.finish_round(round, resolver).await?;
         let mut batch = self.batch.lock().map_err(|_| RoundError::Invalid(invalid(closed())))?;
-        let mut results = std::mem::take(&mut batch.results);
-        let calls = std::mem::take(&mut batch.calls).into_iter().map(|call| {
-            let result = results.remove(&call.call_id).ok_or_else(|| RoundError::Invalid(invalid(closed())))?;
-            Ok(call.answer(result))
-        }).collect::<Result<_, _>>()?;
+        if !batch.skipped && batch.results.len() != batch.calls.len() {
+            return Err(RoundError::Invalid(invalid(closed())));
+        }
+        let calls = batch.take_results(true);
         Ok(ToolRound { calls, continued })
+    }
+
+    pub(super) fn take_settled_calls(&mut self) -> Vec<ToolCall> {
+        let mut batch = match self.batch.lock() {
+            Ok(batch) => batch,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        batch.take_results(false)
+    }
+
+    pub async fn finish(
+        &mut self,
+        round: usize,
+        text: &str,
+        response: &Value,
+        resolver: &impl Resolver,
+    ) -> Result<(), RoundError> {
+        let terminal = self.round(round, Vec::new(), text, response, resolver).await?;
+        if terminal.continued || !terminal.calls.is_empty() || !self.settled {
+            return Err(RoundError::Invalid(FactoryError::new("Agent tool run did not settle its final response")));
+        }
+        Ok(())
     }
 
     async fn finish_round(&mut self, round: usize, resolver: &impl Resolver) -> Result<bool, RoundError> {
@@ -322,7 +368,7 @@ impl ToolRun {
                 }
                 Some(Request::Admit(reply)) => {
                     let suspended = self.batch.lock().map_err(|_| RoundError::Invalid(invalid(closed())))?
-                        .calls.iter().any(|call| matches!(resolver.decision(round, &call.call_id, &call.name), Decision::Suspend));
+                        .calls.iter().any(|call| matches!(resolver.decision(round, &call.call_id, &call.name, &call.arguments), Decision::Suspend));
                     reply.send(!suspended).map_err(|_| RoundError::Invalid(invalid(closed())))?;
                     if suspended { return Err(RoundError::Suspended); }
                 }
@@ -335,21 +381,26 @@ impl ToolRun {
     }
 
     async fn answer_tool(
-        &self,
+        &mut self,
         round: usize,
         resolver: &impl Resolver,
         call: PendingCall,
         reply: oneshot::Sender<ToolResult>,
     ) -> Result<(), RoundError> {
-        let result = match resolver.decision(round, &call.call_id, &call.name) {
-            Decision::Deny(reason) => Err(reason.to_owned()),
+        let (result, checkpoint) = match resolver.decision(round, &call.call_id, &call.name, &call.arguments) {
+            Decision::Deny(reason) => (Err(reason.to_owned()), false),
             Decision::Suspend => return Err(RoundError::Suspended),
-            Decision::Execute => resolver.resolve_for_call(round, &call.call_id, &call.name, &call.arguments)
-                .await.map_err(RoundError::Resolve)?
-                .unwrap_or_else(|| Err(unknown_tool_message(&call.name, &self.available))),
+            Decision::Execute => match resolver.resolve_for_call(round, &call.call_id, &call.name, &call.arguments)
+                .await.map_err(RoundError::Resolve)? {
+                Some(result) => (result, true),
+                None => (Err(unknown_tool_message(&call.name, &self.available)), false),
+            },
         };
         self.batch.lock().map_err(|_| RoundError::Invalid(invalid(closed())))?
-            .results.insert(call.call_id, result.clone());
+            .results.insert(call.call_id.clone(), result.clone());
+        if checkpoint {
+            resolver.checkpoint_result(round, &call, &result).await.map_err(RoundError::Resolve)?;
+        }
         reply.send(result).map_err(|_| RoundError::Invalid(invalid(closed())))
     }
 
@@ -359,8 +410,11 @@ impl ToolRun {
                 biased;
                 request = self.requests.recv() => return Ok(request),
                 item = self.driver.next() => match item {
-                    Some(Ok(())) => (),
-                    Some(Err(PromptError::MaxTurns { .. })) | None => return Ok(None),
+                    Some(Ok(DriverEvent::Progress)) => (),
+                    Some(Ok(DriverEvent::Settled)) => self.settled = true,
+                    Some(Err(PromptError::MaxTurns { .. })) => return Ok(None),
+                    None if self.settled => return Ok(None),
+                    None => return Err(RoundError::Invalid(FactoryError::new("Agent tool run ended without a final response"))),
                     Some(Err(error)) => return Err(RoundError::Invalid(invalid(error))),
                 }
             }

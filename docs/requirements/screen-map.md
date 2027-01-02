@@ -1,8 +1,8 @@
 # UI ledger rows to screens
 
-Ledger rows are route declarations. Screens follow the counting rule of the UI design: one distinct page component at a non-redirect route; layouts, redirects and drawers do not count. Every difference below is named.
+Ledger rows are route declarations. Screens follow the counting rule of the UI design: one distinct page component at a non-redirect route; layouts, redirects and drawers do not count. Every difference below is named. Counts describe the screen inventory, not shipping or verification status.
 
-## Run API current app (57 ledger rows, 56 screens)
+## Run operations (57 ledger rows, 56 screen targets)
 
 | Rows | Count | Reason |
 |---|---|---|
@@ -18,14 +18,14 @@ Ledger rows are route declarations. Screens follow the counting rule of the UI d
 
 `insights#index`, `profile#index`, `runs/:id#index` and `settings#index` are index routes with their own page components and count as screens.
 
-## Run API v2 (10 rows, 10 screens)
+## Run operations alternate entry points (10 rows, 10 screen targets)
 
 | Difference | Reason |
 |---|---|
 | `#/start/:id` hash route | -1: same start page as `page:start` |
-| Sign-in page | +1: `shell/sign-in-page.tsx` is a screen with no route row |
+| Sign-in page | +1: Sign-in is a separate screen with no route row |
 
-## Agent API playground (101 rows, 69 screens)
+## Agent workspace (101 rows, 69 screen targets)
 
 | Rows | Count | Reason |
 |---|---|---|

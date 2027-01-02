@@ -43,10 +43,14 @@ pub(super) fn active_tool_definitions(
             continue;
         }
         let mut schema: Value = serde_json::from_str(tool.get("inputSchema")?.as_str()?).ok()?;
-        let mut parameters = schema.get_mut("json")?.take();
-        if parameters.get("type").and_then(Value::as_str) != Some("object") {
+        let mut parameters = match schema.get_mut("json") {
+            Some(wrapped) => wrapped.take(),
+            None => schema,
+        };
+        if parameters.get("type").is_some_and(|kind| kind.as_str() != Some("object")) || !parameters.is_object() {
             return None;
         }
+        parameters["type"] = json!("object");
         parameters["$schema"] = json!("http://json-schema.org/draft-07/schema#");
         if parameters.get("required").is_none() {
             parameters["required"] = json!([]);

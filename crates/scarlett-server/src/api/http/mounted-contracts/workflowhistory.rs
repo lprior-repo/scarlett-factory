@@ -46,12 +46,18 @@ async fn mounted_workflow_time_travel_routes_replay_and_persist_processor_output
     )
     .await?;
     assert_eq!(status, StatusCode::OK, "{ack}");
-    assert_eq!(ack, json!({"message":"Workflow run time travel started"}));
+    assert_eq!(ack["message"], "Workflow run time travel started");
+    let fork_id = ack["runId"].as_str().ok_or("missing time-travel fork ID")?;
+    uuid::Uuid::parse_str(fork_id)?;
+    assert_ne!(fork_id, run_id);
+    let (status, source) = send(&router, Method::GET, &format!("{ROOT}/runs/{run_id}"), None).await?;
+    assert_eq!(status, StatusCode::OK, "{source}");
+    assert_eq!(source, started);
     let acknowledged_path: Value = sqlx::query_scalar(
         "SELECT header -> 'stepExecutionPath' FROM public.scarlett_workflow_runs WHERE workflow_name = $1 AND run_id = $2",
     )
     .bind(WORKFLOW)
-    .bind(run_id)
+    .bind(fork_id)
     .fetch_one(&fx.pool)
     .await?;
     assert_eq!(
@@ -59,7 +65,8 @@ async fn mounted_workflow_time_travel_routes_replay_and_persist_processor_output
         json!(["processor:cyber-refusal-handler", REPLY])
     );
     let (status, detail) =
-        send(&router, Method::GET, &format!("{ROOT}/runs/{run_id}"), None).await?;
+        send(&router, Method::GET, &format!("{ROOT}/runs/{fork_id}"), None).await?;
+    assert_eq!(detail["runId"], fork_id);
     assert_eq!(status, StatusCode::OK, "{detail}");
     assert_eq!(detail["status"], "success");
     assert_eq!(detail["result"]["stepNumber"], 37);

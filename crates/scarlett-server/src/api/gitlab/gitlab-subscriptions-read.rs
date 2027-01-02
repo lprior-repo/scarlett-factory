@@ -6,11 +6,10 @@ use chrono::{SecondsFormat, Utc};
 use serde_json::{Value, json};
 use sqlx::{FromRow, PgPool};
 
-use super::super::request_auth::resolve_request_auth;
 use super::super::{Original, ProjectReads};
 use super::result::StatusResponse;
 use super::subscriptions_result::project_subscriptions;
-use super::{error, respond, store_failure};
+use super::{error, respond, store_failure, tenant_refusal};
 
 const LOCAL: &str = "local";
 const BY_SESSION_SQL: &str = "SELECT id::text, status, data, updated_at, thread_id \
@@ -42,17 +41,11 @@ pub(in crate::units) async fn handle(
     Extension(storage): Extension<ProjectReads>,
     request: Request,
 ) -> Response {
-    let Some(_gitlab) = super::issue_read::read_context(&storage, &request).await else {
+    if !super::issue_read::is_read(request.method()) {
         return crate::units::route_registry_api::fallback(State(original), request).await;
-    };
-    if resolve_request_auth(&request).is_err() {
-        return respond(
-            StatusResponse {
-                status: StatusCode::UNAUTHORIZED,
-                body: json!({"error": "unauthorized"}),
-            },
-            request.headers(),
-        );
+    }
+    if let Some(refusal) = tenant_refusal(&request) {
+        return respond(refusal, request.headers());
     }
     let Some((target, thread_id)) = subscription_query(&request) else {
         return respond(

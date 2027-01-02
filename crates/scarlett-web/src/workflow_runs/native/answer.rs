@@ -60,7 +60,7 @@ pub(super) fn questions(
             for question in pending {
                 AnswerQuestion {
                     key: "{revision}-{execution}-{question.firing}-{question.attempt}",
-                    run_path: target.path(), execution, question,
+                    target: target.clone(), execution, question,
                 }
             }
         }
@@ -68,7 +68,7 @@ pub(super) fn questions(
 }
 
 #[component]
-fn AnswerQuestion(run_path: String, execution: i32, question: Question) -> Element {
+fn AnswerQuestion(target: RunTarget, execution: i32, question: Question) -> Element {
     let mut state = use_signal(|| Submission::Editing);
     let mut draft = use_signal(String::new);
     let bytes = draft.read().len();
@@ -110,9 +110,9 @@ fn AnswerQuestion(run_path: String, execution: i32, question: Question) -> Eleme
                         let value = draft();
                         if !valid_answer(&value) { return; }
                         let answer = Answer { execution, firing: question.firing, attempt: question.attempt, value };
-                        let path = format!("{run_path}/answer");
+                        let target = target.clone();
                         state.set(Submission::Sending);
-                        spawn(async move { state.set(submit(&path, &answer).await); });
+                        spawn(async move { state.set(submit(&target, &answer).await); });
                     },
                     if retry { "Retry identical answer" } else { "Confirm answer" }
                 }
@@ -151,8 +151,9 @@ impl Submission {
     }
 }
 
-async fn submit(path: &str, answer: &Answer) -> Submission {
-    let Ok(request) = Request::post(path)
+async fn submit(target: &RunTarget, answer: &Answer) -> Submission {
+    let Ok(request) = Request::post(&format!("{}/answer", target.path()))
+        .header("x-scarlett-project", &target.project)
         .header("accept", "application/json")
         .json(answer)
     else {

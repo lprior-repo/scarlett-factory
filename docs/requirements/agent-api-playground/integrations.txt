@@ -1,1 +1,1 @@
-agent-api-playground:/integrations | pending | integrations | packages/playground/src/App.tsx:405 | - | - | built, needs test: Assert navigation opens the /integrations equivalent and renders its data and controls.
+agent-api-playground:/integrations | pending | integrations | docs/requirements/source/agent-and-screen-behaviors.txt:22 | Open /integrations | - | built, needs test: Assert navigation opens the /integrations equivalent and renders its data and controls.

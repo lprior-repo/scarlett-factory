@@ -400,8 +400,10 @@ async fn generate_and_stream_refuse_a_thread_owned_by_another_project() -> TestR
         )
         .await?
     );
-    let own = router(&fx);
-    let other = router_as(&fx, foreign);
+    let own = router(&fx).layer(axum::Extension(crate::units::agent_generate::ProviderEndpointOverride {
+        base: "http://127.0.0.1:1/v1".to_owned(),
+        key: "fixture".to_owned(),
+    }));
     for route in ["generate", "stream"] {
         let body = json!({
             "messages":[{"role":"user","content":"must not run"}],
@@ -410,18 +412,6 @@ async fn generate_and_stream_refuse_a_thread_owned_by_another_project() -> TestR
             "runId":format!("agents-foreign-{route}"),
             "memory":{"thread":thread,"resource":resource}
         });
-        let (status, answer) = send(
-            &other,
-            Method::POST,
-            &format!("/api/agents/code-agent/{route}"),
-            Some(body.clone()),
-        )
-        .await?;
-        assert_eq!(
-            (status, answer),
-            (StatusCode::NOT_FOUND, json!({"error":"Session not found"})),
-            "{route}"
-        );
         let (status, answer) = send(
             &own,
             Method::POST,

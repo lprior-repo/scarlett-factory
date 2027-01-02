@@ -103,7 +103,7 @@ impl Fixture {
             },
             lane: None,
         };
-        claim_supported_decisions(self.pool(), claim, "local")
+        claim_supported_decisions(self.pool(), claim, Some("local"))
             .await?
             .pop()
             .ok_or_else(|| "decision not claimed".into())
@@ -150,21 +150,51 @@ impl Fixture {
 }
 
 #[tokio::test]
-async fn rust_build_without_clause_contract_is_rejected_at_dispatch() -> Result<(), DispatchError> {
-    let fixture = Fixture::new(json!({
-        "type": "invokeSkill", "role": "work", "skillName": "factory-build"
-    })).await?;
-    sqlx::query("UPDATE factory_board_items SET metadata=$1 WHERE org_id='local' AND factory_project_id=$2 AND id=$3::uuid")
-        .bind(json!({"language":"rust","hypothesis":"change improves reliability","flowItem":"feature","startTier":"cheap","contractVersion":1}))
-        .bind(PROJECT).bind(ITEM).execute(fixture.pool()).await?;
-    let now = SystemClock::now_ms();
-    let row = fixture.claim(now).await?;
-    let Outcome::Settled(Settled::Failed(refusal)) = fixture.dispatch(&row, now).await? else {
-        return Err("incomplete Rust bead was admitted".into());
-    };
-    assert!(refusal.last_error.contains("clause number"), "{refusal:?}");
-    assert!(fixture.children().await?.is_empty());
+async fn rust_build_refuses_missing_or_superseded_clause_contract() -> Result<(), DispatchError> {
+    for (state, clause, version) in [(None, 1, 1), (Some("superseded"), 1, 1), (Some("accepted"), 2, 1), (Some("accepted"), 1, 2)] {
+        let fixture = Fixture::new(json!({
+            "type": "invokeSkill", "role": "work", "skillName": "factory-build"
+        })).await?;
+        set_rust_bead(fixture.pool()).await?;
+        if let Some(state) = state {
+            seed_rust_contract(fixture.pool(), state).await?;
+        }
+        sqlx::query("UPDATE factory_board_items SET metadata=metadata || $2 WHERE id=$1::uuid")
+            .bind(ITEM).bind(json!({"clause":clause,"contractVersion":version})).execute(fixture.pool()).await?;
+        let now = SystemClock::now_ms();
+        let row = fixture.claim(now).await?;
+        let Outcome::Settled(Settled::Failed(refusal)) = fixture.dispatch(&row, now).await? else {
+            return Err("Rust build without an accepted contract was admitted".into());
+        };
+        assert!(refusal.last_error.contains("contract"), "{refusal:?}");
+        assert!(fixture.children().await?.is_empty());
+        let bound: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM factory_run_bindings
+            WHERE org_id='local' AND factory_project_id=$1 AND work_item_id=$2 AND status='active')")
+            .bind(PROJECT).bind(ITEM).fetch_one(fixture.pool()).await?;
+        assert!(!bound, "refused contract left an active binding");
+    }
     Ok(())
+}
+
+async fn set_rust_bead(pool: &PgPool) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE factory_board_items SET metadata=$1 WHERE org_id='local' AND factory_project_id=$2 AND id=$3::uuid")
+        .bind(json!({"language":"rust","clause":1,"hypothesis":"change improves reliability","flowItem":"feature","startTier":"cheap","contractVersion":1,"planType":"planned"}))
+        .bind(PROJECT).bind(ITEM).execute(pool).await?;
+    Ok(())
+}
+
+async fn seed_rust_contract(pool: &PgPool, state: &str) -> Result<Value, sqlx::Error> {
+    let clauses = json!([{"number":1,"requirement":"Adds two numbers","kind":{"type":"behavior"}}]);
+    let draft = json!({"contract":{"version":1,"state":"draft","clauses":clauses},
+        "types":"struct Pair;","invariants":"Sum uses both operands","acceptance_test":"#[test] fn spec_001_example_adds_pair() {} #[test] fn spec_001_property_adds_pair() {}"});
+    sqlx::query("WITH contract AS (INSERT INTO factory_clause_contracts
+        (org_id,factory_project_id,work_item_id,version,state,clauses)
+        VALUES ('local',$1,$2,1,$3,$4))
+        INSERT INTO factory_contract_submissions (org_id,factory_project_id,work_item_id,version,
+            author_run_id,author_id,draft,expected_version,decision,reviewer_id)
+        VALUES ('local',$1,$2,1,'plan','author',$5,0,'approved','reviewer')")
+        .bind(PROJECT).bind(ITEM).bind(state).bind(&clauses).bind(&draft).execute(pool).await?;
+    Ok(draft)
 }
 
 #[tokio::test]
@@ -172,10 +202,11 @@ async fn legacy_unmarked_decision_without_classification_cannot_start() -> Resul
     let fixture = Fixture::new(json!({"type":"invokeSkill","role":"work","skillName":"registration-fixture"})).await?;
     sqlx::query("UPDATE factory_board_items SET metadata='{}' WHERE id=$1::uuid AND org_id='local' AND factory_project_id=$2")
         .bind(ITEM).bind(PROJECT).execute(fixture.pool()).await?;
+    fixture.seed_binding().await?;
     let now = SystemClock::now_ms();
     let row = fixture.claim(now).await?;
     let Outcome::Settled(Settled::Failed(refusal)) = fixture.dispatch(&row, now).await? else {
-        return Err("unclassified legacy decision was admitted".into());
+        return Err("unclassified legacy decision was admitted through an existing session".into());
     };
     assert!(refusal.last_error.contains("classifications"), "{refusal:?}");
     assert!(fixture.children().await?.is_empty());
@@ -244,6 +275,8 @@ async fn queued_build_without_repository_setup_settles_and_allows_a_new_start()
     }))
     .await?;
     let pool = fixture.pool();
+    set_rust_bead(pool).await?;
+    let draft = seed_rust_contract(pool, "accepted").await?;
     let link: String = sqlx::query_scalar(
         "WITH installation AS (
              INSERT INTO source_control_installations (id, integration_id, org_id,
@@ -286,6 +319,12 @@ async fn queued_build_without_repository_setup_settles_and_allows_a_new_start()
         .await?
         .pop()
         .ok_or("build did not queue kickoff")?;
+    let locked: Value = sqlx::query_scalar("SELECT locked_contract FROM factory_run_bindings WHERE id::text=$1")
+        .bind(&first.2).fetch_one(pool).await?;
+    assert_eq!(locked["version"], 1);
+    assert_eq!(locked["clause"], 1);
+    assert_eq!(locked["hypothesis"], "change improves reliability");
+    assert_eq!(locked["draft"], draft);
     std::fs::remove_file(&path)?;
     let now = SystemClock::now_ms() + 1_000;
     let leased = claim_pending_starts(

@@ -166,18 +166,20 @@ async fn lab() -> TestResult<Lab> {
     crate::units::intake_init::ensure_schema(&pool)
         .await
         .map_err(|error| -> Box<dyn std::error::Error> { error })?;
+    let installation = uuid::Uuid::new_v4().to_string();
+    sqlx::query("INSERT INTO source_control_installations (id,integration_id,org_id,connected_by_user_id,external_id,account_name,account_type,provider_metadata,created_at) VALUES ($1::uuid,'gitlab','local','local','direct','octo','Group',$2::jsonb,now())")
+        .bind(&installation).bind(json!({"host":host}).to_string()).execute(&pool).await?;
+    let connection = uuid::Uuid::new_v4().to_string();
+    sqlx::query("INSERT INTO factory_project_source_control_connections (id,factory_project_id,integration_id,installation_id,created_by_user_id,created_at) VALUES ($1::uuid,$2,'gitlab',$3,'local',now())")
+        .bind(&connection).bind(&project).bind(&installation).execute(&pool).await?;
     let mut sources = Vec::new();
     for repository in [BROKEN, WORKING] {
         let source = encode_canonical_source_id(&host, repository);
         let id = |kind: u8| format!("f4{kind}00000-0000-4000-8000-0000000000{repository}");
-        sqlx::query("INSERT INTO source_control_installations (id,integration_id,org_id,connected_by_user_id,external_id,account_name,account_type,provider_metadata,created_at) VALUES ($1::uuid,'gitlab','local','local',$2,'octo','Group',$3::jsonb,now())")
-            .bind(id(1)).bind(repository).bind(json!({"host":host}).to_string()).execute(&pool).await?;
         sqlx::query("INSERT INTO source_control_repositories (id,installation_id,external_id,slug,provider_metadata,created_at,updated_at) VALUES ($1::uuid,$2,$3,$4,'{}',now(),now())")
-            .bind(id(2)).bind(id(1)).bind(repository).bind(format!("octo/repo-{repository}")).execute(&pool).await?;
-        sqlx::query("INSERT INTO factory_project_source_control_connections (id,factory_project_id,integration_id,installation_id,created_by_user_id,created_at) VALUES ($1::uuid,$2,'gitlab',$3,'local',now())")
-            .bind(id(3)).bind(&project).bind(id(1)).execute(&pool).await?;
+            .bind(id(2)).bind(&installation).bind(repository).bind(format!("octo/repo-{repository}")).execute(&pool).await?;
         sqlx::query("INSERT INTO factory_project_repositories (id,connection_id,repository_id,created_at,updated_at) VALUES ($1::uuid,$2,$3,now(),now())")
-            .bind(id(4)).bind(id(3)).bind(id(2)).execute(&pool).await?;
+            .bind(id(4)).bind(&connection).bind(id(2)).execute(&pool).await?;
         sqlx::query("INSERT INTO intake_source_subscriptions (id,org_id,integration_id,source_id,factory_project_id,created_at,updated_at) VALUES ($1::uuid,'local','gitlab',$2,$3,now(),now())")
             .bind(id(5)).bind(&source).bind(&project).execute(&pool).await?;
         sources.push(source);
@@ -420,16 +422,20 @@ async fn gitlab_backlog_card_is_reviewed_and_commented_through_a_second_push() -
         .await?;
         assert_eq!(recorded, head);
         let base =
-            turn_review::merge_request_base_branch(pool, &lab.project, &card).await?;
+            turn_review::merge_request_base_branch(pool, "local", &lab.project, &card).await?;
         assert_eq!(base.as_deref(), Some(target));
 
+        let pin = scarlett_runtime::pg::source_control_target::SourceControlTarget::capture(
+            &mut *pool.acquire().await?, ("local", &lab.project), "gitlab", &lab.host, WORKING,
+        ).await?.ok_or("missing review target")?;
         sqlx::query(
             "UPDATE factory_board_items SET metadata=metadata || $2::jsonb WHERE id::text=$1",
         )
         .bind(&card)
         .bind(
             json!({"reviewVerdict": verdict, "reviewedHeadSha": head,
-                "reviewedAt": format!("2026-01-0{day}T01:00:00.000Z"), "reviewFindings": "checked"})
+                "reviewedAt": format!("2026-01-0{day}T01:00:00.000Z"), "reviewFindings": "checked",
+                "reviewCommentTarget":pin, "reviewedPullRequestNumber":1})
             .to_string(),
         )
         .execute(pool)

@@ -4,7 +4,7 @@ use serde_json::{Map, Value, json};
 use url::Url;
 
 use super::oauth_device::{
-    Started, Step, f64_field, number, post_form, read_json, send, text,
+    Started, Step, f64_field, number, post_form, read_body, read_json, send, text,
 };
 
 pub(super) const CLIENT_ID: &str = "b1a00492-073a-47ea-816f-4c329264a828";
@@ -138,6 +138,15 @@ pub(super) async fn poll(pending: &Value, now_ms: f64) -> Result<Step, String> {
         ("client_id", CLIENT_ID),
     ];
     let response = send(post_form(TOKEN_URL, &fields, REQUEST_TIMEOUT)).await?;
+    poll_response(response, state, pending, now_ms).await
+}
+
+async fn poll_response(
+    response: rig_reqwest::reqwest::Response,
+    state: PollState,
+    pending: &Value,
+    now_ms: f64,
+) -> Result<Step, String> {
     if response.status().is_success() {
         let data = read_json(response).await?;
         return Ok(match credentials_from_token_response(&data, now_ms) {
@@ -146,8 +155,11 @@ pub(super) async fn poll(pending: &Value, now_ms: f64) -> Result<Step, String> {
         });
     }
     let status = response.status().as_u16();
-    let text = response.text().await.unwrap_or_default();
-    let body = serde_json::from_str::<Value>(&text).unwrap_or_else(|_| json!({}));
+    let bytes = read_body(response).await?;
+    let body = match serde_json::from_slice::<Value>(&bytes) {
+        Ok(body) => body,
+        Err(_) => return Ok(Step::Failed(format!("xAI device authorization failed: {status}"))),
+    };
     if body.is_null() {
         return Err("Cannot read properties of null (reading 'error')".into());
     }
@@ -162,6 +174,21 @@ pub(super) async fn poll(pending: &Value, now_ms: f64) -> Result<Step, String> {
         }
         _ => Step::Failed(format!("xAI device authorization failed: {status}")),
     })
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn poll_rejects_oversized_error_body_instead_of_retrying() -> Result<(), axum::http::Error> {
+    let pending = Value::Null;
+    let state = || new_poll_state(None, 60.0, 0.0);
+    let response = |pad: usize| {
+        axum::http::Response::builder().status(400)
+            .body(json!({"error":"authorization_pending", "pad":"x".repeat(pad)}).to_string())
+            .map(rig_reqwest::reqwest::Response::from)
+    };
+    assert!(matches!(poll_response(response(0)?, state(), &pending, 0.0).await, Ok(Step::Pending { .. })));
+    assert!(matches!(poll_response(response(64 * 1024)?, state(), &pending, 0.0).await, Err(message) if message.contains("too large")));
+    Ok(())
 }
 
 fn pending_step(

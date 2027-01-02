@@ -118,9 +118,9 @@ impl QueryInput {
             None => 10,
         };
         if top_k > config.max_top_k {
-            return Err(VectorPgError::new(500, format!("Query topK {top_k} exceeds configured maximum {}.", config.max_top_k)));
+            return Err(VectorPgError::new(400, format!("Query topK {top_k} exceeds configured maximum {}.", config.max_top_k)));
         }
-        let invalid = || VectorPgError::new(500, "Invalid query vector: expected finite numbers within the configured dimension limit");
+        let invalid = || VectorPgError::new(400, "Invalid query vector: expected finite numbers within the configured dimension limit");
         let values = body["queryVector"].as_array().filter(|values| {
             !values.is_empty() && i64::try_from(values.len()).is_ok_and(|n| n <= config.max_dimension)
         }).ok_or_else(invalid)?;

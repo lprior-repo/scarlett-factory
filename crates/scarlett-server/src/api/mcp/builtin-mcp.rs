@@ -30,7 +30,7 @@ mod protocol;
 #[path = "mcp-registry.rs"]
 pub(super) mod registry;
 #[path = "mcp-remote.rs"]
-pub(super) mod remote;
+pub(in crate::units) mod remote;
 #[path = "mcp-sdk.rs"]
 mod sdk;
 #[path = "mcp-resources.rs"]

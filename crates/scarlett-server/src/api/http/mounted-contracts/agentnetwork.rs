@@ -816,13 +816,28 @@ async fn network_executes_attached_listing_child_and_workflow_in_order() -> Test
     .await?;
     let calls = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let provider=Router::new().route("/v1/responses",axum::routing::post(|State(calls): State<std::sync::Arc<std::sync::Mutex<Vec<Value>>>>, axum::Json(body):axum::Json<Value>|async move{
+ use axum::response::IntoResponse as _;
  if let Ok(mut calls) = calls.lock() { calls.push(body["model"].clone()); }
- let input=body["input"].to_string();
- let answer=if body["model"]=="gpt-4o"&&input.contains("Compose a title"){"Launch day".to_string()}
- else if input.contains("Launch day"){json!({"primitiveId":"render","primitiveType":"workflow","prompt":json!({"headline":"Launch day"}).to_string(),"selectionReason":"format"}).to_string()}
- else if input.contains("workflows") && input.contains("package") {json!({"primitiveId":"writer","primitiveType":"agent","prompt":"Compose a title","selectionReason":"write"}).to_string()}
- else {json!({"primitiveId":"catalog","primitiveType":"tool","prompt":"{}","selectionReason":"discover"}).to_string()};
- axum::Json(json!({"id":"resp-network","status":"completed","output":[{"type":"message","id":"answer","role":"assistant","content":[{"type":"output_text","text":answer}]}],"usage":{"input_tokens":3,"output_tokens":4,"total_tokens":7}}))
+ let input = body["input"].to_string();
+ let results = input.split_once("Previous primitive results: ").map(|(_, results)| results).unwrap_or_default();
+ let answer = if body["model"] == "gpt-4o" && input.contains("Compose a title") {
+     "Launch day".to_owned()
+ } else if results.contains("Launch day") {
+     json!({"primitiveId":"render","primitiveType":"workflow","prompt":json!({"headline":"Launch day"}).to_string(),"selectionReason":"format"}).to_string()
+ } else if results.contains("workflows") && results.contains("package") {
+     json!({"primitiveId":"writer","primitiveType":"agent","prompt":"Compose a title","selectionReason":"write"}).to_string()
+ } else {
+     json!({"primitiveId":"catalog","primitiveType":"tool","prompt":"{}","selectionReason":"discover"}).to_string()
+ };
+ let item = json!({"type":"message","id":"answer","role":"assistant","content":[{"type":"output_text","text":answer}]});
+ let response = json!({"id":"resp-network","status":"completed","output":[item],"usage":{"input_tokens":3,"output_tokens":4,"total_tokens":7}});
+ if body["stream"] == true {
+     let delta = json!({"type":"response.output_text.delta","item_id":"answer","output_index":0,"content_index":0,"delta":answer});
+     let done = json!({"type":"response.completed","response":response});
+     ([(header::CONTENT_TYPE, "text/event-stream")], format!("data: {delta}\n\ndata: {done}\n\n")).into_response()
+ } else {
+     axum::Json(response).into_response()
+ }
  })).with_state(calls.clone());
     let server = tokio::spawn(async move {
         let _ = axum::serve(listener, provider).await;

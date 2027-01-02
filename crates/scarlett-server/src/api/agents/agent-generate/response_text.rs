@@ -107,7 +107,7 @@ fn preserve_incomplete_status(body: &mut Value) {
 
 #[cfg(test)]
 mod response_status_tests {
-    use axum::{Router, body::Body, http::StatusCode, routing::post};
+    use axum::{Router, routing::post};
     use scarlett_runtime::turn::{provider::WireRequest, rig_http::RigHttp};
     use serde_json::{Value, json};
     use tokio::net::TcpListener;
@@ -138,48 +138,47 @@ mod response_status_tests {
     }
 
     #[tokio::test]
-    async fn send_returns_normalized_incomplete_status_and_provider_details() {
-        let app = Router::new().route(
-            "/v1/responses",
-            post(|| async {
-                (
-                    StatusCode::OK,
-                    [(axum::http::header::CONTENT_TYPE, "application/json")],
-                    Body::from(r#"{"id":"resp_fixture","status":"completed","incomplete_details":{"reason":"max_output_tokens"},"output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"partial answer"}]}],"custom":"preserved"}"#),
-                )
-            }),
-        );
-        let listener = TcpListener::bind("127.0.0.1:0")
-            .await
-            .expect("bind local fixture");
-        let address = listener.local_addr().expect("read fixture address");
-        let server = tokio::spawn(async move {
-            axum::serve(listener, app)
-                .await
-                .expect("serve local fixture");
-        });
-        let wire = WireRequest {
-            path: "/responses".to_owned(),
-            headers: Default::default(),
-            body: json!({}),
-        };
+    async fn buffered_incomplete_and_failed_tool_batches_never_dispatch() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use scarlett_runtime::turn::responses_tool_loop::{self, Resolution, Resolver};
 
-        let (headers, body) = send(
-            &RigHttp::new(format!("http://{address}/v1")).expect("fixture http client"),
-            &wire,
-            &Default::default(),
-        )
-        .await
-        .expect("successful provider response is returned");
-        assert_eq!(
-            headers[axum::http::header::CONTENT_TYPE],
-            "application/json"
-        );
-        assert_eq!(body["status"], "incomplete");
-        assert_eq!(body["incomplete_details"]["reason"], "max_output_tokens");
-        assert_eq!(body["id"], "resp_fixture");
-        assert_eq!(body["custom"], "preserved");
-        assert_eq!(body["output"][0]["content"][0]["text"], "partial answer");
+        struct Tools(AtomicUsize);
+        impl Resolver for Tools {
+            async fn resolve(&self, _: &str, _: &str) -> Resolution {
+                self.0.fetch_add(1, Ordering::Relaxed);
+                Ok(Some(Ok(json!({"written":true}))))
+            }
+        }
+        let app = Router::new().route("/v1/responses", post(|axum::Json(body): axum::Json<Value>| async move {
+            let mut reply = json!({"id":"resp_fixture","output":[
+                {"type":"function_call","status":"completed","id":"one","call_id":"one","name":"task_write","arguments":"{}"},
+                {"type":"function_call","status":"completed","id":"two","call_id":"two","name":"task_write","arguments":"{}"}
+            ]});
+            match body["fixture"].as_str().expect("fixture") {
+                "incomplete item" => { reply["status"] = json!("completed"); reply["output"][1]["status"] = json!("incomplete"); }
+                "contradictory details" => { reply["status"] = json!("completed"); reply["incomplete_details"] = json!({"reason":"max_output_tokens"}); }
+                status => reply["status"] = json!(status),
+            }
+            axum::Json(reply)
+        }));
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind fixture");
+        let address = listener.local_addr().expect("fixture address");
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.expect("serve fixture"); });
+        let http = RigHttp::new(format!("http://{address}/v1")).expect("fixture client");
+        let headers = Default::default();
+        for fixture in ["incomplete", "failed", "incomplete item", "contradictory details"] {
+            let wire = WireRequest { path:"/responses".to_owned(),
+                headers:[("content-type".to_owned(), "application/json".to_owned())].into(),
+                body:json!({"model":"gpt-4o-mini","input":[],"fixture":fixture}) };
+            let (_, body) = send(&http, &wire, &headers).await.expect("provider response");
+            let tools = Tools(AtomicUsize::new(0));
+            let outcome = responses_tool_loop::run_classified(
+                |_| async { panic!("{fixture}: incomplete batch sent a continuation") },
+                &wire, (body, json!({})), &tools, &["task_write"],
+            ).await;
+            assert_eq!(tools.0.load(Ordering::Relaxed), 0, "{fixture}");
+            assert!(matches!(outcome, Err(responses_tool_loop::Error::Step(_))), "{fixture}: {outcome:?}");
+        }
         server.abort();
     }
 

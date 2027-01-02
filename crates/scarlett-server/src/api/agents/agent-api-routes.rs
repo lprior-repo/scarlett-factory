@@ -10,6 +10,10 @@ pub(super) fn router() -> Router<Original> {
     Router::new()
         .merge(scoped_router())
         .route(
+            "/browser/{agent_id}/stream",
+            get(browser::stream).route_layer(from_fn(browser::stream_scope)),
+        )
+        .route(
             "/api/agents/{agent_id}/threads/{thread_id}/objective",
             any(route_registry_api::fallback)
                 .get(agent_reads::objective)
@@ -57,7 +61,6 @@ pub(super) fn router() -> Router<Original> {
 
 fn scoped_router() -> Router<Original> {
     Router::new()
-        .route("/browser/{agent_id}/stream", get(browser::stream))
         .route(
             "/api/agents/{agent_id}/recover",
             post(agent_generate::approval::decide_native),

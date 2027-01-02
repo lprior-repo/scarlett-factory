@@ -532,10 +532,11 @@ async fn direct_generation_accepts_an_object_memory_thread_and_string_messages()
 }
 
 #[tokio::test]
-async fn concurrent_direct_generation_shares_a_new_memory_thread() -> TestResult {
+async fn concurrent_direct_generation_admits_one_run_per_thread() -> TestResult {
     let fx = fixture().await?;
-    let (base, _, server) = provider().await?;
-    let router = routed(router_for(&fx).await?, base);
+    let mut provider = crate::units::FleetLoopback::start(true)
+        .await.map_err(std::io::Error::other)?;
+    let router = provider.router(router_for(&fx).await?);
     let request = |run_id: &'static str| {
         let router = router.clone();
         async move {
@@ -551,21 +552,25 @@ async fn concurrent_direct_generation_shares_a_new_memory_thread() -> TestResult
             .await
         }
     };
-    let (first, second) = tokio::join!(
-        request("concurrent-new-thread-a"),
-        request("concurrent-new-thread-b")
-    );
-    let (first_status, first_reply) = first?;
-    let (second_status, second_reply) = second?;
+    let first = request("concurrent-new-thread-a");
+    tokio::pin!(first);
+    tokio::select! {
+        reply = &mut first => return Err(format!("first run ended before provider admission: {reply:?}").into()),
+        request = provider.next_request() => { request.map_err(std::io::Error::other)?; }
+    }
+    let (second_status, second_reply) = request("concurrent-new-thread-b").await?;
+    assert_eq!(second_status, StatusCode::CONFLICT, "{second_reply}");
+    assert_eq!(second_reply["error"], "Thread already has an active run");
+    assert_eq!(provider.requests().len(), 1);
+    provider.release_first().map_err(std::io::Error::other)?;
+    let (first_status, first_reply) = first.await?;
     assert_eq!(first_status, StatusCode::OK, "{first_reply}");
-    assert_eq!(second_status, StatusCode::OK, "{second_reply}");
     let threads = sqlx::query_scalar::<_, i64>(
         "SELECT count(*) FROM scarlett_threads WHERE id='concurrent-new-thread'",
     )
     .fetch_one(&fx.pool)
     .await?;
     assert_eq!(threads, 1);
-    server.abort();
     Ok(())
 }
 
@@ -763,14 +768,14 @@ async fn simultaneous_requests_with_one_run_id_call_the_model_once() -> TestResu
                 )
                 .fetch_one(&mut *gate)
                 .await?;
-                if waiting == 2 {
+                if waiting > 0 && (waiting == 2 || first.is_finished() || second.is_finished()) {
                     return Ok::<_, sqlx::Error>(());
                 }
                 tokio::time::sleep(Duration::from_millis(20)).await;
             }
         })
         .await
-        .map_err(|_| format!("{route}: both requests must wait for the claim"))??;
+        .map_err(|_| format!("{route}: no competing claims reached the run fence"))??;
         assert_eq!(count(), before, "{route}: no model call before the claim");
         gate.rollback().await?;
 

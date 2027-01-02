@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::{PgPool, Postgres, Transaction};
 use std::{collections::{BTreeSet, BTreeMap}, io::Read, path::Path};
 
-mod evidence;
+pub(crate) mod evidence;
 
 const MAX_MEMBERS: usize = 256;
 const MAX_BYTES: u64 = 1_048_576;
@@ -125,7 +125,7 @@ fn valid_repository(value: &str) -> bool {
 }
 
 impl Manifest {
-    fn validate(&self) -> Result<(), Error> {
+    pub(crate) fn validate(&self) -> Result<(), Error> {
         if ![&self.org_id, &self.trial_id, &self.baseline_project, &self.candidate_project].iter().all(|s| valid_text(s))
             || self.baseline_project == self.candidate_project
             || (self.observation_end - self.observation_start).num_milliseconds() <= 0
@@ -207,7 +207,7 @@ pub async fn report(pool: &PgPool, org: &str, trial: &str) -> Result<Report, Err
     compare(manifest, snapshot)
 }
 
-fn cohort(manifest: &Manifest, rows: &[Outcome]) -> Result<Cohort, Error> {
+pub(crate) fn cohort(manifest: &Manifest, rows: &[Outcome]) -> Result<Cohort, Error> {
     let weights: BTreeMap<_,_> = manifest.members.iter().map(|m| (m.id.as_str(), u64::from(m.weight))).collect();
     if rows.len() != weights.len() { return Err(Error::Invalid("incomplete acceptance snapshot")); }
     let mut seen = BTreeSet::new();
@@ -217,8 +217,8 @@ fn cohort(manifest: &Manifest, rows: &[Outcome]) -> Result<Cohort, Error> {
     let mut autonomous = 0;
     let mut unknown_origin = 0;
     let mut cost = Some(0_i64);
-    let mut queued = None;
-    let mut completed = None;
+    let mut queued: Option<DateTime<Utc>> = None;
+    let mut completed: Option<DateTime<Utc>> = None;
     for row in rows {
         let weight = weights.get(row.id.as_str()).ok_or(Error::Invalid("unexpected outcome"))?;
         if !seen.insert(&row.id) { return Err(Error::Invalid("duplicate outcome")); }

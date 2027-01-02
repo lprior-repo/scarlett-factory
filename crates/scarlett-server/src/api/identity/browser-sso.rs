@@ -63,8 +63,12 @@ pub(super) async fn start(request: Request) -> Response {
     if !login::allowed(&bucket) { return login::error(headers,StatusCode::TOO_MANY_REQUESTS,"Too many login attempts") }
     if sqlx::query("DELETE FROM oauth_login_sessions WHERE provider='browser-sso' AND expires_at<=now()")
         .execute(pool).await.is_err() { return login::unavailable(headers) }
-    let state = oauth_random::random_uuid();
-    let (verifier,challenge) = oauth_random::pkce();
+    let (state, verifier, challenge) = match oauth_random::random_uuid().and_then(|state| {
+        oauth_random::pkce().map(|(verifier, challenge)| (state, verifier, challenge))
+    }) {
+        Ok(values) => values,
+        Err(error) => return error.response(headers),
+    };
     let pending = json!({"verifier":verifier,"target":target.as_str(),"issuer":provider.issuer()});
     if sqlx::query("INSERT INTO oauth_login_sessions(session_id,org_id,user_id,provider,kind,pending,expires_at,created_at)
         VALUES ($1,'browser','anonymous','browser-sso','authorization-code',$2,now()+interval '10 minutes',now())")
