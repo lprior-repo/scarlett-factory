@@ -621,3 +621,26 @@ fn a_loop_can_consume_the_published_results_of_an_earlier_loop() -> TestResult {
     assert!(run.started.iter().position(|(name, _)| name == "squares__gather") < run.started.iter().position(|(name, _)| name == "total__seed"));
     Ok(())
 }
+
+#[test]
+fn every_loop_form_directly_after_on_error_runs_whether_the_owner_failed_or_not() -> TestResult {
+    let forms = [
+        ("for_each", "for_each: {items: '[1]', max_items: 1, concurrency: 1, value: item, output: out}"),
+        ("reduce", "reduce: {items: '[1]', max_items: 1, initial: 0, value: 'acc + item', output: out}"),
+        ("repeat", "repeat: {initial: 0, value: 'acc + 1', until: 'acc > 1', max_iterations: 3, output: out}"),
+    ];
+    for (label, form) in forms {
+        let source = format!(
+            "version: scarlett/v1\nsteps:\n  - id: owner\n    run: work\n    on_error:\n      - id: recover\n        run: fix\n  - id: again\n    {form}\n  - id: done\n    finish: {{result: out}}\n"
+        );
+        for owner_fails in [true, false] {
+            let run = execute(&source, &json!({}), Order::First, &|name, _| {
+                owner_fails && name == "owner"
+            })?;
+            assert_eq!(run.status, RunStatus::Success, "{label} owner_fails={owner_fails}: {}", run.errors);
+            assert!(run.result.is_some(), "{label} owner_fails={owner_fails}");
+            assert_eq!(run.ran("recover"), owner_fails, "{label} owner_fails={owner_fails}");
+        }
+    }
+    Ok(())
+}

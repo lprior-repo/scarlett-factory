@@ -4,7 +4,11 @@ use std::rc::Rc;
 use wasm_bindgen::{JsCast, closure::Closure};
 use web_sys::{HtmlDialogElement, KeyboardEvent};
 
-use crate::{api, features, routes::Route, shell::ShellCatalog};
+use crate::{
+    api, features,
+    routes::Route,
+    shell::{ShellCatalog, catalog_for_project},
+};
 use api::{BoardCatalog, Project};
 
 #[derive(Clone, PartialEq)]
@@ -39,13 +43,11 @@ fn work_board_from_snapshot(
     snapshot: &Option<Result<(Project, BoardCatalog), api::ApiError>>,
     project_id: Option<&str>,
 ) -> bool {
-    match snapshot {
-        Some(Ok((project, catalog))) => {
-            Some(project.id.as_str()) == project_id
-                && catalog.boards.iter().any(|board| board.id == "work")
-        }
-        _ => false,
-    }
+    let Some(project_id) = project_id else {
+        return false;
+    };
+    catalog_for_project(snapshot, project_id)
+        .is_some_and(|(_, catalog)| catalog.boards.iter().any(|board| board.id == "work"))
 }
 fn commands(
     project_id: Option<&str>,
@@ -228,6 +230,7 @@ pub(super) fn CommandPalette(is_open: Signal<bool>) -> Element {
     }
 }
 
+#[cfg_attr(test, allow(dead_code))]
 struct Shortcut {
     window: web_sys::Window,
     handler: Closure<dyn FnMut(KeyboardEvent)>,
@@ -244,6 +247,7 @@ impl Drop for Shortcut {
     }
 }
 
+#[cfg_attr(test, allow(dead_code))]
 pub(super) fn use_shortcuts(mut is_open: Signal<bool>) {
     use_hook(move || {
         let window = web_sys::window()?;
@@ -270,6 +274,20 @@ mod tests {
             id: id.to_string(),
             name: name.to_string(),
         }
+    }
+
+    fn catalog(
+        id: &str,
+    ) -> Result<Option<Result<(Project, BoardCatalog), api::ApiError>>, serde_json::Error> {
+        let project = factory(id, id);
+        let catalog: BoardCatalog =
+            serde_json::from_str(r#"{"boards":[{"id":"work","title":"Work"}]}"#)?;
+        Ok(Some(Ok((project, catalog))))
+    }
+
+    fn knowledge_flags() -> Result<Option<Result<api::Features, api::ApiError>>, serde_json::Error>
+    {
+        Ok(Some(Ok(serde_json::from_str(r#"{"knowledge":true}"#)?)))
     }
 
     #[test]
@@ -334,6 +352,49 @@ mod tests {
         assert!(!work_board_from_snapshot(&snapshot, Some("b")));
         Ok(())
     }
+    #[test]
+    fn switching_to_a_loading_project_removes_the_previous_projects_work_command()
+    -> Result<(), serde_json::Error> {
+        let loaded_a = catalog("a")?;
+        assert!(work_board_from_snapshot(&loaded_a, Some("a")));
+        assert!(!work_board_from_snapshot(&None, Some("b")));
+        assert!(!work_board_from_snapshot(&loaded_a, Some("b")));
+        let commands = commands(Some("b"), &[], false, &knowledge_flags()?);
+        assert!(!commands.iter().any(|command| command.label == "Go to Work"));
+        assert!(
+            commands
+                .iter()
+                .all(|command| !command.route.to_string().contains("/factories/a"))
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_late_response_from_project_a_does_not_restore_its_work_command()
+    -> Result<(), serde_json::Error> {
+        let late_a = catalog("a")?;
+        assert!(!work_board_from_snapshot(&late_a, Some("b")));
+        let commands = commands(Some("b"), &[], false, &knowledge_flags()?);
+        assert!(!commands.iter().any(|command| command.label == "Go to Work"));
+        assert!(
+            commands
+                .iter()
+                .all(|command| !command.route.to_string().contains("/factories/a"))
+        );
+        let loaded_b = catalog("b")?;
+        assert!(work_board_from_snapshot(&loaded_b, Some("b")));
+        let commands = commands(Some("b"), &[], true, &knowledge_flags()?);
+        assert!(commands.iter().any(|command| {
+            command.label == "Go to Work"
+                && command.route
+                    == (Route::Work {
+                        project_id: "b".into(),
+                        item: None,
+                    })
+        }));
+        Ok(())
+    }
+
     #[test]
     fn no_command_points_at_the_home_redirect() {
         let factories = [factory("a", "Alpha"), factory("b", "Beta")];

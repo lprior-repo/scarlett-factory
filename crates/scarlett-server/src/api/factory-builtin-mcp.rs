@@ -8,14 +8,26 @@ use axum::{
 };
 use ring::hmac;
 use serde_json::{Value, json};
-use std::sync::Arc;
+use std::{path::PathBuf, sync::Arc};
 
+#[path = "factory-mcp-card.rs"]
+pub(super) mod card;
 #[path = "factory-builtin-mcp-catalogue.rs"]
 mod catalogue;
+#[path = "factory-mcp-events.rs"]
+mod events;
+#[path = "factory-mcp-modern.rs"]
+mod modern;
+#[path = "factory-mcp-project.rs"]
+pub(super) mod project;
 #[path = "factory-builtin-mcp-protocol.rs"]
 mod protocol;
 #[path = "factory-mcp-registry.rs"]
 pub(super) mod registry;
+#[path = "factory-mcp-resources.rs"]
+mod resources;
+#[path = "factory-mcp-tasks.rs"]
+mod tasks;
 
 const ROOT: &str = "/.well-known/oauth-protected-resource";
 const SUFFIX: &str = "/.well-known/oauth-protected-resource/api/mcp";
@@ -27,10 +39,27 @@ struct Protection {
     challenge: HeaderValue,
 }
 
+pub(crate) struct HostOptions {
+    pub(crate) test_emit: bool,
+    pub(crate) card: bool,
+    pub(crate) artifact_store: Option<PathBuf>,
+}
+
+impl Default for HostOptions {
+    fn default() -> Self {
+        Self {
+            test_emit: false,
+            card: true,
+            artifact_store: None,
+        }
+    }
+}
+
 pub(crate) struct Settings {
     protection: Option<Protection>,
     read_only: bool,
     dev_only: bool,
+    host: HostOptions,
 }
 
 fn flag(value: &str) -> bool {
@@ -96,8 +125,18 @@ impl Settings {
             protection,
             read_only,
             dev_only,
+            host: HostOptions::default(),
         })
     }
+
+    pub(crate) fn hosted_with(mut self, host: HostOptions) -> Self {
+        self.host = host;
+        self
+    }
+}
+
+fn explicitly_disabled() -> bool {
+    launch_environment::var("SCARLETT_BUILTIN_MCP_ENABLED").is_some_and(|value| !flag(&value))
 }
 
 pub(crate) fn discover(port: u16) -> Option<Settings> {
@@ -116,12 +155,33 @@ pub(crate) fn discover(port: u16) -> Option<Settings> {
         launch_environment::var("SCARLETT_BUILTIN_MCP_READ_ONLY").is_some_and(|value| flag(&value)),
         setting.is_none(),
     )
+    .map(|settings| {
+        settings.hosted_with(HostOptions {
+            test_emit: registry::dev_emit(),
+            card: !launch_environment::var("SCARLETT_MCP_CARD")
+                .is_some_and(|value| value == "0" || value.eq_ignore_ascii_case("false")),
+            artifact_store: launch_environment::var("SCARLETT_ARTIFACT_STORE")
+                .filter(|root| !root.is_empty())
+                .map(PathBuf::from),
+        })
+    })
 }
 
 struct Server {
     settings: Settings,
     routes: Router,
     release_date: String,
+    events: Arc<events::EventLog>,
+}
+
+impl Server {
+    fn principal(&self) -> &'static str {
+        if self.settings.protection.is_some() {
+            "operator"
+        } else {
+            "anonymous"
+        }
+    }
 }
 
 pub(crate) fn mount(router: Router, settings: Option<Settings>) -> Router {
@@ -134,6 +194,7 @@ pub(crate) fn mount(router: Router, settings: Option<Settings>) -> Router {
                 settings,
                 routes,
                 release_date,
+                events: Arc::new(events::EventLog::new()),
             })))
         }
         None => router,
@@ -146,7 +207,12 @@ pub(crate) fn discovery_path(path: &str) -> bool {
 
 pub(super) fn descriptor(request: &Request) -> Value {
     let Some(server) = request.extensions().get::<Arc<Server>>() else {
-        return json!({"enabled":false,"disabledReason":"config"});
+        let reason = if explicitly_disabled() {
+            "config"
+        } else {
+            "production-without-auth"
+        };
+        return json!({"enabled":false,"disabledReason":reason});
     };
     let auth = if server.settings.protection.is_some() {
         json!({"type":"protected","provider":"operator"})
@@ -236,6 +302,6 @@ async fn transport(request: Request, server: &Server) -> Response {
     if request.method() != Method::POST {
         return protocol::method_not_allowed(request.headers());
     }
-    let catalogue = catalogue::Catalogue::new(server, &request);
-    protocol::handle_post(request, &catalogue).await
+    let context = protocol::Context::new(server, &request);
+    protocol::handle_post(request, &context).await
 }

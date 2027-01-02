@@ -4,6 +4,76 @@ use super::*;
 mod assignedskill;
 
 #[tokio::test]
+async fn stored_agent_tools_read_and_validate_before_dispatch() -> TestResult {
+    let fx = fixture().await?;
+    let router = router_for(&fx).await?;
+    let (status, created) = send(
+        &router,
+        Method::POST,
+        "/api/stored/agents",
+        Some(json!({
+            "id":"ma01-stored-tools",
+            "name":"Stored tools",
+            "instructions":"Use the assigned tools",
+            "model":{"provider":"openai","name":"gpt-4o-mini"},
+            "tools":{"custom":{"id":"custom","description":"Stored custom tool"}}
+        })),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{created}");
+
+    let (status, tool) = send(
+        &router,
+        Method::GET,
+        "/api/agents/ma01-stored-tools/tools/custom",
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{tool}");
+    assert_eq!(tool["id"], "custom");
+    assert_eq!(tool["description"], "Stored custom tool");
+
+    for path in [
+        "/api/agents/ma01-stored-tools/tools/missing",
+        "/api/agents/absent/tools/custom",
+    ] {
+        let (status, body) = send(&router, Method::GET, path, None).await?;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{path}: {body}");
+    }
+
+    let execute = "/api/agents/ma01-stored-tools/tools/custom/execute";
+    let (status, body) = send(&router, Method::POST, execute, Some(json!({}))).await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(
+        body,
+        json!({"error":"Invalid request body","issues":[{"field":"data","message":"data is required"}]})
+    );
+    let (status, body) = send(
+        &router,
+        Method::POST,
+        execute,
+        Some(json!({"data":{},"requestContext":"x"})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["issues"][0]["field"], "requestContext");
+    let (status, body) = send(&router, Method::POST, execute, Some(json!({"data":{}}))).await?;
+    assert_eq!(status, StatusCode::NOT_IMPLEMENTED, "{body}");
+    assert_eq!(body, json!({"error":"native_route_unavailable"}));
+
+    let (status, body) = send(
+        &router,
+        Method::POST,
+        "/api/agents/absent/tools/custom/execute",
+        Some(json!({"data":{}})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    assert_eq!(body, json!({"error":"Agent with id absent not found"}));
+    Ok(())
+}
+
+#[tokio::test]
 async fn mounted_agent_skill_read_returns_the_skill_specific_not_found_contract() -> TestResult {
     let fx = fixture().await?;
     let router = router_for(&fx).await?;

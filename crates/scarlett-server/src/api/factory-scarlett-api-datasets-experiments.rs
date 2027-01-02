@@ -75,6 +75,8 @@ pub(super) async fn create_experiment(
     let pool = &storage.pool;
     let headers = request.headers().clone();
     let selections = request.extensions().get::<Arc<Selections>>().cloned();
+    let stored_scope =
+        crate::units::parity::mastra::stored_scope::StoredScope::of(request.extensions()).cloned();
     let scoring_auth = request
         .extensions()
         .get::<ScoringRuntime>()
@@ -411,6 +413,7 @@ pub(super) async fn create_experiment(
                 match super::managed::AgentRun::admit(
                     pool,
                     selections.as_deref(),
+                    stored_scope.as_ref(),
                     id,
                     &value,
                     &headers,
@@ -443,7 +446,17 @@ pub(super) async fn create_experiment(
                         Some(super::analysis::output_processor::TARGET_ID),
                     ) =>
         {
-            match published_experiment_pins(pool, &auth.org_id, &missing).await {
+            let resolved = async {
+                let project = sqlx::query_scalar::<_, Option<String>>(
+                    r#"SELECT "projectId" FROM scarlett_datasets WHERE id=$1"#,
+                )
+                .bind(dataset_id)
+                .fetch_optional(pool)
+                .await?
+                .flatten();
+                published_experiment_pins(pool, &auth.org_id, project.as_deref(), &missing).await
+            };
+            match resolved.await {
                 Ok(pins) => pins,
                 Err(error) => {
                     tracing::error!(%error, "Could not resolve stored scorer versions");
@@ -1391,10 +1404,11 @@ pub(super) async fn update_experiment_result(
         Err(response) => return response,
     };
     if patch.get("status").is_some_and(|status| {
-        !matches!(
-            status.as_str(),
-            Some("needs-review" | "reviewed" | "complete")
-        )
+        !status.is_null()
+            && !matches!(
+                status.as_str(),
+                Some("needs-review" | "reviewed" | "complete")
+            )
     }) || patch.get("tags").is_some_and(|tags| {
         !tags
             .as_array()

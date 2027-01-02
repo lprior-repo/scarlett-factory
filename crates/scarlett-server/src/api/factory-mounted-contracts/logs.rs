@@ -4,8 +4,14 @@ use super::*;
 async fn review_log_appears_on_the_advertised_transport() -> TestResult {
     let fx = fixture().await?;
     let router = router_for(&fx).await?;
-    super::super::observability_store::record_review(
+    let project = "a1000000-0000-4000-8000-000000000001";
+    sqlx::query("INSERT INTO factory_projects (id, org_id, created_by, name, created_at, updated_at) VALUES ($1::uuid, 'local', 'local', 'Verification', now(), now())")
+        .bind(project)
+        .execute(&fx.pool)
+        .await?;
+    super::super::observability_store::record_review_for(
         &fx.pool,
+        Some(project.parse()?),
         chrono::Utc::now(),
         &json!({"approved":true}),
     )
@@ -18,7 +24,9 @@ async fn review_log_appears_on_the_advertised_transport() -> TestResult {
     let path = format!(
         "/api/logs?transportId={transport}&logLevel=info&filters=entityId:verified-factory"
     );
-    let (status, result) = send(&router, Method::GET, &path, None).await?;
+    let (status, _, result) =
+        raw_project(&router, Method::GET, &path, Some(project), None).await?;
+    let result: Value = serde_json::from_slice(&result)?;
     assert_eq!(status, StatusCode::OK, "{result}");
     assert_eq!(result["total"], 1);
     assert_eq!(result["logs"][0]["msg"], "Verification approved");
@@ -39,8 +47,15 @@ async fn review_log_appears_on_the_advertised_transport() -> TestResult {
             "perPage",
         ),
     ] {
-        let (status, error) =
-            send(&router, Method::GET, &format!("/api/logs{suffix}"), None).await?;
+        let (status, _, error) = raw_project(
+            &router,
+            Method::GET,
+            &format!("/api/logs{suffix}"),
+            Some(project),
+            None,
+        )
+        .await?;
+        let error: Value = serde_json::from_slice(&error)?;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
         assert_eq!(error["issues"][0]["field"], field);
     }
@@ -48,23 +63,96 @@ async fn review_log_appears_on_the_advertised_transport() -> TestResult {
 }
 
 #[tokio::test]
+async fn disabled_log_scope_precedes_query_validation_and_empty_results() -> TestResult {
+    let fx = fixture().await?;
+    let router = router_without_local_store(&fx);
+    let project = "a1000000-0000-4000-8000-000000000001";
+    let foreign = "e5000000-0000-4000-8000-000000000005";
+    sqlx::query("INSERT INTO factory_projects (id, org_id, created_by, name, created_at, updated_at) VALUES ($1::uuid, 'local', 'local', 'Logs', now(), now())")
+        .bind(project)
+        .execute(&fx.pool)
+        .await?;
+    for path in [
+        "/api/logs?transportId=postgres&logLevel=invalid",
+        "/api/logs?transportId=other&filters=no-match",
+    ] {
+        for (selected, expected, code) in [
+            (None, StatusCode::BAD_REQUEST, "project_required"),
+            (Some(foreign), StatusCode::NOT_FOUND, "project_not_found"),
+        ] {
+            let (status, _, body) = raw_project(&router, Method::GET, path, selected, None).await?;
+            assert_eq!(status, expected, "{body:?}");
+            let body: Value = serde_json::from_slice(&body)?;
+            assert_eq!(body["code"], code);
+        }
+    }
+    let (status, _, body) = raw_project(
+        &router,
+        Method::GET,
+        "/api/logs?transportId=postgres&logLevel=invalid",
+        Some(project),
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body:?}");
+    let (status, _, body) = raw_project(
+        &router,
+        Method::GET,
+        "/api/logs?transportId=other&filters=no-match",
+        Some(project),
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{body:?}");
+    let body: Value = serde_json::from_slice(&body)?;
+    assert_eq!(body["logs"], json!([]));
+    assert_eq!(body["total"], 0);
+    Ok(())
+}
+
+#[tokio::test]
 async fn log_run_filters_and_scope_are_applied_before_pagination() -> TestResult {
     let fx = fixture().await?;
     let router = router_for(&fx).await?;
+    let project = "a1000000-0000-4000-8000-000000000001";
+    let foreign = "b2000000-0000-4000-8000-000000000002";
+    for project in [project, foreign] {
+        sqlx::query(
+            "INSERT INTO factory_projects (id, org_id, created_by, name, created_at, updated_at) VALUES ($1::uuid, 'local', 'local', 'Logs', now(), now())",
+        )
+        .bind(project)
+        .execute(&fx.pool)
+        .await?;
+    }
     for (i, run, owner) in [
-        (1, "a:b", "local"),
-        (2, "a:b", "local"),
-        (3, "a:b", "foreign"),
-        (4, "other", "local"),
+        (1, "a:b", project),
+        (2, "a:b", project),
+        (3, "a:b", foreign),
+        (4, "other", project),
     ] {
         let time = format!("2025-01-0{i}T00:00:00Z");
-        let payload = json!({"userId":owner,"runId":run,"level":"warn","tag":"task:completed","message":format!("event-{i}"),"timestamp":time});
-        sqlx::query("INSERT INTO scarlett_observability_events(kind,id,payload,timestamp) VALUES('log',$1,$2,$3::text::timestamptz)").bind(i.to_string()).bind(payload).bind(time).execute(&fx.pool).await?;
+        let payload = json!({"runId":run,"level":"warn","tag":"task:completed","message":format!("event-{i}"),"timestamp":time});
+        sqlx::query(
+            "INSERT INTO scarlett_observability_events(kind,id,payload,timestamp,project_id) VALUES('log',$1,$2,$3::text::timestamptz,$4::uuid)",
+        )
+        .bind(i.to_string())
+        .bind(payload)
+        .bind(time)
+        .bind(owner)
+        .execute(&fx.pool)
+        .await?;
     }
     let path = "/api/logs/a%3Ab?transportId=postgres&filters=tag:task%3Acompleted&filters=level:warn&perPage=1";
     for (page, msg, more) in [(1, "event-2", true), (2, "event-1", false)] {
-        let (status, result) =
-            send(&router, Method::GET, &format!("{path}&page={page}"), None).await?;
+        let (status, _, result) = raw_project(
+            &router,
+            Method::GET,
+            &format!("{path}&page={page}"),
+            Some(project),
+            None,
+        )
+        .await?;
+        let result: Value = serde_json::from_slice(&result)?;
         assert_eq!(status, StatusCode::OK, "{result}");
         assert_eq!(result["total"], 2, "{result}");
         assert_eq!(result["logs"][0]["msg"], msg);
@@ -77,8 +165,15 @@ async fn log_run_filters_and_scope_are_applied_before_pagination() -> TestResult
         "logLevel=info",
         "filters=tag:other",
     ] {
-        let (status, result) =
-            send(&router, Method::GET, &format!("{path}&{suffix}"), None).await?;
+        let (status, _, result) = raw_project(
+            &router,
+            Method::GET,
+            &format!("{path}&{suffix}"),
+            Some(project),
+            None,
+        )
+        .await?;
+        let result: Value = serde_json::from_slice(&result)?;
         assert_eq!(status, StatusCode::OK, "{result}");
         assert_eq!(result["total"], 0, "{suffix}: {result}");
         assert_eq!(result["logs"], json!([]));
@@ -141,7 +236,20 @@ async fn native_rejected_review_log_never_exposes_certificate_details() -> TestR
 
     let fx = fixture().await?;
     let router = router_for(&fx).await?;
-    let (status, review) = send(&router, Method::POST, "/web/verification/review", None).await?;
+    let project = "a1000000-0000-4000-8000-000000000001";
+    sqlx::query("INSERT INTO factory_projects (id, org_id, created_by, name, created_at, updated_at) VALUES ($1::uuid, 'local', 'local', 'Verification', now(), now())")
+        .bind(project)
+        .execute(&fx.pool)
+        .await?;
+    let (status, _, review) = raw_project(
+        &router,
+        Method::POST,
+        "/web/verification/review",
+        Some(project),
+        None,
+    )
+    .await?;
+    let review: Value = serde_json::from_slice(&review)?;
     assert_eq!(status, StatusCode::OK, "{review}");
     assert_eq!(review["certificate"]["approved"], false);
     assert_eq!(review["certificate"]["critical_count"], 1);
@@ -158,7 +266,8 @@ async fn native_rejected_review_log_never_exposes_certificate_details() -> TestR
     assert_eq!(status, StatusCode::OK, "{discovery}");
     assert_eq!(discovery["transports"], json!(["postgres"]));
     let path = "/api/logs?transportId=postgres&logLevel=info&filters=entityId:verified-factory";
-    let (status, logs) = send(&router, Method::GET, path, None).await?;
+    let (status, _, logs) = raw_project(&router, Method::GET, path, Some(project), None).await?;
+    let logs: Value = serde_json::from_slice(&logs)?;
     assert_eq!(status, StatusCode::OK, "{logs}");
     assert_eq!(logs["total"], 1);
     assert_eq!(logs["logs"].as_array().map(Vec::len), Some(1));
@@ -169,6 +278,19 @@ async fn native_rejected_review_log_never_exposes_certificate_details() -> TestR
     let logs_json = serde_json::to_string(&logs)?;
     assert!(!logs_json.contains(FINDING_CANARY));
     assert!(!logs_json.contains(PATH_CANARY));
+    let scoped: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM scarlett_observability_events WHERE project_id = $1::uuid",
+    )
+    .bind(project)
+    .fetch_one(&fx.pool)
+    .await?;
+    let unscoped: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM scarlett_observability_events WHERE project_id IS NULL",
+    )
+    .fetch_one(&fx.pool)
+    .await?;
+    assert_eq!(scoped, 3);
+    assert_eq!(unscoped, 0);
     Ok(())
 }
 
