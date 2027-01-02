@@ -1,6 +1,6 @@
+use super::*;
 use crate::units::factory_scarlett_api_stored_agents::{hono_param, storage_failure};
 use crate::units::parity::mastra::stored_query::QueryReader;
-use super::*;
 use sqlx::{Postgres, QueryBuilder};
 
 fn exact_fields(value: &Value, allowed: &[&str]) -> bool {
@@ -629,7 +629,7 @@ pub(super) async fn workspaces(pool: &PgPool, request: Request, headers: &Header
         Ok(scope) => scope,
         Err(refused) => return *refused,
     };
-    let path = request.uri().path().to_owned();
+    let path = crate::units::raw_uri(&request).path().to_owned();
     let method = request.method().clone();
     let action = match method {
         Method::GET => "read",

@@ -797,7 +797,10 @@ pub(super) async fn handle(
     Extension(storage): Extension<ProjectReads>,
     request: Request,
 ) -> Response {
-    if !request.uri().path().starts_with("/api/stored/agents") {
+    if !super::raw_uri(&request)
+        .path()
+        .starts_with("/api/stored/agents")
+    {
         return super::factory_route_registry::not_found(request.headers());
     }
     let headers = request.headers().clone();
@@ -815,12 +818,16 @@ pub(super) async fn handle(
         Ok(scope) => scope,
         Err(refused) => return *refused,
     };
-    let path = hono_routed_path(request.uri().path());
+    let path = super::raw_uri(&request).path();
     let method = request.method().clone();
+    let publish_action = path
+        .rsplit('/')
+        .next()
+        .is_some_and(|operation| matches!(operation, "activate" | "restore"));
     let action = match method {
         Method::GET => "read",
         Method::DELETE => "delete",
-        Method::POST if path.ends_with("/activate") || path.ends_with("/restore") => "publish",
+        Method::POST if publish_action => "publish",
         _ => "write",
     };
     if let Err(refused) = scope.permit(StoredResource::Agents, action, &headers) {
@@ -847,17 +854,18 @@ pub(super) async fn handle(
         .strip_prefix("/api/stored/agents/")
         .map(|tail| tail.split('/').collect::<Vec<_>>())
         .unwrap_or_default();
-    let Some(id) = segments.first().filter(|id| !id.is_empty()) else {
+    if method == Method::POST && segments == ["preview-instructions"] {
+        return preview_instructions(pool, request, &headers).await;
+    }
+    let Some(raw_id) = segments.first().filter(|id| !id.is_empty()) else {
         return response(StatusCode::NOT_FOUND, "Not Found", &headers);
     };
-    let id = &hono_param(id);
+    let id = hono_param(raw_id);
     if id.contains('\0') {
-        return missing(id, &headers);
+        return missing(&id, &headers);
     }
+    let id = id.as_str();
     match (method.as_str(), &segments[1..]) {
-        ("POST", []) if segments[0] == "preview-instructions" => {
-            preview_instructions(pool, request, &headers).await
-        }
         ("GET", []) => agent(pool, &scope, id, query, &headers).await,
         ("PATCH", []) => mutations::update(pool, &scope, id, request, &headers).await,
         ("DELETE", []) => mutations::agent_delete(pool, &scope, id, &headers).await,

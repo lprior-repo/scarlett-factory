@@ -1,7 +1,7 @@
+use super::*;
 use crate::units::factory_scarlett_api_stored_agents::{hono_param, storage_failure};
 use crate::units::parity::mastra::stored_query::{Order, Page, QueryReader};
 use crate::units::parity::mastra::stored_scope::AuthorFilter;
-use super::*;
 use sqlx::{Postgres, QueryBuilder};
 
 #[path = "factory-stored-skills-publish.rs"]
@@ -687,7 +687,7 @@ pub(super) async fn skills(pool: &PgPool, request: Request, headers: &HeaderMap)
         Ok(scope) => scope,
         Err(refused) => return *refused,
     };
-    let path = request.uri().path().to_owned();
+    let path = crate::units::raw_uri(&request).path().to_owned();
     let method = request.method().clone();
     let tail = path.strip_prefix("/api/stored/skills").unwrap_or("");
     let (id, operation) = match tail.strip_prefix('/') {

@@ -174,7 +174,7 @@ async fn mounted_stored_agent_preview_change_request_and_favorites_are_available
 #[tokio::test]
 async fn mounted_stored_agent_ids_with_encoded_separators_round_trip() -> TestResult {
     let fx = fixture().await?;
-    let router = catalog_router(&fx);
+    let router = catalog_router(&fx).map_request(crate::units::route_on_hono_path);
     for (id, encoded) in [
         ("mounted-agent/encoded", "mounted-agent%2Fencoded"),
         ("mounted-agent%2Fliteral", "mounted-agent%252Fliteral"),
