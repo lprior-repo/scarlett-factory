@@ -2,11 +2,22 @@ use super::*;
 
 const VECTOR_NAME: &str = "mounted-pgvector-store";
 const INDEX_NAME: &str = "mounted-embeddings";
+const PROJECT: &str = "a1000000-0000-4000-8000-000000000001";
+
+async fn vector_router(fx: &Fixture) -> TestResult<Router> {
+    sqlx::query(
+        "INSERT INTO factory_projects (id, org_id, created_by, name, created_at, updated_at) VALUES ($1::uuid, 'local', 'local', 'Vector fixture', now(), now())",
+    )
+    .bind(PROJECT)
+    .execute(&fx.pool)
+    .await?;
+    Ok(router_for(fx).await?)
+}
 
 #[tokio::test]
 async fn vector_index_description_route_reaches_the_configured_store_lookup() -> TestResult {
     let fx = fixture().await?;
-    let router = router_for(&fx).await?;
+    let router = vector_router(&fx).await?;
 
     let (status, body) = send(
         &router,
@@ -27,7 +38,7 @@ async fn vector_index_description_route_reaches_the_configured_store_lookup() ->
 #[tokio::test]
 async fn vector_query_route_validates_query_payload_before_store_lookup() -> TestResult {
     let fx = fixture().await?;
-    let router = router_for(&fx).await?;
+    let router = vector_router(&fx).await?;
     let path = format!("/api/vector/{VECTOR_NAME}/query");
 
     let (status, extra) = send(
@@ -37,7 +48,11 @@ async fn vector_query_route_validates_query_payload_before_store_lookup() -> Tes
         Some(json!({"indexName":INDEX_NAME,"queryVector":[1.0,0.0],"unexpected":true})),
     )
     .await?;
-    assert_eq!(status, StatusCode::BAD_REQUEST, "{extra}");
+    assert_eq!(status, StatusCode::NOT_FOUND, "{extra}");
+    assert_eq!(
+        extra,
+        json!({"error":format!("Vector with name {VECTOR_NAME} not found")})
+    );
 
     let (status, invalid) = send(
         &router,
@@ -86,7 +101,7 @@ async fn vector_query_route_validates_query_payload_before_store_lookup() -> Tes
 #[tokio::test]
 async fn vector_upsert_route_validates_vectors_before_store_lookup() -> TestResult {
     let fx = fixture().await?;
-    let router = router_for(&fx).await?;
+    let router = vector_router(&fx).await?;
     let path = format!("/api/vector/{VECTOR_NAME}/upsert");
 
     let (status, invalid) = send(

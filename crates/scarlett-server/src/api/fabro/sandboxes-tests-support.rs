@@ -11,7 +11,11 @@ impl FakeRuns {
 
     fn insert(&mut self, scope: &ProjectScope, run_id: RunId, projection: RunProjection) {
         self.projections.insert(
-            (scope.org.clone(), scope.project.clone(), run_id.to_string()),
+            (
+                scope.org_id().to_string(),
+                scope.project_id().to_string(),
+                run_id.to_string(),
+            ),
             projection,
         );
     }
@@ -25,7 +29,11 @@ impl RunPort for FakeRuns {
         run_id: RunId,
     ) -> Result<RunProjection, PortError> {
         self.projections
-            .get(&(scope.org.clone(), scope.project.clone(), run_id.to_string()))
+            .get(&(
+                scope.org_id().to_string(),
+                scope.project_id().to_string(),
+                run_id.to_string(),
+            ))
             .cloned()
             .ok_or(PortError::RunNotFound)
     }
@@ -315,11 +323,12 @@ impl InventoryPort for FakeInventory {
     }
 }
 
+fn test_project_id() -> uuid::Uuid {
+    uuid::Uuid::from_u128(1)
+}
+
 fn test_scope() -> ProjectScope {
-    ProjectScope {
-        org: "local".to_string(),
-        project: "default".to_string(),
-    }
+    ProjectScope::new("local", test_project_id())
 }
 
 fn test_run_id() -> RunId {
@@ -404,19 +413,21 @@ fn empty_inventory() -> FakeInventory {
 }
 
 fn user_principal() -> Principal {
-    Principal::User {
-        org: test_scope().org,
-        project_ids: vec![test_scope().project],
-    }
+    Principal::local(vec![test_project_id()], Some(test_project_id()))
 }
 
 fn worker_principal(has_agent_run_tools: bool) -> Principal {
-    Principal::Worker {
-        org: test_scope().org,
-        project_ids: vec![test_scope().project],
-        run_id: test_run_id(),
-        has_agent_run_tools,
-    }
+    Principal::new(
+        "local",
+        "worker",
+        vec![test_project_id()],
+        Some(test_project_id()),
+        crate::units::parity::PrincipalKind::Worker {
+            credential_id: uuid::Uuid::from_u128(2),
+            run_id: test_run_id().uuid(),
+        },
+    )
+    .with_sandbox_inventory(has_agent_run_tools)
 }
 
 fn build_request(method: &str, uri: &str, body: Option<serde_json::Value>) -> Request<Body> {

@@ -18,6 +18,8 @@ use scarlett_runtime::adapters::{
     skill_overrides_write as factory_skill_overrides_write,
     source_control_settings_write as factory_source_control_settings_write,
 };
+#[path = "fabro/definitions.rs"]
+pub mod fabro_definitions;
 #[cfg(test)]
 #[path = "factory-mounted-contracts.rs"]
 mod factory_mounted_contracts;
@@ -30,6 +32,8 @@ mod factory_scarlett_api_conversations;
 mod factory_scarlett_api_conversations_mounted_tests;
 #[path = "factory-observability-analytics/mod.rs"]
 mod observability_analytics;
+#[path = "parity/mod.rs"]
+pub mod parity;
 
 #[path = "factory-scarlett-api-responses.rs"]
 mod factory_scarlett_api_responses;
@@ -46,8 +50,6 @@ mod factory_api_reference;
 mod factory_api_root;
 #[path = "factory-public-origin.rs"]
 mod factory_public_origin;
-#[path = "parity/mod.rs"]
-pub(crate) mod parity;
 
 #[path = "factory-agent-skills.rs"]
 mod factory_agent_skills;
@@ -257,7 +259,7 @@ pub(crate) use factory_scarlett_api_datasets::targeted_scoring::ScoringRuntime;
 #[path = "factory-observability-trace-aggregate.rs"]
 mod factory_observability_trace_aggregate;
 #[path = "factory-scarlett-api-gate.rs"]
-mod factory_scarlett_api_gate;
+pub(crate) mod factory_scarlett_api_gate;
 #[path = "factory-scarlett-api-knowledge.rs"]
 mod factory_scarlett_api_knowledge;
 #[path = "factory-scarlett-api-logs.rs"]
@@ -374,7 +376,7 @@ mod observability_traces;
 #[path = "factory-observability-traces-ma09-tests.rs"]
 mod observability_traces_ma09_tests;
 pub(crate) use factory_scarlett_api_schedules::{
-    SCHEDULE_DRAIN_BUDGET, ScheduleWake, run_schedules,
+    SCHEDULE_DRAIN_BUDGET, ScheduleWake, run_schedules, run_schedules_ma18,
 };
 
 pub(crate) async fn run_workflow_recovery(
@@ -502,7 +504,7 @@ mod factory_provider_listing;
 #[path = "factory-queue-health.rs"]
 mod factory_queue_health;
 #[path = "factory-request-auth.rs"]
-mod factory_request_auth;
+pub(crate) mod factory_request_auth;
 #[path = "factory-request-gate.rs"]
 mod factory_request_gate;
 #[path = "factory-route-dispatch-supervisor.rs"]
@@ -698,6 +700,9 @@ pub(crate) fn test_app(storage: ProjectReads) -> axum::Router {
         Original::Disabled,
         runtime,
     )
+    .layer(axum::Extension(
+        parity::mastra::stored_scope::test_support::scope(),
+    ))
 }
 pub(crate) fn native_request_gate(request: &Request) -> Option<Response> {
     factory_request_gate::response(request)
@@ -761,6 +766,8 @@ pub(crate) mod builtin_mcp;
 pub(crate) mod mcp_metadata;
 #[path = "fabro/sandboxes.rs"]
 pub(crate) mod fabro_sandboxes;
+#[path = "fabro/sandboxes-production.rs"]
+pub(crate) mod fabro_sandboxes_production;
 #[cfg(test)]
 #[path = "fabro/sandboxes-tests.rs"]
 mod fabro_sandboxes_tests;
@@ -809,17 +816,35 @@ struct BoardPath {
 }
 
 fn local_auth_host(request: &Request) -> bool {
-    factory_request_gate::local_host(request)
+    request
+        .extensions()
+        .get::<parity::principal::ApiPrincipal>()
+        .is_some()
+        || crate::connection_metadata::local_operator(request)
+            && factory_request_gate::local_host(request)
 }
 
 fn plain_loopback_request(request: &Request) -> bool {
+    if request
+        .extensions()
+        .get::<parity::principal::ApiPrincipal>()
+        .is_some()
+    {
+        return true;
+    }
     let path = request.uri().path();
     matches!(path, "/web/config/features" | "/web/linear/status")
-        || factory_request_gate::local_read(request)
+        || crate::connection_metadata::local_operator(request)
+            && factory_request_gate::local_request(request)
 }
 
 fn local_mutation_request(request: &Request) -> bool {
-    factory_request_gate::local_request(request)
+    request
+        .extensions()
+        .get::<parity::principal::ApiPrincipal>()
+        .is_some()
+        || crate::connection_metadata::local_operator(request)
+            && factory_request_gate::local_request(request)
 }
 fn native_json(status: StatusCode, body: Value, headers: &HeaderMap) -> Response {
     let mut response = (status, axum::Json(body)).into_response();

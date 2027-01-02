@@ -10,10 +10,18 @@ use std::sync::OnceLock;
 use super::factory_request_auth::{RequestAuth, resolve_request_auth};
 #[path = "factory-agent-create-workflow.rs"]
 mod create_workflow;
+#[path = "factory-agent-detail.rs"]
+mod detail;
 #[path = "factory-agent-direct-inbox.rs"]
 mod direct_inbox;
+#[path = "factory-agent-listing.rs"]
+mod listing;
+#[path = "factory-agent-provider-listing.rs"]
+mod provider_listing;
 #[path = "factory-agent-save-workflow.rs"]
 mod save_workflow;
+#[path = "factory-agent-tool-calls.rs"]
+mod tool_calls;
 #[path = "factory-agent-workflow-management.rs"]
 mod workflow_management;
 #[cfg(target_os = "linux")]
@@ -25,10 +33,21 @@ use super::factory_scarlett_task_tools;
 use super::{ProjectReads, native_json};
 use scarlett_core::contracts::v8_json_diagnostic::json_parse_error;
 
+use super::parity::mastra::stored_scope::StoredScope;
+use detail::agent_detail;
+pub(super) use detail::{get_agent, get_agent_plan};
+pub(super) use listing::{list_agents, list_agents_light};
+pub(super) use provider_listing::list_agent_providers;
+pub(super) use tool_calls::{
+    BuilderResolver, BuilderStore, builder_name, execute_agent_tool, execute_tool, get_agent_tool,
+    get_tool, list_tools, listing_name,
+};
+
 #[path = "factory-agent-builtins.rs"]
 mod builtins;
 #[path = "factory-agent-serialized-read.rs"]
 mod serialized_read;
+const AGENT_BODY_LIMIT: usize = 4_718_592;
 static REGISTRY_SNAPSHOT: std::sync::LazyLock<Value> = std::sync::LazyLock::new(builtins::registry);
 const COMMON_BINARIES: [&str; 20] = [
     "python", "python3", "node", "npm", "pnpm", "yarn", "bun", "git", "rg", "fd", "fdfind", "curl",
@@ -700,8 +719,17 @@ fn normalized_query(request: &Request) -> serde_json::Map<String, Value> {
         std::collections::BTreeMap::new();
     let mut bracketed: std::collections::BTreeMap<String, serde_json::Map<String, Value>> =
         std::collections::BTreeMap::new();
+    let mut arrays = std::collections::BTreeSet::new();
     let raw = request.uri().query().unwrap_or_default();
     for (key, value) in form_urlencoded::parse(raw.as_bytes()) {
+        if let Some(parent) = key.strip_suffix("[]") {
+            arrays.insert(parent.to_owned());
+            plain
+                .entry(parent.to_owned())
+                .or_default()
+                .push(value.into_owned());
+            continue;
+        }
         match bracket_key(&key) {
             Some((parent, child)) => {
                 bracketed
@@ -720,7 +748,8 @@ fn normalized_query(request: &Request) -> serde_json::Map<String, Value> {
         .into_iter()
         .map(|(key, values)| {
             let value = match <[String; 1]>::try_from(values) {
-                Ok([single]) => Value::String(single),
+                Ok([single]) if !arrays.contains(&key) => Value::String(single),
+                Ok([single]) => Value::Array(vec![Value::String(single)]),
                 Err(values) => Value::Array(values.into_iter().map(Value::String).collect()),
             };
             (key, value)
@@ -756,169 +785,6 @@ fn snapshot_unavailable(request: &Request) -> Response {
         json!({"error": "Internal server error."}),
         request.headers(),
     )
-}
-
-pub(super) async fn list_agents(
-    Extension(storage): Extension<ProjectReads>,
-    Extension(models): Extension<
-        std::sync::Arc<super::factory_scarlett_api_stored_agents::models::Selections>,
-    >,
-    request: Request,
-) -> Response {
-    if let Some(response) = route_gate_failure(&request) {
-        return response;
-    }
-    let query = normalized_query(&request);
-    let issues = optional_string_schema_issue("partial", query.get("partial"))
-        .into_iter()
-        .collect();
-    if let Some(response) = invalid_query(issues, &request) {
-        return response;
-    }
-    let key = if query.get("partial").and_then(Value::as_str) == Some("true") {
-        "partialAgents"
-    } else {
-        "agents"
-    };
-    let mut agents = rendered_agents(key);
-    let stored = match super::factory_scarlett_api_stored_agents::editor_agents(&storage.pool).await
-    {
-        Ok(agents) => agents,
-        Err(_) => return snapshot_unavailable(&request),
-    };
-    if let Some(agents) = agents.as_object_mut() {
-        for mut agent in stored {
-            let Some(id) = agent.get("id").and_then(Value::as_str).map(str::to_owned) else {
-                continue;
-            };
-            super::factory_scarlett_api_stored_agents::mark_editor_capabilities(&mut agent);
-            agents.entry(id).or_insert(agent);
-        }
-        if key == "agents"
-            && let Some(agent) = agents.get_mut("code-agent")
-        {
-            browser::add_tools(request.extensions(), "code-agent", agent);
-        }
-        if let Err(error) = models.project_all(agents).await {
-            tracing::error!(%error, "agent model selection read failed");
-            return snapshot_unavailable(&request);
-        }
-        let auth = resolve_request_auth(&request).ok();
-        let stored = agents
-            .iter()
-            .filter(|(_, agent)| agent["source"] == "stored")
-            .map(|(id, _)| id.clone())
-            .collect::<Vec<_>>();
-        for id in stored {
-            let Some(agent) = agents.get_mut(&id).map(Value::take) else {
-                continue;
-            };
-            match serialized_read::project(
-                &storage,
-                &id,
-                agent,
-                request.extensions(),
-                request.uri(),
-                auth.as_ref(),
-                super::factory_scarlett_api_stored_resources::requested_project(request.headers()),
-            )
-            .await
-            {
-                Ok(mut agent) => {
-                    if let Some(workflows) = agent["workflows"].as_object_mut() {
-                        workflows
-                            .values_mut()
-                            .filter_map(Value::as_object_mut)
-                            .for_each(|workflow| {
-                                workflow.remove("steps");
-                            });
-                    }
-                    agent["id"] = json!(id);
-                    agents.insert(id, agent);
-                }
-                Err(error) => {
-                    tracing::warn!(%error, agent = %id, "stored agent could not be listed");
-                    agents.remove(&id);
-                }
-            }
-        }
-    }
-    native_json(StatusCode::OK, agents, request.headers())
-}
-pub(super) async fn list_agent_providers(request: Request) -> Response {
-    if let Some(response) = route_gate_failure(&request) {
-        return response;
-    }
-    let Some(providers_response) = provider_listing() else {
-        return snapshot_unavailable(&request);
-    };
-    native_json(StatusCode::OK, providers_response, request.headers())
-}
-
-pub(super) fn provider_listing() -> Option<Value> {
-    let providers = scarlett_core::catalog::providers()?;
-    if matches!(
-        std::env::var("AUTO_BLOCK_EXTERNAL_PROVIDERS").as_deref(),
-        Ok("true" | "1")
-    ) {
-        return Some(json!({"providers": []}));
-    }
-    let providers = providers
-        .iter()
-        .map(|(id, provider)| provider_listing_entry(id, provider))
-        .collect::<Vec<_>>();
-    Some(json!({"providers": providers}))
-}
-
-fn provider_listing_entry(id: &str, provider: &Value) -> Value {
-    let mut entry = serde_json::Map::new();
-    entry.insert("id".to_owned(), json!(id));
-    if let Some(name) = provider.get("name") {
-        entry.insert("name".to_owned(), name.clone());
-    }
-    let name = provider
-        .get("name")
-        .and_then(Value::as_str)
-        .map_or("", |name| name);
-    let label = provider
-        .get("label")
-        .and_then(Value::as_str)
-        .filter(|label| !label.is_empty())
-        .map_or(name, |label| label);
-    entry.insert("label".to_owned(), json!(label));
-    let description = provider
-        .get("description")
-        .and_then(Value::as_str)
-        .filter(|description| !description.is_empty())
-        .map_or("", |description| description);
-    entry.insert("description".to_owned(), json!(description));
-    if let Some(env_var) = provider.get("apiKeyEnvVar") {
-        entry.insert("envVar".to_owned(), env_var.clone());
-    }
-    entry.insert(
-        "connected".to_owned(),
-        json!(provider_env_is_configured(provider.get("apiKeyEnvVar"))),
-    );
-    for field in ["docUrl", "models", "modelReleaseDates"] {
-        if let Some(value) = provider.get(field) {
-            entry.insert(field.to_owned(), value.clone());
-        }
-    }
-    Value::Object(entry)
-}
-
-fn provider_env_is_configured(env_vars: Option<&Value>) -> bool {
-    let Some(env_vars) = env_vars else {
-        return false;
-    };
-    let names = env_vars
-        .as_array()
-        .map_or_else(|| vec![env_vars], |values| values.iter().collect());
-    names.into_iter().all(|name| {
-        name.as_str()
-            .and_then(std::env::var_os)
-            .is_some_and(|value| !value.is_empty())
-    })
 }
 
 pub(super) fn malformed_json(
@@ -965,13 +831,17 @@ pub(super) async fn enhance_instructions(
     if request.method() != Method::POST {
         return factory_request_gate::not_found(&request);
     }
+    let scope = match StoredScope::require(request.extensions(), request.headers()) {
+        Ok(scope) => scope,
+        Err(refused) => return *refused,
+    };
     let (parts, body) = request.into_parts();
-    let bytes = match axum::body::to_bytes(body, 1_048_576).await {
+    let bytes = match axum::body::to_bytes(body, AGENT_BODY_LIMIT).await {
         Ok(bytes) => bytes,
         Err(_) => {
             return native_json(
-                StatusCode::BAD_REQUEST,
-                json!({"error": "Invalid request body", "issues": [{"field": "body", "message": "Invalid request body"}]}),
+                StatusCode::PAYLOAD_TOO_LARGE,
+                json!({"error": "Request body too large"}),
                 &parts.headers,
             );
         }
@@ -998,26 +868,18 @@ pub(super) async fn enhance_instructions(
             request.headers(),
         );
     }
-    let agent = match agent_detail(&storage, &agent_id, &serde_json::Map::new()).await {
+    let agent = match agent_detail(&storage, &scope, &agent_id, &serde_json::Map::new()).await {
         Ok(Some(agent)) => agent,
         Ok(None) => return not_found(format!("Agent with id {agent_id} not found"), &request),
         Err(_) => return snapshot_unavailable(&request),
     };
-    use super::factory_scarlett_api_agent_generate::{NO_MODEL_ERROR, enhance};
-    use super::factory_scarlett_api_stored_agents::models::Selections;
-    let model = match Selections::generation(Some(&models), &agent_id, &agent, false).await {
-        Ok(model) => model,
+    use super::factory_scarlett_api_agent_generate::enhance;
+    let models = match models.candidates(&scope, &agent_id, &agent).await {
+        Ok(models) => models,
         Err(error) => {
             tracing::error!(%error, "agent model selection read failed");
             return snapshot_unavailable(&request);
         }
-    };
-    let Some(model) = model else {
-        return native_json(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            json!({"error":NO_MODEL_ERROR}),
-            request.headers(),
-        );
     };
     let auth = match resolve_request_auth(&request) {
         Ok(auth) => auth,
@@ -1030,621 +892,20 @@ pub(super) async fn enhance_instructions(
         }
     };
     let tenant = format!("org:{}:user:{}", auth.org_id, auth.user_id);
-    let policy = format!("agent-enhance:{}", model);
     match enhance::execute(
         &storage,
         &auth.user_id,
-        &model,
+        &models,
         object["instructions"].as_str().unwrap_or_default(),
         object["comment"].as_str().unwrap_or_default(),
         request.headers(),
         &tenant,
-        &policy,
     )
     .await
     {
         Ok(body) => native_json(StatusCode::OK, body, request.headers()),
         Err(response) => response,
     }
-}
-
-pub(super) fn listing_name(tool_id: &str) -> Option<&'static str> {
-    [
-        "list-available-agents",
-        "list-available-tools",
-        "list-available-workflows",
-        "list-available-classifiers",
-    ]
-    .into_iter()
-    .find(|name| *name == tool_id)
-}
-
-pub(super) async fn execute_tool(
-    Extension(storage): Extension<ProjectReads>,
-    Path(tool_id): Path<String>,
-    request: Request,
-) -> Response {
-    let Ok(auth) = resolve_request_auth(&request) else {
-        return native_json(
-            StatusCode::UNAUTHORIZED,
-            json!({"error": "unauthorized"}),
-            request.headers(),
-        );
-    };
-    if request.method() != Method::POST {
-        return factory_request_gate::not_found(&request);
-    }
-    #[cfg(target_os = "linux")]
-    if matches!(
-        tool_id.as_str(),
-        "view" | "file_stat" | "find_files" | "search_content"
-    ) {
-        return workspace_reads::execute(&storage, &tool_id, request).await;
-    }
-    let (data, headers) = match read_tool_call(request).await {
-        Ok(call) => call,
-        Err(response) => return response,
-    };
-    dispatch_tool(&tool_id, &data, &headers, &storage, &auth, None).await
-}
-
-async fn read_tool_call(request: Request) -> Result<(Value, HeaderMap), Response> {
-    let (parts, body) = request.into_parts();
-    let bytes = match axum::body::to_bytes(body, 1_048_576).await {
-        Ok(bytes) => bytes,
-        Err(_) => {
-            return Err(native_json(
-                StatusCode::BAD_REQUEST,
-                json!({"error": "Invalid request body", "issues": [{"field": "body", "message": "Invalid request body"}]}),
-                &parts.headers,
-            ));
-        }
-    };
-    let data = tool_data(&bytes, &parts.headers)?;
-    Ok((data, parts.headers))
-}
-
-fn parse_tool_body(
-    bytes: &[u8],
-    headers: &HeaderMap,
-) -> Result<serde_json::Map<String, Value>, Response> {
-    if bytes.is_empty() {
-        return Err(root_not_expected("undefined", headers));
-    }
-    let payload = serde_json::from_slice::<Value>(bytes)
-        .map_err(|error| malformed_json(bytes, &error, headers))?;
-    match payload {
-        Value::Object(object) => Ok(object),
-        other => Err(root_not_object(&other, headers)),
-    }
-}
-
-fn tool_data(bytes: &[u8], headers: &HeaderMap) -> Result<Value, Response> {
-    let mut object = parse_tool_body(bytes, headers)?;
-    let data = object.remove("data").ok_or_else(|| {
-        native_json(
-            StatusCode::BAD_REQUEST,
-            json!({"error": "Invalid request body", "issues": [{"field": "data", "message": "data is required"}]}),
-            headers,
-        )
-    })?;
-    if data.is_null()
-        || data.as_bool() == Some(false)
-        || data.as_str() == Some("")
-        || data.as_f64() == Some(0.0)
-    {
-        return Err(native_json(
-            StatusCode::BAD_REQUEST,
-            json!({"error": "Argument \"data\" is required"}),
-            headers,
-        ));
-    }
-    Ok(data)
-}
-
-async fn dispatch_tool(
-    tool_id: &str,
-    data: &Value,
-    headers: &HeaderMap,
-    storage: &ProjectReads,
-    auth: &RequestAuth,
-    agent_id: Option<&str>,
-) -> Response {
-    if tool_id == "notification-inbox" {
-        return direct_inbox::execute(storage, auth, agent_id, data, headers).await;
-    }
-    if builder_name(tool_id).is_some() {
-        let (status, body) = builder_call(tool_id, data, &storage.pool).await;
-        return native_json(status, body, headers);
-    }
-    if let Some(task_tool) = factory_scarlett_task_tools::TaskTool::parse(tool_id) {
-        return super::native_raw_json(StatusCode::OK, task_tool.http_answer(data), headers);
-    }
-    if REGISTRY_SNAPSHOT["toolDetails"].get(tool_id).is_none() {
-        return native_json(
-            StatusCode::NOT_FOUND,
-            json!({"error":"Tool not found"}),
-            headers,
-        );
-    }
-    native_json(
-        StatusCode::NOT_IMPLEMENTED,
-        json!({"error": "native_route_unavailable"}),
-        headers,
-    )
-}
-
-pub(super) fn builder_name(tool_id: &str) -> Option<&'static str> {
-    match tool_id {
-        "save-workflow" => Some("save-workflow"),
-        _ => listing_name(tool_id),
-    }
-}
-
-async fn builder_call(name: &str, data: &Value, pool: &sqlx::PgPool) -> (StatusCode, Value) {
-    match name {
-        "save-workflow" => save_workflow::execute(data, pool).await,
-        "list-available-workflows" => {
-            let result = super::factory_workflow_live_catalog::builder_listing(pool).await;
-            match result {
-                Ok(value) => (StatusCode::OK, value),
-                Err(cause) => {
-                    tracing::error!(%cause, "workflow tool discovery failed");
-                    (
-                        StatusCode::INTERNAL_SERVER_ERROR,
-                        json!({"error":"Error getting workflows"}),
-                    )
-                }
-            }
-        }
-        _ => match listing(name) {
-            Some(value) => (StatusCode::OK, value),
-            None => (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                json!({"error":"Listing snapshot is missing this tool"}),
-            ),
-        },
-    }
-}
-
-pub(super) struct BuilderStore {
-    pub pool: sqlx::PgPool,
-    pub browser: Option<browser::Tools>,
-}
-
-pub(super) struct BuilderResolver<'a> {
-    pub registered: &'a [&'a str],
-    pub builder: &'a BuilderStore,
-    pub approval: Option<&'a super::factory_scarlett_api_agent_generate::approval::Gate>,
-    pub task_tools: bool,
-    pub task_thread: Option<&'a str>,
-    pub task_read_only: bool,
-}
-
-async fn start_tool(
-    gate: &super::factory_scarlett_api_agent_generate::approval::Gate,
-) -> Result<(), scarlett_runtime::turn::FactoryError> {
-    gate.start_tool().await.map_err(|error| {
-        scarlett_runtime::turn::FactoryError::new(format!("Could not start a tool: {error}"))
-    })
-}
-
-impl scarlett_runtime::turn::responses_tool_loop::Resolver for BuilderResolver<'_> {
-    fn first_round(&self) -> usize {
-        self.approval.map_or(1, |gate| gate.round)
-    }
-
-    fn decision(
-        &self,
-        round: usize,
-        id: &str,
-        name: &str,
-    ) -> scarlett_runtime::turn::responses_tool_loop::Decision<'_> {
-        self.approval.map_or(
-            scarlett_runtime::turn::responses_tool_loop::Decision::Execute,
-            |gate| gate.decision(round, id, name),
-        )
-    }
-
-    async fn resolve_for_call(
-        &self,
-        round: usize,
-        call_id: &str,
-        name: &str,
-        arguments: &str,
-    ) -> scarlett_runtime::turn::responses_tool_loop::Resolution {
-        use scarlett_runtime::turn::responses_tool_loop::Resolution;
-
-        let Some(gate) = self.approval else {
-            return self.resolve(name, arguments).await;
-        };
-        if let Some(result) = gate.executed_result(round, call_id, name) {
-            return Ok(Some(result));
-        }
-        if let Some(verdict) = gate.call_decision(round, call_id, name) {
-            return match verdict {
-                Ok(()) => {
-                    start_tool(gate).await?;
-                    let result = match self.resolve(name, arguments).await {
-                        Ok(Some(result)) => result,
-                        Ok(None) => return Ok(None),
-                        Err(error) => return Err(error),
-                    };
-                    gate.persist_executed(round, call_id, name, &result)
-                        .await
-                        .map_err(|error| {
-                            scarlett_runtime::turn::FactoryError::new(format!(
-                                "Could not persist approved tool result: {error}"
-                            ))
-                        })?;
-                    Ok(Some(result))
-                }
-                Err(reason) => Ok(Some(Err(reason))),
-            };
-        }
-        start_tool(gate).await?;
-        self.resolve(name, arguments).await
-    }
-
-    async fn resolve(
-        &self,
-        name: &str,
-        arguments: &str,
-    ) -> scarlett_runtime::turn::responses_tool_loop::Resolution {
-        if !self.registered.contains(&name) {
-            return Ok(None);
-        }
-        if self.task_tools
-            && let Some(tool) = super::factory_scarlett_task_tools::TaskTool::parse(name)
-        {
-            let Ok(args) = serde_json::from_str::<Value>(arguments) else {
-                return Ok(Some(Err("Invalid JSON tool arguments".to_owned())));
-            };
-            if let Some(error) = tool.validation_error(&args) {
-                return Ok(Some(Err(error["message"]
-                    .as_str()
-                    .unwrap_or("Invalid tool arguments")
-                    .to_owned())));
-            }
-            if self.task_read_only
-                && !matches!(tool, super::factory_scarlett_task_tools::TaskTool::Check)
-            {
-                return Ok(Some(Err("Task memory is read-only".to_owned())));
-            }
-            let result = if let Some(thread) = self.task_thread {
-                super::factory_scarlett_task_store::answer(&self.builder.pool, thread, tool, &args)
-                    .await
-            } else {
-                serde_json::from_str(&tool.http_answer(&args)).map_err(|error| {
-                    scarlett_runtime::turn::FactoryError::new(format!(
-                        "Invalid task tool result: {error}"
-                    ))
-                })?
-            };
-            return Ok(Some(if result["isError"] == true {
-                Err(result["content"]
-                    .as_str()
-                    .unwrap_or("Task tool failed")
-                    .to_owned())
-            } else {
-                Ok(result)
-            }));
-        }
-        if builder_name(name).is_none() && browser::tool_name(name).is_none() {
-            return Err(scarlett_runtime::turn::FactoryError::new(
-                "No handler for this registered tool",
-            ));
-        }
-        let Ok(args) = serde_json::from_str::<Value>(arguments) else {
-            return Ok(Some(Err("Invalid JSON tool arguments".to_owned())));
-        };
-        Ok(Some(self.builder.call(name, &args).await))
-    }
-}
-
-impl BuilderStore {
-    pub(super) async fn call(&self, name: &str, args: &Value) -> Result<Value, String> {
-        if let Some(tools) = &self.browser
-            && browser::tool_name(name).is_some()
-        {
-            return tools.call(name, args).await;
-        }
-        let (status, body) = builder_call(name, args, &self.pool).await;
-        if status.is_success() {
-            Ok(body)
-        } else {
-            Err(body.to_string())
-        }
-    }
-}
-
-pub(super) fn listing(tool_id: &str) -> Option<Value> {
-    match tool_id {
-        "list-available-agents" => Some(json!({"agents":available_agents()})),
-        "list-available-classifiers" => Some(json!({"classifiers":[]})),
-        "list-available-tools" => {
-            let tools = registry()["tools"].as_object()?.values().map(|tool| {
-                let schema: Value = serde_json::from_str(tool["inputSchema"].as_str()?).ok()?;
-                Some(json!({"id":tool["id"],"description":tool["description"],"inputSchema":schema["json"]}))
-            }).collect::<Option<Vec<_>>>()?;
-            Some(json!({"tools":tools}))
-        }
-        _ => None,
-    }
-}
-
-fn available_agents() -> Vec<Value> {
-    let snapshot = registry();
-    snapshot
-        .get("agents")
-        .and_then(Value::as_object)
-        .into_iter()
-        .flatten()
-        .filter(|(id, _)| id.as_str() != "workflow-builder")
-        .map(|(id, _)| {
-            json!({
-                "id": id,
-                "outputShape": "Default: { text: string }. An entry-level outputSchema produces that schema instead."
-            })
-        })
-        .collect()
-}
-
-async fn agent_detail(
-    storage: &ProjectReads,
-    id: &str,
-    query: &serde_json::Map<String, Value>,
-) -> Result<Option<Value>, sqlx::Error> {
-    if let Some(agent) = rendered_agent("agentDetails", id) {
-        return Ok(Some(agent));
-    }
-    let status = query
-        .get("status")
-        .and_then(Value::as_str)
-        .unwrap_or("published");
-    let version = query
-        .get("versionId")
-        .and_then(Value::as_str)
-        .filter(|id| !id.is_empty());
-    let mut agent =
-        super::factory_scarlett_api_stored_agents::editor_agent(&storage.pool, id, status, version)
-            .await?
-            .filter(|agent| agent["resolvedVersionId"].is_string());
-    if let Some(agent) = agent.as_mut() {
-        super::factory_scarlett_api_stored_agents::mark_editor_capabilities(agent);
-    }
-    Ok(agent)
-}
-
-pub(super) async fn get_agent(
-    Extension(storage): Extension<ProjectReads>,
-    Extension(models): Extension<
-        std::sync::Arc<super::factory_scarlett_api_stored_agents::models::Selections>,
-    >,
-    Path(agent_id): Path<String>,
-    request: Request,
-) -> Response {
-    if let Some(response) = route_gate_failure(&request) {
-        return response;
-    }
-    let query = normalized_query(&request);
-    let issues =
-        optional_execution_enum_issue("status", query.get("status"), &["draft", "published"])
-            .into_iter()
-            .chain(optional_string_schema_issue(
-                "versionId",
-                query.get("versionId"),
-            ))
-            .collect();
-    if let Some(response) = invalid_query(issues, &request) {
-        return response;
-    }
-    match agent_detail(&storage, &agent_id, &query).await {
-        Ok(Some(mut agent)) => {
-            let pinned = query.contains_key("versionId") || query.contains_key("status");
-            if let Err(error) = models.project(&agent_id, &mut agent, pinned).await {
-                tracing::error!(%error, "agent model selection read failed");
-                return snapshot_unavailable(&request);
-            }
-            if agent["source"] == "stored" {
-                let auth = resolve_request_auth(&request).ok();
-                return match serialized_read::project(
-                    &storage,
-                    &agent_id,
-                    agent,
-                    request.extensions(),
-                    request.uri(),
-                    auth.as_ref(),
-                    super::factory_scarlett_api_stored_resources::requested_project(
-                        request.headers(),
-                    ),
-                )
-                .await
-                {
-                    Ok(agent) => native_json(StatusCode::OK, agent, request.headers()),
-                    Err(error) => {
-                        tracing::warn!(%error, "stored agent detail resolution failed");
-                        snapshot_unavailable(&request)
-                    }
-                };
-            }
-            browser::add_tools(request.extensions(), &agent_id, &mut agent);
-            native_json(StatusCode::OK, agent, request.headers())
-        }
-        Ok(None) => not_found(format!("Agent with id {agent_id} not found"), &request),
-        Err(_) => snapshot_unavailable(&request),
-    }
-}
-
-pub(super) async fn list_tools(request: Request) -> Response {
-    if let Some(response) = route_gate_failure(&request) {
-        return response;
-    }
-    let Some(tools) = registry().get("tools").cloned() else {
-        return snapshot_unavailable(&request);
-    };
-    native_json(StatusCode::OK, tools, request.headers())
-}
-
-pub(super) async fn get_tool(Path(tool_id): Path<String>, request: Request) -> Response {
-    if let Some(response) = route_gate_failure(&request) {
-        return response;
-    }
-    let registry = registry();
-    let Some(tool) = registry
-        .get("toolDetails")
-        .and_then(|tools| tools.get(&tool_id))
-        .cloned()
-    else {
-        return not_found("Tool not found".to_owned(), &request);
-    };
-    native_json(StatusCode::OK, tool, request.headers())
-}
-
-pub(super) async fn get_agent_tool(
-    Path((agent_id, tool_id)): Path<(String, String)>,
-    request: Request,
-) -> Response {
-    if let Some(response) = route_gate_failure(&request) {
-        return response;
-    }
-    let registry = registry();
-    let Some(agent) = registry
-        .get("agentDetails")
-        .and_then(|agents| agents.get(&agent_id))
-    else {
-        return not_found(format!("Agent with id {agent_id} not found"), &request);
-    };
-    if let Some(tool) = browser::definition(request.extensions(), &agent_id, &tool_id) {
-        return native_json(StatusCode::OK, tool, request.headers());
-    }
-    let Some(tool) = assigned_tool(agent, &tool_id) else {
-        return not_found("Tool not found".to_owned(), &request);
-    };
-    native_json(StatusCode::OK, tool.clone(), request.headers())
-}
-
-fn assigned_tool<'a>(agent: &'a Value, tool_id: &str) -> Option<&'a Value> {
-    agent
-        .get("tools")
-        .and_then(Value::as_object)
-        .and_then(|tools| {
-            tools
-                .values()
-                .find(|tool| tool.get("id").and_then(Value::as_str) == Some(tool_id))
-        })
-}
-
-pub(super) async fn execute_agent_tool(
-    Extension(storage): Extension<ProjectReads>,
-    Path((agent_id, tool_id)): Path<(String, String)>,
-    request: Request,
-) -> Response {
-    let Ok(auth) = resolve_request_auth(&request) else {
-        return native_json(
-            StatusCode::UNAUTHORIZED,
-            json!({"error": "unauthorized"}),
-            request.headers(),
-        );
-    };
-    if request.method() != Method::POST {
-        return factory_request_gate::not_found(&request);
-    }
-    let (parts, body) = request.into_parts();
-    let bytes = match axum::body::to_bytes(body, 1_048_576).await {
-        Ok(bytes) => bytes,
-        Err(_) => {
-            return native_json(
-                StatusCode::BAD_REQUEST,
-                json!({"error": "Invalid request body", "issues": [{"field": "body", "message": "Invalid request body"}]}),
-                &parts.headers,
-            );
-        }
-    };
-    let request = Request::from_parts(parts, axum::body::Body::from(bytes.clone()));
-    let mut object = match parse_tool_body(&bytes, request.headers()) {
-        Ok(object) => object,
-        Err(response) => return response,
-    };
-    let Some(data) = object.remove("data") else {
-        return native_json(
-            StatusCode::BAD_REQUEST,
-            json!({"error": "Invalid request body", "issues": [{"field": "data", "message": "data is required"}]}),
-            request.headers(),
-        );
-    };
-    if let Some(context) = object.get("requestContext")
-        && !context.is_object()
-    {
-        return native_json(
-            StatusCode::BAD_REQUEST,
-            json!({
-                "error": "Invalid request body",
-                "issues": [{
-                    "field": "requestContext",
-                    "message": format!(
-                        "Invalid input: expected record, received {}",
-                        json_type_name(Some(context))
-                    ),
-                }]
-            }),
-            request.headers(),
-        );
-    }
-    let registry = registry();
-    let Some(agent) = registry
-        .get("agentDetails")
-        .and_then(|agents| agents.get(&agent_id))
-    else {
-        return not_found(format!("Agent with id {agent_id} not found"), &request);
-    };
-    if browser::tool_name(&tool_id).is_some()
-        && let Some(runtime) = browser::runtime(request.extensions(), &agent_id)
-    {
-        let thread = object
-            .get("requestContext")
-            .and_then(|ctx| {
-                ctx.get("threadId")
-                    .or_else(|| ctx.get("scarlett__threadId"))
-            })
-            .and_then(Value::as_str);
-        let tools = runtime.tools(&auth, thread);
-        let (status, result) = match tools.call(&tool_id, &data).await {
-            Ok(result) => (StatusCode::OK, result),
-            Err(error) => (StatusCode::BAD_REQUEST, json!({"error":error})),
-        };
-        return native_json(status, result, request.headers());
-    }
-    if assigned_tool(agent, &tool_id).is_none() {
-        return not_found("Tool not found".to_owned(), &request);
-    }
-    if tool_id == "run-workflow" {
-        let services = super::factory_scarlett_api_workflows::dynamic::Services {
-            storage: &storage,
-            extensions: request.extensions(),
-            headers: request.headers(),
-        };
-        return workflow_management::run(&services, data, object.remove("requestContext")).await;
-    }
-    if tool_id == "create-workflow" {
-        return create_workflow::execute(storage, request, data, object.remove("requestContext"))
-            .await;
-    }
-    if matches!(
-        tool_id.as_str(),
-        "list-workflows" | "get-workflow" | "delete-workflow"
-    ) {
-        return workflow_management::execute(&storage, &tool_id, &data, request.headers()).await;
-    }
-    dispatch_tool(
-        &tool_id,
-        &data,
-        request.headers(),
-        &storage,
-        &auth,
-        Some(&agent_id),
-    )
-    .await
 }
 
 #[path = "factory-agent-skill-read.rs"]
@@ -1654,142 +915,6 @@ pub(super) use skill_read::get_agent_skill;
 #[path = "factory-agent-plan-file.rs"]
 mod agent_plan_file;
 
-pub(super) async fn get_agent_plan(
-    Extension(storage): Extension<ProjectReads>,
-    Path(agent_id): Path<String>,
-    request: Request,
-) -> Response {
-    if let Some(response) = route_gate_failure(&request) {
-        return response;
-    }
-    let mut query = normalized_query(&request);
-    let issues =
-        required_execution_type_issue("path", query.get("path"), "string", Value::is_string)
-            .into_iter()
-            .chain(optional_execution_enum_issue(
-                "status",
-                query.get("status"),
-                &["draft", "published"],
-            ))
-            .chain(optional_string_schema_issue(
-                "versionId",
-                query.get("versionId"),
-            ))
-            .collect();
-    if let Some(response) = invalid_query(issues, &request) {
-        return response;
-    }
-    let Some(Value::String(path)) = query.remove("path") else {
-        return native_json(
-            StatusCode::BAD_REQUEST,
-            json!({"error":"Invalid plan path"}),
-            request.headers(),
-        );
-    };
-    match agent_detail(&storage, &agent_id, &query).await {
-        Ok(Some(agent)) => agent_plan_file::read(&storage, &agent, path, request).await,
-        Ok(None) => not_found(format!("Agent with id {agent_id} not found"), &request),
-        Err(_) => snapshot_unavailable(&request),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use serde_json::Value;
-
-    #[test]
-    fn registry_snapshot_parses() {
-        assert!(
-            super::REGISTRY_SNAPSHOT
-                .get("agents")
-                .is_some_and(Value::is_object)
-        );
-    }
-
-    #[test]
-    fn agent_prompts_carry_todays_utc_date_in_every_view() {
-        let before = format!("\nDate: {}\n", chrono::Utc::now().date_naive());
-        for view in ["agents", "partialAgents", "agentDetails"] {
-            let registry = super::rendered_agents(view);
-            let single = super::rendered_agent(view, "code-agent");
-            let after = format!("\nDate: {}\n", chrono::Utc::now().date_naive());
-            if before == after {
-                assert_eq!(registry.get("code-agent"), single.as_ref());
-            }
-            let instructions = registry
-                .pointer("/code-agent/instructions")
-                .and_then(Value::as_str);
-            assert!(
-                instructions.is_some_and(|text| text.contains(&before) || text.contains(&after)),
-                "{view} prompt is not dated today"
-            );
-        }
-    }
-
-    #[test]
-    fn date_prompt_leaves_a_non_date_line_alone() {
-        let original = "Platform: linux\nDate: unknown\nCurrent mode: build";
-        let mut text = String::from(original);
-        super::date_prompt(&mut text, "2026-12-07");
-        assert_eq!(text, original);
-    }
-
-    #[test]
-    fn set_common_binaries_replaces_only_the_segment() {
-        let mut text = String::from("before\nCommon binaries: old, stale\nDate: 2026-12-06\nafter");
-        super::set_common_binaries(&mut text, "git: /usr/bin/git");
-        assert_eq!(
-            text,
-            "before\nCommon binaries: git: /usr/bin/git\nDate: 2026-12-06\nafter"
-        );
-    }
-
-    #[test]
-    fn set_common_binaries_is_a_noop_without_both_markers() {
-        for original in [
-            "before\nDate: 2026-12-06",
-            "before\nCommon binaries: stale\nafter",
-        ] {
-            let mut text = String::from(original);
-            super::set_common_binaries(&mut text, "git: /usr/bin/git");
-            assert_eq!(text, original);
-        }
-    }
-
-    #[test]
-    fn binaries_line_uses_executables_and_realpaths_the_directory() {
-        use std::os::unix::fs::{PermissionsExt, symlink};
-        use std::time::{SystemTime, UNIX_EPOCH};
-
-        let suffix = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |duration| duration.as_nanos());
-        let root = std::env::temp_dir().join(format!(
-            "scarlett-common-binaries-{}-{suffix}",
-            std::process::id()
-        ));
-        let real_dir = root.join("real");
-        let alias = root.join("alias");
-        std::fs::create_dir_all(&real_dir).unwrap();
-        symlink(&real_dir, &alias).unwrap();
-        let git = real_dir.join("git");
-        std::fs::write(&git, b"#!/bin/sh\n").unwrap();
-        std::fs::set_permissions(&git, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let node = real_dir.join("node");
-        std::fs::write(&node, b"not executable").unwrap();
-        std::fs::set_permissions(&node, std::fs::Permissions::from_mode(0o644)).unwrap();
-
-        let line = super::binaries_line(Some(alias.as_os_str()));
-        let expected_git = std::fs::canonicalize(&real_dir)
-            .map(|dir| dir.join("git"))
-            .unwrap();
-        assert!(line.contains(&format!("git: {}", expected_git.display())));
-        assert!(line.contains("node: not found"));
-        assert_eq!(line.split(", ").count(), super::COMMON_BINARIES.len());
-        std::fs::remove_dir_all(root).unwrap();
-    }
-}
-
 #[cfg(test)]
 #[path = "factory-scarlett-api-agent-tools-mounted-tests.rs"]
 mod agent_tools_mounted_tests;
@@ -1797,3 +922,7 @@ mod agent_tools_mounted_tests;
 #[cfg(test)]
 #[path = "factory-scarlett-api-agents-mounted-tests.rs"]
 mod agent_reads_mounted_tests;
+
+#[cfg(test)]
+#[path = "factory-scarlett-api-agents-tests.rs"]
+mod tests;

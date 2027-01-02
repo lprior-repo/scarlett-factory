@@ -192,6 +192,80 @@ pub(crate) static NAV: &[NavEntry] = &[
         },
     ),
     entry(
+        Group::Run,
+        "Runs",
+        Some(Icon::List),
+        |project_id| Route::ParityRuns {
+            project_id,
+            query: "status=all".to_owned(),
+        },
+        |route| {
+            matches!(
+                route,
+                Route::ParityRuns { .. }
+                    | Route::ParityRun { .. }
+                    | Route::ParityRunStages { .. }
+                    | Route::ParityRunStage { .. }
+                    | Route::ParityRunChildren { .. }
+                    | Route::ParityRunUsage { .. }
+                    | Route::ParityPreviewRuns { .. }
+                    | Route::ParityPreviewRun { .. }
+                    | Route::ParityPreviewStep { .. }
+                    | Route::ParityRunPair { .. }
+            )
+        },
+    ),
+    palette(
+        entry(
+            Group::Build,
+            "Tools",
+            Some(Icon::Build),
+            |project_id| Route::Tools {
+                project_id,
+                tool: None,
+            },
+            |route| matches!(route, Route::Tools { .. }),
+        ),
+        "Go to Tools",
+        |project_id| Route::Tools {
+            project_id,
+            tool: None,
+        },
+    ),
+    palette(
+        entry(
+            Group::Build,
+            "Processors",
+            Some(Icon::Workflow),
+            |project_id| Route::Processors { project_id },
+            |route| matches!(route, Route::Processors { .. } | Route::Processor { .. }),
+        ),
+        "Go to Processors",
+        |project_id| Route::Processors { project_id },
+    ),
+    palette(
+        entry(
+            Group::Build,
+            "MCP Servers",
+            Some(Icon::Routing),
+            |project_id| Route::McpServers { project_id },
+            |route| matches!(route, Route::McpServers { .. } | Route::McpServer { .. }),
+        ),
+        "Go to MCP Servers",
+        |project_id| Route::McpServers { project_id },
+    ),
+    palette(
+        entry(
+            Group::Build,
+            "Integrations",
+            Some(Icon::Settings),
+            |project_id| Route::Integrations { project_id },
+            |route| matches!(route, Route::Integrations { .. }),
+        ),
+        "Go to Integrations",
+        |project_id| Route::Integrations { project_id },
+    ),
+    entry(
         Group::Build,
         "Stored agents",
         Some(Icon::Agent),
@@ -217,17 +291,62 @@ pub(crate) static NAV: &[NavEntry] = &[
         "Schedules",
         Some(Icon::Calendar),
         |project_id| Route::Schedules { project_id },
-        |route| matches!(route, Route::Schedules { .. }),
+        |route| {
+            matches!(
+                route,
+                Route::Schedules { .. }
+                    | Route::ScheduleDetail { .. }
+                    | Route::WorkflowSchedules { .. }
+            )
+        },
+    ),
+    entry(
+        Group::Run,
+        "Automations",
+        Some(Icon::Workflow),
+        |project_id| Route::Automations { project_id },
+        |route| {
+            matches!(
+                route,
+                Route::Automations { .. }
+                    | Route::AutomationNew { .. }
+                    | Route::AutomationEdit { .. }
+                    | Route::AutomationDetail { .. }
+            )
+        },
     ),
     entry(
         Group::Evaluate,
         "Datasets",
         Some(Icon::Data),
-        |project_id| Route::Datasets {
-            project_id,
-            dataset_id: None,
+        |project_id| Route::Datasets { project_id },
+        |route| {
+            matches!(
+                route,
+                Route::Datasets { .. }
+                    | Route::Dataset { .. }
+                    | Route::DatasetItem { .. }
+                    | Route::DatasetEdit { .. }
+                    | Route::DatasetItemVersions { .. }
+                    | Route::DatasetVersions { .. }
+            )
         },
-        |route| matches!(route, Route::Datasets { .. }),
+    ),
+    entry(
+        Group::Evaluate,
+        "Experiments",
+        Some(Icon::Operations),
+        |project_id| Route::Experiments { project_id },
+        |route| {
+            matches!(
+                route,
+                Route::Experiments { .. }
+                    | Route::CompareExperiments { .. }
+                    | Route::ExperimentReviewQueue { .. }
+                    | Route::Experiment { .. }
+                    | Route::ExperimentItem { .. }
+            )
+        },
     ),
     palette(
         entry(
@@ -246,6 +365,44 @@ pub(crate) static NAV: &[NavEntry] = &[
         Some(Icon::Operations),
         |project_id| Route::Metrics { project_id },
         |route| matches!(route, Route::Metrics { .. } | Route::Overview { .. }),
+    ),
+    palette(
+        entry(
+            Group::Observe,
+            "Insights",
+            Some(Icon::Operations),
+            |project_id| Route::Insights {
+                project_id,
+                sql: None,
+                name: None,
+                query: None,
+            },
+            |route| matches!(route, Route::Insights { .. } | Route::InsightsNew { .. }),
+        ),
+        "Go to Insights",
+        |project_id| Route::Insights {
+            project_id,
+            sql: None,
+            name: None,
+            query: None,
+        },
+    ),
+    palette(
+        entry(
+            Group::Observe,
+            "Metrics",
+            Some(Icon::Operations),
+            |project_id| Route::ObserveMetrics {
+                project_id,
+                query: String::new(),
+            },
+            |route| matches!(route, Route::ObserveMetrics { .. }),
+        ),
+        "Go to Metrics",
+        |project_id| Route::ObserveMetrics {
+            project_id,
+            query: String::new(),
+        },
     ),
     entry(
         Group::Observe,
@@ -270,7 +427,14 @@ pub(crate) static NAV: &[NavEntry] = &[
                 project_id,
                 section: "preferences".into(),
             },
-            |route| matches!(route, Route::Settings { .. }),
+            |route| {
+                matches!(
+                    route,
+                    Route::Settings { .. }
+                        | Route::PlatformSettings { .. }
+                        | Route::PlatformSettingsSection { .. }
+                )
+            },
         ),
         "Go to Settings",
         |project_id| Route::SettingsIndex { project_id },
@@ -339,6 +503,21 @@ mod tests {
         assert!(!labels(true, &flags_off()?).contains(&"Go to Knowledge"));
         Ok(())
     }
+    #[test]
+    fn unknown_features_hide_only_their_gated_entries() {
+        let loading = None;
+        let failed = Some(Err(crate::api::ApiError::Http {
+            status: 503,
+            message: None,
+        }));
+        for flags in [&loading, &failed] {
+            let labels = labels(true, flags);
+            assert!(!labels.contains(&"Go to Knowledge"));
+            assert!(labels.contains(&"Go to Attention"));
+            assert!(labels.contains(&"Go to Settings"));
+        }
+    }
+
     #[test]
     fn every_navigation_entry_resolves_to_a_declared_route() -> Result<(), serde_json::Error> {
         assert!(!NAV.is_empty());

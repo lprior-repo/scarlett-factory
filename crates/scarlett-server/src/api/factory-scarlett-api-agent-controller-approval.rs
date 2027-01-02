@@ -303,7 +303,38 @@ pub(super) async fn handle(
         }
     }
     let (status, body, suspension_error) = if route == "tool-approval" {
+        let granted_tool = hub.with_state(|state| {
+            state
+                .approval_tool_name(
+                    Some(parsed.tool_call_id.as_str()),
+                    Some(thread.as_str()),
+                    parsed.run_id.as_deref(),
+                )
+                .map(str::to_owned)
+        });
         let (status, body) = approval_response(&hub, &parsed, &thread);
+        if body["ok"].as_bool() == Some(true)
+            && parsed.always_allow
+            && let Some(resource) = registry.resource_for(&session_id).await
+        {
+            if let Ok(Some(tool)) = granted_tool
+                && let Err(error) = super::turn::tool_grants::persist_approval(
+                    &storage.pool,
+                    &resource,
+                    &thread,
+                    &tool,
+                    true,
+                )
+                .await
+            {
+                tracing::error!(%error, "controller tool grant storage failed");
+                return native_json(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    json!({"error":"error responding to controller tool approval"}),
+                    headers,
+                );
+            }
+        }
         if body["ok"].as_bool() == Some(true) {
             let sessions = registry.shard(&session_id).lock().await;
             if let Some(session) = sessions.get(&*session_id)
@@ -416,6 +447,17 @@ async fn durable_response(
             && wait.answer.as_ref() == serde_json::to_value(&answer).ok().as_ref())
     {
         return Ok(not_pending());
+    }
+    if matches!(answer, WaitAnswer::AlwaysApproved) {
+        super::turn::tool_grants::persist_approval(
+            &storage.pool,
+            resource,
+            thread,
+            &wait.tool_name,
+            true,
+        )
+        .await
+        .map_err(sqlx::Error::from)?;
     }
     if live {
         return Ok(None);

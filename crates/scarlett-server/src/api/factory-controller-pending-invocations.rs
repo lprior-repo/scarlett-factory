@@ -71,8 +71,8 @@ impl Wait {
 
     pub(super) async fn checkpoint(&self, pool: &PgPool) -> Result<StoredTurn, sqlx::Error> {
         sqlx::query_scalar::<_, sqlx::types::Json<StoredTurn>>(
-            "SELECT checkpoint FROM public.controller_pending_invocations WHERE thread_id=$1 AND run_id=$2 AND call_id=$3 AND session_id=$4 AND phase='answered'",
-        ).bind(&self.thread_id).bind(&self.run_id).bind(&self.call_id).bind(&self.session_id)
+            "SELECT checkpoint FROM public.controller_pending_invocations WHERE thread_id=$1 AND run_id=$2 AND call_id=$3 AND session_id=$4 AND resource_id=$5 AND phase='answered'",
+        ).bind(&self.thread_id).bind(&self.run_id).bind(&self.call_id).bind(&self.session_id).bind(&self.resource_id)
             .fetch_one(pool).await.map(|checkpoint| checkpoint.0)
     }
 }
@@ -91,7 +91,6 @@ pub(super) async fn close(
 #[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct StoredTurn {
     pub(super) state: TurnCheckpoint,
-    pub(super) grants: Vec<String>,
 }
 
 pub(super) struct Context {
@@ -107,7 +106,6 @@ pub(super) struct Context {
 
 pub(super) struct Gate<'a> {
     pub(super) live: ParkingApprovalGate,
-    pub(super) hub: std::sync::Arc<scarlett_runtime::turn::approval_park::ApprovalHub>,
     pub(super) pool: &'a PgPool,
     pub(super) ctx: &'a Context,
     pub(super) resource: &'a str,
@@ -177,21 +175,13 @@ impl AsyncApprovalGate for Gate<'_> {
                     "controller thread changed before tool suspension",
                 ));
             }
-            let grants = self.hub.with_state(|state| {
-                state
-                    .always_allowed()
-                    .iter()
-                    .filter(|(_, thread)| thread.as_deref() == Some(self.thread))
-                    .map(|(name, _)| name.clone())
-                    .collect()
-            })?;
             let mut tx = PgTurnRowSink::new(
                 self.pool.clone(),
                 TurnStoreScope::new(self.thread, self.resource),
             )
             .stage_terminal(state.rows())
             .await?;
-            let checkpoint = StoredTurn { state, grants };
+            let checkpoint = StoredTurn { state };
             let affected = sqlx::query("INSERT INTO public.controller_pending_invocations AS pending \
                 (thread_id,resource_id,session_id,run_id,call_id,tool_name,args,kind,checkpoint,route_authorization,owner_id,dispatched,phase) \
                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'waiting') ON CONFLICT(thread_id) DO UPDATE SET \

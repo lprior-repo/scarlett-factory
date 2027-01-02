@@ -61,6 +61,7 @@ impl FakeCliSessions {
                 CliSession {
                     id,
                     login: "octocat".to_owned(),
+                    provider: AuthMethod::Github,
                     user_agent: "fabro-cli/test".to_owned(),
                     created_at: now(),
                     last_seen_at,

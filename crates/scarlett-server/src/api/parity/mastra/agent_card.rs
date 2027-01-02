@@ -5,7 +5,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::get,
 };
-use chrono::Utc;
+use jiff::Timestamp;
 use serde_json::{Value, json};
 
 use crate::units::{
@@ -31,23 +31,13 @@ async fn agent_card(
     Path(agent_id): Path<String>,
     request: Request,
 ) -> Response {
-    let principal = match ApiPrincipal::resolve(&storage.pool, &request, Utc::now()).await {
+    let principal = match ApiPrincipal::resolve(&storage.pool, &request, Timestamp::now()).await {
         Ok(principal) => principal,
         Err(error) => return card_response(error.status(), error.encode_mastra()),
     };
-    let requested_project = match request.headers().get(ProjectScope::HEADER) {
-        Some(value) => match value.to_str() {
-            Ok(value) => Some(value),
-            Err(_) => {
-                return card_response(
-                    StatusCode::NOT_FOUND,
-                    ApiError::not_found("Project not found.").encode_mastra(),
-                );
-            }
-        },
-        None => None,
-    };
-    if let Err(error) = ProjectScope::resolve(&storage.pool, &principal, requested_project).await {
+    if let Err(error) =
+        ProjectScope::from_headers(&storage.pool, &principal, request.headers()).await
+    {
         return card_response(error.status(), error.encode_mastra());
     }
     let version = match protocol_version(request.headers()) {

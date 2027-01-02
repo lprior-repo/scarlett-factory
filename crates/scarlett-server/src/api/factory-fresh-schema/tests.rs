@@ -56,6 +56,23 @@ impl Lab {
     }
 }
 
+async fn assert_agent_run_tools_column(
+    connection: &mut PgConnection,
+) -> Result<(), Box<dyn Error>> {
+    let column: Option<(String, String, String)> = sqlx::query_as(
+        "SELECT data_type, is_nullable, column_default FROM information_schema.columns \
+         WHERE table_schema = 'public' AND table_name = 'scarlett_api_credentials' \
+         AND column_name = 'sandbox_inventory'",
+    )
+    .fetch_optional(&mut *connection)
+    .await?;
+    assert_eq!(
+        column,
+        Some(("boolean".to_owned(), "NO".to_owned(), "false".to_owned()))
+    );
+    Ok(())
+}
+
 pub(crate) async fn scratch_database(
     database_url: &str,
     tag: &str,
@@ -86,7 +103,7 @@ fn statement_count_and_tables_match_the_pinned_manifest() {
     actual.sort();
     expected.sort();
 
-    assert_eq!(expected.len(), 91);
+    assert_eq!(expected.len(), 92);
     assert_eq!(actual.len(), expected.len());
     assert_eq!(actual, expected);
 }
@@ -114,6 +131,11 @@ fn installed_tables(mut base: Vec<String>) -> Vec<String> {
         "factory_manual_run_consents".to_owned(),
         "scarlett_api_run_pull_requests".to_owned(),
         "scarlett_mcp_tasks".to_owned(),
+        "scarlett_api_credentials".to_owned(),
+        "scarlett_api_secrets".to_owned(),
+        "scarlett_api_variables".to_owned(),
+        "scarlett_api_environments".to_owned(),
+        "scarlett_api_mcp_servers".to_owned(),
     ]);
     base.sort_unstable();
     base
@@ -189,6 +211,7 @@ async fn applies_schema_to_an_opted_in_empty_disposable_database() -> Result<(),
     .fetch_one(&mut connection)
     .await?;
     assert!(lineage_columns_are_nullable);
+    assert_agent_run_tools_column(&mut connection).await?;
     connection.close().await?;
     sqlx::query(&format!("DROP DATABASE {scratch}"))
         .execute(&mut admin)
