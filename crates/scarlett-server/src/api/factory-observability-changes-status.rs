@@ -10,6 +10,14 @@ const VERSION_TYPE_TEXT: i32 = 25;
 
 const TRACE_V1: &str =
     include_str!("../../../../migrations/factory-observability-trace-changes-v1.sql");
+const TENANT_MIGRATION: &str =
+    include_str!("../../../../migrations/0460-observability-project-backfill.sql");
+
+fn tenant_body(function: &str) -> Option<&'static str> {
+    let signature = format!("CREATE OR REPLACE FUNCTION public.{function}()");
+    let (prefix, _) = TENANT_MIGRATION.split_once(&signature)?;
+    compiled_body(TENANT_MIGRATION.get(prefix.len()..)?)
+}
 
 #[derive(Clone, Copy)]
 pub(super) enum Feed {
@@ -267,17 +275,25 @@ fn installed_state(feed: Feed, spec: &Spec, catalog: &Catalog) -> Result<State, 
     let versions: Vec<i64> = versions.iter().map(|v| v.unwrap_or(0)).collect();
     let body = catalog.function_body.as_deref();
     let matches = |sql| compiled_body(sql).is_some_and(|expected| body == Some(expected));
+    let tenant = tenant_body(match feed {
+        Feed::Trace => "scarlett_span_changes_audit",
+        Feed::Signal => "scarlett_signal_changes_audit",
+        Feed::Branch => "scarlett_branch_changes_audit",
+    });
+    let tenant_matches = tenant.is_some_and(|expected| body == Some(expected));
     match (feed, versions.as_slice()) {
         (Feed::Trace, [1]) if catalog.valid_trigger && !catalog.removed && matches(TRACE_V1) => {
             Ok(State::OlderData)
         }
         (Feed::Trace, [1, 2])
-            if catalog.valid_trigger && catalog.valid_removed && matches(spec.migration) =>
+            if catalog.valid_trigger
+                && catalog.valid_removed
+                && (matches(spec.migration) || tenant_matches) =>
         {
             Ok(State::Ready)
         }
         (Feed::Signal, [1]) | (Feed::Branch, [1])
-            if catalog.valid_trigger && matches(spec.migration) =>
+            if catalog.valid_trigger && (matches(spec.migration) || tenant_matches) =>
         {
             Ok(State::Ready)
         }

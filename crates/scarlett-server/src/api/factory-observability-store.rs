@@ -81,10 +81,10 @@ pub(super) async fn install(pool: &PgPool) -> Result<(), sqlx::Error> {
     )
     .execute(pool)
     .await?;
-    super::observability_scope::migrate(pool).await?;
     trace_changes::install(pool).await?;
     signal_changes::install(pool).await?;
-    branch_changes::install(pool).await
+    branch_changes::install(pool).await?;
+    super::observability_scope::migrate(pool).await
 }
 
 // Only persist timing and aggregate verdicts. Never copy source, findings,
