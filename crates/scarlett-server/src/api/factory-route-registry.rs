@@ -13,15 +13,16 @@ struct Route {
 include!("factory-route-registry.generated.rs");
 
 pub(super) fn is_registered(method: &Method, path: &str) -> bool {
-    (method == Method::GET
-        && (matches!(
-            path,
-            "/ready" | "/web/verification" | "/web/jira/status" | "/web/jira/projects"
-        ) || path_matches("/web/jira/issues/:identifier", path)
-            || path_matches("/api/flow/:project/runs", path)
-            || path_matches("/api/flow/:project/runs/:run", path)
-            || path_matches("/api/flow/:project/runs/:run/diagram", path)
-            || path_matches("/web/factory/projects/:id/source-control-catalog", path)))
+    super::fabro::terminal::registered(method, path)
+        || (method == Method::GET
+            && (matches!(
+                path,
+                "/ready" | "/web/verification" | "/web/jira/status" | "/web/jira/projects"
+            ) || path_matches("/web/jira/issues/:identifier", path)
+                || path_matches("/api/flow/:project/runs", path)
+                || path_matches("/api/flow/:project/runs/:run", path)
+                || path_matches("/api/flow/:project/runs/:run/diagram", path)
+                || path_matches("/web/factory/projects/:id/source-control-catalog", path)))
         || (method == Method::POST
             && (path == "/web/verification/review"
                 || path_matches("/api/flow/:project/preview", path)
