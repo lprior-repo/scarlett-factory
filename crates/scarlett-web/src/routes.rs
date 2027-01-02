@@ -8,6 +8,12 @@ use crate::workflow_runs::{
     WorkflowDefinition, WorkflowRun, WorkflowRuns, WorkflowSegment, Workflows,
 };
 
+pub(crate) fn raw_query(location: &str) -> &str {
+    location
+        .split_once('?')
+        .map_or("", |(_, query)| query.split('#').next().unwrap_or(query))
+}
+
 #[derive(Clone, Debug, PartialEq, Routable)]
 pub(crate) enum Route {
     #[layout(AppShell)]

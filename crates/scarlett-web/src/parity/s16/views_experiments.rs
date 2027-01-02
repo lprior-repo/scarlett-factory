@@ -8,8 +8,8 @@ use super::api;
 use super::api_transport::{LoadError, encode, patch, post};
 use super::components::{EmptyState, LoadErrorView, status_class};
 use super::models::{
-    Comparison, Dataset, Experiment, ExperimentPage, ExperimentResult, ExperimentSummary, ResultPage,
-    ReviewSummary, Score,
+    Comparison, Dataset, Experiment, ExperimentPage, ExperimentResult, ExperimentSummary,
+    ResultPage, ReviewSummary, Score,
 };
 use super::url::build_query;
 
@@ -103,15 +103,22 @@ fn result_patch(result: &ExperimentResult, status: &str, tags: &[String], commen
     let mut body = Map::new();
     let status = (!status.is_empty()).then_some(status);
     if status != result.status.as_deref() {
-        body.insert("status".to_owned(), status.map_or(Value::Null, |value| json!(value)));
+        if let Some(status) = status {
+            body.insert("status".to_owned(), json!(status));
+        }
     }
     let tags = (!tags.is_empty()).then_some(tags);
     if tags != result.tags.as_deref() {
-        body.insert("tags".to_owned(), tags.map_or(Value::Null, |value| json!(value)));
+        body.insert(
+            "tags".to_owned(),
+            tags.map_or_else(|| json!([]), |tags| json!(tags)),
+        );
     }
     let comment = (!comment.is_empty()).then_some(comment);
     if comment != result.comment.as_deref() {
-        body.insert("comment".to_owned(), comment.map_or(Value::Null, |value| json!(value)));
+        if let Some(comment) = comment {
+            body.insert("comment".to_owned(), json!(comment));
+        }
     }
     Value::Object(body)
 }
@@ -135,7 +142,10 @@ fn result_item_path(context: &ScreenContext, experiment: &str, item: &str) -> St
 }
 
 fn average_score(scores: &[Score]) -> Option<f64> {
-    let values = scores.iter().filter_map(|score| score.score).collect::<Vec<_>>();
+    let values = scores
+        .iter()
+        .filter_map(|score| score.score)
+        .collect::<Vec<_>>();
     (!values.is_empty()).then(|| values.iter().sum::<f64>() / values.len() as f64)
 }
 
@@ -320,25 +330,47 @@ fn NewExperimentForm(
         })
     });
     let mut description = use_signal(|| {
-        initial.as_ref().and_then(|experiment| experiment.description.clone()).unwrap_or_default()
+        initial
+            .as_ref()
+            .and_then(|experiment| experiment.description.clone())
+            .unwrap_or_default()
     });
     let mut target_type = use_signal(|| {
-        initial.as_ref().and_then(|experiment| experiment.target_type.clone()).unwrap_or_else(|| "agent".to_owned())
+        initial
+            .as_ref()
+            .and_then(|experiment| experiment.target_type.clone())
+            .unwrap_or_else(|| "agent".to_owned())
     });
     let mut target_id = use_signal(|| {
-        initial.as_ref().and_then(|experiment| experiment.target_id.clone()).unwrap_or_default()
+        initial
+            .as_ref()
+            .and_then(|experiment| experiment.target_id.clone())
+            .unwrap_or_default()
     });
     let mut version = use_signal(|| {
-        initial.as_ref().and_then(|experiment| experiment.dataset_version).map(|value| value.to_string()).unwrap_or_default()
+        initial
+            .as_ref()
+            .and_then(|experiment| experiment.dataset_version)
+            .map(|value| value.to_string())
+            .unwrap_or_default()
     });
     let mut request_context = use_signal(String::new);
     let mut agent_version = use_signal(|| {
-        initial.as_ref().and_then(|experiment| experiment.agent_version.clone()).unwrap_or_default()
+        initial
+            .as_ref()
+            .and_then(|experiment| experiment.agent_version.clone())
+            .unwrap_or_default()
     });
     let mut scorer_ids = use_signal(|| {
-        initial.as_ref().and_then(|experiment| experiment.scorer_ids.clone()).unwrap_or_default().join(", ")
+        initial
+            .as_ref()
+            .and_then(|experiment| experiment.scorer_ids.clone())
+            .unwrap_or_default()
+            .join(", ")
     });
-    let active = initial.as_ref().is_some_and(|experiment| !experiment.settled());
+    let active = initial
+        .as_ref()
+        .is_some_and(|experiment| !experiment.settled());
     let mut pending = use_signal(|| false);
     let mut error = use_signal(|| None::<String>);
     let can_submit = !active
@@ -518,7 +550,7 @@ fn ExperimentsList(context: ScreenContext) -> Element {
             }
             if *creating.read() {
                 NewExperimentForm {
-                    key: "new-experiment-{context.project_id}",
+                    key: "new-experiment-{context.project_id}"
                     context: context.clone(),
                     initial: None,
                     datasets: experiments_snapshot.as_ref().and_then(|result| result.as_ref().ok()).map(|data| data.datasets.clone()).unwrap_or_default(),
@@ -733,7 +765,7 @@ fn ExperimentsList(context: ScreenContext) -> Element {
                                                         onclick: {
                                                             let id = experiment.id.clone();
                                                             move |_| delete_candidate.set(Some(id.clone()))
-                                                        },
+                                                        }
                                                         "Delete"
                                                     }
                                                 }
@@ -815,13 +847,26 @@ pub fn compare_experiments(context: ScreenContext) -> Element {
 fn stored_hidden_metrics() -> BTreeSet<String> {
     web_sys::window()
         .and_then(|window| window.local_storage().ok().flatten())
-        .and_then(|storage| storage.get_item("scarlett.experiment.hiddenMetrics").ok().flatten())
-        .map(|value| value.split(',').filter(|value| !value.is_empty()).map(str::to_owned).collect())
+        .and_then(|storage| {
+            storage
+                .get_item("scarlett.experiment.hiddenMetrics")
+                .ok()
+                .flatten()
+        })
+        .map(|value| {
+            value
+                .split(',')
+                .filter(|value| !value.is_empty())
+                .map(str::to_owned)
+                .collect()
+        })
         .unwrap_or_default()
 }
 
 fn store_hidden_metrics(hidden: &BTreeSet<String>) {
-    if let Some(storage) = web_sys::window().and_then(|window| window.local_storage().ok().flatten()) {
+    if let Some(storage) =
+        web_sys::window().and_then(|window| window.local_storage().ok().flatten())
+    {
         let _ = storage.set_item(
             "scarlett.experiment.hiddenMetrics",
             &hidden.iter().cloned().collect::<Vec<_>>().join(","),
@@ -870,53 +915,113 @@ fn comparison_metric_rows(data: &CompareData, hidden: &BTreeSet<String>) -> Vec<
     let mut rows = vec![MetricRow {
         key: "status".to_owned(),
         label: "Status".to_owned(),
-        values: data.experiments.iter().map(|experiment| status_label(&experiment.status).to_owned()).collect(),
+        values: data
+            .experiments
+            .iter()
+            .map(|experiment| status_label(&experiment.status).to_owned())
+            .collect(),
     }];
     if metric_visible(hidden, "average") {
-        let averages = data.experiments.iter().map(|experiment| {
-            average_score(data.scores.get(&experiment.id).map(Vec::as_slice).unwrap_or_default())
-        }).collect::<Vec<_>>();
+        let averages = data
+            .experiments
+            .iter()
+            .map(|experiment| {
+                average_score(
+                    data.scores
+                        .get(&experiment.id)
+                        .map(Vec::as_slice)
+                        .unwrap_or_default(),
+                )
+            })
+            .collect::<Vec<_>>();
         rows.push(MetricRow {
             key: "average".to_owned(),
             label: "Average score".to_owned(),
-            values: averages.iter().enumerate().map(|(index, value)| {
-                if index == 0 { score_delta(*value, None) } else { score_delta(*value, averages[0]) }
-            }).collect(),
+            values: averages
+                .iter()
+                .enumerate()
+                .map(|(index, value)| {
+                    if index == 0 {
+                        score_delta(*value, None)
+                    } else {
+                        score_delta(*value, averages[0])
+                    }
+                })
+                .collect(),
         });
     }
     if metric_visible(hidden, "errors") {
         rows.push(MetricRow {
             key: "errors".to_owned(),
             label: "Errors".to_owned(),
-            values: data.experiments.iter().map(|experiment| experiment.failed_count.to_string()).collect(),
+            values: data
+                .experiments
+                .iter()
+                .map(|experiment| experiment.failed_count.to_string())
+                .collect(),
         });
     }
     if metric_visible(hidden, "duration") {
         rows.push(MetricRow {
             key: "duration".to_owned(),
             label: "Average duration".to_owned(),
-            values: data.experiments.iter().map(|experiment| {
-                result_duration(data.results.get(&experiment.id).map(Vec::as_slice).unwrap_or_default()).unwrap_or_else(|| "—".to_owned())
-            }).collect(),
+            values: data
+                .experiments
+                .iter()
+                .map(|experiment| {
+                    result_duration(
+                        data.results
+                            .get(&experiment.id)
+                            .map(Vec::as_slice)
+                            .unwrap_or_default(),
+                    )
+                    .unwrap_or_else(|| "—".to_owned())
+                })
+                .collect(),
         });
     }
-    let scorers = data.scores.values().flatten().filter_map(|score| score.scorer_id.clone()).collect::<BTreeSet<_>>();
+    let scorers = data
+        .scores
+        .values()
+        .flatten()
+        .filter_map(|score| score.scorer_id.clone())
+        .collect::<BTreeSet<_>>();
     for scorer in scorers {
         let key = format!("scorer:{scorer}");
         if !metric_visible(hidden, &key) {
             continue;
         }
-        let averages = data.experiments.iter().map(|experiment| {
-            let scores = data.scores.get(&experiment.id).map(Vec::as_slice).unwrap_or_default();
-            let matching = scores.iter().filter(|score| score.scorer_id.as_deref() == Some(&scorer)).cloned().collect::<Vec<_>>();
-            average_score(&matching)
-        }).collect::<Vec<_>>();
+        let averages = data
+            .experiments
+            .iter()
+            .map(|experiment| {
+                let scores = data
+                    .scores
+                    .get(&experiment.id)
+                    .map(Vec::as_slice)
+                    .unwrap_or_default();
+                let matching = scores
+                    .iter()
+                    .filter(|score| score.scorer_id.as_deref() == Some(&scorer))
+                    .cloned()
+                    .collect::<Vec<_>>();
+                average_score(&matching)
+            })
+            .collect::<Vec<_>>();
         rows.push(MetricRow {
             key,
             label: format!("Scorer {scorer}"),
-            values: averages.iter().enumerate().map(|(index, value)| {
-                if index == 0 { score_delta(*value, None) } else { score_delta(*value, averages[0]) }
-            }).collect(),
+            values: averages
+                .iter()
+                .enumerate()
+                .map(|(index, value)| {
+                    if index == 0 {
+                        score_delta(*value, None)
+                    } else {
+                        score_delta(*value, averages[0])
+                    }
+                })
+                .collect(),
         });
     }
     rows
@@ -928,7 +1033,11 @@ fn CompareExperiments(context: ScreenContext) -> Element {
     let mut refresh = use_signal(|| 0_u64);
     let mut hidden_metrics = use_signal(stored_hidden_metrics);
     let mut rename_candidate = use_signal(|| None::<Experiment>);
-    let dataset = context.first("dataset").or(context.dataset_id.as_deref()).unwrap_or_default().to_owned();
+    let dataset = context
+        .first("dataset")
+        .or(context.dataset_id.as_deref())
+        .unwrap_or_default()
+        .to_owned();
     let baseline = context.first("baseline").unwrap_or_default().to_owned();
     let mut contenders = Vec::<String>::new();
     for id in context.all("contender") {
@@ -950,19 +1059,29 @@ fn CompareExperiments(context: ScreenContext) -> Element {
         let resource_baseline = resource_baseline.clone();
         let resource_contenders = resource_contenders.clone();
         async move {
-            if resource_dataset.is_empty() || resource_baseline.is_empty() || resource_contenders.is_empty() {
+            if resource_dataset.is_empty()
+                || resource_baseline.is_empty()
+                || resource_contenders.is_empty()
+            {
                 return Ok::<_, LoadError>(None);
             }
             let mut ids = vec![resource_baseline.clone()];
             ids.extend(resource_contenders.iter().cloned());
             let loaded = futures::future::join_all(ids.iter().map(|id| {
                 api::get_dataset_experiment(&resource_project_id, &resource_dataset, id)
-            })).await;
+            }))
+            .await;
             let mut experiments = Vec::with_capacity(ids.len());
             for experiment in loaded {
                 experiments.push(experiment?);
             }
-            let result = api::compare(&resource_project_id, &resource_dataset, &ids, &resource_baseline).await?;
+            let result = api::compare(
+                &resource_project_id,
+                &resource_dataset,
+                &ids,
+                &resource_baseline,
+            )
+            .await?;
             let loaded = futures::future::join_all(ids.iter().map(|id| {
                 let project_id = resource_project_id.clone();
                 let dataset = resource_dataset.clone();
@@ -974,7 +1093,8 @@ fn CompareExperiments(context: ScreenContext) -> Element {
                     );
                     Ok::<_, LoadError>((id, results?, scores?))
                 }
-            })).await;
+            }))
+            .await;
             let mut results = BTreeMap::new();
             let mut scores = BTreeMap::new();
             for loaded in loaded {
@@ -983,7 +1103,12 @@ fn CompareExperiments(context: ScreenContext) -> Element {
                 scores.insert(id, experiment_scores);
             }
             let _ = resource_context;
-            Ok(Some(CompareData { experiments, comparison: result, results, scores }))
+            Ok(Some(CompareData {
+                experiments,
+                comparison: result,
+                results,
+                scores,
+            }))
         }
     });
     let comparison_snapshot = comparison.read().clone();
@@ -1321,13 +1446,15 @@ fn ResultEditor(
                 let status = status.read().trim().to_owned();
                 let tags = tags.read().split(',').map(str::trim).filter(|tag| !tag.is_empty()).map(str::to_owned).collect::<Vec<_>>();
                 let comment = comment.read().trim().to_owned();
+                if status.is_empty() && result.status.is_some() {
+                    error.set(Some("The server does not support clearing the review status. Choose a status or leave the existing value unchanged.".to_owned()));
+                    return;
+                }
                 let body = result_patch(&result, &status, &tags, &comment);
                 if body.as_object().is_some_and(Map::is_empty) {
                     on_changed.call(());
                     return;
                 }
-                let clear_status = status.is_empty() && result.status.is_some();
-                let clear_comment = comment.is_empty() && result.comment.is_some();
                 let dataset = dataset.clone();
                 let experiment = experiment.clone();
                 let result_id = result_id.clone();
@@ -1338,12 +1465,6 @@ fn ResultEditor(
                     let updated = api::update_result(&project_id, &dataset, &experiment, &result_id, &body).await;
                     pending.set(false);
                     match updated {
-                        Ok(updated) if clear_status && updated.status.is_some() => {
-                            error.set(Some("The server did not clear the review status; the change was not confirmed. Retry or choose a status.".to_owned()));
-                        }
-                        Ok(updated) if clear_comment && updated.comment.is_some() => {
-                            error.set(Some("The server did not clear the comment; the change was not confirmed. Retry or edit the comment.".to_owned()));
-                        }
                         Ok(_) => on_changed.call(()),
                         Err(failure) => error.set(Some(format!("Failed to update result: {failure}. Retry or edit the form."))),
                     }
@@ -1395,10 +1516,13 @@ fn ExperimentDetail(context: ScreenContext) -> Element {
                 return Err(LoadError::NotFound);
             }
             let summary = api::get_experiment(&resource_project_id, &id).await?;
-            let dataset = summary.dataset_id.clone()
+            let dataset = summary
+                .dataset_id
+                .clone()
                 .or_else(|| resource_context.dataset_id.clone())
                 .ok_or(LoadError::NotFound)?;
-            let experiment = api::get_dataset_experiment(&resource_project_id, &dataset, &id).await?;
+            let experiment =
+                api::get_dataset_experiment(&resource_project_id, &dataset, &id).await?;
             Ok::<_, LoadError>((experiment, dataset))
         }
     });
@@ -1417,7 +1541,13 @@ fn ExperimentDetail(context: ScreenContext) -> Element {
             let status = result_status(&resource_context).map(str::to_owned);
             let page = page_number(&resource_context);
             let (result_page, scores) = futures::join!(
-                api::experiment_results(&resource_project_id, &dataset, &id, page, status.as_deref()),
+                api::experiment_results(
+                    &resource_project_id,
+                    &dataset,
+                    &id,
+                    page,
+                    status.as_deref()
+                ),
                 api::run_scores(&resource_project_id, &id)
             );
             Some(match result_page {
@@ -1426,7 +1556,11 @@ fn ExperimentDetail(context: ScreenContext) -> Element {
                         Ok(scores) => (scores, None),
                         Err(error) => (Vec::new(), Some(error)),
                     };
-                    Ok(ResultsData { results, scores, scores_error })
+                    Ok(ResultsData {
+                        results,
+                        scores,
+                        scores_error,
+                    })
                 }
                 Err(error) => Err(error),
             })
@@ -1494,7 +1628,7 @@ fn ExperimentDetail(context: ScreenContext) -> Element {
                         }
                         if *rerunning.read() {
                             NewExperimentForm {
-                                key: "rerun-{experiment.id}",
+                                key: "rerun-{experiment.id}"
                                 context: context.clone(),
                                 datasets: Vec::new(),
                                 initial: Some(experiment.clone()),
@@ -1521,7 +1655,7 @@ fn ExperimentDetail(context: ScreenContext) -> Element {
                                 move |()| {
                                     navigator.push(experiments_path(&context.project_id, "", String::new()));
                                 }
-                            },
+                            }
                         }
                         section { class: "experiment-results", aria_label: "Experiment results",
                             div { class: "result-filters",
@@ -1753,14 +1887,15 @@ mod tests {
     }
 
     #[test]
-    fn result_patch_distinguishes_explicit_clear_from_unchanged() {
+    fn result_patch_omits_unsupported_clears_but_clears_tags() {
         let result = ExperimentResult {
             status: Some("reviewed".to_owned()),
+            tags: Some(vec!["one".to_owned()]),
             comment: Some("note".to_owned()),
             ..ExperimentResult::default()
         };
         let body = result_patch(&result, "", &[], "");
-        assert_eq!(body, json!({"status":null,"tags":null,"comment":null}));
+        assert_eq!(body, json!({"tags":[]}));
     }
 
     #[test]

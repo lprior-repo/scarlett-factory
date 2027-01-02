@@ -6,7 +6,7 @@ use crate::{
     board_settings, card_page, create_board,
     features::{self, Availability, Feature},
     fleet, intake, knowledge, overview, parity,
-    routes::{Route, config_route, return_to_route, skills_route},
+    routes::{Route, config_route, raw_query, return_to_route, skills_route},
     rule_decisions, s3, schedules, sessions, settings,
     shell::{ErrorNotice, FactoryShell, Redirect},
     stored_agents, ui,
@@ -318,12 +318,6 @@ pub(crate) fn Overview(project_id: String) -> Element {
 pub(crate) fn Attention(project_id: String) -> Element {
     let child = rsx! { attention::AttentionPage { project_id: project_id.clone() } };
     rsx! { FactoryShell { project_id, active: "work".to_string(), child } }
-}
-
-fn raw_query(location: &str) -> &str {
-    location
-        .split_once('?')
-        .map_or("", |(_, query)| query.split('#').next().unwrap_or(query))
 }
 
 pub(crate) fn parity_screen(

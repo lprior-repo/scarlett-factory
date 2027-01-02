@@ -551,7 +551,10 @@ fn analyze_body(request: &AnalyzeRequest) -> Value {
 }
 
 fn analysis_item_count_label(count: usize) -> String {
-    format!("{count} item{} will be analyzed", if count == 1 { "" } else { "s" })
+    format!(
+        "{count} item{} will be analyzed",
+        if count == 1 { "" } else { "s" }
+    )
 }
 
 fn tag_request(
