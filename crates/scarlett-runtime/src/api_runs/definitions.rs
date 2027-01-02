@@ -3,7 +3,7 @@ use std::future::Future;
 use std::pin::Pin;
 
 use serde::{Deserialize, Serialize};
-use sqlx::{Connection, PgPool, Row};
+use sqlx::{PgPool, Row};
 use thiserror::Error;
 
 use super::versions::{
@@ -698,10 +698,7 @@ pub async fn freeze(
     principal: Principal,
 ) -> Result<StoredDefinition, DefinitionError> {
     let definition = prepare(run_id, intent, version, title)?;
-    let mut connection = pool.acquire().await?;
-    let mut transaction = connection.begin().await?;
-    store_definition(&mut transaction, scope, &definition, &principal).await?;
-    transaction.commit().await?;
+    super::definitions_pg::start_native_run(pool, scope, &definition, intent, &principal).await?;
     get(pool, scope, run_id).await
 }
 
@@ -878,9 +875,7 @@ pub trait RunDefinitions: Send + Sync + 'static {
         workflow_slug: String,
         limit: usize,
         offset: usize,
-    ) -> Pin<
-        Box<dyn Future<Output = Result<(Vec<CreatedRun>, bool), DefinitionError>> + Send + 'a>,
-    >;
+    ) -> Pin<Box<dyn Future<Output = Result<(Vec<CreatedRun>, bool), DefinitionError>> + Send + 'a>>;
 }
 
 pub async fn create_run<R: RunDefinitions + ?Sized>(
@@ -898,8 +893,6 @@ pub async fn create_run<R: RunDefinitions + ?Sized>(
     runs.create(scope.clone(), definition, intent, principal)
         .await
 }
-
-
 
 #[cfg(test)]
 #[path = "definitions-tests.rs"]

@@ -1,13 +1,15 @@
 use std::future::Future;
 use std::pin::Pin;
 
-use sqlx::{Connection, PgPool, Row};
+use serde_json::{Value, json};
+use sqlx::{PgPool, Row};
 
 use super::definitions::{
     CreatedRun, DefinitionError, PreparedDefinition, Principal, RunDefinitions, RunIntent,
     StoredDefinition, Ulid, decode_definition, store_definition,
 };
 use super::versions::ProjectScope;
+use super::{ApiRunError, Identity, Parent, Scope, Start};
 
 impl StoredDefinition {
     fn created_run(&self) -> CreatedRun {
@@ -44,51 +46,82 @@ impl PgRunDefinitions {
     }
 }
 
-async fn validate_parent(
-    connection: &mut sqlx::PgConnection,
+fn context_of(definition: &PreparedDefinition, intent: &RunIntent) -> Value {
+    json!({
+        "goal": definition.goal,
+        "target": definition.target,
+        "environment_id": definition.environment_id,
+        "args": intent.args,
+    })
+}
+
+fn settings_of(definition: &PreparedDefinition) -> Value {
+    json!({
+        "workflow_version_id": definition.workflow_version_id.to_string(),
+        "workflow_name": definition.workflow_name,
+        "workflow_slug": definition.workflow_slug,
+        "entrypoint": definition.entrypoint,
+        "graph_name": definition.graph_name,
+        "node_count": definition.node_count,
+        "edge_count": definition.edge_count,
+    })
+}
+
+fn start_of(definition: &PreparedDefinition, intent: &RunIntent) -> Start {
+    Start {
+        identity: Identity::Ulid(definition.run_id.0),
+        source: definition.source.clone(),
+        context: context_of(definition, intent),
+        title: definition.title.clone(),
+        parent: definition.parent_id.map(|id| Parent::Ulid(id.0)),
+        labels: json!(definition.labels),
+        settings: settings_of(definition),
+        alias: None,
+    }
+}
+
+fn run_error(error: ApiRunError, definition: &PreparedDefinition) -> DefinitionError {
+    match error {
+        ApiRunError::Invalid(field) => DefinitionError::UnusableVersion(
+            definition.workflow_version_id,
+            format!("run start rejected its {field}"),
+        ),
+        ApiRunError::TooLarge(field) => DefinitionError::UnusableVersion(
+            definition.workflow_version_id,
+            format!("run {field} exceeds the run store limit"),
+        ),
+        ApiRunError::NotFound => {
+            DefinitionError::ParentNotFound(definition.parent_id.unwrap_or(definition.run_id))
+        }
+        ApiRunError::Conflict | ApiRunError::Cycle => {
+            DefinitionError::AlreadyExists(definition.run_id)
+        }
+        ApiRunError::Database(reason) => DefinitionError::Database(sqlx::Error::Protocol(reason)),
+        ApiRunError::Unavailable(reason) => {
+            DefinitionError::RunPort(format!("run start unavailable: {reason}"))
+        }
+        other => DefinitionError::RunPort(format!("run start failed: {other}")),
+    }
+}
+
+pub(crate) async fn start_native_run(
+    pool: &PgPool,
     scope: &ProjectScope,
-    run_id: Ulid,
-    parent_id: Ulid,
-) -> Result<(), DefinitionError> {
-    if run_id == parent_id {
-        return Err(DefinitionError::InvalidParent(
-            "A run cannot be its own parent.".to_owned(),
-        ));
+    definition: &PreparedDefinition,
+    intent: &RunIntent,
+    principal: &Principal,
+) -> Result<i64, DefinitionError> {
+    if get(pool, scope, definition.run_id).await.is_ok() {
+        return Err(DefinitionError::AlreadyExists(definition.run_id));
     }
-    let mut current = parent_id;
-    let mut seen = std::collections::BTreeSet::new();
-    for _ in 0..64 {
-        if !seen.insert(current) {
-            return Err(DefinitionError::InvalidParent(
-                "Parent link would create a cycle.".to_owned(),
-            ));
-        }
-        let row = sqlx::query(
-            "SELECT parent_id FROM public.scarlett_api_run_definitions
-             WHERE org = $1 AND project_id = $2 AND run_id = $3",
-        )
-        .bind(scope.org())
-        .bind(scope.project())
-        .bind(current.to_string())
-        .fetch_optional(&mut *connection)
-        .await?
-        .ok_or(DefinitionError::ParentNotFound(current))?;
-        let parent: Option<String> = row.try_get("parent_id")?;
-        let Some(parent) = parent else {
-            return Ok(());
-        };
-        current = parent.parse().map_err(|error| {
-            DefinitionError::RunPort(format!("invalid stored parent id: {error}"))
-        })?;
-        if current == run_id {
-            return Err(DefinitionError::InvalidParent(
-                "Parent link would create a cycle.".to_owned(),
-            ));
-        }
-    }
-    Err(DefinitionError::InvalidParent(
-        "parent chain exceeds 64 runs".to_owned(),
-    ))
+    let run_scope = Scope::new(scope.org(), scope.project().to_string())
+        .map_err(|error| DefinitionError::RunPort(error.to_string()))?;
+    let run = super::start(pool, &run_scope, start_of(definition, intent))
+        .await
+        .map_err(|error| run_error(error, definition))?;
+    let mut connection = pool.acquire().await?;
+    store_definition(&mut connection, scope, definition, principal).await?;
+    Ok(run.created_at.timestamp())
 }
 
 impl RunDefinitions for PgRunDefinitions {
@@ -96,18 +129,12 @@ impl RunDefinitions for PgRunDefinitions {
         &'a self,
         scope: ProjectScope,
         definition: PreparedDefinition,
-        _intent: RunIntent,
+        intent: RunIntent,
         principal: Principal,
     ) -> Pin<Box<dyn Future<Output = Result<CreatedRun, DefinitionError>> + Send + 'a>> {
         Box::pin(async move {
-            let mut connection = self.pool.acquire().await?;
-            let mut transaction = connection.begin().await?;
-            if let Some(parent_id) = definition.parent_id {
-                validate_parent(&mut transaction, &scope, definition.run_id, parent_id).await?;
-            }
             let created_at =
-                store_definition(&mut transaction, &scope, &definition, &principal).await?;
-            transaction.commit().await?;
+                start_native_run(&self.pool, &scope, &definition, &intent, &principal).await?;
             Ok(CreatedRun::submitted(&definition, principal, created_at))
         })
     }
@@ -118,9 +145,8 @@ impl RunDefinitions for PgRunDefinitions {
         workflow_slug: String,
         limit: usize,
         offset: usize,
-    ) -> Pin<
-        Box<dyn Future<Output = Result<(Vec<CreatedRun>, bool), DefinitionError>> + Send + 'a>,
-    > {
+    ) -> Pin<Box<dyn Future<Output = Result<(Vec<CreatedRun>, bool), DefinitionError>> + Send + 'a>>
+    {
         Box::pin(async move {
             let limit = limit.clamp(1, 100);
             let rows = sqlx::query(
@@ -159,4 +185,3 @@ impl RunDefinitions for PgRunDefinitions {
         })
     }
 }
-

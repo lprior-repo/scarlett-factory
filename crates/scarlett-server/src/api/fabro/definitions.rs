@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use axum::body::{Body, Bytes};
 use axum::extract::{Path, Query, State};
-use axum::http::{HeaderMap, HeaderValue, Method, Request, StatusCode, header};
+use axum::http::{HeaderMap, HeaderValue, Request, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -22,68 +22,18 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
 
-// Route metadata for an OpenAPI document; no production caller generates one yet.
-#[expect(dead_code, reason = "no production caller builds an OpenAPI document from ROUTES")]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct RouteMeta {
-    pub method: &'static str,
-    pub path: &'static str,
-    pub operation_id: &'static str,
-}
+#[path = "definitions-graph.rs"]
+mod graph;
+#[path = "definitions-manifest.rs"]
+mod manifest;
 
-#[expect(dead_code, reason = "no production caller builds an OpenAPI document from ROUTES")]
-pub const ROUTES: &[RouteMeta] = &[
-    RouteMeta {
-        method: "POST",
-        path: "/api/v1/workflow-versions",
-        operation_id: "createWorkflowVersion",
-    },
-    RouteMeta {
-        method: "POST",
-        path: "/api/v1/runs",
-        operation_id: "createRun",
-    },
-    RouteMeta {
-        method: "POST",
-        path: "/api/v1/preflight",
-        operation_id: "runPreflight",
-    },
-    RouteMeta {
-        method: "POST",
-        path: "/api/v1/validate",
-        operation_id: "validateRunManifest",
-    },
-    RouteMeta {
-        method: "POST",
-        path: "/api/v1/graph/render",
-        operation_id: "renderWorkflowGraph",
-    },
-    RouteMeta {
-        method: "GET",
-        path: "/api/v1/runs/{id}/graph",
-        operation_id: "retrieveRunGraph",
-    },
-    RouteMeta {
-        method: "GET",
-        path: "/api/v1/runs/{id}/graph/source",
-        operation_id: "retrieveRunGraphSource",
-    },
-    RouteMeta {
-        method: "GET",
-        path: "/api/v1/workflows",
-        operation_id: "listWorkflows",
-    },
-    RouteMeta {
-        method: "GET",
-        path: "/api/v1/workflows/{name}",
-        operation_id: "retrieveWorkflow",
-    },
-    RouteMeta {
-        method: "GET",
-        path: "/api/v1/workflows/{name}/runs",
-        operation_id: "listWorkflowRuns",
-    },
-];
+pub use graph::{graph_svg, svg_response};
+pub use manifest::{
+    ManifestGoal, ManifestTarget, ManifestWorkflow, PreflightCheck, PreflightCheckReport,
+    PreflightDetail, PreflightResponse, PreflightSection, PreflightWorkflowSummary, RunManifest,
+    ValidateResponse, WorkflowDiagnostic, is_dot_source, manifest_graph_path, manifest_summary,
+    parse_manifest,
+};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RequestAuthority {
@@ -119,6 +69,36 @@ impl LocalAuthority {
     }
 }
 
+fn parity_error(error: super::super::parity::ApiError) -> ApiError {
+    match error {
+        super::super::parity::ApiError::Http(error) => ApiError {
+            status: error.status,
+            code: error.code,
+            detail: error.detail,
+            request_id: Uuid::new_v4(),
+        },
+        super::super::parity::ApiError::Validation { issues, .. } => {
+            let detail = issues
+                .iter()
+                .map(|issue| {
+                    if issue.path.is_empty() {
+                        issue.message.clone()
+                    } else {
+                        format!("{}: {}", issue.path.join("."), issue.message)
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join("; ");
+            ApiError {
+                status: StatusCode::BAD_REQUEST,
+                code: Some("validation_failed".to_owned()),
+                detail,
+                request_id: Uuid::new_v4(),
+            }
+        }
+    }
+}
+
 impl Authority for LocalAuthority {
     fn authorize<'a>(
         &'a self,
@@ -126,74 +106,28 @@ impl Authority for LocalAuthority {
     ) -> Pin<Box<dyn Future<Output = Result<RequestAuthority, ApiError>> + Send + 'a>> {
         Box::pin(async move {
             let mut request = Request::builder()
-                .method(Method::GET)
                 .uri("/")
                 .body(Body::empty())
                 .map_err(|error| {
                     ApiError::without_code(StatusCode::INTERNAL_SERVER_ERROR, error.to_string())
                 })?;
             *request.headers_mut() = headers.clone();
-            if !super::super::factory_request_gate::local_request(&request) {
-                return Err(ApiError::without_code(
-                    StatusCode::UNAUTHORIZED,
-                    "Unauthorized.",
-                ));
-            }
-            let Some(credential) = headers
-                .get(header::AUTHORIZATION)
-                .and_then(|value| value.to_str().ok())
-            else {
-                return Err(ApiError::without_code(
-                    StatusCode::UNAUTHORIZED,
-                    "Unauthorized.",
-                ));
-            };
-            let Some(token) = credential.strip_prefix("Bearer ") else {
-                return Err(ApiError::without_code(
-                    StatusCode::FORBIDDEN,
-                    "Access denied.",
-                ));
-            };
-            if token.is_empty() || token.trim() != token {
-                return Err(ApiError::without_code(
-                    StatusCode::FORBIDDEN,
-                    "Access denied.",
-                ));
-            }
-            let project = headers
-                .get("x-scarlett-project")
-                .and_then(|value| value.to_str().ok())
-                .ok_or_else(|| {
-                    ApiError::without_code(StatusCode::BAD_REQUEST, "Project header is required.")
-                })?
-                .parse::<Uuid>()
-                .map_err(|_| ApiError::without_code(StatusCode::NOT_FOUND, "Project not found."))?;
-            let exists = sqlx::query_scalar::<_, bool>(
-                "SELECT EXISTS (SELECT 1 FROM factory_projects WHERE org_id = 'local' AND id = $1)",
-            )
-            .bind(project)
-            .fetch_one(&self.pool)
-            .await
-            .map_err(|_| {
-                ApiError::without_code(StatusCode::INTERNAL_SERVER_ERROR, "Project lookup failed.")
-            })?;
-            if !exists {
-                return Err(ApiError::without_code(
-                    StatusCode::NOT_FOUND,
-                    "Project not found.",
-                ));
-            }
+            let (principal, scope) = super::super::parity::authorize_request(&self.pool, &request)
+                .await
+                .map_err(parity_error)?;
+            let can_manage = principal.require_user().is_ok();
+            let principal = Principal::user(
+                principal.org_id().to_owned(),
+                principal.user_id().to_owned(),
+                principal.user_id().to_owned(),
+                AuthMethod::DevToken,
+            );
             Ok(RequestAuthority {
-                organization_id: "local".to_owned(),
-                project_id: project,
-                principal: Principal::user(
-                    "local".to_owned(),
-                    project.to_string(),
-                    "local".to_owned(),
-                    AuthMethod::DevToken,
-                ),
-                can_register_versions: true,
-                can_manage_runs: true,
+                organization_id: scope.org_id().to_owned(),
+                project_id: scope.project_id(),
+                principal,
+                can_register_versions: can_manage,
+                can_manage_runs: can_manage,
             })
         })
     }
@@ -455,15 +389,6 @@ impl PageParams {
     fn offset(&self) -> usize {
         self.page.offset.unwrap_or(0)
     }
-}
-
-// Reserved for a future `has_more`/`total` envelope; no handler builds it yet.
-#[expect(dead_code, reason = "no handler builds a PaginationMeta envelope yet")]
-#[derive(Serialize)]
-pub struct PaginationMeta {
-    pub has_more: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub total: Option<u64>,
 }
 
 fn version_error(error: VersionError) -> ApiError {
@@ -767,224 +692,6 @@ async fn list_workflow_runs(
     .into_response())
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct RunManifest {
-    pub version: u64,
-    pub cwd: String,
-    pub target: ManifestTarget,
-    pub workflows: BTreeMap<String, ManifestWorkflow>,
-    pub parent_id: Option<String>,
-    pub title: Option<String>,
-    pub goal: Option<ManifestGoal>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ManifestTarget {
-    pub path: String,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ManifestWorkflow {
-    pub source: String,
-    #[serde(default)]
-    pub files: BTreeMap<String, Value>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ManifestGoal {
-    #[serde(rename = "type")]
-    pub kind: String,
-    pub text: String,
-}
-
-#[derive(Serialize)]
-pub struct WorkflowDiagnostic {
-    pub rule: String,
-    pub severity: &'static str,
-    pub message: String,
-    pub node_id: Option<String>,
-    pub edge: Option<[String; 2]>,
-    pub fix: Option<String>,
-    pub source_path: Option<String>,
-    pub line: Option<usize>,
-    pub column: Option<usize>,
-    pub span_start: Option<i64>,
-    pub span_len: Option<i64>,
-    pub related: Vec<Value>,
-}
-
-#[derive(Serialize)]
-pub struct PreflightWorkflowSummary {
-    pub name: String,
-    pub graph_path: Option<String>,
-    pub nodes: usize,
-    pub edges: usize,
-    pub goal: String,
-    pub diagnostics: Vec<WorkflowDiagnostic>,
-}
-
-#[derive(Serialize)]
-pub struct ValidateResponse {
-    pub ok: bool,
-    pub workflow: PreflightWorkflowSummary,
-}
-
-#[derive(Serialize)]
-pub struct PreflightResponse {
-    pub ok: bool,
-    pub workflow: PreflightWorkflowSummary,
-    pub checks: PreflightCheckReport,
-}
-
-#[derive(Serialize)]
-pub struct PreflightCheckReport {
-    pub title: &'static str,
-    pub sections: Vec<PreflightSection>,
-}
-
-#[derive(Serialize)]
-pub struct PreflightSection {
-    pub title: &'static str,
-    pub checks: Vec<PreflightCheck>,
-}
-
-#[derive(Serialize)]
-pub struct PreflightCheck {
-    pub name: &'static str,
-    pub status: &'static str,
-    pub summary: String,
-    pub details: Vec<PreflightDetail>,
-    pub remediation: Option<String>,
-}
-
-// Detail rows are not yet populated by `run_preflight`; kept for the response contract.
-#[expect(dead_code, reason = "run_preflight does not populate detail rows yet")]
-#[derive(Serialize)]
-pub struct PreflightDetail {
-    pub text: String,
-    pub warn: bool,
-}
-
-fn is_dot_source(path: &str, source: &str) -> bool {
-    let extension_dot = path.rsplit_once('.').is_some_and(|(_, extension)| {
-        extension.eq_ignore_ascii_case("fabro")
-            || extension.eq_ignore_ascii_case("dot")
-            || extension.eq_ignore_ascii_case("gv")
-    });
-    let trimmed = source.trim_start();
-    extension_dot
-        || trimmed.starts_with("digraph ")
-        || trimmed.starts_with("graph ")
-        || trimmed.starts_with("strict digraph ")
-        || trimmed.starts_with("strict graph ")
-}
-
-fn manifest_graph_path(manifest: &RunManifest) -> String {
-    if std::path::Path::new(&manifest.target.path).is_absolute() {
-        manifest.target.path.clone()
-    } else {
-        format!(
-            "{}/{}",
-            manifest.cwd.trim_end_matches('/'),
-            manifest.target.path
-        )
-    }
-}
-
-fn manifest_summary(
-    manifest: &RunManifest,
-) -> Result<(PreflightWorkflowSummary, scarlett_flow::CheckedGraph), ApiError> {
-    let workflow = manifest
-        .workflows
-        .get(&manifest.target.path)
-        .ok_or_else(|| {
-            ApiError::without_code(
-                StatusCode::BAD_REQUEST,
-                format!(
-                    "workflow `{}` is not present in the manifest",
-                    manifest.target.path
-                ),
-            )
-        })?;
-    if is_dot_source(&manifest.target.path, &workflow.source) {
-        return Err(ApiError::new(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "dot_source_unsupported",
-            "DOT workflow source is not supported; use Scarlett YAML",
-        ));
-    }
-    let graph = scarlett_flow::yaml::load(&workflow.source)
-        .map_err(|_| ApiError::without_code(StatusCode::BAD_REQUEST, "Validation failed"))?;
-    let name = versions::workflow_name(&manifest.target.path, &workflow.source);
-    let goal = manifest
-        .goal
-        .as_ref()
-        .map(|goal| goal.text.clone())
-        .unwrap_or_else(|| name.clone());
-    let native = graph.graph();
-    let diagnostics = graph
-        .warnings()
-        .iter()
-        .map(|issue| {
-            let node_id = issue.node.map(|node| {
-                native
-                    .nodes
-                    .get(node.as_usize())
-                    .map(|found| found.name.clone())
-                    .unwrap_or_else(|| node.get().to_string())
-            });
-            WorkflowDiagnostic {
-                rule: issue.code.to_owned(),
-                severity: "warning",
-                message: issue.code.to_owned(),
-                node_id,
-                edge: None,
-                fix: None,
-                source_path: Some(manifest.target.path.clone()),
-                line: None,
-                column: None,
-                span_start: None,
-                span_len: None,
-                related: Vec::new(),
-            }
-        })
-        .collect();
-    Ok((
-        PreflightWorkflowSummary {
-            name,
-            graph_path: Some(manifest_graph_path(manifest)),
-            nodes: native.nodes.len(),
-            edges: native.edges.len(),
-            goal,
-            diagnostics,
-        },
-        graph,
-    ))
-}
-
-fn parse_manifest(body: &Bytes) -> Result<RunManifest, ApiError> {
-    match serde_json::from_slice::<RunManifest>(body) {
-        Ok(manifest) => Ok(manifest),
-        Err(error) => {
-            if let Err(malformed) = serde_json::from_slice::<serde::de::IgnoredAny>(body) {
-                return Err(ApiError::new(
-                    StatusCode::BAD_REQUEST,
-                    "invalid_json",
-                    malformed.to_string(),
-                ));
-            }
-            Err(ApiError::without_code(
-                StatusCode::BAD_REQUEST,
-                error.to_string(),
-            ))
-        }
-    }
-}
-
 async fn validate_run_manifest(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -1011,24 +718,45 @@ async fn run_preflight(
 ) -> Result<Response, ApiError> {
     state.authority.authorize(&headers).await?;
     let manifest = parse_manifest(&body)?;
-    let (summary, _) = manifest_summary(&manifest)?;
+    let (summary, graph) = manifest_summary(&manifest)?;
     let ok = !summary
         .diagnostics
         .iter()
         .any(|diagnostic| diagnostic.severity == "error");
+    let mut details = graph
+        .graph()
+        .nodes
+        .iter()
+        .map(|node| PreflightDetail {
+            text: format!("Node `{}` is present in the compiled graph", node.name),
+            warn: false,
+        })
+        .collect::<Vec<_>>();
+    details.extend(
+        summary
+            .diagnostics
+            .iter()
+            .map(|diagnostic| PreflightDetail {
+                text: diagnostic.message.clone(),
+                warn: diagnostic.severity == "warning",
+            }),
+    );
     Ok(Json(PreflightResponse {
         ok,
         workflow: summary,
         checks: PreflightCheckReport {
             title: "Run Preflight",
             sections: vec![PreflightSection {
-                title: "",
+                title: "Workflow",
                 checks: vec![PreflightCheck {
                     name: "workflow",
                     status: if ok { "pass" } else { "error" },
                     summary: "Workflow compiled from Scarlett YAML".to_owned(),
-                    details: Vec::new(),
-                    remediation: None,
+                    details,
+                    remediation: (!ok).then(|| {
+                        "Resolve the reported workflow errors and submit the manifest again."
+                            .to_owned()
+                    }),
                 }],
             }],
         },
@@ -1055,127 +783,6 @@ pub enum RenderFormat {
 pub enum RenderDirection {
     Lr,
     Tb,
-}
-
-fn escape_xml(text: &str) -> String {
-    text.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-}
-
-fn escape_dot(text: &str) -> String {
-    text.replace('\\', "\\\\").replace('"', "\\\"")
-}
-
-fn graph_depths(graph: &scarlett_flow::graph::Graph) -> Vec<usize> {
-    let mut depths = vec![0_usize; graph.nodes.len()];
-    for _ in 0..graph.nodes.len() {
-        let mut changed = false;
-        for edge in &graph.edges {
-            let from = edge.from.as_usize();
-            let to = edge.to.as_usize();
-            if from < depths.len() && to < depths.len() && depths[to] < depths[from] + 1 {
-                depths[to] = depths[from] + 1;
-                changed = true;
-            }
-        }
-        if !changed {
-            break;
-        }
-    }
-    depths
-}
-
-// Public rendering helper; `render_workflow_graph` currently emits SVG only.
-#[expect(dead_code, reason = "render_workflow_graph emits SVG only; no DOT caller yet")]
-pub fn graph_dot(graph: &scarlett_flow::graph::Graph, name: &str, direction: &str) -> String {
-    let rank = match direction {
-        "TB" | "BT" | "RL" => direction,
-        _ => "LR",
-    };
-    let mut dot = format!("digraph {} {{\n  rankdir={rank};\n", escape_dot(name));
-    for (index, node) in graph.nodes.iter().enumerate() {
-        dot.push_str(&format!(
-            "  n{index} [label=\"{}\"];\n",
-            escape_dot(&node.name)
-        ));
-    }
-    for edge in &graph.edges {
-        dot.push_str(&format!(
-            "  n{} -> n{};\n",
-            edge.from.as_usize(),
-            edge.to.as_usize()
-        ));
-    }
-    dot.push_str("}\n");
-    dot
-}
-
-pub fn graph_svg(graph: &scarlett_flow::graph::Graph, name: &str, direction: &str) -> String {
-    let depths = graph_depths(graph);
-    let horizontal = !matches!(direction, "TB" | "BT");
-    let mut columns: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
-    for (index, depth) in depths.iter().enumerate() {
-        columns.entry(*depth).or_default().push(index);
-    }
-    let mut positions = vec![(0.0_f64, 0.0_f64); graph.nodes.len()];
-    for (column, (_, members)) in columns.iter().enumerate() {
-        for (row, index) in members.iter().enumerate() {
-            let primary = column as f64 * 220.0 + 60.0;
-            let secondary = row as f64 * 90.0 + 60.0;
-            positions[*index] = if horizontal {
-                (primary, secondary)
-            } else {
-                (secondary, primary)
-            };
-        }
-    }
-    let width = columns.len() as f64 * 220.0 + 120.0;
-    let height = columns.values().map(Vec::len).max().unwrap_or(1) as f64 * 90.0 + 120.0;
-    let (width, height) = if horizontal {
-        (width, height)
-    } else {
-        (height, width)
-    };
-    let mut svg = format!(
-        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{width}\" height=\"{height}\" viewBox=\"0 0 {width} {height}\">\n<title>{}</title>\n",
-        escape_xml(name)
-    );
-    for edge in &graph.edges {
-        let from = edge.from.as_usize();
-        let to = edge.to.as_usize();
-        if from >= positions.len() || to >= positions.len() {
-            continue;
-        }
-        svg.push_str(&format!(
-            "<line x1=\"{}\" y1=\"{}\" x2=\"{}\" y2=\"{}\" stroke=\"#888\" marker-end=\"url(#arrow)\"/>\n",
-            positions[from].0, positions[from].1, positions[to].0, positions[to].1
-        ));
-    }
-    svg.push_str("<defs><marker id=\"arrow\" markerWidth=\"8\" markerHeight=\"8\" refX=\"7\" refY=\"3\" orient=\"auto\"><path d=\"M0,0 L0,6 L7,3 z\" fill=\"#888\"/></marker></defs>\n");
-    for (index, node) in graph.nodes.iter().enumerate() {
-        let (x, y) = positions[index];
-        svg.push_str(&format!(
-            "<g><rect x=\"{}\" y=\"{}\" width=\"140\" height=\"40\" rx=\"6\" fill=\"#fff\" stroke=\"#333\"/><text x=\"{}\" y=\"{}\" font-size=\"12\" text-anchor=\"middle\">{}</text></g>\n",
-            x - 70.0,
-            y - 20.0,
-            x,
-            y + 4.0,
-            escape_xml(&node.name)
-        ));
-    }
-    svg.push_str("</svg>\n");
-    svg
-}
-
-fn svg_response(svg: String) -> Response {
-    (
-        StatusCode::OK,
-        [(header::CONTENT_TYPE, "image/svg+xml")],
-        Body::from(svg),
-    )
-        .into_response()
 }
 
 async fn render_workflow_graph(
@@ -1295,7 +902,6 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v1/workflows/{name}/runs", get(list_workflow_runs))
         .with_state(state)
 }
-
 
 #[cfg(test)]
 #[path = "definitions-tests.rs"]
