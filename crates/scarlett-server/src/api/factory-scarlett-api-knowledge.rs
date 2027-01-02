@@ -35,6 +35,8 @@ struct Tenant {
 type DbResult<T> = Result<T, Response>;
 type Params = HashMap<String, Vec<String>>;
 
+const MAX_KNOWLEDGE_SCAN: usize = 5_000;
+
 #[derive(Clone, Copy)]
 struct DbTimestamp(Timestamp);
 
@@ -123,6 +125,10 @@ fn limit(params: &Params, key: &str, default: usize) -> Result<usize, Response> 
         .ok_or_else(|| bad_query(key, "Expected an integer from 1 to 100"))
 }
 
+fn sql_index(value: usize) -> DbResult<i64> {
+    i64::try_from(value)
+        .map_err(|_| error(StatusCode::INTERNAL_SERVER_ERROR, "Knowledge pagination is out of range"))
+}
 fn id_param<'a>(params: &'a Params, key: &str) -> Result<Option<&'a str>, Response> {
     let value = first(params, key);
     if value.is_some_and(|value| value.is_empty() || value.chars().count() > 512) {
@@ -360,13 +366,15 @@ fn item(row: &PgRow) -> DbResult<Item> {
 }
 
 async fn fetch_pages(pool: &PgPool, tenant: &Tenant, sql: &str) -> DbResult<Vec<Page>> {
-    let rows = sqlx::query(sql).bind(&tenant.org).bind(&tenant.project).bind(&tenant.key)
+    let bounded = format!("SELECT * FROM ({sql}) AS knowledge_pages ORDER BY id LIMIT {MAX_KNOWLEDGE_SCAN}");
+    let rows = sqlx::query(&bounded).bind(&tenant.org).bind(&tenant.project).bind(&tenant.key)
         .fetch_all(pool).await.map_err(|cause| internal("Error reading Knowledge pages", cause))?;
     rows.iter().map(page).collect()
 }
 
 async fn fetch_notes(pool: &PgPool, tenant: &Tenant, sql: &str) -> DbResult<Vec<Note>> {
-    let rows = sqlx::query(sql).bind(&tenant.org).bind(&tenant.project).bind(&tenant.key)
+    let bounded = format!("SELECT * FROM ({sql}) AS knowledge_notes ORDER BY id LIMIT {MAX_KNOWLEDGE_SCAN}");
+    let rows = sqlx::query(&bounded).bind(&tenant.org).bind(&tenant.project).bind(&tenant.key)
         .fetch_all(pool).await.map_err(|cause| internal("Error reading Knowledge notes", cause))?;
     rows.iter().map(note).collect()
 }
@@ -390,7 +398,7 @@ async fn resolve(pool: &PgPool, tenant: &Tenant) -> DbResult<()> {
 }
 
 async fn list_instances(pool: &PgPool, org: &str, project: &str) -> Response {
-    let result = sqlx::query("SELECT knowledge_key,id FROM scarlett_knowledge_instances WHERE org_id=$1 AND project_id=$2 ORDER BY knowledge_key")
+    let result = sqlx::query("SELECT knowledge_key,id FROM scarlett_knowledge_instances WHERE org_id=$1 AND project_id=$2 ORDER BY knowledge_key LIMIT 1000")
         .bind(org).bind(project).fetch_all(pool).await;
     match result {
         Ok(rows) => {
@@ -425,7 +433,7 @@ fn page_value_with_label(mut value: Value, label: Option<String>) -> Value {
 }
 
 async fn declarations(pool: &PgPool, tenant: &Tenant) -> DbResult<Vec<(String, Value)>> {
-    let rows = sqlx::query("SELECT declaration_key,config FROM scarlett_knowledge_scope_declarations WHERE org_id=$1 AND project_id=$2 AND instance_key=$3")
+    let rows = sqlx::query("SELECT declaration_key,config FROM scarlett_knowledge_scope_declarations WHERE org_id=$1 AND project_id=$2 AND instance_key=$3 ORDER BY declaration_key LIMIT 1000")
         .bind(&tenant.org).bind(&tenant.project).bind(&tenant.key).fetch_all(pool).await
         .map_err(|cause| internal("Error reading Knowledge declarations", cause))?;
     rows.iter().map(|row| Ok((string(row, "declaration_key")?, json_column(row, "config")?))).collect()
@@ -539,13 +547,12 @@ async fn tree_result(pool: &PgPool, tenant: &Tenant, params: &Params) -> DbResul
     }
     let mut next = None;
     if let Some(parent) = parent {
-        let rows = sqlx::query("SELECT * FROM scarlett_knowledge_pages WHERE org_id=$1 AND project_id=$2 AND instance_key=$3 AND NOT is_scope AND parent_id=$4 AND deleted_at IS NULL AND merged_into IS NULL ORDER BY position,id")
-            .bind(&tenant.org).bind(&tenant.project).bind(&tenant.key).bind(parent).fetch_all(pool).await
+        let rows = sqlx::query("SELECT * FROM scarlett_knowledge_pages WHERE org_id=$1 AND project_id=$2 AND instance_key=$3 AND NOT is_scope AND parent_id=$4 AND deleted_at IS NULL AND merged_into IS NULL ORDER BY position,id LIMIT $5 OFFSET $6")
+            .bind(&tenant.org).bind(&tenant.project).bind(&tenant.key).bind(parent)
+            .bind(sql_index(size.saturating_add(1))?).bind(sql_index(offset)?).fetch_all(pool).await
             .map_err(|cause| internal("Error reading Knowledge tree", cause))?;
-        let mut children = rows.iter().map(page).collect::<DbResult<Vec<_>>>()?;
-        children.sort_by(page_cmp);
-        if offset + size < children.len() { next = Some((offset + size).to_string()); }
-        selected.extend(children.into_iter().skip(offset).take(size).map(|page| (page, false)));
+        if rows.len() > size { next = Some(offset.saturating_add(size).to_string()); }
+        selected.extend(rows.iter().take(size).map(|row| page(row).map(|page| (page, false))).collect::<DbResult<Vec<_>>>()?);
     }
     let mut pages = Vec::new();
     for (page, capped) in selected {
@@ -596,19 +603,16 @@ async fn page_view_result(pool: &PgPool, tenant: &Tenant, reference: &str, param
     let offset = offset_cursor(params, "noteCursor")?;
     let Some(page) = resolve_page(pool, tenant, reference).await? else { return Err(error(StatusCode::NOT_FOUND, "Knowledge page not found")); };
     let id = page.id.as_str();
-    let note_rows = sqlx::query("SELECT * FROM scarlett_knowledge_notes WHERE org_id=$1 AND project_id=$2 AND instance_key=$3 AND page_id=$4 AND deleted_at IS NULL")
+    let note_rows = sqlx::query("SELECT * FROM scarlett_knowledge_notes WHERE org_id=$1 AND project_id=$2 AND instance_key=$3 AND page_id=$4 AND deleted_at IS NULL ORDER BY created_at,id LIMIT $5 OFFSET $6")
+        .bind(&tenant.org).bind(&tenant.project).bind(&tenant.key).bind(id)
+        .bind(sql_index(size.saturating_add(1))?).bind(sql_index(offset)?).fetch_all(pool).await
+        .map_err(|cause| internal("Error reading Knowledge page", cause))?;
+    let next = (note_rows.len() > size).then(|| offset.saturating_add(size).to_string());
+    let notes = note_rows.iter().take(size).map(note).collect::<DbResult<Vec<_>>>()?;
+    let mentioned_rows = sqlx::query("SELECT * FROM scarlett_knowledge_notes WHERE org_id=$1 AND project_id=$2 AND instance_key=$3 AND page_id<>$4 AND $4=ANY(mentions) AND deleted_at IS NULL ORDER BY created_at DESC,id DESC LIMIT 50")
         .bind(&tenant.org).bind(&tenant.project).bind(&tenant.key).bind(id).fetch_all(pool).await
         .map_err(|cause| internal("Error reading Knowledge page", cause))?;
-    let mut notes = note_rows.iter().map(note).collect::<DbResult<Vec<_>>>()?;
-    notes.sort_by(note_oldest);
-    let next = (offset + size < notes.len()).then(|| (offset + size).to_string());
-    let notes: Vec<Note> = notes.into_iter().skip(offset).take(size).collect();
-    let mentioned_rows = sqlx::query("SELECT * FROM scarlett_knowledge_notes WHERE org_id=$1 AND project_id=$2 AND instance_key=$3 AND page_id<>$4 AND $4=ANY(mentions) AND deleted_at IS NULL")
-        .bind(&tenant.org).bind(&tenant.project).bind(&tenant.key).bind(id).fetch_all(pool).await
-        .map_err(|cause| internal("Error reading Knowledge page", cause))?;
-    let mut mentioned = mentioned_rows.iter().map(note).collect::<DbResult<Vec<_>>>()?;
-    mentioned.sort_by(note_newest);
-    mentioned.truncate(50);
+    let mentioned = mentioned_rows.iter().map(note).collect::<DbResult<Vec<_>>>()?;
     let pin = sqlx::query("SELECT * FROM scarlett_knowledge_pins WHERE org_id=$1 AND project_id=$2 AND instance_key=$3 AND page_id=$4 AND kind='page' ORDER BY created_at DESC,id DESC LIMIT 1")
         .bind(&tenant.org).bind(&tenant.project).bind(&tenant.key).bind(id).fetch_optional(pool).await
         .map_err(|cause| internal("Error reading Knowledge page", cause))?;
@@ -668,7 +672,7 @@ fn link(row: &PgRow) -> DbResult<Link> {
 }
 
 async fn all_links(pool: &PgPool, tenant: &Tenant) -> DbResult<Vec<Link>> {
-    let rows = sqlx::query("SELECT * FROM scarlett_knowledge_links WHERE org_id=$1 AND project_id=$2 AND instance_key=$3")
+    let rows = sqlx::query("SELECT * FROM scarlett_knowledge_links WHERE org_id=$1 AND project_id=$2 AND instance_key=$3 ORDER BY source_page_id,source_item_id,kind,to_page_id,to_item_id,id LIMIT 5000")
         .bind(&tenant.org).bind(&tenant.project).bind(&tenant.key).fetch_all(pool).await
         .map_err(|cause|internal("Error reading Knowledge links",cause))?;
     rows.iter().map(link).collect()
@@ -830,7 +834,7 @@ async fn graph_result(pool: &PgPool, tenant: &Tenant, params: &Params) -> DbResu
             pages.push(value);
         }
     }
-    let pin_rows=sqlx::query("SELECT page_id FROM scarlett_knowledge_pins WHERE org_id=$1 AND project_id=$2 AND instance_key=$3 AND kind='page'")
+    let pin_rows=sqlx::query("SELECT page_id FROM scarlett_knowledge_pins WHERE org_id=$1 AND project_id=$2 AND instance_key=$3 AND kind='page' ORDER BY page_id LIMIT 1000")
         .bind(&tenant.org).bind(&tenant.project).bind(&tenant.key).fetch_all(pool).await
         .map_err(|cause|internal("Error reading Knowledge graph",cause))?;
     let pinned_ids:HashSet<String>=pin_rows.iter().map(|row|string(row,"page_id")).collect::<DbResult<_>>()?;
@@ -933,11 +937,11 @@ async fn search_result(pool:&PgPool,tenant:&Tenant,params:&Params)->DbResult<Val
     let mut results=Vec::new();
     for(rank,note_index)in ranked.into_iter().take(size){
         if rank.kind==HitKind::Page{
-            let page=pages.iter().find(|page|page.id==rank.id).unwrap();
+            let Some(page)=pages.iter().find(|page|page.id==rank.id)else{continue;};
             results.push(json!({"type":"page","page":labelled_page(pool,tenant,page).await?}));
         }else{
-            let note=&notes[note_index-1];
-            let page=page_by_id.get(&note.page_id).unwrap();
+            let Some(note)=note_index.checked_sub(1).and_then(|index|notes.get(index))else{continue;};
+            let Some(page)=page_by_id.get(&note.page_id)else{continue;};
             results.push(json!({"type":"note","note":note.json,"page":labelled_page(pool,tenant,page).await?}));
         }
     }
@@ -953,29 +957,17 @@ async fn activity_result(pool:&PgPool,tenant:&Tenant,params:&Params)->DbResult<V
     let offset=offset_cursor(params,"cursor")?;
     let scope=id_param(params,"scopeId")?;
     let page_filter=id_param(params,"pageId")?;
-    let pages=all_pages(pool,tenant).await?;
-    let by_id:HashMap<String,Page>=pages.into_iter().map(|page|(page.id.clone(),page)).collect();
-    let rows=sqlx::query("SELECT * FROM scarlett_knowledge_activity WHERE org_id=$1 AND project_id=$2 AND instance_key=$3")
-        .bind(&tenant.org).bind(&tenant.project).bind(&tenant.key).fetch_all(pool).await
+    let rows=sqlx::query("SELECT a.*,p.scope_id AS readable_scope_id FROM scarlett_knowledge_activity a JOIN scarlett_knowledge_pages p ON p.org_id=a.org_id AND p.project_id=a.project_id AND p.instance_key=a.instance_key AND p.id=a.page_id AND p.deleted_at IS NULL AND p.merged_into IS NULL WHERE a.org_id=$1 AND a.project_id=$2 AND a.instance_key=$3 AND ($4::text IS NULL OR p.scope_id=$4) AND ($5::text IS NULL OR a.page_id=$5) AND (a.note_id IS NULL OR EXISTS (SELECT 1 FROM scarlett_knowledge_notes n WHERE n.org_id=a.org_id AND n.project_id=a.project_id AND n.instance_key=a.instance_key AND n.id=a.note_id AND n.deleted_at IS NULL)) ORDER BY a.created_at DESC,a.id DESC LIMIT $6 OFFSET $7")
+        .bind(&tenant.org).bind(&tenant.project).bind(&tenant.key).bind(scope).bind(page_filter)
+        .bind(sql_index(size.saturating_add(1))?).bind(sql_index(offset)?).fetch_all(pool).await
         .map_err(|cause|internal("Error reading Knowledge activity",cause))?;
+    let next=(rows.len()>size).then(||offset.saturating_add(size).to_string());
     let mut events=Vec::new();
-    for row in &rows{
-        let page_id=string(row,"page_id")?;
-        let Some(page)=by_id.get(&page_id)else{continue;};
-        if page_filter.is_some_and(|id|id!=page_id)||scope.is_some_and(|id|id!=page.scope_id){continue;}
-        if let Some(note_id)=optional_string(row,"note_id")?{
-            let visible=sqlx::query("SELECT 1 FROM scarlett_knowledge_notes WHERE org_id=$1 AND project_id=$2 AND instance_key=$3 AND id=$4 AND deleted_at IS NULL")
-                .bind(&tenant.org).bind(&tenant.project).bind(&tenant.key).bind(note_id).fetch_optional(pool).await
-                .map_err(|cause|internal("Error reading Knowledge activity",cause))?;
-            if visible.is_none(){continue;}
-        }
-        let mut event=json!({"id":string(row,"id")?,"action":string(row,"action")?,"scopeId":page.scope_id,"pageId":page_id,"provenance":json_column(row,"provenance")?,"createdAt":date(required_date(row,"created_at")?)});
+    for row in rows.iter().take(size){
+        let mut event=json!({"id":string(row,"id")?,"action":string(row,"action")?,"scopeId":string(row,"readable_scope_id")?,"pageId":string(row,"page_id")?,"provenance":json_column(row,"provenance")?,"createdAt":date(required_date(row,"created_at")?)});
         if let Some(note_id)=optional_string(row,"note_id")?{event["noteId"]=json!(note_id);}
-        events.push((required_date(row,"created_at")?,string(row,"id")?,event));
+        events.push(event);
     }
-    events.sort_by(|left,right|right.0.cmp(&left.0).then_with(||right.1.cmp(&left.1)));
-    let next=(offset+size<events.len()).then(||(offset+size).to_string());
-    let events=events.into_iter().skip(offset).take(size).map(|event|event.2).collect::<Vec<_>>();
     let mut body=json!({"events":events});
     if let Some(next)=next{body["nextCursor"]=json!(next);}
     Ok(body)
@@ -1030,7 +1022,7 @@ async fn sequence_result(pool:&PgPool,tenant:&Tenant,id:&str,params:&Params)->Db
     let types=params.get("type").cloned();
     let filter=sequence_type_filter(types.as_deref(),untyped).map_err(|cause|bad_query("type",&cause.0))?;
     let size=limit(params,"limit",if first(params,"q").is_some(){20}else{50})?;
-    let rows=sqlx::query("SELECT * FROM scarlett_knowledge_sequence_items WHERE org_id=$1 AND project_id=$2 AND instance_key=$3 AND sequence_id=$4")
+    let rows=sqlx::query("SELECT * FROM scarlett_knowledge_sequence_items WHERE org_id=$1 AND project_id=$2 AND instance_key=$3 AND sequence_id=$4 ORDER BY id LIMIT 5000")
         .bind(&tenant.org).bind(&tenant.project).bind(&tenant.key).bind(id).fetch_all(pool).await
         .map_err(|cause|internal("Error reading Knowledge sequence",cause))?;
     let mut items=rows.iter().map(item).collect::<DbResult<Vec<_>>>()?;
@@ -1103,10 +1095,10 @@ async fn item_links_result(pool:&PgPool,tenant:&Tenant,id:&str,params:&Params)->
         .bind(&tenant.org).bind(&tenant.project).bind(&tenant.key).bind(id).fetch_optional(pool).await
         .map_err(|cause|internal("Error reading Knowledge item links",cause))?;
     if sequence.is_none(){return Err(error(StatusCode::NOT_FOUND,"Knowledge sequence not found"));}
-    let item_rows=sqlx::query("SELECT * FROM scarlett_knowledge_sequence_items WHERE org_id=$1 AND project_id=$2 AND instance_key=$3 AND sequence_id=$4")
-        .bind(&tenant.org).bind(&tenant.project).bind(&tenant.key).bind(id).fetch_all(pool).await
+    let item_rows=sqlx::query("SELECT * FROM scarlett_knowledge_sequence_items WHERE org_id=$1 AND project_id=$2 AND instance_key=$3 AND sequence_id=$4 AND id=ANY($5) AND deleted_at IS NULL ORDER BY id LIMIT 20")
+        .bind(&tenant.org).bind(&tenant.project).bind(&tenant.key).bind(id).bind(&ids).fetch_all(pool).await
         .map_err(|cause|internal("Error reading Knowledge item links",cause))?;
-    let live_items:HashSet<String>=item_rows.iter().filter(|row|optional_date(row,"deleted_at").ok().flatten().is_none()).filter_map(|row|string(row,"id").ok()).collect();
+    let live_items:HashSet<String>=item_rows.iter().map(|row|string(row,"id")).collect::<DbResult<_>>()?;
     let pages=all_pages(pool,tenant).await?;
     let live_pages:HashMap<String,Page>=pages.into_iter().map(|page|(page.id.clone(),page)).collect();
     let links=all_links(pool,tenant).await?;
