@@ -792,9 +792,7 @@ async fn resolve_binding_for(
     } else {
         let ownership = match identity.access {
             TurnAccess::Controller => model_context::BindingOwnership::WorkItem,
-            TurnAccess::FabroInteractive => {
-                model_context::BindingOwnership::FabroInteractive
-            }
+            TurnAccess::FabroInteractive => model_context::BindingOwnership::FabroInteractive,
         };
         model_context::check_fabro_authority_for(
             pool,
@@ -1482,17 +1480,20 @@ pub(in crate::units) async fn bind_fabro_session(
             .execute(&mut *tx)
             .await?;
     }
-    let bindings = sqlx::query_as::<_, (
-        String,
-        String,
-        String,
-        String,
-        String,
-        String,
-        String,
-        String,
-        String,
-    )>(
+    let bindings = sqlx::query_as::<
+        _,
+        (
+            String,
+            String,
+            String,
+            String,
+            String,
+            String,
+            String,
+            String,
+            String,
+        ),
+    >(
         "SELECT id::text, org_id, factory_project_id, work_item_id, role, thread_id, \
          resource_id, session_id, status FROM factory_run_bindings \
          WHERE session_id=$1 OR thread_id=$1 FOR UPDATE",

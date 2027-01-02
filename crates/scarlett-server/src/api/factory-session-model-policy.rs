@@ -184,16 +184,11 @@ pub(super) async fn check_fabro_authority_for(
     ownership: BindingOwnership,
 ) -> Result<Result<(), PolicyDenial>, sqlx::Error> {
     let mut conn = pool.acquire().await?;
-    Ok(authority(
-        &mut conn,
-        org,
-        principal,
-        address,
-        integrations,
-        ownership,
+    Ok(
+        authority(&mut conn, org, principal, address, integrations, ownership)
+            .await?
+            .map(|_| ()),
     )
-    .await?
-    .map(|_| ()))
 }
 
 pub(super) async fn check_authority_on(
@@ -261,15 +256,7 @@ pub(super) async fn resolve_fabro_for<'a>(
 ) -> Result<Option<Policy<'a>>, sqlx::Error> {
     let resolved = {
         let mut conn = pool.acquire().await?;
-        authority(
-            &mut conn,
-            org,
-            principal,
-            address,
-            integrations,
-            ownership,
-        )
-        .await?
+        authority(&mut conn, org, principal, address, integrations, ownership).await?
     };
     let Ok(authority) = resolved else {
         return Ok(None);
@@ -385,7 +372,7 @@ async fn authority<'a>(
                 .bind(address.resource)
                 .fetch_one(&mut *conn)
                 .await?
-            ))
+            )
             {
                 return Ok(Err(PolicyDenial::OwnershipUnavailable));
             }
