@@ -4,6 +4,7 @@ use std::process::Output;
 use std::time::Duration;
 
 use rustix::fs::{self, CWD, FlockOperation, Mode, OFlags, ResolveFlags};
+use rustix::process::{Pid, Signal, kill_process_group};
 use scarlett_flow::engine::{Outcome, Status};
 use scarlett_flow::limits::MAX_PAYLOAD_BYTES;
 use serde_json::{Value, json};
@@ -308,6 +309,7 @@ async fn execute(
     }
     assert!(limit > 0);
     assert!(!deadline.is_zero());
+    command.process_group(0);
     let mut child = command.spawn().map_err(|_| "spawn")?;
     let result = tokio::select! {
         biased;
@@ -317,6 +319,10 @@ async fn execute(
         result = capture(&mut child, limit) => result,
     };
     if result.is_err() {
+        let group = child.id().and_then(|id| i32::try_from(id).ok());
+        if let Some(group) = group.and_then(Pid::from_raw) {
+            let _ = kill_process_group(group, Signal::KILL);
+        }
         let _ = child.start_kill();
         let _ = child.wait().await;
     }

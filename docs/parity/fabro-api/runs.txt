@@ -1,35 +1,35 @@
-fabro-api:DELETE /api/v1/runs/{id} | pending | runs | docs/public/api-reference/fabro-api.yaml:1593 | deleteRun | - | -
-fabro-api:DELETE /api/v1/runs/{id}/parent | pending | runs | docs/public/api-reference/fabro-api.yaml:1668 | unlinkRunParent | - | -
-fabro-api:DELETE /api/v1/runs/{id}/pull_request | pending | runs | docs/public/api-reference/fabro-api.yaml:2845 | unlinkRunPullRequest | - | -
-fabro-api:GET /api/v1/runs | pending | runs | docs/public/api-reference/fabro-api.yaml:1158 | listRuns | - | -
-fabro-api:GET /api/v1/runs/resolve | pending | runs | docs/public/api-reference/fabro-api.yaml:1389 | resolveRun | - | -
-fabro-api:GET /api/v1/runs/{id} | pending | runs | docs/public/api-reference/fabro-api.yaml:1532 | retrieveRun | - | -
-fabro-api:GET /api/v1/runs/{id}/graph | pending | runs | docs/public/api-reference/fabro-api.yaml:2619 | retrieveRunGraph | - | -
-fabro-api:GET /api/v1/runs/{id}/graph/source | pending | runs | docs/public/api-reference/fabro-api.yaml:2655 | retrieveRunGraphSource | - | -
-fabro-api:GET /api/v1/runs/{id}/pull_request | pending | runs | docs/public/api-reference/fabro-api.yaml:2868 | getRunPullRequest | - | -
-fabro-api:GET /api/v1/runs/{id}/pull_request/creation | pending | runs | docs/public/api-reference/fabro-api.yaml:2893 | getRunPullRequestCreation | - | -
-fabro-api:GET /api/v1/runs/{id}/timeline | pending | runs | docs/public/api-reference/fabro-api.yaml:2554 | getRunTimeline | - | -
-fabro-api:PATCH /api/v1/runs/{id} | pending | runs | docs/public/api-reference/fabro-api.yaml:1555 | updateRun | - | -
-fabro-api:POST /api/v1/graph/render | pending | runs | docs/public/api-reference/fabro-api.yaml:1499 | renderWorkflowGraph | - | -
-fabro-api:POST /api/v1/preflight | pending | runs | docs/public/api-reference/fabro-api.yaml:1423 | runPreflight | - | -
-fabro-api:POST /api/v1/runs | pending | runs | docs/public/api-reference/fabro-api.yaml:1184 | createRun | - | -
-fabro-api:POST /api/v1/runs/archive | pending | runs | docs/public/api-reference/fabro-api.yaml:1232 | batchArchiveRuns | - | -
-fabro-api:POST /api/v1/runs/delete | pending | runs | docs/public/api-reference/fabro-api.yaml:1285 | batchDeleteRuns | - | -
-fabro-api:POST /api/v1/runs/unarchive | pending | runs | docs/public/api-reference/fabro-api.yaml:1336 | batchUnarchiveRuns | - | -
-fabro-api:POST /api/v1/runs/{id}/approve | pending | runs | docs/public/api-reference/fabro-api.yaml:2204 | approveRun | - | -
-fabro-api:POST /api/v1/runs/{id}/archive | pending | runs | docs/public/api-reference/fabro-api.yaml:2346 | archiveRun | - | -
-fabro-api:POST /api/v1/runs/{id}/cancel | pending | runs | docs/public/api-reference/fabro-api.yaml:1693 | cancelRun | - | -
-fabro-api:POST /api/v1/runs/{id}/deny | pending | runs | docs/public/api-reference/fabro-api.yaml:2238 | denyRun | - | -
-fabro-api:POST /api/v1/runs/{id}/fork | pending | runs | docs/public/api-reference/fabro-api.yaml:2494 | forkRun | - | -
-fabro-api:POST /api/v1/runs/{id}/pause | pending | runs | docs/public/api-reference/fabro-api.yaml:2278 | pauseRun | - | -
-fabro-api:POST /api/v1/runs/{id}/pull_request | pending | runs | docs/public/api-reference/fabro-api.yaml:2730 | createRunPullRequest | - | -
-fabro-api:POST /api/v1/runs/{id}/pull_request/close | pending | runs | docs/public/api-reference/fabro-api.yaml:2976 | closeRunPullRequest | - | -
-fabro-api:POST /api/v1/runs/{id}/pull_request/merge | pending | runs | docs/public/api-reference/fabro-api.yaml:2918 | mergeRunPullRequest | - | -
-fabro-api:POST /api/v1/runs/{id}/retry | pending | runs | docs/public/api-reference/fabro-api.yaml:2384 | retryRun | - | -
-fabro-api:POST /api/v1/runs/{id}/rewind | pending | runs | docs/public/api-reference/fabro-api.yaml:2432 | rewindRun | - | -
-fabro-api:POST /api/v1/runs/{id}/start | pending | runs | docs/public/api-reference/fabro-api.yaml:2164 | startRun | - | -
-fabro-api:POST /api/v1/runs/{id}/unarchive | pending | runs | docs/public/api-reference/fabro-api.yaml:2582 | unarchiveRun | - | -
-fabro-api:POST /api/v1/runs/{id}/unpause | pending | runs | docs/public/api-reference/fabro-api.yaml:2312 | unpauseRun | - | -
-fabro-api:POST /api/v1/validate | pending | runs | docs/public/api-reference/fabro-api.yaml:1461 | validateRunManifest | - | -
-fabro-api:PUT /api/v1/runs/{id}/parent | pending | runs | docs/public/api-reference/fabro-api.yaml:1630 | linkRunParent | - | -
-fabro-api:PUT /api/v1/runs/{id}/pull_request | pending | runs | docs/public/api-reference/fabro-api.yaml:2807 | linkRunPullRequest | - | -
+fabro-api:DELETE /api/v1/runs/{id} | pending | runs | docs/public/api-reference/fabro-api.yaml:1593 | FB04 deleteRun | - | -
+fabro-api:DELETE /api/v1/runs/{id}/parent | pending | runs | docs/public/api-reference/fabro-api.yaml:1668 | FB04 unlinkRunParent | - | -
+fabro-api:DELETE /api/v1/runs/{id}/pull_request | pending | runs | docs/public/api-reference/fabro-api.yaml:2845 | FB09 unlinkRunPullRequest | - | -
+fabro-api:GET /api/v1/runs | pending | runs | docs/public/api-reference/fabro-api.yaml:1158 | FB04 listRuns | - | -
+fabro-api:GET /api/v1/runs/resolve | pending | runs | docs/public/api-reference/fabro-api.yaml:1389 | FB04 resolveRun | - | -
+fabro-api:GET /api/v1/runs/{id} | pending | runs | docs/public/api-reference/fabro-api.yaml:1532 | FB04 retrieveRun | - | -
+fabro-api:GET /api/v1/runs/{id}/graph | pending | runs | docs/public/api-reference/fabro-api.yaml:2619 | FB03 retrieveRunGraph | - | -
+fabro-api:GET /api/v1/runs/{id}/graph/source | pending | runs | docs/public/api-reference/fabro-api.yaml:2655 | FB03 retrieveRunGraphSource | - | -
+fabro-api:GET /api/v1/runs/{id}/pull_request | pending | runs | docs/public/api-reference/fabro-api.yaml:2868 | FB09 getRunPullRequest | - | -
+fabro-api:GET /api/v1/runs/{id}/pull_request/creation | pending | runs | docs/public/api-reference/fabro-api.yaml:2893 | FB09 getRunPullRequestCreation | - | -
+fabro-api:GET /api/v1/runs/{id}/timeline | pending | runs | docs/public/api-reference/fabro-api.yaml:2554 | FB05 getRunTimeline | - | -
+fabro-api:PATCH /api/v1/runs/{id} | pending | runs | docs/public/api-reference/fabro-api.yaml:1555 | FB04 updateRun | - | -
+fabro-api:POST /api/v1/graph/render | pending | runs | docs/public/api-reference/fabro-api.yaml:1499 | FB03 renderWorkflowGraph | - | -
+fabro-api:POST /api/v1/preflight | pending | runs | docs/public/api-reference/fabro-api.yaml:1423 | FB03 runPreflight | - | -
+fabro-api:POST /api/v1/runs | pending | runs | docs/public/api-reference/fabro-api.yaml:1184 | FB03 createRun | - | -
+fabro-api:POST /api/v1/runs/archive | pending | runs | docs/public/api-reference/fabro-api.yaml:1232 | FB04 batchArchiveRuns | - | -
+fabro-api:POST /api/v1/runs/delete | pending | runs | docs/public/api-reference/fabro-api.yaml:1285 | FB04 batchDeleteRuns | - | -
+fabro-api:POST /api/v1/runs/unarchive | pending | runs | docs/public/api-reference/fabro-api.yaml:1336 | FB04 batchUnarchiveRuns | - | -
+fabro-api:POST /api/v1/runs/{id}/approve | pending | runs | docs/public/api-reference/fabro-api.yaml:2204 | FB05 approveRun | - | -
+fabro-api:POST /api/v1/runs/{id}/archive | pending | runs | docs/public/api-reference/fabro-api.yaml:2346 | FB04 archiveRun | - | -
+fabro-api:POST /api/v1/runs/{id}/cancel | pending | runs | docs/public/api-reference/fabro-api.yaml:1693 | FB05 cancelRun | - | -
+fabro-api:POST /api/v1/runs/{id}/deny | pending | runs | docs/public/api-reference/fabro-api.yaml:2238 | FB05 denyRun | - | -
+fabro-api:POST /api/v1/runs/{id}/fork | pending | runs | docs/public/api-reference/fabro-api.yaml:2494 | FB05 forkRun | - | -
+fabro-api:POST /api/v1/runs/{id}/pause | pending | runs | docs/public/api-reference/fabro-api.yaml:2278 | FB05 pauseRun | - | -
+fabro-api:POST /api/v1/runs/{id}/pull_request | pending | runs | docs/public/api-reference/fabro-api.yaml:2730 | FB09 createRunPullRequest | - | -
+fabro-api:POST /api/v1/runs/{id}/pull_request/close | pending | runs | docs/public/api-reference/fabro-api.yaml:2976 | FB09 closeRunPullRequest | - | -
+fabro-api:POST /api/v1/runs/{id}/pull_request/merge | pending | runs | docs/public/api-reference/fabro-api.yaml:2918 | FB09 mergeRunPullRequest | - | -
+fabro-api:POST /api/v1/runs/{id}/retry | pending | runs | docs/public/api-reference/fabro-api.yaml:2384 | FB05 retryRun | - | -
+fabro-api:POST /api/v1/runs/{id}/rewind | pending | runs | docs/public/api-reference/fabro-api.yaml:2432 | FB05 rewindRun | - | -
+fabro-api:POST /api/v1/runs/{id}/start | pending | runs | docs/public/api-reference/fabro-api.yaml:2164 | FB05 startRun | - | -
+fabro-api:POST /api/v1/runs/{id}/unarchive | pending | runs | docs/public/api-reference/fabro-api.yaml:2582 | FB04 unarchiveRun | - | -
+fabro-api:POST /api/v1/runs/{id}/unpause | pending | runs | docs/public/api-reference/fabro-api.yaml:2312 | FB05 unpauseRun | - | -
+fabro-api:POST /api/v1/validate | pending | runs | docs/public/api-reference/fabro-api.yaml:1461 | FB03 validateRunManifest | - | -
+fabro-api:PUT /api/v1/runs/{id}/parent | pending | runs | docs/public/api-reference/fabro-api.yaml:1630 | FB04 linkRunParent | - | -
+fabro-api:PUT /api/v1/runs/{id}/pull_request | pending | runs | docs/public/api-reference/fabro-api.yaml:2807 | FB09 linkRunPullRequest | - | -
