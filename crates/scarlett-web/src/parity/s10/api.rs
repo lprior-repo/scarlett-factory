@@ -224,7 +224,6 @@ pub struct CreateVariableRequest {
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
 pub struct UpdateVariableRequest {
     pub value: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
 }
 
@@ -806,13 +805,13 @@ mod tests {
     }
 
     #[test]
-    fn update_variable_omits_empty_description() {
+    fn update_variable_serializes_description_clearing() {
         let body = serde_json::to_value(UpdateVariableRequest {
             value: "1".into(),
-            description: None,
+            description: Some(String::new()),
         })
         .unwrap();
-        assert_eq!(body, serde_json::json!({"value":"1"}));
+        assert_eq!(body, serde_json::json!({"value":"1","description":""}));
     }
 
     #[test]

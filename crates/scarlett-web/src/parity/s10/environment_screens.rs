@@ -17,9 +17,12 @@ pub fn EnvironmentNewScreen(
     let Some(client) = client_for(&project_id, client) else {
         return rsx! { InlineError { message: Some("Project settings are unavailable.".to_owned()) } };
     };
-    let (settings, retry) = use_loaded(client.clone(), project_id.clone(), |client| {
-        client.server_settings()
-    });
+    let (settings, retry) = use_loaded(
+        client.clone(),
+        project_id.clone(),
+        "server-settings".into(),
+        |client| client.server_settings(),
+    );
     let selected = parse_creatable_provider(provider.as_deref());
     let mut values = use_signal(|| None::<EnvironmentFormValues>);
     if settings.peek().data.is_some() && values.peek().is_none() {
@@ -93,9 +96,12 @@ pub fn EnvironmentEditScreen(
         return rsx! { InlineError { message: Some("Project settings are unavailable.".to_owned()) } };
     };
     let id = environment_id.clone();
-    let (environment, retry) = use_loaded(client.clone(), project_id.clone(), move |client| {
-        client.environment(id.clone())
-    });
+    let (environment, retry) = use_loaded(
+        client.clone(),
+        project_id.clone(),
+        format!("environment:{environment_id}"),
+        move |client| client.environment(id.clone()),
+    );
     let mut values = use_signal(|| None::<(String, EnvironmentFormValues)>);
     if values.peek().is_none() {
         if let Some(environment) = environment.peek().data.as_ref() {

@@ -25,6 +25,7 @@ impl<T> Default for Loaded<T> {
 pub fn use_loaded<T: Clone + 'static>(
     client: Client,
     project_id: String,
+    _request: String,
     load: impl Fn(Client) -> ClientFuture<T> + Clone + 'static,
 ) -> (Signal<Loaded<T>>, Callback<()>) {
     let mut state = use_signal(|| Loaded {
@@ -32,17 +33,23 @@ pub fn use_loaded<T: Clone + 'static>(
         ..Loaded::default()
     });
     let attempt = use_signal(|| 0_u64);
-    use_effect(move || {
-        let generation = attempt();
-        let client = client.clone();
-        let project_id = project_id.clone();
+    let generation = attempt();
+    use_effect(use_reactive!(|(
+        project_id,
+        client,
+        _request,
+        generation,
+    )| {
         let load = load.clone();
+        state.write().loading = true;
+        state.write().error = None;
+        state.write().data = None;
+        state.write().attempt = generation;
         spawn(async move {
             if client.project_id != project_id {
                 return;
             }
             let result = load(client).await;
-            let mut state = state;
             if state.peek().attempt != generation {
                 return;
             }
@@ -56,16 +63,10 @@ pub fn use_loaded<T: Clone + 'static>(
                 Err(error) => current.error = Some(error),
             }
         });
-    });
+    }));
     let retry = use_callback(move |_| {
         let next = attempt.peek().wrapping_add(1);
-        let mut attempt = attempt;
         attempt.set(next);
-        let mut state = state;
-        let mut current = state.write();
-        current.attempt = next;
-        current.loading = true;
-        current.error = None;
     });
     (state, retry)
 }

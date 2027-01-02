@@ -21,9 +21,12 @@ pub fn VariablesScreen(project_id: String, client: Client) -> Element {
     let Some(client) = client_for(&project_id, client) else {
         return rsx! { ErrorState { title: "Variables", message: "Project settings are unavailable.".to_owned(), on_retry: move |_| {} } };
     };
-    let (variables, retry) = use_loaded(client.clone(), project_id.clone(), |client| {
-        client.list_variables()
-    });
+    let (variables, retry) = use_loaded(
+        client.clone(),
+        project_id.clone(),
+        "variables".into(),
+        |client| client.list_variables(),
+    );
     let mut delete = use_signal(DeleteState::default);
     let mut toasts = use_signal(Vec::<Toast>::new);
     let mut toast_id = use_signal(|| 0_u64);
@@ -123,9 +126,12 @@ pub fn VariableEditScreen(project_id: String, client: Client, name: String) -> E
         return rsx! { InlineError { message: Some("Project settings are unavailable.".to_owned()) } };
     };
     let requested = name.clone();
-    let (variable, retry) = use_loaded(client.clone(), project_id.clone(), move |client| {
-        client.variable(requested.clone())
-    });
+    let (variable, retry) = use_loaded(
+        client.clone(),
+        project_id.clone(),
+        format!("variable:{name}"),
+        move |client| client.variable(requested.clone()),
+    );
     let loaded = variable.peek().data.clone();
     let mut original = use_signal(|| None::<VariableValues>);
     if original.peek().is_none() {
@@ -169,7 +175,7 @@ pub fn VariableEditScreen(project_id: String, client: Client, name: String) -> E
                         let client = client.clone(); let name = next.name.clone(); let nav = nav; let path = path.clone();
                         let mut busy = busy; let mut error = error; let mut toasts = toasts; let mut toast_id = toast_id;
                         spawn(async move {
-                            match client.replace_variable(name.clone(), UpdateVariableRequest { value: next.value, description: optional(&next.description) }).await {
+                            match client.replace_variable(name.clone(), UpdateVariableRequest { value: next.value, description: Some(next.description) }).await {
                                 Ok(_) => { push_toast(toasts, toast_id, format!("Variable “{name}” updated."), ToastTone::Default); nav.push(path); }
                                 Err(request_error) => error.set(Some(request_error.description("Couldn't update the variable. Please try again."))),
                             }

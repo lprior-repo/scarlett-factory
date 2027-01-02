@@ -131,15 +131,10 @@ pub fn push_toast(
     next_id.set(id + 1);
     toasts.write().push(Toast { id, message, tone });
     if tone == ToastTone::Default {
-        if let Some(window) = web_sys::window() {
-            let callback = wasm_bindgen::closure::Closure::once_into_js(move || {
-                toasts.write().retain(|toast| toast.id != id);
-            });
-            let _ = window.set_timeout_with_callback_and_timeout_and_arguments_0(
-                callback.unchecked_ref(),
-                5000,
-            );
-        }
+        spawn(async move {
+            gloo_timers::future::TimeoutFuture::new(5000).await;
+            toasts.write().retain(|toast| toast.id != id);
+        });
     }
 }
 
@@ -222,7 +217,7 @@ pub fn open_secret_new_tab(secret_path: &str, name: &str) {
         return;
     };
     let _ = window.open_with_url_and_target_and_features(
-        &secret_new_path(secret_path, name),
+        &format!("/dioxus{}", secret_new_path(secret_path, name)),
         "_blank",
         "noopener,noreferrer",
     );
@@ -249,6 +244,8 @@ pub struct ConfirmDialogProps {
     pub description: String,
     pub pending: bool,
     pub pending_label: &'static str,
+    #[props(default)]
+    pub error: Option<String>,
     pub on_confirm: EventHandler<()>,
     pub on_cancel: EventHandler<()>,
 }
@@ -279,6 +276,7 @@ pub fn ConfirmDialog(props: ConfirmDialogProps) -> Element {
             },
             h2 { class: "text-base font-medium", "{props.title}" }
             p { class: "mt-2 text-sm text-fg-2", "{props.description}" }
+            InlineError { message: props.error.clone() }
             div { class: "mt-4 flex justify-end gap-2",
                 button {
                     r#type: "button",
@@ -310,7 +308,7 @@ pub fn ConfirmDialog(props: ConfirmDialogProps) -> Element {
 pub fn Breadcrumb(section_label: &'static str, section_path: String, current: String) -> Element {
     rsx! {
         nav { aria_label: "Breadcrumb", class: "flex items-center gap-2 text-sm text-fg-3",
-            a { href: section_path, class: "hover:text-fg", "{section_label}" }
+            Link { to: section_path, class: "hover:text-fg", "{section_label}" }
             span { "›" }
             span { class: "font-mono text-fg", "{current}" }
         }
@@ -331,7 +329,7 @@ pub fn KeyValueEditor(
         let key = entry.key.clone();
         let value = entry.value.clone();
         rsx! {
-            div { key: "{key}-{index}", class: "flex items-center gap-2",
+            div { key: "{index}", class: "flex items-center gap-2",
                 input {
                     class: "w-1/3 rounded-md border border-line bg-transparent px-2 py-1 text-sm",
                     aria_label: "Key",
@@ -412,8 +410,8 @@ pub fn FormFooter(
     };
     rsx! {
         div { class: "flex justify-end gap-2",
-            a {
-                href: cancel_path,
+            Link {
+                to: cancel_path,
                 class: if busy { "pointer-events-none rounded-md border border-line px-2.5 py-1 text-sm text-fg-muted" } else { "rounded-md border border-line px-2.5 py-1 text-sm" },
                 aria_disabled: busy,
                 "Cancel"

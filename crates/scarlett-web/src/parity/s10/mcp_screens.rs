@@ -49,9 +49,12 @@ pub fn McpEditScreen(project_id: String, client: Client, mcp_id: String) -> Elem
         return rsx! { InlineError { message: Some("Project settings are unavailable.".to_owned()) } };
     };
     let id = mcp_id.clone();
-    let (server, retry) = use_loaded(client.clone(), project_id.clone(), move |client| {
-        client.mcp(id.clone())
-    });
+    let (server, retry) = use_loaded(
+        client.clone(),
+        project_id.clone(),
+        format!("mcp:{mcp_id}"),
+        move |client| client.mcp(id.clone()),
+    );
     let mut values = use_signal(|| None::<(String, McpServerFormValues)>);
     if values.peek().is_none() {
         if let Some(server) = server.peek().data.as_ref() {
