@@ -1,4 +1,6 @@
-use super::observability_traces::delta_tests::{Fixture, fixture, router_for};
+use super::observability_traces::delta_tests::{
+    Fixture, fixture, router_for, router_without_local_store,
+};
 use axum::{
     Router,
     body::{Body, Bytes, to_bytes},
@@ -10,6 +12,164 @@ use tokio::time::timeout;
 use tower::ServiceExt as _;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+const MCP_TEST_PROJECT: &str = "a7100000-0000-4000-8000-000000000001";
+
+fn mcp_credential_id(project: &str) -> TestResult<uuid::Uuid> {
+    let project = uuid::Uuid::parse_str(project)?;
+    let mut bytes = *project.as_bytes();
+    bytes[0] ^= 0x5a;
+    Ok(uuid::Uuid::from_bytes(bytes))
+}
+
+fn mcp_credential_token(project: &str) -> String {
+    format!("mcp-contract-token-{project}")
+}
+
+async fn seed_mcp_credential(
+    fx: &Fixture,
+    project: &str,
+    default_project_id: Option<uuid::Uuid>,
+) -> TestResult<uuid::Uuid> {
+    seed_mcp_identity_credential(fx, project, project, default_project_id).await
+}
+
+async fn seed_mcp_identity_credential(
+    fx: &Fixture,
+    identity: &str,
+    project: &str,
+    default_project_id: Option<uuid::Uuid>,
+) -> TestResult<uuid::Uuid> {
+    use super::parity::principal::{CredentialKind, CredentialStore, NewCredential};
+
+    let id = mcp_credential_id(identity)?;
+    let existing = sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS(SELECT 1 FROM scarlett_api_credentials WHERE id = $1)",
+    )
+    .bind(id)
+    .fetch_one(&fx.pool)
+    .await?;
+    if existing {
+        return Ok(id);
+    }
+    let projects = [uuid::Uuid::parse_str(project)?];
+    let token = mcp_credential_token(identity);
+    let now = jiff::Timestamp::now();
+    CredentialStore::new(fx.pool.clone())
+        .insert(NewCredential {
+            id,
+            token: &token,
+            kind: CredentialKind::Token,
+            org_id: "local",
+            user_id: "local",
+            project_ids: &projects,
+            default_project_id,
+            run_id: None,
+            sandbox_inventory: false,
+            run_tools: false,
+            expires_at: now + jiff::Span::new().hours(1),
+            created_at: now,
+        })
+        .await?;
+    Ok(id)
+}
+
+fn with_mcp_credential(router: Router, project: &str) -> TestResult<Router> {
+    let token =
+        axum::http::HeaderValue::from_str(&format!("Bearer {}", mcp_credential_token(project)))?;
+    Ok(router.layer(axum::middleware::map_request(
+        move |mut request: Request<Body>| {
+            let token = token.clone();
+            async move {
+                request.headers_mut().insert(header::AUTHORIZATION, token);
+                request
+            }
+        },
+    )))
+}
+
+async fn seed_mcp_project(fx: &Fixture, org_id: &str, project: &str) -> TestResult {
+    sqlx::query(
+        "INSERT INTO factory_projects (id, org_id, created_by, name, created_at, updated_at) \
+         VALUES ($1::uuid, $2, 'local', 'MCP contract project', now(), now()) \
+         ON CONFLICT (id) DO NOTHING",
+    )
+    .bind(project)
+    .bind(org_id)
+    .execute(&fx.pool)
+    .await?;
+    Ok(())
+}
+
+async fn mcp_authenticated(fx: &Fixture, router: Router, project: &str) -> TestResult<Router> {
+    seed_mcp_project(fx, "local", project).await?;
+    seed_mcp_credential(fx, project, None).await?;
+    with_mcp_credential(router, project)
+}
+
+fn mcp_identity(project: &str) -> TestResult<String> {
+    Ok(format!("credential:{}", mcp_credential_id(project)?))
+}
+
+fn mcp_owner(project: &str) -> TestResult<String> {
+    Ok(crate::units::builtin_mcp::tasks::hash(&mcp_identity(
+        project,
+    )?))
+}
+
+const MEMORY_TEST_ORG: &str = "mounted-memory-org";
+const MEMORY_TEST_PROJECT: &str = "11111111-1111-1111-1111-111111111111";
+
+async fn scope_memory_fixture_rows(
+    axum::extract::State(pool): axum::extract::State<sqlx::PgPool>,
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    for table in [
+        "scarlett_threads",
+        "scarlett_messages",
+        "scarlett_resources",
+        "scarlett_observational_memory",
+        "scarlett_thread_state",
+    ] {
+        sqlx::query(&format!(
+            "UPDATE {table} SET org_id=$1, project_id=$2 WHERE org_id IS NULL OR project_id IS NULL"
+        ))
+        .bind(MEMORY_TEST_ORG)
+        .bind(uuid::Uuid::parse_str(MEMORY_TEST_PROJECT).expect("valid test project id"))
+        .execute(&pool)
+        .await
+        .expect("scoped memory fixture update");
+    }
+    next.run(request).await
+}
+
+async fn memory_router(fx: &Fixture) -> TestResult<Router> {
+    Ok(router_for(fx)
+        .await?
+        .layer(axum::Extension(
+            super::factory_scarlett_api_memory::scope_testing::principal(
+                MEMORY_TEST_ORG,
+                MEMORY_TEST_PROJECT,
+            ),
+        ))
+        .layer(axum::middleware::from_fn_with_state(
+            fx.pool.clone(),
+            scope_memory_fixture_rows,
+        )))
+}
+
+async fn stored_router(fx: &Fixture) -> TestResult<Router> {
+    Ok(
+        crate::units::factory_scarlett_api_stored_resources::test_support::mount(
+            &fx.pool,
+            router_for(fx).await?,
+        )
+        .await?,
+    )
+}
+
+const V1_PROJECT: &str = "00000000-0000-4000-8000-000000000001";
 
 fn catalog_router(fx: &Fixture) -> Router {
     let mut storage =
@@ -48,7 +208,16 @@ async fn raw(
     path: &str,
     body: Option<Value>,
 ) -> TestResult<(StatusCode, HeaderMap, Bytes)> {
-    // Activity ingestion also validates the configured public URL.
+    raw_project(router, method, path, None, body).await
+}
+
+async fn raw_project(
+    router: &Router,
+    method: Method,
+    path: &str,
+    project: Option<&str>,
+    body: Option<Value>,
+) -> TestResult<(StatusCode, HeaderMap, Bytes)> {
     let host = if path == "/web/telemetry/activity" {
         "localhost:4111"
     } else {
@@ -59,6 +228,13 @@ async fn raw(
         .uri(path)
         .header(header::HOST, host)
         .header(header::ORIGIN, format!("http://{host}"));
+    if let Some(project) = project {
+        builder = builder.header(super::observability_scope::PROJECT_HEADER, project);
+    } else if path.starts_with("/api/vector/") {
+        builder = builder.header("x-scarlett-project", "a1000000-0000-4000-8000-000000000001");
+    } else if path.starts_with("/api/v1/") {
+        builder = builder.header("x-scarlett-project", V1_PROJECT);
+    }
     let body = match body {
         Some(value) => {
             builder = builder.header(header::CONTENT_TYPE, "application/json");
@@ -116,6 +292,8 @@ mod agentstreamformats;
 mod agenttasktools;
 #[path = "factory-mounted-contracts/agentvoice.rs"]
 mod agentvoice;
+#[path = "parity/mastra/voice-tests.rs"]
+mod agentvoiceparity;
 #[path = "factory-mounted-contracts/agentworkflowmanagement.rs"]
 mod agentworkflowmanagement;
 #[path = "factory-mounted-contracts/apidiscovery.rs"]
@@ -124,10 +302,14 @@ mod apidiscovery;
 mod authpolicies;
 #[path = "factory-mounted-contracts/authsurface.rs"]
 mod authsurface;
+#[path = "factory-mounted-contracts/browserreads.rs"]
+mod browserreads;
 #[path = "factory-mounted-contracts/browserstream.rs"]
 mod browserstream;
 #[path = "factory-mounted-contracts/controllergoals.rs"]
 mod controllergoals;
+#[path = "factory-mounted-contracts/controllergrants.rs"]
+mod controllergrants;
 #[path = "factory-mounted-contracts/controllernotifications.rs"]
 mod controllernotifications;
 #[path = "factory-mounted-contracts/controllerresources.rs"]
@@ -160,10 +342,14 @@ mod mcptasks;
 mod mcptools;
 #[path = "factory-mounted-contracts/memoryclone.rs"]
 mod memoryclone;
+#[path = "factory-mounted-contracts/memoryma07.rs"]
+mod memoryma07;
 #[path = "factory-mounted-contracts/memorymessages.rs"]
 mod memorymessages;
 #[path = "factory-mounted-contracts/memoryobservation.rs"]
 mod memoryobservation;
+#[path = "factory-mounted-contracts/memoryreview.rs"]
+mod memoryreview;
 #[path = "factory-mounted-contracts/memorythreads.rs"]
 mod memorythreads;
 #[path = "factory-mounted-contracts/memoryworking.rs"]
@@ -212,6 +398,8 @@ mod workflowdynamicrun;
 mod workflowpreflight;
 #[path = "factory-mounted-contracts/workflowremote.rs"]
 mod workflowremote;
+#[path = "factory-mounted-contracts/workflowrestart.rs"]
+mod workflowrestart;
 
 #[path = "factory-mounted-contracts/agentreads.rs"]
 mod agentreads;
@@ -233,6 +421,8 @@ mod controllerstate;
 mod datasetgenerate;
 #[path = "factory-mounted-contracts/datasetlife.rs"]
 mod datasetlife;
+#[path = "factory-mounted-contracts/costreads.rs"]
+mod costreads;
 #[path = "factory-mounted-contracts/decisionactions.rs"]
 mod decisionactions;
 #[path = "factory-mounted-contracts/environmentbuild.rs"]
@@ -318,5 +508,7 @@ mod workspacefiles;
 #[path = "factory-mounted-contracts/retired.rs"]
 mod retired;
 
+#[path = "factory-mounted-contracts/fabromodels.rs"]
+mod fabromodels;
 #[path = "factory-mounted-contracts/httpsecurity.rs"]
 mod httpsecurity;

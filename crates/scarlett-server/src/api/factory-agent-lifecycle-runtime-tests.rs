@@ -1,6 +1,8 @@
 use super::{Cursor, IDLE_LIMIT, Journal, MAX_EVENTS, WORKFLOW, status};
+use axum::http::{HeaderMap, StatusCode};
+use super::super::factory_scarlett_api_agent_subscribe::lease;
 use replay_db_rs::{ReplayDb, ToolPaths};
-use serde_json::json;
+use serde_json::{Value, json};
 use sqlx::PgPool;
 use std::{error::Error, time::Duration};
 use tokio::time::Instant;
@@ -25,6 +27,7 @@ async fn create_schema(pool: &PgPool, snapshot_type: &str) -> TestResult {
         r#"
         DROP TABLE IF EXISTS public.scarlett_workflow_run_entries CASCADE;
         DROP TABLE IF EXISTS public.scarlett_workflow_snapshot CASCADE;
+        DROP TABLE IF EXISTS public.scarlett_agent_thread_leases CASCADE;
         "#,
     )
     .execute(pool)
@@ -88,15 +91,63 @@ async fn seed_run(pool: &PgPool, snapshot_type: &str, run_id: &str, state: &str)
 }
 
 async fn seed_event(pool: &PgPool, run_id: &str) -> TestResult {
-    sqlx::query(
-        r#"INSERT INTO public.scarlett_workflow_run_entries
-        (workflow_name,run_id,seq,kind,payload) VALUES ($1,$2,0,'agent-event',$3)"#,
-    )
-    .bind(WORKFLOW)
-    .bind(run_id)
-    .bind(sqlx::types::Json(json!({"type":"test-event"})))
-    .execute(pool)
-    .await?;
+    for (seq, event) in [
+        (4, json!({"type":"first","index":0})),
+        (8, json!({"type":"abort"})),
+        (12, json!({"type":"second","index":1})),
+    ] {
+        sqlx::query(
+            r#"INSERT INTO public.scarlett_workflow_run_entries
+            (workflow_name,run_id,seq,kind,payload) VALUES ($1,$2,$3,'agent-event',$4)"#,
+        )
+        .bind(WORKFLOW)
+        .bind(run_id)
+        .bind(seq)
+        .bind(sqlx::types::Json(event))
+        .execute(pool)
+        .await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn replay_accepts_negative_and_fractional_event_indices() -> TestResult {
+    let (_db, pool) = fixture().await?;
+    create_schema(&pool, "jsonb").await?;
+    seed_run(&pool, "jsonb", "offsets", "finished").await?;
+    seed_event(&pool, "offsets").await?;
+    for (offset, expected) in [
+        (-1.0, vec!["first", "second", "abort"]),
+        (0.25, vec!["second", "abort"]),
+        (1.5, vec!["abort"]),
+    ] {
+        let mut cursor = Cursor {
+            pool: pool.clone(),
+            run_id: "offsets".to_owned(),
+            owner: OWNER.to_owned(),
+            agent_id: AGENT.to_owned(),
+            offset,
+            unnumbered_seq: None,
+            idle: Instant::now() + Duration::from_secs(1),
+            truncation_reported: false,
+            closed: false,
+        };
+        let chunk = cursor.next().await?;
+        let actual = chunk.map_or_else(Vec::new, |chunk| {
+            chunk
+                .split("\n\n")
+                .filter(|frame| !frame.is_empty())
+                .map(|frame| {
+                    serde_json::from_str::<Value>(frame.trim_start_matches("data: "))
+                        .expect("valid replay event")["type"]
+                        .as_str()
+                        .expect("event type")
+                        .to_owned()
+                })
+                .collect()
+        });
+        assert_eq!(actual, expected, "offset {offset}");
+    }
     Ok(())
 }
 
@@ -143,9 +194,11 @@ async fn overflow_persists_prefix_and_replay_reports_failure() -> TestResult {
         run_id: "overflow".to_owned(),
         owner: OWNER.to_owned(),
         agent_id: AGENT.to_owned(),
-        offset: MAX_EVENTS - 1,
+        offset: f64::from(MAX_EVENTS - 1),
+        unnumbered_seq: None,
         idle: Instant::now() + Duration::from_secs(1),
         truncation_reported: false,
+        closed: false,
     };
     let first = cursor.next().await?.ok_or("missing accepted event")?;
     assert!(first.contains("\"type\":\"first\""));
@@ -167,6 +220,7 @@ async fn status_and_replay_support_text_and_jsonb_snapshots() -> TestResult {
         seed_run(&pool, snapshot_type, "running", "running").await?;
         seed_event(&pool, "running").await?;
         seed_run(&pool, snapshot_type, "finished", "finished").await?;
+        seed_event(&pool, "finished").await?;
 
         assert_eq!(status(&pool, AGENT, "running", OWNER).await?, Some(true));
         assert_eq!(status(&pool, AGENT, "finished", OWNER).await?, Some(false));
@@ -184,9 +238,11 @@ async fn status_and_replay_support_text_and_jsonb_snapshots() -> TestResult {
             run_id: "running".to_owned(),
             owner: "another-owner".to_owned(),
             agent_id: AGENT.to_owned(),
-            offset: 0,
+            offset: 0.0,
+            unnumbered_seq: None,
             idle: Instant::now() + Duration::from_secs(1),
             truncation_reported: false,
+            closed: false,
         };
         assert!(matches!(
             foreign_owner.next().await,
@@ -197,9 +253,11 @@ async fn status_and_replay_support_text_and_jsonb_snapshots() -> TestResult {
             run_id: "running".to_owned(),
             owner: OWNER.to_owned(),
             agent_id: "another-agent".to_owned(),
-            offset: 0,
+            offset: 0.0,
+            unnumbered_seq: None,
             idle: Instant::now() + Duration::from_secs(1),
             truncation_reported: false,
+            closed: false,
         };
         assert!(matches!(
             foreign_agent.next().await,
@@ -211,13 +269,15 @@ async fn status_and_replay_support_text_and_jsonb_snapshots() -> TestResult {
             run_id: "running".to_owned(),
             owner: OWNER.to_owned(),
             agent_id: AGENT.to_owned(),
-            offset: 0,
+            offset: 0.0,
+            unnumbered_seq: None,
             idle: Instant::now() + IDLE_LIMIT,
             truncation_reported: false,
+            closed: false,
         };
         assert_eq!(
             running.next().await?,
-            Some("data: {\"type\":\"test-event\"}\n\n".to_owned())
+            Some("data: {\"type\":\"first\",\"index\":0}\n\ndata: {\"type\":\"second\",\"index\":1}\n\ndata: {\"type\":\"abort\"}\n\n".to_owned())
         );
 
         let mut finished = Cursor {
@@ -225,11 +285,184 @@ async fn status_and_replay_support_text_and_jsonb_snapshots() -> TestResult {
             run_id: "finished".to_owned(),
             owner: OWNER.to_owned(),
             agent_id: AGENT.to_owned(),
-            offset: 0,
+            offset: 0.0,
+            unnumbered_seq: None,
             idle: Instant::now() + Duration::from_secs(1),
             truncation_reported: false,
+            closed: false,
         };
+        assert_eq!(
+            finished.next().await?,
+            Some("data: {\"type\":\"first\",\"index\":0}\n\ndata: {\"type\":\"second\",\"index\":1}\n\ndata: {\"type\":\"abort\"}\n\n".to_owned())
+        );
         assert_eq!(finished.next().await?, None);
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn foreign_thread_lease_rejects_second_server_journal() -> TestResult {
+    let (_db, pool) = fixture().await?;
+    create_schema(&pool, "jsonb").await?;
+    lease::acquire_foreign(&pool, AGENT, Some("local"), "shared-thread", "foreign-run")
+        .await
+        .map_err(|_| "foreign lease acquisition failed")?;
+    let response = Journal::open(
+        false,
+        &pool,
+        AGENT,
+        "local-run",
+        OWNER,
+        Some(("local", "shared-thread")),
+        &HeaderMap::new(),
+    )
+    .await;
+    let response = match response {
+        Ok(_) => return Err("second server acquired a live thread lease".into()),
+        Err(response) => response,
+    };
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+    Ok(())
+}
+
+#[tokio::test]
+async fn stale_journal_cannot_append_after_foreign_takeover() -> TestResult {
+    let (_db, pool) = fixture().await?;
+    create_schema(&pool, "jsonb").await?;
+    let mut stale = Journal::open(
+        false,
+        &pool,
+        AGENT,
+        "stale-run",
+        OWNER,
+        Some(("local", "takeover-thread")),
+        &HeaderMap::new(),
+    )
+    .await
+    .map_err(|_| "could not open stale journal")?;
+    sqlx::query(
+        r#"UPDATE public.scarlett_agent_thread_leases SET expires_at=now()-interval '1 second'
+           WHERE agent_id=$1 AND thread_id=$2"#,
+    )
+    .bind(AGENT)
+    .bind("takeover-thread")
+    .execute(&pool)
+    .await?;
+    lease::acquire_foreign(&pool, AGENT, Some("local"), "takeover-thread", "foreign-run")
+        .await
+        .map_err(|_| "foreign takeover failed")?;
+    let mut chunk = String::from("data: {\"type\":\"stale\"}\n\n");
+    assert!(stale.append(&mut chunk, "running").await.is_err());
+    let events: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM public.scarlett_workflow_run_entries WHERE workflow_name=$1 AND run_id=$2",
+    )
+    .bind(WORKFLOW)
+    .bind("stale-run")
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(events, 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn crash_recovery_aborts_only_unleased_running_journals() -> TestResult {
+    let (_db, pool) = fixture().await?;
+    create_schema(&pool, "jsonb").await?;
+    for (run_id, thread, age) in [
+        ("orphaned-run", "orphan-thread", "1 hour"),
+        ("leased-run", "leased-thread", "1 hour"),
+        ("fresh-run", "fresh-thread", "0 seconds"),
+    ] {
+        sqlx::query(&format!(
+            r#"INSERT INTO public.scarlett_workflow_snapshot
+               (workflow_name,run_id,"resourceId",snapshot,"createdAt","updatedAt","updatedAtZ")
+               VALUES ($1,$2,'local',$3,now()-interval '{age}',now()-interval '{age}',now()-interval '{age}')"#
+        ))
+        .bind(WORKFLOW)
+        .bind(run_id)
+        .bind(sqlx::types::Json(json!({
+            "agentId": AGENT,
+            "owner": OWNER,
+            "status": "running",
+            "threadId": thread,
+            "resourceId": "local",
+            "count": 0
+        })))
+        .execute(&pool)
+        .await?;
+    }
+    let live = lease::acquire(&pool, AGENT, Some("local"), "leased-thread", "leased-run")
+        .await
+        .map_err(|_| "could not acquire live lease")?;
+    let held = lease::HeldLease::track(live, None);
+    lease::close_orphaned(&pool, WORKFLOW).await?;
+    assert_eq!(status(&pool, AGENT, "orphaned-run", OWNER).await?, Some(false));
+    assert_eq!(status(&pool, AGENT, "leased-run", OWNER).await?, Some(true));
+    assert_eq!(status(&pool, AGENT, "fresh-run", OWNER).await?, Some(true));
+    drop(held);
+    Ok(())
+}
+
+#[tokio::test]
+async fn abort_request_fences_renewal_and_append() -> TestResult {
+    let (_db, pool) = fixture().await?;
+    create_schema(&pool, "jsonb").await?;
+    let mut journal = Journal::open(
+        false,
+        &pool,
+        AGENT,
+        "abort-run",
+        OWNER,
+        Some(("local", "abort-thread")),
+        &HeaderMap::new(),
+    )
+    .await
+    .map_err(|_| "could not open journal")?;
+    assert!(
+        lease::request_abort(&pool, AGENT, Some("local"), "abort-thread", Some("abort-run"))
+            .await?
+    );
+    let mut chunk = String::from("data: {\"type\":\"after-abort\"}\n\n");
+    assert!(journal.append(&mut chunk, "running").await.is_err());
+    let events: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM public.scarlett_workflow_run_entries WHERE workflow_name=$1 AND run_id=$2",
+    )
+    .bind(WORKFLOW)
+    .bind("abort-run")
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(events, 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn replay_strips_internal_journaled_at_stamp() -> TestResult {
+    let (_db, pool) = fixture().await?;
+    create_schema(&pool, "jsonb").await?;
+    seed_run(&pool, "jsonb", "stamped", "finished").await?;
+    seed_event(&pool, "stamped").await?;
+    sqlx::query(
+        r#"UPDATE public.scarlett_workflow_run_entries
+           SET payload=payload || jsonb_build_object('journaledAt', 1700000000000::bigint)
+           WHERE workflow_name=$1 AND run_id=$2"#,
+    )
+    .bind(WORKFLOW)
+    .bind("stamped")
+    .execute(&pool)
+    .await?;
+    let mut cursor = Cursor {
+        pool: pool.clone(),
+        run_id: "stamped".to_owned(),
+        owner: OWNER.to_owned(),
+        agent_id: AGENT.to_owned(),
+        offset: 0.0,
+        unnumbered_seq: None,
+        idle: Instant::now() + Duration::from_secs(1),
+        truncation_reported: false,
+        closed: false,
+    };
+    let chunk = cursor.next().await?.ok_or("missing replay events")?;
+    assert!(!chunk.contains("journaledAt"));
+    assert!(chunk.contains("\"type\":\"first\""));
     Ok(())
 }

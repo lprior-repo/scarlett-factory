@@ -3,17 +3,27 @@ use axum::{
     response::Response,
 };
 use serde_json::{Map, Value, json};
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 
 use super::super::lifecycle::CreateError;
 use super::super::{
     ProjectReads, Registry, controller_not_found, native_json, session_not_started,
 };
 use super::GOAL_STATE_TYPE;
-use crate::units::hono_decode_component;
+use crate::units::{factory_session_reads::ProjectScope, hono_decode_component};
 
 // Setting the objective a thread already has keeps that goal: its id, its usage and its start.
 const WRITE_GOAL_SQL: &str = r#"WITH owner AS (
+    SELECT id FROM scarlett_threads WHERE id = $1 AND "resourceId" = $2 FOR KEY SHARE
+), stamp AS (
+    SELECT date_trunc('milliseconds', clock_timestamp()) AS at
+)
+INSERT INTO scarlett_thread_state AS goal ("threadId", type, value, "createdAt", "updatedAt")
+SELECT $1, $3, $4, stamp.at, stamp.at FROM owner, stamp
+ON CONFLICT ("threadId", type) DO UPDATE
+SET value = EXCLUDED.value, "updatedAt" = EXCLUDED."updatedAt"
+RETURNING value"#;
+const PRESERVE_GOAL_SQL: &str = r#"WITH owner AS (
     SELECT id FROM scarlett_threads WHERE id = $1 AND "resourceId" = $2 FOR KEY SHARE
 ), stamp AS (
     SELECT date_trunc('milliseconds', clock_timestamp()) AS at
@@ -52,6 +62,7 @@ pub(in crate::units::factory_scarlett_api_agent_controller) async fn handle(
     method: Method,
     body: Option<&Value>,
     headers: &HeaderMap,
+    scope: Option<&ProjectScope>,
 ) -> Response {
     let controller = hono_decode_component(controller_id);
     let session = hono_decode_component(session_id);
@@ -65,7 +76,7 @@ pub(in crate::units::factory_scarlett_api_agent_controller) async fn handle(
     if let Some(error) = validation_error(method.clone(), body, headers) {
         return error;
     }
-    let (resource, thread) = match registry.resume(storage, &session).await {
+    let (resource, thread) = match registry.resume_in(storage, &session, scope).await {
         Ok(Some(binding)) => binding,
         Ok(None) => {
             return native_json(
@@ -99,7 +110,7 @@ pub(in crate::units::factory_scarlett_api_agent_controller) async fn handle(
         );
     }
     match method.clone() {
-        Method::POST => match set_goal(&storage.pool, &thread, &resource, body).await {
+        Method::POST => match set_goal(&storage.pool, &thread, &resource, body, scope).await {
             Ok(Some(goal)) => goal_response(goal, headers),
             Ok(None) => native_json(
                 StatusCode::NOT_FOUND,
@@ -108,12 +119,12 @@ pub(in crate::units::factory_scarlett_api_agent_controller) async fn handle(
             ),
             Err(error) => failed(error, &method, headers),
         },
-        Method::PUT => match update_goal(&storage.pool, &thread, &resource, body).await {
+        Method::PUT => match update_goal(&storage.pool, &thread, &resource, body, scope).await {
             Ok(Some(goal)) => goal_response(goal, headers),
             Ok(None) => native_json(StatusCode::OK, json!({}), headers),
             Err(error) => failed(error, &method, headers),
         },
-        Method::DELETE => match delete_goal(&storage.pool, &thread, &resource).await {
+        Method::DELETE => match delete_goal(&storage.pool, &thread, &resource, scope).await {
             Ok(true) | Ok(false) => native_json(StatusCode::OK, json!({"ok":true}), headers),
             Err(error) => failed(error, &method, headers),
         },
@@ -259,12 +270,87 @@ fn invalid_body(field: &str, expected: &str, received: &str, headers: &HeaderMap
 
 use scarlett_core::domain::js_text::json_type_name as json_kind;
 
+pub(in crate::units) async fn set_agent_goal(
+    pool: &PgPool,
+    thread: &str,
+    resource: &str,
+    body: Option<&Value>,
+    scope: Option<&ProjectScope>,
+) -> Result<Option<Value>, sqlx::Error> {
+    let fields = body.unwrap_or(&Value::Null);
+    let mut goal = goal_from_body(body);
+    goal.remove("maxRuns");
+    if let Some(runs) = fields
+        .get("maxRuns")
+        .and_then(Value::as_f64)
+        .filter(|runs| *runs > 0.0)
+    {
+        goal.insert("maxRuns".to_owned(), json!(runs));
+    }
+    if fields.get("judgeModelId").is_some() {
+        goal.insert(
+            "judgeModelId".to_owned(),
+            fields.get("judgeModelId").cloned().unwrap_or(Value::Null),
+        );
+    }
+    write_goal(pool, thread, resource, Value::Object(goal), scope).await
+}
+
+pub(in crate::units) async fn update_agent_goal(
+    pool: &PgPool,
+    thread: &str,
+    resource: &str,
+    body: Option<&Value>,
+    scope: Option<&ProjectScope>,
+) -> Result<Option<Value>, sqlx::Error> {
+    let mut transaction = pool.begin().await?;
+    let stored = read_goal_for_update(&mut transaction, thread, resource, scope).await?;
+    let Some(mut goal) = stored.filter(valid_goal) else {
+        transaction.commit().await?;
+        return Ok(None);
+    };
+    let fields = body.unwrap_or(&Value::Null);
+    let was_paused = goal.get("status").and_then(Value::as_str) == Some("paused");
+    for field in ["judgeModelId", "status"] {
+        if let Some(value) = fields.get(field) {
+            goal[field] = value.clone();
+        }
+    }
+    if let Some(runs) = fields
+        .get("maxRuns")
+        .and_then(Value::as_f64)
+        .filter(|runs| *runs > 0.0)
+    {
+        goal["maxRuns"] = json!(runs);
+    }
+    if goal.get("status").and_then(Value::as_str) != Some("paused") || !was_paused {
+        goal.as_object_mut().map(|goal| goal.remove("pausedReason"));
+    }
+    goal["updatedAt"] = json!(chrono::Utc::now().timestamp_millis());
+    let updated = update_stored_goal(&mut transaction, thread, resource, goal, scope).await?;
+    transaction.commit().await?;
+    Ok(updated)
+}
+
 pub(in crate::units) async fn set_goal(
     pool: &PgPool,
     thread: &str,
     resource: &str,
     body: Option<&Value>,
+    scope: Option<&ProjectScope>,
 ) -> Result<Option<Value>, sqlx::Error> {
+    write_goal_with_sql(
+        pool,
+        thread,
+        resource,
+        Value::Object(goal_from_body(body)),
+        PRESERVE_GOAL_SQL,
+        scope,
+    )
+    .await
+}
+
+fn goal_from_body(body: Option<&Value>) -> Map<String, Value> {
     let fields = body.unwrap_or(&Value::Null);
     let now = chrono::Utc::now().timestamp_millis();
     let mut goal = Map::from_iter([
@@ -289,12 +375,130 @@ pub(in crate::units) async fn set_goal(
     if let Some(max_runs) = fields.get("maxRuns").and_then(normalized_max_runs) {
         goal.insert("maxRuns".to_owned(), json!(max_runs));
     }
-    sqlx::query_scalar::<_, Value>(WRITE_GOAL_SQL)
+    goal
+}
+
+async fn write_goal(
+    pool: &PgPool,
+    thread: &str,
+    resource: &str,
+    goal: Value,
+    scope: Option<&ProjectScope>,
+) -> Result<Option<Value>, sqlx::Error> {
+    write_goal_with_sql(pool, thread, resource, goal, WRITE_GOAL_SQL, scope).await
+}
+
+async fn write_goal_with_sql(
+    pool: &PgPool,
+    thread: &str,
+    resource: &str,
+    goal: Value,
+    sql: &str,
+    scope: Option<&ProjectScope>,
+) -> Result<Option<Value>, sqlx::Error> {
+    if let Some(scope) = scope {
+        let scoped_sql = scoped_write_sql(sql);
+        return sqlx::query_scalar::<_, Value>(&scoped_sql)
+            .bind(thread)
+            .bind(resource)
+            .bind(GOAL_STATE_TYPE)
+            .bind(goal)
+            .bind(scope.org_id())
+            .bind(scope.project_id())
+            .fetch_optional(pool)
+            .await;
+    }
+    sqlx::query_scalar::<_, Value>(sql)
         .bind(thread)
         .bind(resource)
         .bind(GOAL_STATE_TYPE)
-        .bind(Value::Object(goal))
+        .bind(goal)
         .fetch_optional(pool)
+        .await
+}
+
+fn scoped_write_sql(sql: &str) -> String {
+    let predicate = super::super::lifecycle::thread_scope_predicate("$5", "$6");
+    sql.replacen(
+        "SELECT id FROM scarlett_threads WHERE id = $1 AND \"resourceId\" = $2 FOR KEY SHARE",
+        &format!(
+            "SELECT t.id FROM scarlett_threads t WHERE t.id = $1 \
+             AND t.\"resourceId\" = $2 AND {predicate} FOR KEY SHARE OF t"
+        ),
+        1,
+    )
+    .replacen(
+        "INSERT INTO scarlett_thread_state AS goal (\"threadId\", type, value, \"createdAt\", \"updatedAt\")",
+        "INSERT INTO scarlett_thread_state AS goal (\"threadId\", type, value, \"createdAt\", \"updatedAt\", org_id, project_id)",
+        1,
+    )
+    .replacen(
+        "SELECT $1, $3, $4, stamp.at, stamp.at FROM owner, stamp",
+        "SELECT $1, $3, $4, stamp.at, stamp.at, $5, $6 FROM owner, stamp",
+        1,
+    )
+    .replacen(
+        "\"updatedAt\" = EXCLUDED.\"updatedAt\"\nRETURNING value",
+        "\"updatedAt\" = EXCLUDED.\"updatedAt\", org_id = EXCLUDED.org_id, project_id = EXCLUDED.project_id\nRETURNING value",
+        1,
+    )
+}
+
+fn scoped_state_sql(sql: &str, org: &str, project: &str) -> String {
+    let predicate = super::super::lifecycle::thread_scope_predicate(org, project);
+    sql.replacen("WHERE s.", &format!("WHERE {predicate} AND s."), 1)
+}
+
+async fn read_goal_for_update(
+    connection: &mut PgConnection,
+    thread: &str,
+    resource: &str,
+    scope: Option<&ProjectScope>,
+) -> Result<Option<Value>, sqlx::Error> {
+    if let Some(scope) = scope {
+        let scoped_sql = scoped_state_sql(READ_GOAL_FOR_UPDATE_SQL, "$4", "$5");
+        return sqlx::query_scalar::<_, Value>(&scoped_sql)
+            .bind(thread)
+            .bind(resource)
+            .bind(GOAL_STATE_TYPE)
+            .bind(scope.org_id())
+            .bind(scope.project_id())
+            .fetch_optional(connection)
+            .await;
+    }
+    sqlx::query_scalar::<_, Value>(READ_GOAL_FOR_UPDATE_SQL)
+        .bind(thread)
+        .bind(resource)
+        .bind(GOAL_STATE_TYPE)
+        .fetch_optional(connection)
+        .await
+}
+
+async fn update_stored_goal(
+    connection: &mut PgConnection,
+    thread: &str,
+    resource: &str,
+    goal: Value,
+    scope: Option<&ProjectScope>,
+) -> Result<Option<Value>, sqlx::Error> {
+    if let Some(scope) = scope {
+        let scoped_sql = scoped_state_sql(UPDATE_GOAL_SQL, "$5", "$6");
+        return sqlx::query_scalar::<_, Value>(&scoped_sql)
+            .bind(thread)
+            .bind(resource)
+            .bind(goal)
+            .bind(GOAL_STATE_TYPE)
+            .bind(scope.org_id())
+            .bind(scope.project_id())
+            .fetch_optional(connection)
+            .await;
+    }
+    sqlx::query_scalar::<_, Value>(UPDATE_GOAL_SQL)
+        .bind(thread)
+        .bind(resource)
+        .bind(goal)
+        .bind(GOAL_STATE_TYPE)
+        .fetch_optional(connection)
         .await
 }
 
@@ -303,14 +507,10 @@ pub(in crate::units) async fn update_goal(
     thread: &str,
     resource: &str,
     body: Option<&Value>,
+    scope: Option<&ProjectScope>,
 ) -> Result<Option<Value>, sqlx::Error> {
     let mut transaction = pool.begin().await?;
-    let stored = sqlx::query_scalar::<_, Value>(READ_GOAL_FOR_UPDATE_SQL)
-        .bind(thread)
-        .bind(resource)
-        .bind(GOAL_STATE_TYPE)
-        .fetch_optional(&mut *transaction)
-        .await?;
+    let stored = read_goal_for_update(&mut transaction, thread, resource, scope).await?;
     let Some(mut goal) = stored.filter(valid_goal) else {
         transaction.commit().await?;
         return Ok(None);
@@ -321,13 +521,7 @@ pub(in crate::units) async fn update_goal(
         return Ok(Some(goal));
     }
     goal["updatedAt"] = json!(chrono::Utc::now().timestamp_millis());
-    let updated = sqlx::query_scalar::<_, Value>(UPDATE_GOAL_SQL)
-        .bind(thread)
-        .bind(resource)
-        .bind(goal)
-        .bind(GOAL_STATE_TYPE)
-        .fetch_optional(&mut *transaction)
-        .await?;
+    let updated = update_stored_goal(&mut transaction, thread, resource, goal, scope).await?;
     transaction.commit().await?;
     Ok(updated)
 }
@@ -377,13 +571,26 @@ pub(in crate::units) async fn delete_goal(
     pool: &PgPool,
     thread: &str,
     resource: &str,
+    scope: Option<&ProjectScope>,
 ) -> Result<bool, sqlx::Error> {
-    let result = sqlx::query(DELETE_GOAL_SQL)
-        .bind(thread)
-        .bind(resource)
-        .bind(GOAL_STATE_TYPE)
-        .execute(pool)
-        .await?;
+    let result = if let Some(scope) = scope {
+        let scoped_sql = scoped_state_sql(DELETE_GOAL_SQL, "$4", "$5");
+        sqlx::query(&scoped_sql)
+            .bind(thread)
+            .bind(resource)
+            .bind(GOAL_STATE_TYPE)
+            .bind(scope.org_id())
+            .bind(scope.project_id())
+            .execute(pool)
+            .await?
+    } else {
+        sqlx::query(DELETE_GOAL_SQL)
+            .bind(thread)
+            .bind(resource)
+            .bind(GOAL_STATE_TYPE)
+            .execute(pool)
+            .await?
+    };
     Ok(result.rows_affected() > 0)
 }
 
@@ -421,7 +628,10 @@ mod tests {
     use axum::http::{HeaderMap, Method};
     use serde_json::json;
 
-    use super::{apply_goal_update, validation_error};
+    use super::super::test_support::{ensure_schema, storage_at};
+    use super::{
+        ProjectScope, apply_goal_update, delete_goal, set_goal, update_goal, validation_error,
+    };
 
     #[test]
     fn goal_projection_omits_null_optional_fields_but_preserves_values() {
@@ -573,6 +783,107 @@ mod tests {
         assert!(apply_goal_update(&mut goal, &json!({"maxRuns":8})));
         assert_eq!(goal["maxRuns"], json!(8));
         assert_eq!(goal["updatedAt"], json!(20));
+    }
+
+    #[tokio::test]
+    #[ignore = "requires the disposable PostgreSQL oracle"]
+    async fn goal_writes_do_not_touch_another_projects_thread() {
+        super::super::test_support::assert_disposable_database_url(
+            "postgres://factory@127.0.0.1:54339/scarlett_test",
+        );
+        let storage = storage_at(&std::env::var("DATABASE_URL").expect("DATABASE_URL"));
+        ensure_schema().await;
+        let pool = &storage.pool;
+        let project = uuid::Uuid::new_v4();
+        let foreign_project = uuid::Uuid::new_v4();
+        sqlx::query(
+            r#"INSERT INTO factory_projects (id, org_id, created_by, name, model_scope, created_at, updated_at)
+               VALUES ($1, 'local', 'local', 'Goal isolation', 'factory', now(), now()),
+                      ($2, 'other', 'other', 'Foreign goal', 'factory', now(), now())"#,
+        )
+        .bind(project)
+        .bind(foreign_project)
+        .execute(pool)
+        .await
+        .expect("seed projects");
+        for (id, org, owner) in [
+            ("goal-isolation-owned", "local", project),
+            ("goal-isolation-foreign", "other", foreign_project),
+        ] {
+            sqlx::query(
+                r#"INSERT INTO scarlett_threads
+                   (id,"resourceId",title,metadata,"createdAt","updatedAt",org_id,project_id)
+                   VALUES ($1,'local','goal','{}',now(),now(),$2,$3)"#,
+            )
+            .bind(id)
+            .bind(org)
+            .bind(owner)
+            .execute(pool)
+            .await
+            .expect("seed thread");
+        }
+        let scope = ProjectScope::new("local", project);
+        let foreign = set_goal(
+            pool,
+            "goal-isolation-foreign",
+            "local",
+            Some(&json!({"objective":"intrude"})),
+            Some(&scope),
+        )
+        .await
+        .expect("scoped foreign goal write");
+        assert!(
+            foreign.is_none(),
+            "foreign project goal must not be written"
+        );
+        let foreign_rows = sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM scarlett_thread_state WHERE \"threadId\"='goal-isolation-foreign'",
+        )
+        .fetch_one(pool)
+        .await
+        .expect("count foreign goal rows");
+        assert_eq!(foreign_rows, 0);
+        let owned = set_goal(
+            pool,
+            "goal-isolation-owned",
+            "local",
+            Some(&json!({"objective":"ship"})),
+            Some(&scope),
+        )
+        .await
+        .expect("scoped owned goal write");
+        assert_eq!(owned.expect("owned goal")["objective"], json!("ship"));
+        let updated = update_goal(
+            pool,
+            "goal-isolation-foreign",
+            "local",
+            Some(&json!({"objective":"intrude"})),
+            Some(&scope),
+        )
+        .await
+        .expect("scoped foreign goal update");
+        assert!(updated.is_none(), "foreign project goal must not update");
+        let deleted = super::delete_goal(pool, "goal-isolation-foreign", "local", Some(&scope))
+            .await
+            .expect("scoped foreign goal delete");
+        assert!(!deleted, "foreign project goal must not delete");
+        for id in ["goal-isolation-owned", "goal-isolation-foreign"] {
+            sqlx::query("DELETE FROM scarlett_thread_state WHERE \"threadId\"=$1")
+                .bind(id)
+                .execute(pool)
+                .await
+                .expect("cleanup goal");
+            sqlx::query("DELETE FROM scarlett_threads WHERE id=$1")
+                .bind(id)
+                .execute(pool)
+                .await
+                .expect("cleanup thread");
+        }
+        sqlx::query("DELETE FROM factory_projects WHERE id = ANY($1)")
+            .bind(vec![project, foreign_project])
+            .execute(pool)
+            .await
+            .expect("cleanup projects");
     }
 }
 

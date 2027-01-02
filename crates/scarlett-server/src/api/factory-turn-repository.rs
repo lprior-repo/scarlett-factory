@@ -649,6 +649,8 @@ impl Repository {
                 .map_err(FactoryError::new)?,
         ));
         let repository = &*self;
+        let seal_attempt = self.attempt.clone();
+        let seal_pool = self.pool.clone();
         let commit = match self
             .checkout
             .publish(
@@ -676,6 +678,15 @@ impl Repository {
                             && matches!(lease_current, Ok(Ok(true)))
                             && !repository.cancel.load(Ordering::Relaxed)
                     }
+                },
+                move |sealed| async move {
+                    super::factory_publication_receipt::seal(
+                        &seal_pool,
+                        &seal_attempt,
+                        &sealed,
+                    )
+                    .await
+                    .map_err(|_| PublishError::SealStorage)
                 },
             )
             .await

@@ -2,21 +2,7 @@ use serde_json::{Map, Value};
 
 pub fn normalize_gitlab_webhook_metadata(parsed: &Value) -> Value {
     let payload = parsed.get("payload");
-    let project = payload
-        .and_then(|value| value.get("project"))
-        .and_then(as_object);
-    let attributes = payload
-        .and_then(|value| value.get("object_attributes"))
-        .and_then(as_object);
-    let issue = payload
-        .and_then(|value| value.get("issue"))
-        .and_then(as_object);
-    let merge_request = payload
-        .and_then(|value| value.get("merge_request"))
-        .and_then(as_object);
-    let user = payload
-        .and_then(|value| value.get("user"))
-        .and_then(as_object);
+    let attributes = nested_object(payload, "object_attributes");
     let event = parsed.get("event");
     let object_iid = attributes
         .and_then(|object| object.get("iid"))
@@ -25,42 +11,29 @@ pub fn normalize_gitlab_webhook_metadata(parsed: &Value) -> Value {
         .and_then(|object| object.get("noteable_type"))
         .and_then(nonempty_string);
 
-    let issue_iid = if event.is_some_and(|value| value == "Issue Hook") {
-        object_iid
-    } else if noteable_type == Some("Issue") {
-        issue
-            .and_then(|object| object.get("iid"))
-            .and_then(finite_number)
-            .or(object_iid)
-    } else {
-        None
-    };
-    let merge_request_iid = if event.is_some_and(|value| value == "Merge Request Hook") {
-        object_iid
-    } else if noteable_type == Some("MergeRequest") {
-        merge_request
-            .and_then(|object| object.get("iid"))
-            .and_then(finite_number)
-            .or(object_iid)
-    } else {
-        None
-    };
-    let sender = payload
-        .and_then(|value| value.get("user_username"))
-        .and_then(nonempty_string)
-        .or_else(|| {
-            user.and_then(|object| object.get("username"))
-                .and_then(nonempty_string)
-        })
-        .or_else(|| {
-            user.and_then(|object| object.get("name"))
-                .and_then(nonempty_string)
-        });
+    let issue_iid = hook_iid(
+        event,
+        "Issue Hook",
+        noteable_type,
+        "Issue",
+        nested_object(payload, "issue"),
+        object_iid,
+    );
+    let merge_request_iid = hook_iid(
+        event,
+        "Merge Request Hook",
+        noteable_type,
+        "MergeRequest",
+        nested_object(payload, "merge_request"),
+        object_iid,
+    );
+    let sender = sender_name(payload, nested_object(payload, "user"));
 
     let mut metadata = Map::new();
     if let Some(event) = event {
         metadata.insert("event".to_owned(), event.clone());
     }
+    let project = nested_object(payload, "project");
     insert_optional(
         &mut metadata,
         "projectId",
@@ -83,8 +56,45 @@ pub fn normalize_gitlab_webhook_metadata(parsed: &Value) -> Value {
     Value::Object(metadata)
 }
 
-fn as_object(value: &Value) -> Option<&Map<String, Value>> {
-    value.as_object()
+fn nested_object<'a>(value: Option<&'a Value>, key: &str) -> Option<&'a Map<String, Value>> {
+    value?.get(key)?.as_object()
+}
+
+fn hook_iid<'a>(
+    event: Option<&Value>,
+    hook: &str,
+    noteable_type: Option<&str>,
+    noteable: &str,
+    resource: Option<&'a Map<String, Value>>,
+    object_iid: Option<&'a Value>,
+) -> Option<&'a Value> {
+    if event.is_some_and(|value| value == hook) {
+        return object_iid;
+    }
+    if noteable_type != Some(noteable) {
+        return None;
+    }
+    resource
+        .and_then(|object| object.get("iid"))
+        .and_then(finite_number)
+        .or(object_iid)
+}
+
+fn sender_name<'a>(
+    payload: Option<&'a Value>,
+    user: Option<&'a Map<String, Value>>,
+) -> Option<&'a str> {
+    payload
+        .and_then(|value| value.get("user_username"))
+        .and_then(nonempty_string)
+        .or_else(|| {
+            user.and_then(|object| object.get("username"))
+                .and_then(nonempty_string)
+        })
+        .or_else(|| {
+            user.and_then(|object| object.get("name"))
+                .and_then(nonempty_string)
+        })
 }
 
 fn nonempty_string(value: &Value) -> Option<&str> {

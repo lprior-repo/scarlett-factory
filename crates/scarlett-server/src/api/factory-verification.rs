@@ -211,7 +211,15 @@ impl Board {
     }
 }
 
-async fn status(State(board): State<Arc<Board>>, request: Request) -> Response {
+async fn status(
+    State(board): State<Arc<Board>>,
+    axum::Extension(storage): axum::Extension<super::ProjectReads>,
+    request: Request,
+) -> Response {
+    if let Err((status, error)) = super::observability_scope::resolve(&storage.pool, &request).await
+    {
+        return native_json(status, error, request.headers());
+    }
     native_json(StatusCode::OK, board.snapshot(), request.headers())
 }
 
@@ -220,14 +228,26 @@ async fn review(
     axum::Extension(storage): axum::Extension<super::ProjectReads>,
     request: Request,
 ) -> Response {
-    // Complete and release the lease even if the browser disconnects.
     let job = board.clone();
+    let project = match super::observability_scope::resolve(&storage.pool, &request).await {
+        Ok(scope) => scope,
+        Err((status, error)) => return native_json(status, error, request.headers()),
+    };
+    if !super::factory_scarlett_api_observability::local_enabled(&request) {
+        return native_json(
+            StatusCode::NOT_IMPLEMENTED,
+            json!({"error": super::factory_scarlett_api_observability::DOMAIN_UNAVAILABLE}),
+            request.headers(),
+        );
+    }
+    let project = project.project_id();
     let (status, snapshot) = tokio::spawn(async move {
         let started = chrono::Utc::now();
         let result = job.review_and_record(&storage.pool).await;
         if result.0 == StatusCode::OK && super::observability_store::enabled() {
-            let write = super::observability_store::record_review(
+            let write = super::observability_store::record_review_for(
                 &storage.pool,
+                project,
                 started,
                 &result.1["certificate"],
             );

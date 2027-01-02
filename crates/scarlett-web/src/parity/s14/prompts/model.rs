@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::{
-    rules::Group,
+    rules::{self, Group},
     schema::{self, Variable},
 };
 
@@ -73,10 +73,10 @@ pub(super) struct Agent {
 
 impl Agent {
     pub(super) fn label(&self) -> &str {
-        self.name
-            .as_deref()
-            .filter(|name| !name.is_empty())
-            .unwrap_or(&self.id)
+        match self.name.as_deref().filter(|name| !name.is_empty()) {
+            Some(name) => name,
+            None => &self.id,
+        }
     }
 
     pub(super) fn uses(&self, block_id: &str) -> bool {
@@ -156,27 +156,42 @@ pub(super) struct Form {
     pub(super) content: String,
     pub(super) rules: Option<Group>,
     pub(super) variables: Option<Vec<Variable>>,
+    original_schema: Option<Value>,
+    original_projection: Option<Value>,
 }
 
 impl Form {
     pub(super) fn from_source(source: &Source) -> Self {
+        let variables = source
+            .request_context_schema
+            .as_ref()
+            .map(schema::variables)
+            .unwrap_or_default();
+        let original_projection = source
+            .request_context_schema
+            .as_ref()
+            .map(|_| schema::editable_schema(&variables));
         Self {
             name: source.name.clone(),
-            description: source.description.clone().unwrap_or_default(),
+            description: match &source.description {
+                Some(description) => description.clone(),
+                None => String::new(),
+            },
             content: source.content.clone(),
             rules: source.rules.clone(),
-            variables: Some(
-                source
-                    .request_context_schema
-                    .as_ref()
-                    .map(schema::variables)
-                    .unwrap_or_default(),
-            ),
+            variables: Some(variables),
+            original_schema: source.request_context_schema.clone(),
+            original_projection,
         }
     }
 
     pub(super) fn schema(&self) -> Option<Value> {
-        self.variables.as_deref().map(schema::to_schema)
+        self.variables.as_deref().map(|variables| {
+            match (&self.original_schema, &self.original_projection) {
+                (Some(original), Some(before)) => schema::patch_schema(original, before, variables),
+                _ => schema::to_schema(variables),
+            }
+        })
     }
 
     pub(super) fn params(&self) -> Params {
@@ -190,7 +205,12 @@ impl Form {
     }
 
     pub(super) fn errors(&self) -> Errors {
+        let rules = self.rules.as_ref().and_then(|group| {
+            let schema = self.schema()?;
+            rules::invalid_rule(group, &schema)
+        });
         Errors {
+            rules,
             name: if self.name.trim().is_empty() {
                 Some("Name is required")
             } else if length(&self.name) > 100 {
@@ -217,16 +237,20 @@ fn length(text: &str) -> usize {
     text.encode_utf16().count()
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Errors {
     pub(super) name: Option<&'static str>,
     pub(super) description: Option<&'static str>,
     pub(super) content: Option<&'static str>,
+    pub(super) rules: Option<String>,
 }
 
 impl Errors {
-    pub(super) const fn is_empty(self) -> bool {
-        self.name.is_none() && self.description.is_none() && self.content.is_none()
+    pub(super) fn is_empty(&self) -> bool {
+        self.name.is_none()
+            && self.description.is_none()
+            && self.content.is_none()
+            && self.rules.is_none()
     }
 }
 
@@ -291,6 +315,9 @@ impl Draft {
         }
         if form.same_variables(saved) && !form.same_variables(&latest) {
             form.variables.clone_from(&latest.variables);
+            form.original_schema.clone_from(&latest.original_schema);
+            form.original_projection
+                .clone_from(&latest.original_projection);
         }
         self.saved = latest;
     }

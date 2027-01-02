@@ -3,6 +3,11 @@
 version = 4
 
 [[package]]
+name = "ab_glyph_rasterizer"
+version = "0.1.8"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+
+[[package]]
 name = "addr2line"
 version = "0.27.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -72,7 +77,7 @@ version = "1.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c982642fa9e8606056828ee9a8505737230110bb1099153c79efe865c59d12ba"
 dependencies = [
- "memchr",
+ "memchr 2.8.3",
 ]
 
 [[package]]
@@ -81,10 +86,10 @@ version = "0.1.0"
 dependencies = [
  "arrayvec",
  "bytes",
- "foldhash 0.2.0",
+ "foldhash 0.2.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "hashlink 0.12.3",
- "indexmap",
- "memchr",
+ "indexmap 2.14.2",
+ "memchr 2.8.3",
  "proptest",
  "rand 0.9.5",
  "rand_chacha 0.9.0",
@@ -197,6 +202,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "askama_escape"
+version = "0.13.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3df27b8d5ddb458c5fb1bbc1ce172d4a38c614a97d550b0ac89003897fb01de4"
+
+[[package]]
 name = "assert_cmd"
 version = "2.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -219,6 +230,7 @@ checksum = "0c31224bd2c09447484a1143f2fc1d871eb405789859c8e5470a3e7f95f40a18"
 dependencies = [
  "compression-codecs",
  "compression-core",
+ "futures-io",
  "pin-project-lite",
  "tokio",
 ]
@@ -273,6 +285,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "async_zip"
+version = "0.0.18"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0d8c50d65ce1b0e0cb65a785ff615f78860d7754290647d3b983208daa4f85e6"
+dependencies = [
+ "async-compression",
+ "crc32fast",
+ "futures-lite",
+ "pin-project",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+]
+
+[[package]]
 name = "atoi"
 version = "2.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -313,7 +340,7 @@ dependencies = [
  "cmake",
  "dunce",
  "fs_extra",
- "pkg-config",
+ "pkg-config 0.3.34",
 ]
 
 [[package]]
@@ -323,6 +350,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "31b698c5f9a010f6573133b09e0de5408834d0c82f8d7475a89fc1867a71cd90"
 dependencies = [
  "axum-core",
+ "axum-macros",
  "base64 0.22.1",
  "bytes",
  "form_urlencoded",
@@ -334,7 +362,7 @@ dependencies = [
  "hyper-util",
  "itoa",
  "matchit",
- "memchr",
+ "memchr 2.8.3",
  "mime",
  "multer",
  "percent-encoding",
@@ -346,7 +374,7 @@ dependencies = [
  "sha1",
  "sync_wrapper",
  "tokio",
- "tokio-tungstenite",
+ "tokio-tungstenite 0.29.0",
  "tower",
  "tower-layer",
  "tower-service",
@@ -370,6 +398,17 @@ dependencies = [
  "tower-layer",
  "tower-service",
  "tracing",
+]
+
+[[package]]
+name = "axum-macros"
+version = "0.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7aa268c23bfbbd2c4363b9cd302a4f504fb2a9dfe7e3451d66f35dd392e20aca"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
 ]
 
 [[package]]
@@ -442,12 +481,27 @@ dependencies = [
 
 [[package]]
 name = "bit-set"
+version = "0.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "08807e080ed7f9d5433fa9b275196cfc35414f66a0c79d864dc51a0d825231a3"
+dependencies = [
+ "bit-vec 0.8.0",
+]
+
+[[package]]
+name = "bit-set"
 version = "0.11.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "56d87354e4229f54a44f7bf2435906a4656dba36026ab6eaca629a2c436a691c"
 dependencies = [
- "bit-vec",
+ "bit-vec 0.10.2",
 ]
+
+[[package]]
+name = "bit-vec"
+version = "0.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5e764a1d40d510daf35e07be9eb06e75770908c27d411ee6c92109c9840eaaf7"
 
 [[package]]
 name = "bit-vec"
@@ -464,6 +518,11 @@ name = "bitflags"
 version = "1.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "bef38d45163c2f1dde094a7dfd33ccf595c92905c8f8f4fdc18d06fb1037718a"
+
+[[package]]
+name = "bitflags"
+version = "2.10.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
 
 [[package]]
 name = "bitflags"
@@ -506,6 +565,50 @@ dependencies = [
 ]
 
 [[package]]
+name = "bollard"
+version = "0.18.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "97ccca1260af6a459d75994ad5acc1651bcabcbdbc41467cc9786519ab854c30"
+dependencies = [
+ "base64 0.22.1",
+ "bollard-stubs",
+ "bytes",
+ "futures-core",
+ "futures-util",
+ "hex",
+ "http",
+ "http-body-util",
+ "hyper",
+ "hyper-named-pipe",
+ "hyper-util",
+ "hyperlocal",
+ "log",
+ "pin-project-lite",
+ "serde",
+ "serde_derive",
+ "serde_json",
+ "serde_repr",
+ "serde_urlencoded",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "tower-service",
+ "url",
+ "winapi",
+]
+
+[[package]]
+name = "bollard-stubs"
+version = "1.47.1-rc.27.3.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3f179cfbddb6e77a5472703d4b30436bff32929c0aa8a9008ecf23d1d3cdd0da"
+dependencies = [
+ "serde",
+ "serde_repr",
+ "serde_with",
+]
+
+[[package]]
 name = "bon"
 version = "3.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -527,6 +630,12 @@ dependencies = [
  "quote",
  "syn 3.0.10",
 ]
+
+[[package]]
+name = "borrow-or-share"
+version = "0.2.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dc0b364ead1874514c8c2855ab558056ebfeb775653e7ae45ff72f28f8f3166c"
 
 [[package]]
 name = "borsh"
@@ -574,12 +683,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "bs58"
+version = "0.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bf88ba1141d185c399bee5288d850d63b8369520c1eafc32a0430b5b6c287bf4"
+dependencies = [
+ "tinyvec",
+]
+
+[[package]]
 name = "bstr"
 version = "1.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a680398c10c7bc0488067c4612226ea905a85f607134b69f3068d505d58c4214"
 dependencies = [
- "memchr",
+ "memchr 2.8.3",
  "regex-automata",
  "serde_core",
 ]
@@ -612,6 +730,22 @@ dependencies = [
  "quote",
  "syn 3.0.10",
 ]
+
+[[package]]
+name = "bytecount"
+version = "0.6.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "175812e0be2bccb6abe50bb8d566126198344f707e304f45c648fd8f2cc0365e"
+
+[[package]]
+name = "bytemuck"
+version = "1.25.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+
+[[package]]
+name = "byteorder"
+version = "1.5.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
 
 [[package]]
 name = "byteorder"
@@ -652,7 +786,7 @@ version = "0.7.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d38f2da7a0a2c4ccf0065be06397cc26a81f4e528be095826eee9d4adbb8c60f"
 dependencies = [
- "byteorder",
+ "byteorder 1.5.1",
  "fnv",
  "uuid",
 ]
@@ -711,7 +845,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a6139a8597ed92cf816dfb33f5dd6cf0bb93a6adc938f11039f371bc5bcd26c3"
 dependencies = [
  "chrono",
- "phf",
+ "phf 0.12.1",
 ]
 
 [[package]]
@@ -828,7 +962,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4975c25ba6a0c525b83d1595ce81a38c8fdfe494c9d54a16d4b5509c57f8dc22"
 dependencies = [
  "bytes",
- "memchr",
+ "memchr 2.8.3",
 ]
 
 [[package]]
@@ -840,7 +974,7 @@ dependencies = [
  "brotli",
  "compression-core",
  "flate2",
- "memchr",
+ "memchr 2.8.3",
  "zstd",
  "zstd-safe",
 ]
@@ -956,7 +1090,7 @@ version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "baaaa0ecca5b51987b9423ccdc971514dd8b0bb7b4060b983d3664dad3f1f89f"
 dependencies = [
- "unicode-segmentation",
+ "unicode-segmentation 1.14.0",
 ]
 
 [[package]]
@@ -965,7 +1099,7 @@ version = "0.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "633458d4ef8c78b72454de2d54fd6ab2e60f9e02be22f3c6104cdc8a4e0fceb9"
 dependencies = [
- "unicode-segmentation",
+ "unicode-segmentation 1.14.0",
 ]
 
 [[package]]
@@ -974,7 +1108,13 @@ version = "0.18.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6d1051564d50bd034562c2205b1757823903e6bdf5f9cc4b0bb1d3d757889010"
 dependencies = [
+ "aes-gcm",
+ "base64 0.22.1",
+ "hkdf",
  "percent-encoding",
+ "rand 0.8.8",
+ "sha2 0.10.9",
+ "subtle",
  "time",
  "version_check",
 ]
@@ -1080,6 +1220,17 @@ dependencies = [
  "chrono",
  "once_cell",
  "winnow 0.6.26",
+]
+
+[[package]]
+name = "croner"
+version = "3.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4aa42bcd3d846ebf66e15bd528d1087f75d1c6c1c66ebff626178a106353c576"
+dependencies = [
+ "chrono",
+ "derive_builder",
+ "strum 0.27.2",
 ]
 
 [[package]]
@@ -1299,6 +1450,55 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4583a4551df46e2792f82ceeac45e850d2e2d5debba0b91f102385cda5b11f06"
 
 [[package]]
+name = "daytona-api-client"
+version = "0.1.0"
+source = "git+https://github.com/brynary/daytona-sdk-rust?branch=main#0ecf45d3d392ccf7f4a1b83f33e677ab49a19154"
+dependencies = [
+ "reqwest 0.13.5",
+ "reqwest-middleware",
+ "serde",
+ "serde_json",
+ "serde_repr",
+ "serde_with",
+ "url",
+]
+
+[[package]]
+name = "daytona-sdk"
+version = "0.1.0"
+source = "git+https://github.com/brynary/daytona-sdk-rust?branch=main#0ecf45d3d392ccf7f4a1b83f33e677ab49a19154"
+dependencies = [
+ "daytona-api-client",
+ "daytona-toolbox-client",
+ "futures-util",
+ "reqwest 0.13.5",
+ "reqwest-middleware",
+ "rustls",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-tungstenite 0.26.2",
+ "url",
+]
+
+[[package]]
+name = "daytona-toolbox-client"
+version = "0.1.0"
+source = "git+https://github.com/brynary/daytona-sdk-rust?branch=main#0ecf45d3d392ccf7f4a1b83f33e677ab49a19154"
+dependencies = [
+ "reqwest 0.13.5",
+ "reqwest-middleware",
+ "serde",
+ "serde_json",
+ "serde_repr",
+ "tokio",
+ "tokio-util",
+ "url",
+]
+
+[[package]]
 name = "der"
 version = "0.7.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1314,6 +1514,9 @@ name = "deranged"
 version = "0.5.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9e9de72ce2ad1f90dc62fa25f0f430ef85eb4b0d8fa0be4f30373bc40a21d28e"
+dependencies = [
+ "serde_core",
+]
 
 [[package]]
 name = "derive_builder"
@@ -1801,6 +2004,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "dioxus-ssr"
+version = "0.7.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4544ecf908962909de403bfdf94f771b036e9e1857e371cd3279841a15a892e6"
+dependencies = [
+ "askama_escape",
+ "dioxus-core",
+ "dioxus-core-types",
+ "rustc-hash 2.1.3",
+]
+
+[[package]]
 name = "dioxus-stores"
 version = "0.7.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1842,6 +2057,7 @@ dependencies = [
  "futures-channel",
  "futures-util",
  "generational-box",
+ "gloo-timers 0.3.0",
  "js-sys",
  "lazy-js-bundle",
  "rustc-hash 2.1.3",
@@ -1883,6 +2099,11 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1aaf95b3e5c8f23aa320147307562d361db0ae0d51242340f558153b4eb2439b"
 
 [[package]]
+name = "downcast-rs"
+version = "1.2.1"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+
+[[package]]
 name = "dtoa"
 version = "1.0.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1905,6 +2126,15 @@ name = "either"
 version = "1.19.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0e9c71c2167ca323c882b99918929403426e2373ea17242ff5653e0d5e1058be"
+dependencies = [
+ "serde",
+]
+
+[[package]]
+name = "email_address"
+version = "0.2.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5ab6bbd053d3cdc62ba3de82aae11530a97bbd5b3a572fbdbcd0f0e545e3ff21"
 dependencies = [
  "serde",
 ]
@@ -2003,6 +2233,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "fancy-regex"
+version = "0.17.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "72cf461f865c862bb7dc573f643dd6a2b6842f7c30b07882b56bd148cc2761b8"
+dependencies = [
+ "bit-set 0.8.0",
+ "regex-automata",
+ "regex-syntax",
+]
+
+[[package]]
 name = "fastrand"
 version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2054,6 +2295,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "fluent-uri"
+version = "0.4.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bc74ac4d8359ae70623506d512209619e5cf8f347124910440dbc221714b328e"
+dependencies = [
+ "borrow-or-share",
+ "ref-cast",
+ "serde",
+]
+
+[[package]]
 name = "flume"
 version = "0.11.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2083,12 +2335,42 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
 
 [[package]]
+name = "foldhash"
+version = "0.2.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+
+[[package]]
+name = "foreign-types"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f6f339eb8adc052cd2ca78910fda869aefa38d22d5cb648e6485e4d3fc06f3b1"
+dependencies = [
+ "foreign-types-shared",
+]
+
+[[package]]
+name = "foreign-types-shared"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "00b0228411908ca8685dba7fc2cdd70ec9990a6e753e89b6ac91a84c40fbaf4b"
+
+[[package]]
 name = "form_urlencoded"
 version = "1.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "afa489199eaffb1211795df1c6236ce1ad0d41a6fa45250add73e3b02420f06e"
 dependencies = [
  "percent-encoding",
+]
+
+[[package]]
+name = "fraction"
+version = "0.15.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e076045bb43dac435333ed5f04caf35c7463631d0dae2deb2638d94dd0a5b872"
+dependencies = [
+ "lazy_static",
+ "num",
 ]
 
 [[package]]
@@ -2157,6 +2439,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "53c0fa8157de1303bfffdaa1cc2a673bfffb60102f76b0ef4441659124373fed"
 
 [[package]]
+name = "futures-lite"
+version = "2.7.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "28aadd44bf60a243dd4f49b467a5ff30fee9e4dbaed326795d433ffa8a561730"
+dependencies = [
+ "fastrand",
+ "futures-core",
+ "futures-io",
+ "parking",
+ "pin-project-lite",
+]
+
+[[package]]
 name = "futures-macro"
 version = "0.3.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2185,7 +2480,7 @@ version = "3.0.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "af43fadb8a98512d547e37b4e92e0ced13e205c061b87b4623eff01d918d6968"
 dependencies = [
- "gloo-timers",
+ "gloo-timers 0.4.1",
  "send_wrapper",
 ]
 
@@ -2201,9 +2496,17 @@ dependencies = [
  "futures-macro",
  "futures-sink",
  "futures-task",
- "memchr",
+ "memchr 2.8.3",
  "pin-project-lite",
  "slab",
+]
+
+[[package]]
+name = "fxhash"
+version = "0.2.1"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "byteorder 1.5.0",
 ]
 
 [[package]]
@@ -2246,9 +2549,11 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "899def5c37c4fd7b2664648c28120ecec138e4d395b459e5ca34f9cce2dd77fd"
 dependencies = [
  "cfg-if",
+ "js-sys",
  "libc",
  "r-efi 5.3.0",
  "wasip2",
+ "wasm-bindgen",
 ]
 
 [[package]]
@@ -2351,6 +2656,18 @@ dependencies = [
 
 [[package]]
 name = "gloo-timers"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bbb143cf96099802033e0d4f4963b19fd2e0b728bcf076cd9cf7f6634f092994"
+dependencies = [
+ "futures-channel",
+ "futures-core",
+ "js-sys",
+ "wasm-bindgen",
+]
+
+[[package]]
+name = "gloo-timers"
 version = "0.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a4460540da666acdb5722b2a62ac47d18f627fcfc0c728d04dc7226b3f6d40a7"
@@ -2444,7 +2761,7 @@ dependencies = [
  "futures-core",
  "futures-sink",
  "http",
- "indexmap",
+ "indexmap 2.14.2",
  "slab",
  "tokio",
  "tokio-util",
@@ -2464,6 +2781,12 @@ dependencies = [
 
 [[package]]
 name = "hashbrown"
+version = "0.12.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8a9ee70c43aaf417c914396645a0fa852624801b24ebb7ae78fe8272889ac888"
+
+[[package]]
+name = "hashbrown"
 version = "0.15.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9229cfe53dfd69f0609a49f65461bd93001ea1ef889cd5529dd176593f5338a1"
@@ -2475,11 +2798,22 @@ dependencies = [
 
 [[package]]
 name = "hashbrown"
+version = "0.16.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "841d1cc9bed7f9236f321df977030373f4a4163ae1a7dbfe1a51a2c1a51d9100"
+dependencies = [
+ "allocator-api2",
+ "equivalent",
+ "foldhash 0.2.0 (registry+https://github.com/rust-lang/crates.io-index)",
+]
+
+[[package]]
+name = "hashbrown"
 version = "0.17.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "735eaa21a6a5ffb2e84362faaeb90c05ba8e19797ca30428478cb6ea3a4921bc"
 dependencies = [
- "foldhash 0.2.0",
+ "foldhash 0.2.0 (registry+https://github.com/rust-lang/crates.io-index)",
 ]
 
 [[package]]
@@ -2634,6 +2968,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "df3b46402a9d5adb4c86a0cf463f42e19994e3ee891101b1841f30a545cb49a9"
 
 [[package]]
+name = "humantime"
+version = "2.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "15cdd26707701c53297e2fa6afb323d55fbc1d0810c3aec078ae3ef0424c3c15"
+
+[[package]]
 name = "hybrid-array"
 version = "0.4.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2659,9 +2999,23 @@ dependencies = [
  "httpdate",
  "itoa",
  "pin-project-lite",
- "smallvec",
+ "smallvec 1.16.6",
  "tokio",
  "want",
+]
+
+[[package]]
+name = "hyper-named-pipe"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fab3637d6b04a8037af8a266fdf6cf92ea957e8c53981a2bf6136572531025bf"
+dependencies = [
+ "hex",
+ "hyper",
+ "hyper-util",
+ "pin-project-lite",
+ "tokio",
+ "tower-service",
 ]
 
 [[package]]
@@ -2678,6 +3032,22 @@ dependencies = [
  "tokio-rustls",
  "tower-service",
  "webpki-roots 1.0.12",
+]
+
+[[package]]
+name = "hyper-tls"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "70206fc6890eaca9fde8a0bf71caa2ddfc9fe045ac9e5c70df101a7dbde866e0"
+dependencies = [
+ "bytes",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "native-tls",
+ "tokio",
+ "tokio-native-tls",
+ "tower-service",
 ]
 
 [[package]]
@@ -2704,6 +3074,21 @@ dependencies = [
  "tower-service",
  "tracing",
  "windows-registry",
+]
+
+[[package]]
+name = "hyperlocal"
+version = "0.9.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "986c5ce3b994526b3cd75578e62554abd09f0899d6206de48b3e96ab34ccc8c7"
+dependencies = [
+ "hex",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "pin-project-lite",
+ "tokio",
+ "tower-service",
 ]
 
 [[package]]
@@ -2744,7 +3129,7 @@ dependencies = [
  "icu_properties",
  "icu_provider",
  "serde",
- "smallvec",
+ "smallvec 1.16.6",
  "utf16_iter",
  "utf8_iter",
  "zerovec",
@@ -2837,7 +3222,7 @@ dependencies = [
  "icu_properties",
  "icu_provider",
  "serde",
- "smallvec",
+ "smallvec 1.16.6",
  "utf16_iter",
  "utf8_iter",
  "write16",
@@ -2917,7 +3302,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3b0875f23caa03898994f6ddc501886a45c7d3d62d04d2d90788d47be1b1e4de"
 dependencies = [
  "idna_adapter",
- "smallvec",
+ "smallvec 1.16.6",
  "utf8_iter",
 ]
 
@@ -2940,11 +3325,22 @@ dependencies = [
  "crossbeam-deque",
  "globset",
  "log",
- "memchr",
+ "memchr 2.8.3",
  "regex-automata",
  "same-file",
  "walkdir",
  "winapi-util",
+]
+
+[[package]]
+name = "indexmap"
+version = "1.9.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bd070e393353796e801d209ad339e89596eb4c8d430d18ede6a1cced8fafbd99"
+dependencies = [
+ "autocfg",
+ "hashbrown 0.12.3",
+ "serde",
 ]
 
 [[package]]
@@ -3015,18 +3411,43 @@ checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 
 [[package]]
 name = "jiff"
-version = "1.1.1"
+version = "0.2.46"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9d5393684dfd5427b4d4082e58d89fcbf1d7ed781ccb099fa4abd2274a77c2ec"
+checksum = "175dc66334db3b9ab9985bf8b61cfed50dc16d20964bb47f9e479adcae984a7f"
 dependencies = [
- "jiff-core",
- "jiff-static",
- "jiff-tzdb-platform",
+ "jiff-core 0.1.8",
+ "jiff-static 0.2.46",
+ "jiff-tzdb-platform 0.1.3",
  "log",
  "portable-atomic",
  "portable-atomic-util",
  "serde_core",
  "windows-link",
+]
+
+[[package]]
+name = "jiff"
+version = "1.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9d5393684dfd5427b4d4082e58d89fcbf1d7ed781ccb099fa4abd2274a77c2ec"
+dependencies = [
+ "jiff-core 1.1.1",
+ "jiff-static 1.1.1",
+ "jiff-tzdb-platform 1.0.0",
+ "log",
+ "portable-atomic",
+ "portable-atomic-util",
+ "serde_core",
+ "windows-link",
+]
+
+[[package]]
+name = "jiff-core"
+version = "0.1.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e599b80292e597019b8b3e392de3f4bea2959ddfb8c7dff60e035e9e311a2c1b"
+dependencies = [
+ "log",
 ]
 
 [[package]]
@@ -3039,16 +3460,45 @@ dependencies = [
 ]
 
 [[package]]
+name = "jiff-cron"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fa4804a5e6441082f7b8f2e840c639e489902aba5533c1e95c2fb7f0ab23d96c"
+dependencies = [
+ "jiff 0.2.46",
+ "phf 0.13.1",
+ "winnow 1.0.5",
+]
+
+[[package]]
+name = "jiff-static"
+version = "0.2.46"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c7b1af7547d47354bc438d797e3854601bde8f8d185780c5ba4ab27afa54f1ba"
+dependencies = [
+ "jiff-core 0.1.8",
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
 name = "jiff-static"
 version = "1.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b59343d353d716f83000dd6cb7aad197cdb44001e4ada78d71f93d4e57bb851b"
 dependencies = [
- "jiff-core",
+ "jiff-core 1.1.1",
  "proc-macro2",
  "quote",
  "syn 3.0.10",
 ]
+
+[[package]]
+name = "jiff-tzdb"
+version = "0.1.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0980fca2cc272465bd60e82397607ba9f33add9e48defd77923301bbd03808f2"
 
 [[package]]
 name = "jiff-tzdb"
@@ -3058,11 +3508,20 @@ checksum = "12e71a1b68a875a44a33bb7a1dd84392cb77145a3367a552a3cfe6a4f5cf3afc"
 
 [[package]]
 name = "jiff-tzdb-platform"
+version = "0.1.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "875a5a69ac2bab1a891711cf5eccbec1ce0341ea805560dcd90b7a2e925132e8"
+dependencies = [
+ "jiff-tzdb 0.1.10",
+]
+
+[[package]]
+name = "jiff-tzdb-platform"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "dc65b284afcfa8f6cf189c7274c805505314a7ab975c60e1f548bff56525420e"
 dependencies = [
- "jiff-tzdb",
+ "jiff-tzdb 1.0.0",
 ]
 
 [[package]]
@@ -3161,6 +3620,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "jsonschema"
+version = "0.42.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a44c9bb95f6ac9270bf4fd38d71c2f8704b9fe0323a293af7a5284cbd60a39b2"
+dependencies = [
+ "ahash",
+ "bytecount",
+ "data-encoding",
+ "email_address",
+ "fancy-regex",
+ "fraction",
+ "getrandom 0.3.4",
+ "idna",
+ "itoa",
+ "num-cmp",
+ "num-traits",
+ "percent-encoding",
+ "referencing",
+ "regex",
+ "regex-syntax",
+ "serde",
+ "serde_json",
+ "unicode-general-category",
+ "uuid-simd",
+]
+
+[[package]]
 name = "keyboard-types"
 version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3227,7 +3713,7 @@ version = "0.30.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2e99fb7a497b1e3339bc746195567ed8d3e24945ecd636e3619d20b9de9e9149"
 dependencies = [
- "pkg-config",
+ "pkg-config 0.3.34",
  "vcpkg",
 ]
 
@@ -3325,6 +3811,808 @@ dependencies = [
 ]
 
 [[package]]
+name = "makepad-a11y"
+version = "0.1.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+
+[[package]]
+name = "makepad-alloc-epoch"
+version = "1.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+
+[[package]]
+name = "makepad-alloc-guard"
+version = "1.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+
+[[package]]
+name = "makepad-android-state"
+version = "0.1.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-jni-sys",
+]
+
+[[package]]
+name = "makepad-app-icons"
+version = "0.1.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+
+[[package]]
+name = "makepad-apple-sys"
+version = "1.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-objc-sys",
+]
+
+[[package]]
+name = "makepad-atspi"
+version = "0.1.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-dbus-wire",
+]
+
+[[package]]
+name = "makepad-base64"
+version = "1.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+
+[[package]]
+name = "makepad-byteorder-lite"
+version = "0.1.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+
+[[package]]
+name = "makepad-civil-time"
+version = "0.1.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+
+[[package]]
+name = "makepad-core-util"
+version = "0.1.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+
+[[package]]
+name = "makepad-cpu-budget"
+version = "1.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-thread-local",
+ "relax-api",
+]
+
+[[package]]
+name = "makepad-dbus-wire"
+version = "0.1.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+
+[[package]]
+name = "makepad-derive-wasm-bridge"
+version = "1.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-micro-proc-macro",
+]
+
+[[package]]
+name = "makepad-derive-widget"
+version = "2.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-derive-widget-impl",
+ "makepad-live-id",
+ "makepad-micro-proc-macro",
+]
+
+[[package]]
+name = "makepad-derive-widget-impl"
+version = "1.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-micro-proc-macro",
+]
+
+[[package]]
+name = "makepad-draw"
+version = "2.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "fxhash",
+ "makepad-font-core",
+ "makepad-image-decode",
+ "makepad-live-id",
+ "makepad-math",
+ "makepad-platform",
+ "makepad-svg",
+ "makepad-zune-jpeg",
+ "makepad-zune-png",
+ "rustybuzz",
+ "ttf-parser",
+ "unicode-bidi 0.3.18 (git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3)",
+ "unicode-script",
+ "unicode-segmentation 1.12.0",
+]
+
+[[package]]
+name = "makepad-error-log"
+version = "1.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-micro-serde",
+]
+
+[[package]]
+name = "makepad-fast-inflate"
+version = "0.1.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+
+[[package]]
+name = "makepad-filesystem-watcher"
+version = "0.1.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-git-oid",
+ "makepad-windows-sys",
+]
+
+[[package]]
+name = "makepad-font-core"
+version = "1.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "ab_glyph_rasterizer",
+ "fxhash",
+ "makepad-shared-bytes",
+ "makepad-zune-png",
+ "rustybuzz",
+ "sdfer",
+ "ttf-parser",
+ "unicode-script",
+]
+
+[[package]]
+name = "makepad-futures"
+version = "1.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+
+[[package]]
+name = "makepad-gif"
+version = "0.1.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "weezl",
+]
+
+[[package]]
+name = "makepad-git-oid"
+version = "0.1.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+
+[[package]]
+name = "makepad-gizmo"
+version = "0.1.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-math",
+]
+
+[[package]]
+name = "makepad-gpu-trace"
+version = "1.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+
+[[package]]
+name = "makepad-hal"
+version = "1.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "fxhash",
+ "makepad-a11y",
+ "makepad-apple-sys",
+ "makepad-atspi",
+ "makepad-core-util",
+ "makepad-cpu-budget",
+ "makepad-dbus-wire",
+ "makepad-font-core",
+ "makepad-gpu-trace",
+ "makepad-jni-sys",
+ "makepad-key-code",
+ "makepad-lock-free",
+ "makepad-math",
+ "makepad-micro-serde",
+ "makepad-objc-sys",
+ "makepad-remote",
+ "makepad-studio-protocol",
+ "makepad-thread-local",
+ "makepad-vulkan",
+ "makepad-windows-sys",
+ "makepad-zune-jpeg",
+ "relax-api",
+ "wayland-client",
+ "wayland-protocols",
+]
+
+[[package]]
+name = "makepad-html"
+version = "1.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-live-id",
+]
+
+[[package]]
+name = "makepad-image-decode"
+version = "0.1.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-gif",
+ "makepad-webp",
+ "makepad-zune-bmp",
+ "makepad-zune-jpeg",
+ "makepad-zune-png",
+ "makepad-zune-qoi",
+]
+
+[[package]]
+name = "makepad-jni-sys"
+version = "0.4.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+
+[[package]]
+name = "makepad-jobs"
+version = "1.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+
+[[package]]
+name = "makepad-key-code"
+version = "0.1.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-micro-serde",
+]
+
+[[package]]
+name = "makepad-latex-math"
+version = "0.1.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "ttf-parser",
+]
+
+[[package]]
+name = "makepad-live-id"
+version = "1.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-live-id-macros",
+ "makepad-thread-local",
+ "relax-api",
+]
+
+[[package]]
+name = "makepad-live-id-macros"
+version = "1.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-live-id-macros-impl",
+]
+
+[[package]]
+name = "makepad-live-id-macros-impl"
+version = "1.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-micro-proc-macro",
+]
+
+[[package]]
+name = "makepad-live-reload-core"
+version = "0.1.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-filesystem-watcher",
+]
+
+[[package]]
+name = "makepad-lock-free"
+version = "0.1.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+
+[[package]]
+name = "makepad-math"
+version = "1.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "bytemuck",
+ "makepad-micro-serde",
+]
+
+[[package]]
+name = "makepad-micro-proc-macro"
+version = "1.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+
+[[package]]
+name = "makepad-micro-serde"
+version = "1.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-live-id",
+ "makepad-micro-serde-derive",
+]
+
+[[package]]
+name = "makepad-micro-serde-derive"
+version = "1.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-micro-proc-macro",
+ "makepad-micro-serde-derive-impl",
+]
+
+[[package]]
+name = "makepad-micro-serde-derive-impl"
+version = "1.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-micro-proc-macro",
+]
+
+[[package]]
+name = "makepad-mp4-index"
+version = "0.1.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+
+[[package]]
+name = "makepad-network"
+version = "1.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-apple-sys",
+ "makepad-base64",
+ "makepad-civil-time",
+ "makepad-core-util",
+ "makepad-error-log",
+ "makepad-live-id",
+ "makepad-micro-serde",
+ "makepad-thread-local",
+ "makepad-windows-sys",
+]
+
+[[package]]
+name = "makepad-objc-sys"
+version = "1.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+
+[[package]]
+name = "makepad-platform"
+version = "2.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "bitflags 2.10.0",
+ "foldhash 0.2.0 (git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3)",
+ "makepad-a11y",
+ "makepad-alloc-epoch",
+ "makepad-alloc-guard",
+ "makepad-android-state",
+ "makepad-apple-sys",
+ "makepad-core-util",
+ "makepad-cpu-budget",
+ "makepad-futures",
+ "makepad-gpu-trace",
+ "makepad-hal",
+ "makepad-jni-sys",
+ "makepad-key-code",
+ "makepad-live-reload-core",
+ "makepad-lock-free",
+ "makepad-micro-serde",
+ "makepad-network",
+ "makepad-objc-sys",
+ "makepad-platform-video",
+ "makepad-prof-stream",
+ "makepad-remote",
+ "makepad-script",
+ "makepad-script-census",
+ "makepad-script-std",
+ "makepad-shared-bytes",
+ "makepad-stack",
+ "makepad-studio-protocol",
+ "makepad-tsdf",
+ "makepad-tween",
+ "makepad-vulkan",
+ "makepad-wasm-bridge",
+ "makepad-web-manifest",
+ "makepad-windows-sys",
+ "makepad-zune-jpeg",
+ "makepad-zune-png",
+ "relax-attr",
+ "smallvec 1.15.1",
+]
+
+[[package]]
+name = "makepad-platform-video"
+version = "1.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-apple-sys",
+ "makepad-hal",
+ "makepad-mp4-index",
+ "makepad-objc-sys",
+ "makepad-windows-sys",
+]
+
+[[package]]
+name = "makepad-prof-stream"
+version = "1.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-gpu-trace",
+ "makepad-strict-json",
+]
+
+[[package]]
+name = "makepad-regex"
+version = "0.1.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+
+[[package]]
+name = "makepad-remote"
+version = "0.1.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-base64",
+ "makepad-core-util",
+ "makepad-network",
+ "makepad-strict-json",
+ "makepad-thread-local",
+ "makepad-toml-parser",
+ "makepad-windows-sys",
+]
+
+[[package]]
+name = "makepad-script"
+version = "1.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-error-log",
+ "makepad-html",
+ "makepad-key-code",
+ "makepad-live-id",
+ "makepad-math",
+ "makepad-regex",
+ "makepad-script-derive",
+ "makepad-shader",
+ "makepad-stack-budget",
+ "makepad-thread-local",
+ "relax-api",
+ "relax-attr",
+]
+
+[[package]]
+name = "makepad-script-census"
+version = "1.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-script",
+ "relax-api",
+]
+
+[[package]]
+name = "makepad-script-derive"
+version = "1.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-micro-proc-macro",
+ "makepad-script-derive-impl",
+]
+
+[[package]]
+name = "makepad-script-derive-impl"
+version = "1.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-micro-proc-macro",
+]
+
+[[package]]
+name = "makepad-script-std"
+version = "1.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-live-id",
+ "makepad-network",
+ "makepad-script",
+ "makepad-thread-local",
+ "relax-api",
+]
+
+[[package]]
+name = "makepad-shader"
+version = "1.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-live-id",
+ "relax-api",
+]
+
+[[package]]
+name = "makepad-shared-bytes"
+version = "1.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+
+[[package]]
+name = "makepad-stack"
+version = "1.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+
+[[package]]
+name = "makepad-stack-budget"
+version = "0.1.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+
+[[package]]
+name = "makepad-strict-json"
+version = "0.1.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+
+[[package]]
+name = "makepad-studio-protocol"
+version = "0.1.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "bitflags 2.10.0",
+ "makepad-error-log",
+ "makepad-key-code",
+ "makepad-live-id",
+ "makepad-micro-serde",
+]
+
+[[package]]
+name = "makepad-svg"
+version = "1.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-html",
+ "makepad-live-id",
+]
+
+[[package]]
+name = "makepad-thread-local"
+version = "1.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+
+[[package]]
+name = "makepad-toml-parser"
+version = "1.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+
+[[package]]
+name = "makepad-tsdf"
+version = "0.1.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-math",
+ "makepad-micro-serde",
+]
+
+[[package]]
+name = "makepad-tween"
+version = "0.1.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+
+[[package]]
+name = "makepad-vulkan"
+version = "0.1.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+
+[[package]]
+name = "makepad-wasm-bridge"
+version = "1.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-derive-wasm-bridge",
+ "makepad-live-id",
+]
+
+[[package]]
+name = "makepad-web-manifest"
+version = "0.1.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+
+[[package]]
+name = "makepad-webp"
+version = "0.2.4"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-byteorder-lite",
+]
+
+[[package]]
+name = "makepad-widgets"
+version = "2.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-widgets-catalog",
+ "makepad-widgets-collections",
+ "makepad-widgets-core",
+ "makepad-widgets-data",
+ "makepad-widgets-editors",
+ "makepad-widgets-extras",
+ "makepad-widgets-fab",
+ "makepad-widgets-hotkeys",
+ "makepad-widgets-media",
+ "makepad-widgets-menus",
+ "makepad-widgets-pickers",
+ "makepad-widgets-rich-text",
+]
+
+[[package]]
+name = "makepad-widgets-catalog"
+version = "2.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-widgets-core",
+]
+
+[[package]]
+name = "makepad-widgets-collections"
+version = "2.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-widgets-core",
+]
+
+[[package]]
+name = "makepad-widgets-core"
+version = "2.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-app-icons",
+ "makepad-derive-widget",
+ "makepad-draw",
+ "makepad-jobs",
+ "makepad-remote",
+ "makepad-stack-budget",
+ "makepad-tween",
+ "ttf-parser",
+ "unicode-segmentation 1.12.0",
+]
+
+[[package]]
+name = "makepad-widgets-data"
+version = "2.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-widgets-core",
+]
+
+[[package]]
+name = "makepad-widgets-editors"
+version = "2.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-gizmo",
+ "makepad-widgets-core",
+]
+
+[[package]]
+name = "makepad-widgets-extras"
+version = "2.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-widgets-core",
+]
+
+[[package]]
+name = "makepad-widgets-fab"
+version = "2.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-widgets-core",
+]
+
+[[package]]
+name = "makepad-widgets-hotkeys"
+version = "2.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-widgets-core",
+]
+
+[[package]]
+name = "makepad-widgets-media"
+version = "2.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-widgets-core",
+]
+
+[[package]]
+name = "makepad-widgets-menus"
+version = "2.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-widgets-core",
+]
+
+[[package]]
+name = "makepad-widgets-pickers"
+version = "2.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-widgets-core",
+]
+
+[[package]]
+name = "makepad-widgets-rich-text"
+version = "2.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-base64",
+ "makepad-core-util",
+ "makepad-html",
+ "makepad-latex-math",
+ "makepad-widgets-core",
+ "pulldown-cmark",
+ "unicode-segmentation 1.12.0",
+]
+
+[[package]]
+name = "makepad-windows-sys"
+version = "0.1.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+
+[[package]]
+name = "makepad-zune-bmp"
+version = "0.5.2"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-error-log",
+ "makepad-zune-core",
+]
+
+[[package]]
+name = "makepad-zune-core"
+version = "0.5.1"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+
+[[package]]
+name = "makepad-zune-inflate"
+version = "0.2.54"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "simd-adler32 0.3.9",
+]
+
+[[package]]
+name = "makepad-zune-jpeg"
+version = "0.5.15"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-zune-core",
+]
+
+[[package]]
+name = "makepad-zune-png"
+version = "0.5.2"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-fast-inflate",
+ "makepad-zune-core",
+ "makepad-zune-inflate",
+]
+
+[[package]]
+name = "makepad-zune-qoi"
+version = "0.5.2"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-zune-core",
+]
+
+[[package]]
 name = "manganis"
 version = "0.7.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3395,6 +4683,11 @@ dependencies = [
 
 [[package]]
 name = "memchr"
+version = "2.7.6"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+
+[[package]]
+name = "memchr"
 version = "2.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
@@ -3430,7 +4723,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f7c44f8e672c00fe5308fa235f821cb4198414e1c77935c1ab6948d3fd78550e"
 dependencies = [
  "mime",
- "unicase",
+ "unicase 2.10.0",
 ]
 
 [[package]]
@@ -3440,7 +4733,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b63fbc4a50860e98e7b2aa7804ded1db5cbc3aff9193adaff57a6931bf7c4b4c"
 dependencies = [
  "adler2",
- "simd-adler32",
+ "simd-adler32 0.3.10",
 ]
 
 [[package]]
@@ -3465,7 +4758,7 @@ dependencies = [
  "futures-util",
  "http",
  "httparse",
- "memchr",
+ "memchr 2.8.3",
  "mime",
  "spin",
  "version_check",
@@ -3495,6 +4788,23 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "native-tls"
+version = "0.2.18"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "465500e14ea162429d264d44189adc38b199b62b1c21eea9f69e4b73cb03bbf2"
+dependencies = [
+ "libc",
+ "log",
+ "openssl",
+ "openssl-probe",
+ "openssl-sys",
+ "schannel",
+ "security-framework",
+ "security-framework-sys",
+ "tempfile",
 ]
 
 [[package]]
@@ -3528,6 +4838,41 @@ dependencies = [
 ]
 
 [[package]]
+name = "nix"
+version = "0.30.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "74523f3a35e05aba87a1d978330aef40f67b0304ac79c1c00b294c9830543db6"
+dependencies = [
+ "bitflags 2.13.2",
+ "cfg-if",
+ "cfg_aliases",
+ "libc",
+]
+
+[[package]]
+name = "nu-ansi-term"
+version = "0.50.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7957b9740744892f114936ab4a57b3f487491bbeafaf8083688b16841a4240e5"
+dependencies = [
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "num"
+version = "0.4.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "35bd024e8b2ff75562e5f34e7f4905839deb4b22955ef5e73d2fea1b9813cb23"
+dependencies = [
+ "num-bigint",
+ "num-complex",
+ "num-integer",
+ "num-iter",
+ "num-rational",
+ "num-traits",
+]
+
+[[package]]
 name = "num-bigint"
 version = "0.4.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3549,8 +4894,23 @@ dependencies = [
  "num-iter",
  "num-traits",
  "rand 0.8.8",
- "smallvec",
+ "smallvec 1.16.6",
  "zeroize",
+]
+
+[[package]]
+name = "num-cmp"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "63335b2e2c34fae2fb0aa2cecfd9f0832a1e24b3b32ecec612c3426d46dc8aaa"
+
+[[package]]
+name = "num-complex"
+version = "0.4.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "73f88a1307638156682bada9d7604135552957b7818057dcef22705b4d509495"
+dependencies = [
+ "num-traits",
 ]
 
 [[package]]
@@ -3574,6 +4934,17 @@ version = "0.1.46"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c92800bd69a1eac91786bcfe9da64a897eb72911b8dc3095decbd07429e8048b"
 dependencies = [
+ "num-integer",
+ "num-traits",
+]
+
+[[package]]
+name = "num-rational"
+version = "0.4.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f83d14da390562dca69fc84082e73e548e1ad308d24accdedd2720017cb37824"
+dependencies = [
+ "num-bigint",
  "num-integer",
  "num-traits",
 ]
@@ -3631,7 +5002,7 @@ version = "0.40.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "dd229a0361b9d0d4396176e02d65897f487eebeab7caa6d443855ee152ca0b9c"
 dependencies = [
- "memchr",
+ "memchr 2.8.3",
 ]
 
 [[package]]
@@ -3653,10 +5024,47 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c08d65885ee38876c4f86fa503fb49d7b507c2b62552df7c70b2fce627e06381"
 
 [[package]]
+name = "openssl"
+version = "0.10.83"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5afbb421262f92493420c49d81f59a59357241666f42859ed77403785685df51"
+dependencies = [
+ "bitflags 2.13.2",
+ "cfg-if",
+ "foreign-types",
+ "libc",
+ "openssl-macros",
+ "openssl-sys",
+]
+
+[[package]]
+name = "openssl-macros"
+version = "0.1.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "69b95b14a57dba1226deefbd9a1199f14bd1e8fbe47f87166ce2af627c8f7842"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+]
+
+[[package]]
 name = "openssl-probe"
 version = "0.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7e036b411754132fd6b74e94b74e9a13c5cf606fa93d1885c35860d3060820b1"
+
+[[package]]
+name = "openssl-sys"
+version = "0.9.119"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "22848cd05d6e4ca75458b03a9723dfec6c9d8827032e53a0d1dc32f2a6e06608"
+dependencies = [
+ "cc",
+ "libc",
+ "pkg-config 0.3.34",
+ "vcpkg",
+]
 
 [[package]]
 name = "ordered-float"
@@ -3684,8 +5092,14 @@ version = "2.0.0-rc.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c41d7757331aef2d04b9cb09b45583a59217628beaf91895b7e76187b6e8c088"
 dependencies = [
- "pkg-config",
+ "pkg-config 0.3.34",
 ]
+
+[[package]]
+name = "outref"
+version = "0.5.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1a80800c0488c3a21695ea981a54918fbb37abf04f4d0720c453632255e2ff0e"
 
 [[package]]
 name = "parking"
@@ -3712,7 +5126,7 @@ dependencies = [
  "cfg-if",
  "libc",
  "redox_syscall 0.5.18",
- "smallvec",
+ "smallvec 1.16.6",
  "windows-link",
 ]
 
@@ -3739,7 +5153,7 @@ checksum = "8701b58ea97060d5e5b155d383a69952a60943f0e6dfe30b04c287beb0b27455"
 dependencies = [
  "fixedbitset",
  "hashbrown 0.15.5",
- "indexmap",
+ "indexmap 2.14.2",
 ]
 
 [[package]]
@@ -3748,7 +5162,41 @@ version = "0.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "913273894cec178f401a31ec4b656318d95473527be05c0752cc41cdc32be8b7"
 dependencies = [
- "phf_shared",
+ "phf_shared 0.12.1",
+]
+
+[[package]]
+name = "phf"
+version = "0.13.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c1562dc717473dbaa4c1f85a36410e03c047b2e7df7f45ee938fbef64ae7fadf"
+dependencies = [
+ "phf_macros",
+ "phf_shared 0.13.1",
+ "serde",
+]
+
+[[package]]
+name = "phf_generator"
+version = "0.13.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "135ace3a761e564ec88c03a77317a7c6b80bb7f7135ef2544dbe054243b89737"
+dependencies = [
+ "fastrand",
+ "phf_shared 0.13.1",
+]
+
+[[package]]
+name = "phf_macros"
+version = "0.13.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "812f032b54b1e759ccd5f8b6677695d5268c588701effba24601f6932f8269ef"
+dependencies = [
+ "phf_generator",
+ "phf_shared 0.13.1",
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
 ]
 
 [[package]]
@@ -3756,6 +5204,15 @@ name = "phf_shared"
 version = "0.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "06005508882fb681fd97892ecff4b7fd0fee13ef1aa569f8695dae7ab9099981"
+dependencies = [
+ "siphasher",
+]
+
+[[package]]
+name = "phf_shared"
+version = "0.13.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e57fef6bc5981e38c2ce2d63bfa546861309f875b8a75f092d1d54ae2d64f266"
 dependencies = [
  "siphasher",
 ]
@@ -3806,6 +5263,11 @@ dependencies = [
  "der",
  "spki",
 ]
+
+[[package]]
+name = "pkg-config"
+version = "0.3.32"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
 
 [[package]]
 name = "pkg-config"
@@ -3921,7 +5383,7 @@ version = "3.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e67ba7e9b2b56446f1d419b1d807906278ffa1a658a8a5d8a39dcb1f5a78614f"
 dependencies = [
- "toml_edit",
+ "toml_edit 0.25.22+spec-1.1.0",
 ]
 
 [[package]]
@@ -3974,8 +5436,8 @@ version = "1.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b8530004ccb15eae51c7e40009fbe317f341f804db54dc033eec1c50be28cfa0"
 dependencies = [
- "bit-set",
- "bit-vec",
+ "bit-set 0.11.1",
+ "bit-vec 0.10.2",
  "bitflags 2.13.2",
  "chacha20",
  "core_detect",
@@ -4032,6 +5494,16 @@ checksum = "6f42ea446cab60335f76979ec15e12619a2165b5ae2c12166bef27d283a9fadf"
 dependencies = [
  "idna",
  "psl-types",
+]
+
+[[package]]
+name = "pulldown-cmark"
+version = "0.12.2"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "bitflags 2.10.0",
+ "memchr 2.7.6",
+ "unicase 2.9.0",
 ]
 
 [[package]]
@@ -4296,13 +5768,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "referencing"
+version = "0.42.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "97d4124f489451bb67c59d67fa16f3ae9b5690b290406a7538e38458632666df"
+dependencies = [
+ "ahash",
+ "fluent-uri",
+ "getrandom 0.3.4",
+ "hashbrown 0.16.1",
+ "parking_lot",
+ "percent-encoding",
+ "serde_json",
+]
+
+[[package]]
 name = "regex"
 version = "1.13.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9807af0e638c12e753aa1b4e601791bf2a8f71274023c8bbeec12fc149950857"
 dependencies = [
  "aho-corasick",
- "memchr",
+ "memchr 2.8.3",
  "regex-automata",
  "regex-syntax",
 ]
@@ -4314,7 +5801,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "41d60ef07df457506a0a1a2073112eb4aae5733dbd2813c3da77d1b0fd441158"
 dependencies = [
  "aho-corasick",
- "memchr",
+ "memchr 2.8.3",
  "regex-syntax",
 ]
 
@@ -4323,6 +5810,45 @@ name = "regex-syntax"
 version = "0.8.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
+
+[[package]]
+name = "relax-api"
+version = "1.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-thread-local",
+ "relax-api-macro",
+ "relax-api-phase",
+]
+
+[[package]]
+name = "relax-api-macro"
+version = "1.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "relax-api-macro-impl",
+]
+
+[[package]]
+name = "relax-api-macro-impl"
+version = "1.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-micro-proc-macro",
+]
+
+[[package]]
+name = "relax-api-phase"
+version = "1.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-thread-local",
+]
+
+[[package]]
+name = "relax-attr"
+version = "1.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
 
 [[package]]
 name = "rend"
@@ -4405,11 +5931,13 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-rustls",
+ "hyper-tls",
  "hyper-util",
  "js-sys",
  "log",
  "mime",
  "mime_guess",
+ "native-tls",
  "percent-encoding",
  "pin-project-lite",
  "quinn",
@@ -4418,8 +5946,10 @@ dependencies = [
  "rustls-platform-verifier",
  "serde",
  "serde_json",
+ "serde_urlencoded",
  "sync_wrapper",
  "tokio",
+ "tokio-native-tls",
  "tokio-rustls",
  "tokio-util",
  "tower",
@@ -4430,6 +5960,21 @@ dependencies = [
  "wasm-bindgen-futures",
  "wasm-streams 0.5.0",
  "web-sys",
+]
+
+[[package]]
+name = "reqwest-middleware"
+version = "0.5.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "07bc3f1384cffa4f274dad2d4ddd73aed32fed8f786d96c6be8aa4e5fd3c3b58"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "http",
+ "reqwest 0.13.5",
+ "serde",
+ "thiserror 2.0.21",
+ "tower-service",
 ]
 
 [[package]]
@@ -4446,13 +5991,13 @@ dependencies = [
  "glob",
  "http",
  "httpdate",
- "indexmap",
+ "indexmap 2.14.2",
  "mime",
  "mime_guess",
  "ordered-float",
  "rig-http",
  "rig-reqwest",
- "schemars",
+ "schemars 1.2.3",
  "serde",
  "serde_json",
  "serde_path_to_error",
@@ -4487,7 +6032,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0a29509f0a89f4f865ecaee6296c8ff48fc39ff23ad0769515f95ea65ca0bb7e"
 dependencies = [
  "base64 0.23.1",
- "memchr",
+ "memchr 2.8.3",
  "rig-core",
  "serde",
  "serde_json",
@@ -4534,7 +6079,7 @@ dependencies = [
  "bytecheck",
  "bytes",
  "hashbrown 0.17.2",
- "indexmap",
+ "indexmap 2.14.2",
  "munge",
  "ptr_meta",
  "rancor",
@@ -4710,6 +6255,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "rustybuzz"
+version = "0.18.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "bitflags 2.10.0",
+ "bytemuck",
+ "makepad-error-log",
+ "smallvec 1.15.1",
+ "ttf-parser",
+ "unicode-bidi-mirroring",
+ "unicode-ccc",
+ "unicode-properties 0.1.4",
+ "unicode-script",
+]
+
+[[package]]
 name = "ryu"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4728,6 +6289,112 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "93fc1dc3aaa9bfed95e02e6eadabb4baf7e3078b0bd1b4d7b6b0b68378900502"
 dependencies = [
  "winapi-util",
+]
+
+[[package]]
+name = "sandbox-driver"
+version = "0.1.0"
+source = "git+https://github.com/lithoscomputer/sandbox-driver?rev=2eb27bb8fd9bfbfb5f49bce8be419fe0eb1aa2c7#2eb27bb8fd9bfbfb5f49bce8be419fe0eb1aa2c7"
+dependencies = [
+ "async-trait",
+ "futures-util",
+ "globset",
+ "humantime",
+ "jsonschema",
+ "rand 0.10.4",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "toml 0.8.23",
+ "tracing",
+]
+
+[[package]]
+name = "sandbox-driver-daytona"
+version = "0.1.0"
+source = "git+https://github.com/lithoscomputer/sandbox-driver?rev=2eb27bb8fd9bfbfb5f49bce8be419fe0eb1aa2c7#2eb27bb8fd9bfbfb5f49bce8be419fe0eb1aa2c7"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "base64 0.22.1",
+ "daytona-api-client",
+ "daytona-sdk",
+ "futures-util",
+ "hmac 0.12.1",
+ "rand 0.10.4",
+ "reqwest 0.13.5",
+ "sandbox-driver",
+ "sandbox-driver-daytona-config",
+ "sandbox-driver-docker",
+ "sandbox-driver-docker-config",
+ "sandbox-driver-protocol",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "sandbox-driver-daytona-config"
+version = "0.1.0"
+source = "git+https://github.com/lithoscomputer/sandbox-driver?rev=2eb27bb8fd9bfbfb5f49bce8be419fe0eb1aa2c7#2eb27bb8fd9bfbfb5f49bce8be419fe0eb1aa2c7"
+dependencies = [
+ "sandbox-driver-docker-config",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "sandbox-driver-docker"
+version = "0.1.0"
+source = "git+https://github.com/lithoscomputer/sandbox-driver?rev=2eb27bb8fd9bfbfb5f49bce8be419fe0eb1aa2c7#2eb27bb8fd9bfbfb5f49bce8be419fe0eb1aa2c7"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "bollard",
+ "futures-util",
+ "sandbox-driver",
+ "sandbox-driver-docker-config",
+ "sandbox-driver-protocol",
+ "serde",
+ "serde_json",
+ "tar",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "sandbox-driver-docker-config"
+version = "0.1.0"
+source = "git+https://github.com/lithoscomputer/sandbox-driver?rev=2eb27bb8fd9bfbfb5f49bce8be419fe0eb1aa2c7#2eb27bb8fd9bfbfb5f49bce8be419fe0eb1aa2c7"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "sandbox-driver-protocol"
+version = "0.1.0"
+source = "git+https://github.com/lithoscomputer/sandbox-driver?rev=2eb27bb8fd9bfbfb5f49bce8be419fe0eb1aa2c7#2eb27bb8fd9bfbfb5f49bce8be419fe0eb1aa2c7"
+dependencies = [
+ "async-trait",
+ "base64 0.22.1",
+ "nix",
+ "rand 0.10.4",
+ "sandbox-driver",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tokio",
+ "tokio-util",
+ "tracing",
 ]
 
 [[package]]
@@ -4769,7 +6436,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "chrono",
- "indexmap",
+ "indexmap 2.14.2",
  "petgraph",
  "regex",
  "ryu-js",
@@ -4827,6 +6494,37 @@ dependencies = [
 ]
 
 [[package]]
+name = "scarlett-ma18-schedules"
+version = "0.1.0"
+dependencies = [
+ "async-stream",
+ "async-trait",
+ "axum",
+ "form_urlencoded",
+ "futures-util",
+ "http-body-util",
+ "jiff 0.2.46",
+ "jiff-cron",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-stream",
+ "tower",
+ "uuid",
+]
+
+[[package]]
+name = "scarlett-native"
+version = "0.1.0"
+dependencies = [
+ "makepad-widgets",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "scarlett-parity"
 version = "0.1.0"
 dependencies = [
@@ -4844,7 +6542,6 @@ dependencies = [
  "anyhow",
  "axum",
  "backon",
- "base64 0.23.1",
  "bigdecimal",
  "bytes",
  "chrono",
@@ -4854,12 +6551,10 @@ dependencies = [
  "httpdate",
  "hyper",
  "hyper-util",
- "memchr",
  "parking_lot",
  "prometheus-client",
- "regex",
  "reqwest 0.13.5",
- "scrubber",
+ "scarlett-scrub",
  "serde",
  "serde_json",
  "sonic-rs",
@@ -4895,7 +6590,8 @@ dependencies = [
  "icu_locale",
  "icu_provider",
  "icu_provider_blob",
- "indexmap",
+ "indexmap 2.14.2",
+ "jiff 1.1.1",
  "log",
  "ort",
  "ort-sys",
@@ -4913,7 +6609,9 @@ dependencies = [
  "saphyr",
  "scarlett-build-assets",
  "scarlett-core",
+ "scarlett-durable",
  "scarlett-flow",
+ "scarlett-scrub",
  "scarlett-types",
  "serde",
  "serde_json",
@@ -4921,7 +6619,7 @@ dependencies = [
  "sha2 0.10.9",
  "sha2 0.11.3",
  "sqlx",
- "strum",
+ "strum 0.28.0",
  "tar",
  "tempfile",
  "thiserror 2.0.21",
@@ -4929,11 +6627,29 @@ dependencies = [
  "tokio-util",
  "tower",
  "tracing",
+ "ulid",
  "unicode-normalization-alignments",
  "unicode_categories",
  "url",
  "uuid",
  "xxhash-rust",
+]
+
+[[package]]
+name = "scarlett-scrub"
+version = "0.1.0"
+dependencies = [
+ "ai-deals-core",
+ "anyhow",
+ "axum",
+ "base64 0.23.1",
+ "bytes",
+ "memchr 2.8.3",
+ "regex",
+ "scrubber",
+ "serde",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]
@@ -4943,16 +6659,25 @@ dependencies = [
  "aes-gcm",
  "anyhow",
  "assert_cmd",
+ "async-trait",
+ "async_zip",
  "axum",
  "base64 0.22.1",
  "blake3",
+ "bytes",
  "chrono",
  "chrono-tz",
+ "cookie",
+ "croner",
  "flate2",
  "form_urlencoded",
+ "futures-executor",
  "futures-util",
  "gitlab",
  "globset",
+ "hex",
+ "hkdf",
+ "hmac 0.12.1",
  "http-body-util",
  "hyper",
  "hyper-util",
@@ -4960,7 +6685,9 @@ dependencies = [
  "icu_collator",
  "icu_locale",
  "ignore",
- "indexmap",
+ "indexmap 2.14.2",
+ "ipnet",
+ "jiff 1.1.1",
  "multer",
  "quote",
  "regex",
@@ -4970,27 +6697,38 @@ dependencies = [
  "ring",
  "rustix",
  "ryu-js",
+ "sandbox-driver",
+ "sandbox-driver-daytona",
+ "sandbox-driver-docker",
  "saphyr",
  "saphyr-parser",
  "scarlett-build-assets",
  "scarlett-core",
+ "scarlett-flow",
+ "scarlett-ma18-schedules",
  "scarlett-router",
  "scarlett-runtime",
+ "scarlett-scrub",
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "sqlparser",
  "sqlx",
+ "subtle",
  "syn 2.0.119",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "tokio-rustls",
- "tokio-tungstenite",
+ "tokio-stream",
+ "tokio-tungstenite 0.29.0",
  "tokio-util",
- "toml",
+ "toml 1.2.3+spec-1.1.0",
+ "toml_edit 0.25.22+spec-1.1.0",
  "tower",
  "tracing",
  "tracing-subscriber",
+ "ulid",
  "url",
  "uuid",
 ]
@@ -5000,12 +6738,12 @@ name = "scarlett-types"
 version = "0.1.0"
 dependencies = [
  "bon",
- "jiff",
+ "jiff 1.1.1",
  "proptest",
- "schemars",
+ "schemars 1.2.3",
  "serde",
  "serde_json",
- "strum",
+ "strum 0.28.0",
  "thiserror 2.0.21",
 ]
 
@@ -5013,15 +6751,26 @@ dependencies = [
 name = "scarlett-web"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
+ "chrono",
  "dioxus",
+ "dioxus-ssr",
+ "dioxus-web",
+ "form_urlencoded",
  "futures",
  "gloo-net",
+ "gloo-timers 0.4.1",
+ "indexmap 2.14.2",
+ "jiff 1.1.1",
  "js-sys",
  "percent-encoding",
  "scarlett-core",
+ "scarlett-flow",
  "serde",
  "serde_json",
+ "tokio",
  "tracing",
+ "vt100",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
@@ -5032,6 +6781,18 @@ name = "schannel"
 version = "0.1.31"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9d6a5ee0111f29595ffb95fc780133e0761a4482075b081b45b35a75aa526078"
+
+[[package]]
+name = "schemars"
+version = "0.9.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4cd191f9397d57d581cddd31014772520aa448f65ef991055d7f61582c65165f"
+dependencies = [
+ "dyn-clone",
+ "ref-cast",
+ "serde",
+ "serde_json",
+]
 
 [[package]]
 name = "schemars"
@@ -5065,6 +6826,11 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e1cf6437eb19a8f4a6cc0f7dca544973b0b78843adbfeb3683d1a94a0024a294"
 
 [[package]]
+name = "scoped-tls"
+version = "1.0.1"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+
+[[package]]
 name = "scopeguard"
 version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5077,12 +6843,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a10c099722397b8a6d9002fe19ac0e247690d3ccb39d37f622285068cdf67680"
 dependencies = [
  "aho-corasick",
- "memchr",
+ "memchr 2.8.3",
  "regex",
  "serde_json",
  "unicode-normalization",
  "zeroize",
 ]
+
+[[package]]
+name = "sdfer"
+version = "0.2.1"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
 
 [[package]]
 name = "security-framework"
@@ -5180,10 +6951,10 @@ version = "1.0.157"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
 dependencies = [
- "foldhash 0.2.0",
- "indexmap",
+ "foldhash 0.2.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "indexmap 2.14.2",
  "itoa",
- "memchr",
+ "memchr 2.8.3",
  "serde",
  "serde_core",
  "zmij",
@@ -5212,6 +6983,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "serde_repr"
+version = "0.1.21"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8d3b1629de253c70a0508c3899572da79ca359fdab27c7920ff00406df418906"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+]
+
+[[package]]
+name = "serde_spanned"
+version = "0.6.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bf41e0cfaf7226dca15e8197172c295a782857fcb97fad1808a166870dee75a3"
+dependencies = [
+ "serde",
+]
+
+[[package]]
 name = "serde_spanned"
 version = "1.1.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5230,6 +7021,40 @@ dependencies = [
  "itoa",
  "ryu",
  "serde",
+]
+
+[[package]]
+name = "serde_with"
+version = "3.25.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "56cb1ca7c93ae63d6439b5250f6b6b040f7e121f32e5dd2f5d523dd4149b3204"
+dependencies = [
+ "base64 0.23.1",
+ "bs58",
+ "chrono",
+ "hex",
+ "indexmap 1.9.3",
+ "indexmap 2.14.2",
+ "jiff 0.2.46",
+ "jiff 1.1.1",
+ "schemars 0.9.0",
+ "schemars 1.2.3",
+ "serde_core",
+ "serde_json",
+ "serde_with_macros",
+ "time",
+]
+
+[[package]]
+name = "serde_with_macros"
+version = "3.25.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cff15a7c864bbec77d9586ca6822bc7c369bdf19e9243134a62b0b51ce26b31f"
+dependencies = [
+ "darling 0.24.1",
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
 ]
 
 [[package]]
@@ -5302,6 +7127,11 @@ dependencies = [
 
 [[package]]
 name = "simd-adler32"
+version = "0.3.9"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+
+[[package]]
+name = "simd-adler32"
 version = "0.3.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3a219298ac11a56ea9a6d2120044824d6f01aeb034955e7af7bc16858527deea"
@@ -5371,6 +7201,11 @@ dependencies = [
  "serde",
  "version_check",
 ]
+
+[[package]]
+name = "smallvec"
+version = "1.15.1"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
 
 [[package]]
 name = "smallvec"
@@ -5450,6 +7285,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "sqlparser"
+version = "0.61.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dbf5ea8d4d7c808e1af1cbabebca9a2abe603bcefc22294c5b95018d53200cb7"
+dependencies = [
+ "log",
+]
+
+[[package]]
 name = "sqlx"
 version = "0.8.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5481,16 +7325,16 @@ dependencies = [
  "futures-util",
  "hashbrown 0.15.5",
  "hashlink 0.10.0",
- "indexmap",
+ "indexmap 2.14.2",
  "log",
- "memchr",
+ "memchr 2.8.3",
  "once_cell",
  "percent-encoding",
  "rustls",
  "serde",
  "serde_json",
  "sha2 0.10.9",
- "smallvec",
+ "smallvec 1.16.6",
  "thiserror 2.0.21",
  "tokio",
  "tokio-stream",
@@ -5547,7 +7391,7 @@ dependencies = [
  "atoi",
  "base64 0.22.1",
  "bitflags 2.13.2",
- "byteorder",
+ "byteorder 1.5.1",
  "bytes",
  "chrono",
  "crc",
@@ -5565,7 +7409,7 @@ dependencies = [
  "itoa",
  "log",
  "md-5",
- "memchr",
+ "memchr 2.8.3",
  "once_cell",
  "percent-encoding",
  "rand 0.8.8",
@@ -5573,7 +7417,7 @@ dependencies = [
  "serde",
  "sha1",
  "sha2 0.10.9",
- "smallvec",
+ "smallvec 1.16.6",
  "sqlx-core",
  "stringprep",
  "thiserror 2.0.21",
@@ -5591,7 +7435,7 @@ dependencies = [
  "atoi",
  "base64 0.22.1",
  "bitflags 2.13.2",
- "byteorder",
+ "byteorder 1.5.1",
  "chrono",
  "crc",
  "dotenvy",
@@ -5606,13 +7450,13 @@ dependencies = [
  "itoa",
  "log",
  "md-5",
- "memchr",
+ "memchr 2.8.3",
  "once_cell",
  "rand 0.8.8",
  "serde",
  "serde_json",
  "sha2 0.10.9",
- "smallvec",
+ "smallvec 1.16.6",
  "sqlx-core",
  "stringprep",
  "thiserror 2.0.21",
@@ -5659,9 +7503,9 @@ version = "0.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7b4df3d392d81bd458a8a621b8bffbd2302a12ffe288a9d931670948749463b1"
 dependencies = [
- "unicode-bidi",
+ "unicode-bidi 0.3.18 (registry+https://github.com/rust-lang/crates.io-index)",
  "unicode-normalization",
- "unicode-properties",
+ "unicode-properties 0.1.5",
 ]
 
 [[package]]
@@ -5672,11 +7516,32 @@ checksum = "7da8b5736845d9f2fcb837ea5d9e2628564b3b043a70948a3f0b778838c5fb4f"
 
 [[package]]
 name = "strum"
+version = "0.27.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "af23d6f6c1a224baef9d3f61e287d2761385a5b88fdab4eb4c6f11aeb54c4bcf"
+dependencies = [
+ "strum_macros 0.27.2",
+]
+
+[[package]]
+name = "strum"
 version = "0.28.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9628de9b8791db39ceda2b119bbe13134770b56c138ec1d3af810d045c04f9bd"
 dependencies = [
- "strum_macros",
+ "strum_macros 0.28.0",
+]
+
+[[package]]
+name = "strum_macros"
+version = "0.27.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7695ce3845ea4b33927c055a39dc438a45b059f7c1b3d91d38d10355fb8cbca7"
+dependencies = [
+ "heck 0.5.0",
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
 ]
 
 [[package]]
@@ -5807,6 +7672,7 @@ checksum = "371538b942cd836601a670383ddda29bd103594ebfeec5b0aa66e3de8365287c"
 dependencies = [
  "filetime",
  "libc",
+ "xattr",
 ]
 
 [[package]]
@@ -5953,6 +7819,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "tokio-native-tls"
+version = "0.3.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bbae76ab933c85776efabc971569dd6119c580d8f5d448769dec1764bf796ef2"
+dependencies = [
+ "native-tls",
+ "tokio",
+]
+
+[[package]]
 name = "tokio-rustls"
 version = "0.26.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5971,6 +7847,22 @@ dependencies = [
  "futures-core",
  "pin-project-lite",
  "tokio",
+]
+
+[[package]]
+name = "tokio-tungstenite"
+version = "0.26.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7a9daff607c6d2bf6c16fd681ccb7eecc83e4e2cdc1ca067ffaadfca5de7f084"
+dependencies = [
+ "futures-util",
+ "log",
+ "rustls",
+ "rustls-pki-types",
+ "tokio",
+ "tokio-rustls",
+ "tungstenite 0.26.2",
+ "webpki-roots 0.26.11",
 ]
 
 [[package]]
@@ -6003,17 +7895,38 @@ dependencies = [
 
 [[package]]
 name = "toml"
+version = "0.8.23"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dc1beb996b9d83529a9e75c17a1686767d148d70663143c7854d8b4a09ced362"
+dependencies = [
+ "serde",
+ "serde_spanned 0.6.9",
+ "toml_datetime 0.6.11",
+ "toml_edit 0.22.27",
+]
+
+[[package]]
+name = "toml"
 version = "1.2.3+spec-1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "26b1f26e9485c1fa43ee89fe76e9f3fb9e2e52bb227f8594b4d687496b83d073"
 dependencies = [
- "indexmap",
+ "indexmap 2.14.2",
  "serde_core",
- "serde_spanned",
- "toml_datetime",
+ "serde_spanned 1.1.3",
+ "toml_datetime 1.1.3+spec-1.1.0",
  "toml_parser",
  "toml_writer",
  "winnow 1.0.5",
+]
+
+[[package]]
+name = "toml_datetime"
+version = "0.6.11"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "22cddaf88f4fbc13c51aebbf5f8eceb5c7c5a9da2ac40a13519eb5b0a0e8f11c"
+dependencies = [
+ "serde",
 ]
 
 [[package]]
@@ -6027,13 +7940,28 @@ dependencies = [
 
 [[package]]
 name = "toml_edit"
+version = "0.22.27"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "41fe8c660ae4257887cf66394862d21dbca4a6ddd26f04a3560410406a2f819a"
+dependencies = [
+ "indexmap 2.14.2",
+ "serde",
+ "serde_spanned 0.6.9",
+ "toml_datetime 0.6.11",
+ "toml_write",
+ "winnow 0.7.15",
+]
+
+[[package]]
+name = "toml_edit"
 version = "0.25.22+spec-1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6b9e2f174230a9e221833335599d494f42b5888d57ba05bad4ea1eea52708a79"
 dependencies = [
- "indexmap",
- "toml_datetime",
+ "indexmap 2.14.2",
+ "toml_datetime 1.1.3+spec-1.1.0",
  "toml_parser",
+ "toml_writer",
  "winnow 1.0.5",
 ]
 
@@ -6045,6 +7973,12 @@ checksum = "0bb28d6e049a9766c3bd91a8326e6179f5b132dec87906bb97018ef7a2f3431a"
 dependencies = [
  "winnow 1.0.5",
 ]
+
+[[package]]
+name = "toml_write"
+version = "0.1.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5d99f8c9a7727884afe522e9bd5edbfc91a3312b36a77b5fb8926e4c31a41801"
 
 [[package]]
 name = "toml_writer"
@@ -6133,21 +8067,36 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "db97caf9d906fbde555dd62fa95ddba9eecfd14cb388e4f491a66d74cd5fb79a"
 dependencies = [
  "once_cell",
+ "valuable",
+]
+
+[[package]]
+name = "tracing-log"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ee855f1f400bd0e5c02d150ae5de3840039a3f54b025156404e34c23c03f47c3"
+dependencies = [
+ "log",
+ "once_cell",
+ "tracing-core",
 ]
 
 [[package]]
 name = "tracing-subscriber"
-version = "0.3.24"
+version = "0.3.20"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9e98ad6ef3fc67ef03a0d0907ced80cb96de58862a9bcca4cb7b97405178c213"
+checksum = "2054a14f5307d601f88daf0553e1cbf472acc4f2c51afab632431cdcd72124d5"
 dependencies = [
  "matchers",
+ "nu-ansi-term",
  "once_cell",
  "regex-automata",
  "sharded-slab",
+ "smallvec 1.16.6",
  "thread_local",
  "tracing",
  "tracing-core",
+ "tracing-log",
 ]
 
 [[package]]
@@ -6155,6 +8104,30 @@ name = "try-lock"
 version = "0.2.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e421abadd41a4225275504ea4d6566923418b7f05506fbc9c0fe86ba7396114b"
+
+[[package]]
+name = "ttf-parser"
+version = "0.24.1"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+
+[[package]]
+name = "tungstenite"
+version = "0.26.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4793cb5e56680ecbb1d843515b23b6de9a75eb04b66643e256a396d43be33c13"
+dependencies = [
+ "bytes",
+ "data-encoding",
+ "http",
+ "httparse",
+ "log",
+ "rand 0.9.5",
+ "rustls",
+ "rustls-pki-types",
+ "sha1",
+ "thiserror 2.0.21",
+ "utf-8",
+]
 
 [[package]]
 name = "tungstenite"
@@ -6213,10 +8186,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0061c28f1469e94771bb8aa626ce6b29265c2fb5034115046a170b0cba2e33d2"
 dependencies = [
  "bytes",
- "indexmap",
+ "indexmap 2.14.2",
  "rand 0.9.5",
  "rand_distr",
- "scoped-tls",
+ "scoped-tls 1.0.1 (registry+https://github.com/rust-lang/crates.io-index)",
  "tokio",
  "tracing",
 ]
@@ -6228,10 +8201,26 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
 
 [[package]]
+name = "ulid"
+version = "1.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "470dbf6591da1b39d43c14523b2b469c86879a53e8b758c8e090a470fe7b1fbe"
+dependencies = [
+ "rand 0.9.5",
+ "serde",
+ "web-time",
+]
+
+[[package]]
 name = "unarray"
 version = "0.1.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "eaea85b334db583fe3274d12b4cd1880032beab409c0d774be044d4480ab9a94"
+
+[[package]]
+name = "unicase"
+version = "2.9.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
 
 [[package]]
 name = "unicase"
@@ -6244,6 +8233,27 @@ name = "unicode-bidi"
 version = "0.3.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5c1cb5db39152898a79168971543b1cb5020dff7fe43c8dc468b0885f5e29df5"
+
+[[package]]
+name = "unicode-bidi"
+version = "0.3.18"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+
+[[package]]
+name = "unicode-bidi-mirroring"
+version = "0.3.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+
+[[package]]
+name = "unicode-ccc"
+version = "0.3.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+
+[[package]]
+name = "unicode-general-category"
+version = "1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0b993bddc193ae5bd0d623b49ec06ac3e9312875fdae725a975c51db1cc1677f"
 
 [[package]]
 name = "unicode-ident"
@@ -6266,8 +8276,13 @@ version = "0.1.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "43f613e4fa046e69818dd287fdc4bc78175ff20331479dab6e1b0f98d57062de"
 dependencies = [
- "smallvec",
+ "smallvec 1.16.6",
 ]
+
+[[package]]
+name = "unicode-properties"
+version = "0.1.4"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
 
 [[package]]
 name = "unicode-properties"
@@ -6276,10 +8291,26 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "993ad287eb20e8ba755312801cfe1413e0f25d604075863acaddca10b04c1833"
 
 [[package]]
+name = "unicode-script"
+version = "0.5.8"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+
+[[package]]
+name = "unicode-segmentation"
+version = "1.12.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+
+[[package]]
 name = "unicode-segmentation"
 version = "1.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8d309bcbf7a8c8c9b320728bfe9b8c49c0f177e26fd5bff47528db4cb7df8ddc"
+
+[[package]]
+name = "unicode-width"
+version = "0.2.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ca718471876992059f251e33aafc334346ada08042b7661dd1fe313a9bced557"
 
 [[package]]
 name = "unicode-xid"
@@ -6370,6 +8401,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "uuid-simd"
+version = "0.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "23b082222b4f6619906941c17eb2297fff4c2fb96cb60164170522942a200bd8"
+dependencies = [
+ "outref",
+ "vsimd",
+]
+
+[[package]]
+name = "valuable"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ba73ea9cf16a25df0c8caa16c51acb937d5712a8429db78a3ee29d5dcacd3a65"
+
+[[package]]
 name = "vcpkg"
 version = "0.2.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6380,6 +8427,33 @@ name = "version_check"
 version = "0.9.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
+
+[[package]]
+name = "vsimd"
+version = "0.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5c3082ca00d5a5ef149bb8b555a72ae84c9c59f7250f013ac822ac2e49b19c64"
+
+[[package]]
+name = "vt100"
+version = "0.18.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "eb05cdd19ae8707bf6a0a269972c07e6358103a7079faec749dec318a5b3dc23"
+dependencies = [
+ "itoa",
+ "unicode-width",
+ "vte",
+]
+
+[[package]]
+name = "vte"
+version = "0.15.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a5924018406ce0063cd67f8e008104968b74b563ee1b85dde3ed1f7cb87d3dbd"
+dependencies = [
+ "arrayvec",
+ "memchr 2.8.3",
+]
 
 [[package]]
 name = "wait-timeout"
@@ -6534,6 +8608,46 @@ dependencies = [
 ]
 
 [[package]]
+name = "wayland-backend"
+version = "0.3.12"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "downcast-rs",
+ "scoped-tls 1.0.1 (git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3)",
+ "smallvec 1.16.6",
+ "wayland-sys",
+]
+
+[[package]]
+name = "wayland-client"
+version = "0.31.12"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "bitflags 2.10.0",
+ "wayland-backend",
+ "wayland-sys",
+]
+
+[[package]]
+name = "wayland-protocols"
+version = "0.32.10"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "bitflags 2.10.0",
+ "wayland-backend",
+ "wayland-client",
+]
+
+[[package]]
+name = "wayland-sys"
+version = "0.31.8"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-error-log",
+ "pkg-config 0.3.32",
+]
+
+[[package]]
 name = "web-sys"
 version = "0.3.107"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6581,6 +8695,11 @@ dependencies = [
 ]
 
 [[package]]
+name = "weezl"
+version = "0.1.12"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+
+[[package]]
 name = "whoami"
 version = "1.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6591,6 +8710,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "winapi"
+version = "0.3.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5c839a674fcd7a98952e593242ea400abe93992746761e38641405d28b00f419"
+dependencies = [
+ "winapi-i686-pc-windows-gnu",
+ "winapi-x86_64-pc-windows-gnu",
+]
+
+[[package]]
+name = "winapi-i686-pc-windows-gnu"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ac3b87c63620426dd9b991e5ce0329eff545bccbbb34f3be09ff6fb6ab51b7b6"
+
+[[package]]
 name = "winapi-util"
 version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6598,6 +8733,12 @@ checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
  "windows-sys 0.61.2",
 ]
+
+[[package]]
+name = "winapi-x86_64-pc-windows-gnu"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "712e227841d057c1ee1cd2fb22fa7e5a5461ae8e48fa2ca79ec42cfc1931183f"
 
 [[package]]
 name = "windows-core"
@@ -6889,7 +9030,7 @@ version = "0.6.26"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1e90edd2ac1aa278a5c4599b1d89cf03074b610800f866d4026dc199d7929a28"
 dependencies = [
- "memchr",
+ "memchr 2.8.3",
 ]
 
 [[package]]
@@ -6898,7 +9039,7 @@ version = "0.7.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "df79d97927682d2fd8adb29682d1140b343be4ac0f08fd68b7765d9c059d3945"
 dependencies = [
- "memchr",
+ "memchr 2.8.3",
 ]
 
 [[package]]
@@ -6907,7 +9048,7 @@ version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8c3b93199df0ab874cdf0c6a94f0a0dc3423fe41f1cafb62b8bd7b1deb277aef"
 dependencies = [
- "memchr",
+ "memchr 2.8.3",
 ]
 
 [[package]]
@@ -6927,6 +9068,16 @@ name = "writeable"
 version = "0.6.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
+
+[[package]]
+name = "xattr"
+version = "1.7.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "963d6fab92d5504b971dc8bd90ca743c2575e590bc8071ea5bc571598667ae08"
+dependencies = [
+ "libc",
+ "rustix",
+]
 
 [[package]]
 name = "xxhash-rust"
@@ -7078,5 +9229,5 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c3f4089cda6dda4dc43c43dd9f8964140064fd2f752f3da46c3a483c3c175160"
 dependencies = [
  "cc",
- "pkg-config",
+ "pkg-config 0.3.34",
 ]

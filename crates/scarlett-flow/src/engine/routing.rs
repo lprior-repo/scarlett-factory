@@ -142,18 +142,26 @@ fn queued_edges_unique(s: &State, id: FiringId, from: usize) -> bool {
             _ => None,
         })
         .collect();
-    edges
-        .iter()
-        .enumerate()
-        .all(|(index, edge)| edges[..index].iter().all(|previous| previous != edge))
+    edges.iter().enumerate().all(|(index, edge)| {
+        edges
+            .get(..index)
+            .is_none_or(|previous| previous.iter().all(|candidate| candidate != edge))
+    })
 }
 
 fn try_restart(s: &mut State, id: FiringId, choices: &[Choice], o: &mut Out) -> Option<()> {
     let restart = choices.iter().enumerate().find_map(|(index, choice)| {
         let edge = choice.edge?;
         let value = s.live().graph().edges.get(edge.as_usize())?;
-        let group = u32::try_from(index).ok()?;
-        value.restart.then_some((group, edge, value.to))
+        let group = match u32::try_from(index) {
+            Ok(group) => group,
+            Err(_) => return None,
+        };
+        if value.restart {
+            Some((group, edge, value.to))
+        } else {
+            None
+        }
     });
     let (group, edge, target) = restart?;
     let allowed = s.execution.saturating_add(1) < s.max_executions;
@@ -177,9 +185,9 @@ fn choices_valid(s: &State, choices: &[Choice]) -> bool {
     assert!(edges_known);
     choices.iter().enumerate().all(|(index, choice)| {
         choice.edge.is_none_or(|edge| {
-            choices[..index]
-                .iter()
-                .all(|previous| previous.edge != Some(edge))
+            choices
+                .get(..index)
+                .is_none_or(|previous| previous.iter().all(|item| item.edge != Some(edge)))
         })
     })
 }

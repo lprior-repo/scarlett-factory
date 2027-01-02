@@ -10,10 +10,11 @@ use super::{
     ProjectReads, Registry, controller_not_found, native_json, session_not_started, stream,
 };
 use crate::units::{
-    factory_session_reads::guarded_session_resource_with_live, hono_decode_component,
+    factory_session_reads::{guarded_session_resource_for_request, own_thread_for_request},
+    hono_decode_component,
 };
 
-const MODES: &[&str] = &["build"];
+const MODES: &[&str] = &["build", "plan"];
 
 pub(super) async fn switch(
     registry: &Registry,
@@ -22,6 +23,7 @@ pub(super) async fn switch(
     session_id: &str,
     body: Option<&Value>,
     headers: &HeaderMap,
+    scope: Option<&crate::units::parity::ProjectScope>,
 ) -> Response {
     let mode_id = body
         .and_then(|value| value.get("modeId"))
@@ -43,11 +45,12 @@ pub(super) async fn switch(
     }
     let session_id = hono_decode_component(session_id);
     let live_resource = registry.resource_for(&session_id).await;
-    let resource = match guarded_session_resource_with_live(
+    let resource = match guarded_session_resource_for_request(
         &storage.pool,
         &session_id,
         storage.integrations,
         live_resource.as_deref(),
+        scope,
     )
     .await
     {
@@ -66,12 +69,7 @@ pub(super) async fn switch(
         Some(thread) => thread,
         None => session_id.as_ref(),
     };
-    let stored_thread =
-        sqlx::query("SELECT 1 FROM scarlett_threads WHERE id = $1 AND \"resourceId\" = $2")
-            .bind(thread_id)
-            .bind(&resource)
-            .fetch_optional(&storage.pool)
-            .await;
+    let stored_thread = own_thread_for_request(&storage.pool, thread_id, &resource, scope).await;
     match stored_thread {
         Ok(Some(_)) => {}
         Ok(None) => {
@@ -101,7 +99,7 @@ pub(super) async fn switch(
         }
         Err(_) => return storage_failure(headers),
     };
-    match registry.open_stream(storage, &session_id).await {
+    match registry.open_stream_in(storage, &session_id, scope).await {
         Ok(Some(events)) => stream::publish_model_events(&events, [changed]),
         Ok(None) => {}
         Err(error) => tracing::debug!(%error, "controller mode event unavailable"),

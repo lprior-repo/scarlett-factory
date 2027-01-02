@@ -20,7 +20,6 @@ fn outcome_held(outcome: shard::RenewOutcome, elapsed: Duration) -> bool {
 }
 
 impl Partition {
-
     pub(super) async fn renew_if_due(&mut self, pool: &PgPool) -> Result<bool, sqlx::Error> {
         assert!(TTL_MS > 0);
         assert!(RENEW > Duration::ZERO);
@@ -87,7 +86,10 @@ impl<P: Policy> Owner<P> {
     }
 
     async fn serve(&mut self, shutdown: CancellationToken) -> Result<(), sqlx::Error> {
-        let batch_limit = i64::try_from(BATCH).unwrap_or(i64::MAX);
+        let batch_limit = match i64::try_from(BATCH) {
+            Ok(limit) => limit,
+            Err(_) => i64::MAX,
+        };
         assert!(batch_limit > 0);
         if shutdown.is_cancelled() {
             return Ok(());
@@ -117,19 +119,27 @@ impl<P: Policy> Owner<P> {
                 retention::purge_version(&self.pool, batch_limit, ENGINE_VERSION).await?;
                 purge = now + Duration::from_secs(3600);
             }
-            if self.tick().await? > 0 {
+            if self.tick_scheduled().await? > 0 {
                 continue;
             }
             let deadline = self
                 .shards
                 .values()
-                .map(|part| part.renewed + RENEW)
-                .fold(discover.min(sweep), Instant::min);
+                .fold(discover.min(sweep), |deadline, part| {
+                    let deadline = deadline.min(part.renewed + RENEW).min(part.timer_poll);
+                    match part.timers.next_payload() {
+                        Some(timer) => deadline.min(*timer),
+                        None => deadline,
+                    }
+                });
             tokio::select! {
                 _ = shutdown.cancelled() => break,
                 notified = inbox::wait(&mut listener, deadline.saturating_duration_since(Instant::now())) => {
                     if notified? {
                         discover = Instant::now();
+                        for part in self.shards.values_mut() {
+                            part.timer_refresh = true;
+                        }
                     }
                 }
             }
@@ -161,7 +171,7 @@ impl<P: Policy> Owner<P> {
         self.release_entries(&entries).await
     }
 
-    async fn release_entries(&self, entries: &[(i16, i64)]) -> Result<(), sqlx::Error> {
+    pub(super) async fn release_entries(&self, entries: &[(i16, i64)]) -> Result<(), sqlx::Error> {
         if entries.is_empty() {
             return Ok(());
         }
@@ -190,24 +200,42 @@ mod tests {
     #[test]
     fn busy_is_held_before_ttl() {
         assert!(outcome_held(RenewOutcome::Busy, Duration::from_millis(0)));
-        assert!(outcome_held(RenewOutcome::Busy, Duration::from_millis(29_999)));
+        assert!(outcome_held(
+            RenewOutcome::Busy,
+            Duration::from_millis(29_999)
+        ));
     }
 
     #[test]
     fn busy_is_lost_at_and_after_ttl() {
-        assert!(!outcome_held(RenewOutcome::Busy, Duration::from_millis(30_000)));
-        assert!(!outcome_held(RenewOutcome::Busy, Duration::from_millis(30_001)));
+        assert!(!outcome_held(
+            RenewOutcome::Busy,
+            Duration::from_millis(30_000)
+        ));
+        assert!(!outcome_held(
+            RenewOutcome::Busy,
+            Duration::from_millis(30_001)
+        ));
     }
 
     #[test]
     fn renewed_is_held_at_both_ends() {
-        assert!(outcome_held(RenewOutcome::Renewed, Duration::from_millis(0)));
-        assert!(outcome_held(RenewOutcome::Renewed, Duration::from_millis(30_001)));
+        assert!(outcome_held(
+            RenewOutcome::Renewed,
+            Duration::from_millis(0)
+        ));
+        assert!(outcome_held(
+            RenewOutcome::Renewed,
+            Duration::from_millis(30_001)
+        ));
     }
 
     #[test]
     fn lost_is_lost_at_both_ends() {
         assert!(!outcome_held(RenewOutcome::Lost, Duration::from_millis(0)));
-        assert!(!outcome_held(RenewOutcome::Lost, Duration::from_millis(30_001)));
+        assert!(!outcome_held(
+            RenewOutcome::Lost,
+            Duration::from_millis(30_001)
+        ));
     }
 }

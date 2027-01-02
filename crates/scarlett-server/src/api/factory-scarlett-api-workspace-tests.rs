@@ -9,6 +9,7 @@ use scarlett_runtime::session_runtime::{
     LiveSession, SessionRegistry, SessionSpec,
     workspace_fs::FsError,
     workspace_registration::{ReadError, WorkspaceBinding},
+    workspace_scope::WorkspaceScope,
 };
 use scarlett_runtime::workspace::local_sandbox::{LocalFactorySandbox, SandboxEnv};
 use serde_json::{Value, json};
@@ -43,11 +44,13 @@ const REPOSITORY: &str = "7b000000-0000-4000-8000-000000000004";
 const KEY: &str =
     "mfw-7b000000-0000-4000-8000-000000000002-7b000000-0000-4000-8000-000000000001-web-factory";
 const PREFIX: &str = "/api/workspaces";
+const OTHER_PROJECT: &str = "7b000000-0000-4000-8000-000000000007";
 const IO_DEADLINE: Duration = Duration::from_secs(5);
 const MAX_TEST_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
 const SEED: &str = "
 INSERT INTO factory_projects (id, org_id, created_by, name, created_at, updated_at)
-VALUES ('7b000000-0000-4000-8000-000000000003', 'local', 'local', 'Replay checkout', now(), now());
+VALUES ('7b000000-0000-4000-8000-000000000003', 'local', 'local', 'Replay checkout', now(), now()),
+       ('7b000000-0000-4000-8000-000000000007', 'local', 'local', 'Other project', now(), now());
 INSERT INTO source_control_installations (id, integration_id, org_id, connected_by_user_id, external_id, provider_metadata, created_at)
 VALUES ('7b000000-0000-4000-8000-000000000005', 'github', 'local', 'local', 'fixture', '{}', now());
 INSERT INTO source_control_repositories (id, installation_id, external_id, slug, provider_metadata, created_at, updated_at)
@@ -147,7 +150,21 @@ impl Fixture {
                 .is_err()
         );
         fs::create_dir_all(checkout.join(".git"))?;
-        let router = crate::units::test_app(storage);
+        let runtime = crate::units::DispatchRuntime::new(
+            storage.pool.clone(),
+            tokio::sync::watch::channel(false).1,
+        );
+        let router = crate::units::router(
+            storage.clone(),
+            Default::default(),
+            Default::default(),
+            crate::units::Original::Disabled,
+            runtime,
+        )
+        .layer(axum::middleware::from_fn(
+            crate::units::parity::mastra::stored_scope::StoredScope::resolve,
+        ))
+        .layer(axum::Extension(storage));
         Ok(Self {
             router,
             pool,
@@ -188,7 +205,17 @@ impl Fixture {
         path: &str,
         body: Option<Value>,
     ) -> TestResult<(StatusCode, Value)> {
-        request(&self.router, method, path, body).await
+        self.request_project(method, path, body, PROJECT).await
+    }
+
+    async fn request_project(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<Value>,
+        project: &str,
+    ) -> TestResult<(StatusCode, Value)> {
+        request_project(&self.router, method, path, body, project).await
     }
 
     async fn unconfigured(&self, key: &str) -> TestResult {
@@ -206,11 +233,22 @@ async fn request(
     path: &str,
     body: Option<Value>,
 ) -> TestResult<(StatusCode, Value)> {
+    request_project(router, method, path, body, PROJECT).await
+}
+
+async fn request_project(
+    router: &Router,
+    method: Method,
+    path: &str,
+    body: Option<Value>,
+    project: &str,
+) -> TestResult<(StatusCode, Value)> {
     let mut builder = Request::builder()
         .method(method)
         .uri(path)
         .header("host", "localhost")
-        .header("origin", "http://localhost");
+        .header("origin", "http://localhost")
+        .header("x-scarlett-project", project);
     if body.is_some() {
         builder = builder.header("content-type", "application/json");
     }
@@ -285,10 +323,11 @@ struct HeldRead {
 async fn hold_read(fixture: &Fixture, key: &str) -> TestResult<HeldRead> {
     let entry = fixture
         .sessions
-        .registered_workspace(key)
+        .registered_workspace(key, &WorkspaceScope::of(fixture.binding()))
         .ok_or("checkout not registered")?;
+    let scope = WorkspaceScope::of(entry.binding());
     let escrow = entry
-        .try_read(&fixture.pool, &["github"], "local", "local")?
+        .try_read(&fixture.pool, &["github"], &scope)?
         .ok_or("no read escrow")?;
     let (release, blocked) = mpsc::channel();
     let (entered, ready) = oneshot::channel();
@@ -301,6 +340,59 @@ async fn hold_read(fixture: &Fixture, key: &str) -> TestResult<HeldRead> {
     }));
     timeout(IO_DEADLINE, ready).await??;
     Ok(HeldRead { release, task })
+}
+
+#[tokio::test]
+async fn workspace_api_rejects_another_project_read_and_write() -> TestResult {
+    let fixture = Fixture::new().await?;
+    fs::write(fixture.checkout.join("proof.txt"), b"yes")?;
+    fixture.publish().await?;
+    let read = format!("/{KEY}/fs/read?path=proof.txt");
+    let (status, body) = fixture.request(Method::GET, &read, None).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["content"], json!("yes"));
+    let (status, _) = fixture
+        .request_project(Method::GET, &read, None, OTHER_PROJECT)
+        .await?;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, body) = fixture
+        .request_project(Method::GET, &format!("/{KEY}"), None, OTHER_PROJECT)
+        .await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, json!({"isWorkspaceConfigured":false}));
+    let (status, body) = fixture
+        .request_project(Method::GET, "", None, OTHER_PROJECT)
+        .await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, json!({"workspaces":[]}));
+    let (status, body) = fixture.request(Method::GET, "", None).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["workspaces"].as_array().map(Vec::len), Some(1));
+    let (status, _) = fixture
+        .request_project(
+            Method::POST,
+            &format!("/{KEY}/fs/write"),
+            Some(json!({"path":"proof.txt","content":"no"})),
+            OTHER_PROJECT,
+        )
+        .await?;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(fs::read(fixture.checkout.join("proof.txt"))?, b"yes");
+    let (status, _) = fixture
+        .request_project(
+            Method::POST,
+            &format!("/{KEY}/skills-sh/install"),
+            Some(json!({"skillName":"example"})),
+            OTHER_PROJECT,
+        )
+        .await?;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, body) = fixture
+        .request_project(Method::GET, &format!("/{KEY}/skills"), None, OTHER_PROJECT)
+        .await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, json!({"skills":[],"isSkillsConfigured":false}));
+    Ok(())
 }
 
 #[tokio::test]
@@ -398,7 +490,12 @@ async fn workspace_retirement_drains_admitted_reads_after_request_cancellation()
         .await???
         .ok_or("read was not completed")??;
     assert_eq!(bytes, b"one".as_slice());
-    assert!(fixture.sessions.registered_workspace(KEY).is_some());
+    assert!(
+        fixture
+            .sessions
+            .registered_workspace(KEY, &WorkspaceScope::of(fixture.binding()))
+            .is_some()
+    );
     assert!(
         poll_fn(|cx| Poll::Ready(retiring.as_mut().poll(cx)))
             .await
@@ -406,7 +503,12 @@ async fn workspace_retirement_drains_admitted_reads_after_request_cancellation()
     );
     first.release.send(())?;
     timeout(IO_DEADLINE, retiring).await??;
-    assert!(fixture.sessions.registered_workspace(KEY).is_none());
+    assert!(
+        fixture
+            .sessions
+            .registered_workspace(KEY, &WorkspaceScope::of(fixture.binding()))
+            .is_none()
+    );
     assert!(fixture.publish().await.is_err());
     Ok(())
 }

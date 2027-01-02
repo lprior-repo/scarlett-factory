@@ -6,7 +6,7 @@ const PROMPT_ID: &str = "mounted-prompt-version-lifecycle";
 #[tokio::test]
 async fn manual_prompt_snapshot_uses_restored_draft_when_active_version_differs() -> TestResult {
     let fx = fixture().await?;
-    let router = router_for(&fx).await?;
+    let router = stored_router(&fx).await?;
     let parent = format!("{PROMPT_BLOCKS}/mounted-prompt-restored-draft-snapshot");
 
     let (status, created) = send(
@@ -84,7 +84,7 @@ async fn manual_prompt_snapshot_uses_restored_draft_when_active_version_differs(
 async fn mounted_prompt_versions_create_compare_activate_restore_delete_and_persist() -> TestResult
 {
     let fx = fixture().await?;
-    let router = router_for(&fx).await?;
+    let router = stored_router(&fx).await?;
     let parent = format!("{PROMPT_BLOCKS}/{PROMPT_ID}");
 
     let (status, created) = send(
@@ -224,7 +224,7 @@ async fn mounted_prompt_versions_create_compare_activate_restore_delete_and_pers
     .await?;
     assert_eq!(status, StatusCode::NOT_FOUND, "{missing_deleted}");
 
-    let reloaded_router = router_for(&fx).await?;
+    let reloaded_router = stored_router(&fx).await?;
     let (status, persisted) = send(
         &reloaded_router,
         Method::GET,

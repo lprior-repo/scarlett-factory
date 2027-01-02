@@ -74,7 +74,6 @@ async fn mounted_saved_workflow_start_executes_persisted_mapping_and_journals_re
     assert_eq!(replayed["result"], detail["result"]);
     for (run_id, body) in [
         ("invalid-resource-type", json!({"resourceId":17})),
-        ("invalid-extra-field", json!({"unexpected":true})),
         ("invalid-scorer-type", json!({"disableScorers":"yes"})),
     ] {
         let (status, invalid) = send(
@@ -93,6 +92,29 @@ async fn mounted_saved_workflow_start_executes_persisted_mapping_and_journals_re
         )
         .await?;
         assert_eq!(status, StatusCode::NOT_FOUND, "{absent}");
+    }
+    for (run_id, body) in [
+        ("unknown-extra-field", json!({"unexpected":true})),
+        ("unknown-input-data", json!({"inputData":{}})),
+    ] {
+        let (status, created) = send(
+            &router,
+            Method::POST,
+            &format!("/api/workflows/mounted-dynamic-run-workflow/create-run?runId={run_id}"),
+            Some(body),
+        )
+        .await?;
+        assert_eq!(status, StatusCode::OK, "{created}");
+        assert_eq!(created, json!({"runId":run_id}));
+        let (status, detail) = send(
+            &router,
+            Method::GET,
+            &format!("/api/workflows/mounted-dynamic-run-workflow/runs/{run_id}"),
+            None,
+        )
+        .await?;
+        assert_eq!(status, StatusCode::OK, "{detail}");
+        assert_eq!(detail["status"], "pending");
     }
     let (status, invalid) = send(
         &router,

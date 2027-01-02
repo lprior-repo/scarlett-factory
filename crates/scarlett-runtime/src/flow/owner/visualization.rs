@@ -237,6 +237,26 @@ fn render(
     report: Option<&Value>,
 ) -> Result<String, sqlx::Error> {
     let graph = checked.graph();
+    let preview = report.is_none();
+    let (incoming, outgoing) = adjacency(graph)?;
+    let rows = outcome_rows(report)?;
+    let outcomes = collect_outcomes(rows)?;
+    assert!(outcomes.len() <= rows.len());
+    assert_eq!(graph.nodes.len(), incoming.len());
+    assert_eq!(incoming.len(), outgoing.len());
+    let mut html = page_html(preview);
+    diagram(&mut html, graph, &incoming, &outgoing, &outcomes, preview)?;
+    write_node_cards(&mut html, graph, incoming, outgoing, &outcomes, preview)?;
+    html.push_str("</section></main></html>");
+    if html.len() > MAX_HTML {
+        return Err(malformed());
+    }
+    Ok(html)
+}
+
+type Adjacency = (Vec<Vec<usize>>, Vec<Vec<usize>>);
+
+fn adjacency(graph: &scarlett_flow::graph::Graph) -> Result<Adjacency, sqlx::Error> {
     let mut incoming = vec![Vec::new(); graph.nodes.len()];
     let mut outgoing = vec![Vec::new(); graph.nodes.len()];
     for edge in &graph.edges {
@@ -244,7 +264,10 @@ fn render(
         outgoing.get_mut(from).ok_or_else(malformed)?.push(to);
         incoming.get_mut(to).ok_or_else(malformed)?.push(from);
     }
-    let mut outcomes = BTreeMap::new();
+    Ok((incoming, outgoing))
+}
+
+fn outcome_rows(report: Option<&Value>) -> Result<&[Value], sqlx::Error> {
     let rows = match report {
         Some(report) => report
             .get("outcomes")
@@ -256,6 +279,11 @@ fn render(
     if rows.len() > scarlett_flow::limits::MAX_LOG_RECORDS {
         return Err(malformed());
     }
+    Ok(rows)
+}
+
+fn collect_outcomes<'a>(rows: &'a [Value]) -> Result<BTreeMap<&'a str, &'a Value>, sqlx::Error> {
+    let mut outcomes = BTreeMap::new();
     for item in rows {
         let name = item
             .get("node")
@@ -263,61 +291,84 @@ fn render(
             .ok_or_else(malformed)?;
         outcomes.insert(name, item);
     }
-    assert!(outcomes.len() <= rows.len());
-    assert_eq!(graph.nodes.len(), incoming.len());
-    assert_eq!(incoming.len(), outgoing.len());
-    let mut html = if report.is_none() {
+    Ok(outcomes)
+}
+
+fn page_html(preview: bool) -> String {
+    if preview {
         PAGE.replace("Workflow replay", "Workflow preflight")
             .replace(" Expand an output with Enter or Space.", "")
     } else {
         String::from(PAGE)
-    };
-    diagram(
-        &mut html,
-        graph,
-        &incoming,
-        &outgoing,
-        &outcomes,
-        report.is_none(),
-    )?;
+    }
+}
+
+fn write_node_cards(
+    html: &mut String,
+    graph: &scarlett_flow::graph::Graph,
+    incoming: Vec<Vec<usize>>,
+    outgoing: Vec<Vec<usize>>,
+    outcomes: &BTreeMap<&str, &Value>,
+    preview: bool,
+) -> Result<(), sqlx::Error> {
     html.push_str("<section id=node-details tabindex=-1 aria-label=\"Node details\" class=cards>");
     let nodes = graph.nodes.iter().zip(incoming).zip(outgoing);
     for (id, ((node, needs), next)) in nodes.enumerate() {
-        write!(
+        write_node_card(html, graph, id, node, &needs, &next, outcomes, preview)?;
+    }
+    Ok(())
+}
+
+fn write_node_card(
+    html: &mut String,
+    graph: &scarlett_flow::graph::Graph,
+    id: usize,
+    node: &scarlett_flow::graph::Node,
+    needs: &[usize],
+    next: &[usize],
+    outcomes: &BTreeMap<&str, &Value>,
+    preview: bool,
+) -> Result<(), sqlx::Error> {
+    write!(
+        html,
+        "<article id=n{id} tabindex=-1 aria-labelledby=heading{id}><h2 id=heading{id}>"
+    )
+    .map_err(|_| malformed())?;
+    text(html, &node.name)?;
+    html.push_str("</h2><nav aria-label=\"Connected nodes\">");
+    navigation(html, graph, "Needs", needs)?;
+    navigation(html, graph, "Next", next)?;
+    html.push_str("</nav>");
+    write_node_outcome(html, node, outcomes, preview)?;
+    html.push_str("<a class=back href=#diagram>Back to diagram</a></article>");
+    Ok(())
+}
+
+fn write_node_outcome(
+    html: &mut String,
+    node: &scarlett_flow::graph::Node,
+    outcomes: &BTreeMap<&str, &Value>,
+    preview: bool,
+) -> Result<(), sqlx::Error> {
+    if let Some(item) = outcomes.get(node.name.as_str()) {
+        html.push_str("<details><summary>");
+        text(
             html,
-            "<article id=n{id} tabindex=-1 aria-labelledby=heading{id}><h2 id=heading{id}>"
-        )
-        .map_err(|_| malformed())?;
-        text(&mut html, &node.name)?;
-        html.push_str("</h2><nav aria-label=\"Connected nodes\">");
-        navigation(&mut html, graph, "Needs", &needs)?;
-        navigation(&mut html, graph, "Next", &next)?;
-        html.push_str("</nav>");
-        if let Some(item) = outcomes.get(node.name.as_str()) {
-            html.push_str("<details><summary>");
-            text(
-                &mut html,
-                item.get("status")
-                    .and_then(Value::as_str)
-                    .ok_or_else(malformed)?,
-            )?;
-            html.push_str(" · output</summary><pre tabindex=0 aria-label=\"Node output\">");
-            if let Some(output) = item.get("output") {
-                text(&mut html, &output.to_string())?;
-            }
-            html.push_str("</pre></details>");
-        } else if report.is_none() {
-            html.push_str("<p>Preview only: not an execution replay</p>");
-        } else {
-            html.push_str("<p>No recorded outcome</p>");
+            item.get("status")
+                .and_then(Value::as_str)
+                .ok_or_else(malformed)?,
+        )?;
+        html.push_str(" · output</summary><pre tabindex=0 aria-label=\"Node output\">");
+        if let Some(output) = item.get("output") {
+            text(html, &output.to_string())?;
         }
-        html.push_str("<a class=back href=#diagram>Back to diagram</a></article>");
+        html.push_str("</pre></details>");
+    } else if preview {
+        html.push_str("<p>Preview only: not an execution replay</p>");
+    } else {
+        html.push_str("<p>No recorded outcome</p>");
     }
-    html.push_str("</section></main></html>");
-    if html.len() > MAX_HTML {
-        return Err(malformed());
-    }
-    Ok(html)
+    Ok(())
 }
 
 #[cfg(test)]

@@ -1,8 +1,7 @@
-use super::*;
-use crate::units::observability_traces::delta_tests::{fixture, router_for};
+use crate::units::observability_traces::delta_tests::{Fixture, fixture, router_for};
 use axum::{
     body::Body,
-    http::{Request, header},
+    http::{Method, Request, StatusCode, header},
 };
 use serde_json::{Value, json};
 use std::{error::Error, time::Duration};
@@ -12,6 +11,10 @@ const PROMPTS: &str = "/api/stored/prompt-blocks";
 const SCORERS: &str = "/api/stored/scorers";
 
 type TestResult<T = ()> = Result<T, Box<dyn Error>>;
+
+async fn mounted(fixture: &Fixture) -> TestResult<axum::Router> {
+    Ok(super::test_support::mount(&fixture.pool, router_for(fixture).await?).await?)
+}
 
 async fn send(
     router: &axum::Router,
@@ -67,7 +70,7 @@ async fn version_snapshots(router: &axum::Router, path: &str) -> TestResult<Vec<
 #[tokio::test]
 async fn stored_resource_lists_validate_filters_and_pagination() -> TestResult {
     let fixture = fixture().await?;
-    let router = router_for(&fixture).await?;
+    let router = mounted(&fixture).await?;
     for (id, author_id, metadata) in [
         (
             "filter-scorer-a",
@@ -146,7 +149,6 @@ async fn stored_resource_lists_validate_filters_and_pagination() -> TestResult {
     assert_eq!(filtered["scorerDefinitions"][0]["id"], "filter-scorer-a");
     for path in [
         "/api/stored/scorers?page=nope",
-        "/api/stored/scorers?perPage=0",
         "/api/stored/scorers?orderBy=%7B%22field%22%3A%22invalid%22%7D",
         "/api/stored/scorers?page=0&page=1",
         "/api/stored/scorers?metadata=not-json",
@@ -154,6 +156,18 @@ async fn stored_resource_lists_validate_filters_and_pagination() -> TestResult {
         let (status, _) = send(&router, Method::GET, path, None).await?;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{path}");
     }
+    let (status, empty_page) = send(
+        &router,
+        Method::GET,
+        "/api/stored/scorers?status=draft&perPage=0",
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{empty_page}");
+    assert_eq!(
+        empty_page,
+        json!({"total":3,"page":0,"perPage":0,"hasMore":true,"scorerDefinitions":[]})
+    );
     let (status, invalid_type) = send(
         &router,
         Method::POST,
@@ -176,7 +190,7 @@ async fn stored_resource_lists_validate_filters_and_pagination() -> TestResult {
 #[tokio::test]
 async fn mounted_reads_do_not_create_missing_stored_resource_schema() -> TestResult {
     let fixture = fixture().await?;
-    let router = router_for(&fixture).await?;
+    let router = mounted(&fixture).await?;
     sqlx::query("DROP TABLE scarlett_prompt_block_versions, scarlett_prompt_blocks, scarlett_scorer_definition_versions, scarlett_scorer_definitions, scarlett_agent_versions, scarlett_agents, scarlett_favorites, scarlett_mcp_client_versions, scarlett_mcp_clients, scarlett_workspace_versions, scarlett_workspaces, scarlett_skill_versions, scarlett_skills, scarlett_workflow_definitions, scarlett_skill_blobs CASCADE")
         .execute(&fixture.pool)
         .await?;
@@ -202,7 +216,7 @@ async fn mounted_reads_do_not_create_missing_stored_resource_schema() -> TestRes
 async fn startup_schema_is_idempotent_and_preserves_stored_data_for_mounted_routes() -> TestResult {
     let fixture = fixture().await?;
     let resource_scope = "startup-schema-scope";
-    let router = router_for(&fixture).await?.layer(axum::Extension(
+    let router = mounted(&fixture).await?.layer(axum::Extension(
         super::super::factory_scarlett_api_conversations::ConversationScope(
             resource_scope.to_owned(),
         ),
@@ -238,10 +252,10 @@ async fn startup_schema_is_idempotent_and_preserves_stored_data_for_mounted_rout
     .await?;
     assert_eq!(required_tables, 15);
 
-    sqlx::query("INSERT INTO scarlett_prompt_blocks (id,status,metadata,\"createdAt\",\"updatedAt\") VALUES ($1,'published',$2,$3,$3)")
+    sqlx::query("INSERT INTO scarlett_prompt_blocks (id,status,metadata,\"organizationId\",\"projectId\",\"createdAt\",\"updatedAt\") VALUES ($1,'published',$2,'local',$3,now(),now())")
         .bind("startup-schema-preserved")
         .bind(serde_json::json!({"scarlett.resourceId":resource_scope}))
-        .bind(chrono::Utc::now().naive_utc())
+        .bind(super::test_support::PROJECT)
         .execute(&fixture.pool)
         .await?;
     crate::boot::initialize(&fixture.pool)
@@ -269,10 +283,14 @@ async fn startup_schema_is_idempotent_and_preserves_stored_data_for_mounted_rout
 }
 
 #[tokio::test]
-async fn prompt_patch_replay_preserves_version_and_parent_timestamps() -> TestResult {
+async fn prompt_patch_replay_keeps_the_version_and_moves_the_parent_timestamp() -> TestResult {
     let fixture = fixture().await?;
-    let router = router_for(&fixture).await?;
+    let router = mounted(&fixture).await?;
     let item = format!("{PROMPTS}/version-replay-prompt");
+    let content_patch = json!({
+        "name":"Prompt","content":"new",
+        "rules":{"operator":"AND","conditions":[{"field":"scope","operator":"equals","value":"original"}]}
+    });
     let created = create(
         &router,
         PROMPTS,
@@ -288,13 +306,8 @@ async fn prompt_patch_replay_preserves_version_and_parent_timestamps() -> TestRe
     assert!(past["updatedAt"].as_str() < created["updatedAt"].as_str());
     let original_versions = version_ids(&router, &format!("{item}/versions")).await?;
 
-    let (status, patched) = send(
-        &router,
-        Method::PATCH,
-        &item,
-        Some(json!({"content":"new"})),
-    )
-    .await?;
+    let (status, patched) =
+        send(&router, Method::PATCH, &item, Some(content_patch.clone())).await?;
     assert_eq!(status, StatusCode::OK, "{patched}");
     let changed_at = patched["updatedAt"].clone();
     let changed_version = patched["resolvedVersionId"].clone();
@@ -304,16 +317,11 @@ async fn prompt_patch_replay_preserves_version_and_parent_timestamps() -> TestRe
     let updated_snapshots = version_snapshots(&router, &format!("{item}/versions")).await?;
     assert_eq!(updated_versions.len(), original_versions.len() + 1);
 
-    let (status, replayed) = send(
-        &router,
-        Method::PATCH,
-        &item,
-        Some(json!({"content":"new"})),
-    )
-    .await?;
+    let (status, replayed) =
+        send(&router, Method::PATCH, &item, Some(content_patch.clone())).await?;
     assert_eq!(status, StatusCode::OK, "{replayed}");
     assert_eq!(replayed["resolvedVersionId"], changed_version);
-    assert_eq!(replayed["updatedAt"], changed_at);
+    assert!(replayed["updatedAt"].as_str() >= changed_at.as_str());
     assert_eq!(
         version_ids(&router, &format!("{item}/versions")).await?,
         updated_versions
@@ -345,7 +353,7 @@ async fn prompt_patch_replay_preserves_version_and_parent_timestamps() -> TestRe
     )
     .await?;
     assert_eq!(status, StatusCode::OK, "{metadata_replay}");
-    assert_eq!(metadata_replay["updatedAt"], metadata_only["updatedAt"]);
+    assert!(metadata_replay["updatedAt"].as_str() >= metadata_only["updatedAt"].as_str());
     assert_eq!(
         version_snapshots(&router, &format!("{item}/versions")).await?,
         updated_snapshots
@@ -354,10 +362,11 @@ async fn prompt_patch_replay_preserves_version_and_parent_timestamps() -> TestRe
 }
 
 #[tokio::test]
-async fn scorer_patch_replay_preserves_version_and_parent_timestamps() -> TestResult {
+async fn scorer_patch_replay_keeps_the_version_and_moves_the_parent_timestamp() -> TestResult {
     let fixture = fixture().await?;
-    let router = router_for(&fixture).await?;
+    let router = mounted(&fixture).await?;
     let item = format!("{SCORERS}/version-replay-scorer");
+    let instructions_patch = json!({"name":"Scorer","type":"llm-judge","instructions":"new"});
     let created = create(
         &router,
         SCORERS,
@@ -382,7 +391,7 @@ async fn scorer_patch_replay_preserves_version_and_parent_timestamps() -> TestRe
         &router,
         Method::PATCH,
         &item,
-        Some(json!({"instructions":"new"})),
+        Some(instructions_patch.clone()),
     )
     .await?;
     assert_eq!(status, StatusCode::OK, "{patched}");
@@ -398,12 +407,12 @@ async fn scorer_patch_replay_preserves_version_and_parent_timestamps() -> TestRe
         &router,
         Method::PATCH,
         &item,
-        Some(json!({"instructions":"new"})),
+        Some(instructions_patch.clone()),
     )
     .await?;
     assert_eq!(status, StatusCode::OK, "{replayed}");
     assert_eq!(replayed["resolvedVersionId"], changed_version);
-    assert_eq!(replayed["updatedAt"], changed_at);
+    assert!(replayed["updatedAt"].as_str() >= changed_at.as_str());
     assert_eq!(
         version_ids(&router, &format!("{item}/versions")).await?,
         updated_versions
@@ -486,7 +495,7 @@ async fn scorer_patch_replay_preserves_version_and_parent_timestamps() -> TestRe
     )
     .await?;
     assert_eq!(status, StatusCode::OK, "{author_replay}");
-    assert_eq!(author_replay["updatedAt"], author_timestamp);
+    assert!(author_replay["updatedAt"].as_str() >= author_timestamp.as_str());
     assert_eq!(
         version_snapshots(&router, &format!("{item}/versions")).await?,
         model_set_snapshots
@@ -497,7 +506,7 @@ async fn scorer_patch_replay_preserves_version_and_parent_timestamps() -> TestRe
 #[tokio::test]
 async fn prompt_delete_is_limited_to_the_active_resource_scope() -> TestResult<()> {
     let fixture = fixture().await?;
-    let scoped_base = router_for(&fixture).await?;
+    let scoped_base = mounted(&fixture).await?;
     let scoped = scoped_base.clone().layer(axum::Extension(
         super::super::factory_scarlett_api_conversations::ConversationScope("scope-a".to_owned()),
     ));
@@ -609,7 +618,7 @@ async fn wait_for_scorer_parent_lock(pool: &sqlx::PgPool, blocker_pid: i32) -> T
 #[tokio::test]
 async fn scorer_patch_rolls_back_parent_when_version_insert_fails() -> TestResult {
     let fixture = fixture().await?;
-    let router = router_for(&fixture).await?;
+    let router = mounted(&fixture).await?;
     let id = "version-replay-rollback-scorer";
     let item = format!("{SCORERS}/{id}");
     create(
@@ -654,7 +663,7 @@ async fn scorer_patch_rolls_back_parent_when_version_insert_fails() -> TestResul
 #[tokio::test]
 async fn scorer_patch_waits_for_delete_rollback_or_committed_removal() -> TestResult {
     let fixture = fixture().await?;
-    let router = router_for(&fixture).await?;
+    let router = mounted(&fixture).await?;
     let id = "version-replay-interleaved-scorer";
     let item = format!("{SCORERS}/{id}");
     create(
@@ -747,7 +756,7 @@ async fn scorer_patch_waits_for_delete_rollback_or_committed_removal() -> TestRe
 #[tokio::test]
 async fn scorer_delete_removes_its_versions_and_leaves_other_scorer_intact() -> TestResult {
     let fixture = fixture().await?;
-    let router = router_for(&fixture).await?;
+    let router = mounted(&fixture).await?;
     let first = "version-replay-delete-scorer-a";
     let second = "version-replay-delete-scorer-b";
     create(
@@ -823,5 +832,58 @@ async fn scorer_delete_removes_its_versions_and_leaves_other_scorer_intact() -> 
     )
     .await?;
     assert_eq!(status, StatusCode::OK, "{survivor}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn encoded_scorer_and_version_segments_round_trip_exactly_once() -> TestResult {
+    let fixture = fixture().await?;
+    let router = router_for(&fixture).await?;
+    let id = "my-scorer space % ✓";
+    let encoded_id = "my-scorer%20space%20%25%20%E2%9C%93";
+    let item = format!("{SCORERS}/{encoded_id}");
+    create(
+        &router,
+        SCORERS,
+        json!({"id":id,"name":"Encoded","type":"llm-judge","instructions":"old"}),
+    )
+    .await?;
+
+    let (status, loaded) =
+        send(&router, Method::GET, &format!("{item}?status=draft"), None).await?;
+    assert_eq!(status, StatusCode::OK, "{loaded}");
+    assert_eq!(loaded["id"], id);
+    let (status, patched) = send(
+        &router,
+        Method::PATCH,
+        &item,
+        Some(json!({"instructions":"new"})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{patched}");
+    let versions = version_ids(&router, &format!("{item}/versions")).await?;
+    assert_eq!(versions.len(), 2);
+    let version_id = patched["resolvedVersionId"]
+        .as_str()
+        .ok_or("resolved version id missing")?;
+    let encoded_version = version_id.replace('%', "%25").replace(' ', "%20");
+    let version_path = format!("{item}/versions/{encoded_version}");
+    let (status, version) = send(&router, Method::GET, &version_path, None).await?;
+    assert_eq!(status, StatusCode::OK, "{version}");
+    assert_eq!(version["id"], version_id);
+    let (status, activated) = send(
+        &router,
+        Method::POST,
+        &format!("{version_path}/activate"),
+        Some(json!({})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{activated}");
+    assert_eq!(activated["activeVersionId"], version_id);
+
+    let (status, malformed) = send(&router, Method::GET, &format!("{SCORERS}/bad%2"), None).await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{malformed}");
+    let (status, deleted) = send(&router, Method::DELETE, &item, None).await?;
+    assert_eq!(status, StatusCode::OK, "{deleted}");
     Ok(())
 }

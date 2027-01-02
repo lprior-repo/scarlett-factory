@@ -1,10 +1,15 @@
 use rig_reqwest::reqwest;
 mod catalog_environment;
+mod connection_metadata;
 mod gitlab_group_review;
+mod gitlab_pacing;
+mod server_process;
 mod health_mode;
+mod install_runtime;
 mod launch_environment;
 mod launch_root;
 mod logging;
+mod request_view;
 
 #[path = "api/factory-spa.rs"]
 mod factory_spa;
@@ -24,9 +29,13 @@ mod fresh_schema;
 mod http1_front;
 mod http1_serve;
 mod model_router;
-mod workflow_smoke;
+mod run_engine;
+mod run_identity;
 mod studio_assets;
+#[path = "parity/mastra/vault.rs"]
+pub mod vault;
 mod workflow_import_boot;
+mod workflow_smoke;
 
 use std::error::Error;
 use std::future::Future;
@@ -180,6 +189,24 @@ struct UiRoutes {
     dioxus: Option<UiDist>,
 }
 
+fn dioxus_install_redirect(routes: &UiRoutes, request: &Request) -> Option<Response> {
+    if routes.dioxus.is_none()
+        || !matches!(*request.method(), Method::GET | Method::HEAD)
+        || !local_ui_request(request)
+        || !host_gate::is_bare_install_page(request.uri().path())
+    {
+        return None;
+    }
+    let path = request.uri().path();
+    let destination = match request.uri().query() {
+        Some(query) => format!("/dioxus{path}?{query}"),
+        None => format!("/dioxus{path}"),
+    };
+    let mut response = (StatusCode::FOUND, [(header::LOCATION, destination)]).into_response();
+    units::add_cors(request.headers(), response.headers_mut());
+    Some(response)
+}
+
 fn strip_dioxus_prefix(uri: &Uri) -> Option<Uri> {
     let rest = uri.path().strip_prefix("/dioxus")?;
     if !rest.is_empty() && !rest.starts_with('/') {
@@ -220,6 +247,12 @@ async fn serve_ui(
     request: Request,
     next: Next,
 ) -> Response {
+    if matches!(*request.method(), Method::GET | Method::HEAD)
+        && request.uri().path() == "/"
+        && units::fabro::access::root_json_requested(request.headers())
+    {
+        return next.run(request).await;
+    }
     if units::builtin_mcp::discovery_path(request.uri().path())
         || request.uri().path().starts_with("/browser/")
     {
@@ -250,10 +283,16 @@ async fn serve_ui(
         )
             .into_response();
     }
+    if let Some(response) = dioxus_install_redirect(&routes, &request) {
+        return response;
+    }
     let dioxus_route = match &routes.dioxus {
         Some(dist) => strip_dioxus_prefix(request.uri()).map(|uri| (dist, uri)),
         None => None,
     };
+    let install_route = dioxus_route.is_some()
+        && matches!(*request.method(), Method::GET | Method::HEAD)
+        && host_gate::is_install_page(request.uri().path());
     let (dist, uri) = match dioxus_route {
         Some(route) => route,
         None => match &routes.studio {
@@ -279,7 +318,7 @@ async fn serve_ui(
             request.method(),
             &uri,
             request.headers(),
-            allow_vite_html_fallback,
+            allow_vite_html_fallback || install_route,
             mcp_discovery_mounted,
             mcp_enabled,
         )
@@ -411,6 +450,72 @@ mod ui_entry_tests {
         }
         Ok(())
     }
+
+    #[tokio::test]
+    async fn installer_token_url_redirects_to_dioxus_without_intercepting_api() -> anyhow::Result<()>
+    {
+        let temp = tempfile::tempdir()?;
+        std::fs::write(temp.path().join("index.html"), "Dioxus bundle")?;
+        let dioxus = UiDist::open(temp.path()).await?;
+        let app = Router::new()
+            .route("/install/session", get(|| async { "API response" }))
+            .fallback(|| async { "Studio fallback" })
+            .layer(middleware::from_fn_with_state(
+                (
+                    UiRoutes {
+                        studio: None,
+                        dioxus: Some(dioxus),
+                    },
+                    false,
+                    false,
+                ),
+                serve_ui,
+            ));
+        let request = |path| {
+            Request::builder()
+                .method(Method::GET)
+                .uri(path)
+                .header(header::HOST, "localhost")
+                .header(header::ACCEPT, "text/html")
+                .body(Body::empty())
+        };
+        for (path, destination, body) in [
+            (
+                "/install?token=secret",
+                Some("/dioxus/install?token=secret"),
+                None,
+            ),
+            (
+                "/install/server?token=secret",
+                Some("/dioxus/install/server?token=secret"),
+                None,
+            ),
+            ("/install/session", None, Some("API response")),
+            ("/install/other", None, Some("Studio fallback")),
+            ("/dioxus/install?token=secret", None, Some("Dioxus bundle")),
+        ] {
+            let response = app.clone().oneshot(request(path)?).await?;
+            assert_eq!(
+                response
+                    .headers()
+                    .get(header::LOCATION)
+                    .and_then(|header| header.to_str().ok()),
+                destination,
+                "{path}"
+            );
+            match body {
+                Some(expected) => {
+                    assert_eq!(response.status(), StatusCode::OK, "{path}");
+                    assert_eq!(
+                        axum::body::to_bytes(response.into_body(), 128).await?,
+                        expected
+                    );
+                }
+                None => assert_eq!(response.status(), StatusCode::FOUND, "{path}"),
+            }
+        }
+        Ok(())
+    }
 }
 
 fn is_js_whitespace(character: char) -> bool {
@@ -484,6 +589,7 @@ mod fleet_catalog_startup_tests {
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
     logging::install();
+    server_process::mark_started();
     if let Some(address) = health_mode::address(std::env::args_os().skip(1))? {
         return serve_health_only(address).await;
     }
@@ -551,7 +657,6 @@ async fn main() -> Result<(), Box<dyn Error>> {
             std::process::exit(1);
         }
     };
-    let sandboxes = sandbox_factory()?;
     let Some(sandbox_env_key) = units::SandboxEnvKey::from_config(&raw) else {
         eprintln!("Error: [FactorySecretEncryption] Key \"v1\" must be exactly 32 bytes.");
         std::process::exit(1);
@@ -576,7 +681,6 @@ async fn main() -> Result<(), Box<dyn Error>> {
     } else {
         None
     };
-    let source_control_config = build_source_control_config()?;
     let ui_routes = UiRoutes {
         studio: match launch_environment::var("SCARLETT_UI_DIST") {
             Some(path) if !path.is_empty() => Some(UiDist::open(path).await?),
@@ -624,6 +728,43 @@ async fn main() -> Result<(), Box<dyn Error>> {
     boot::initialize(&ddl)
         .await
         .map_err(std::io::Error::other)?;
+    let reconciled = scarlett_runtime::api_runs::reconcile_interrupted(&pool)
+        .await
+        .map_err(std::io::Error::other)?;
+    eprintln!("reconciled {reconciled} interrupted API run definition(s)");
+    let performance_indexes = match fresh_schema::performance_index_pool(&pool).await {
+        Ok(indexes) => Some(tokio::spawn(fresh_schema::ensure_performance_indexes(indexes))),
+        Err(error) => {
+            eprintln!("could not open a connection for performance indexes: {error}");
+            None
+        }
+    };
+    units::recover_start_leases(&pool).await;
+    let installed_environment = install_runtime::load(&pool, &raw).await?;
+    let pending_environment = install_runtime::pending_environment(&installed_environment);
+    if install_runtime::has_completed_install() && !pending_environment.is_empty() {
+        install_runtime::re_exec(&pending_environment)?;
+        return Ok(());
+    }
+    if install_runtime::mode() == "install" {
+        if let Some(url) = units::fabro::fb02::generated_bootstrap_url() {
+            eprintln!("Scarlett install: http://127.0.0.1:{port}{url}");
+        }
+    }
+    let sandboxes = sandbox_factory()?;
+    let source_control_config = if install_runtime::mode() == "install" {
+        environment::build_source_control_config(
+            |name| {
+                (name != "GITHUB_ACCESS_TOKEN" && !name.starts_with("GITHUB_APP_"))
+                    .then(|| launch_environment::var(name))
+                    .flatten()
+            },
+            || None,
+        )
+        .map_err(std::io::Error::other)?
+    } else {
+        build_source_control_config().map_err(std::io::Error::other)?
+    };
     let mcp_configuration = units::mcp_metadata::discover();
     let fleet_config = scarlett_runtime::fleet_config::FleetConfig::load_from_env()?.map(Arc::new);
     units::observability_store::ensure_schema(&ddl).await?;
@@ -657,7 +798,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     .map_err(|error| -> Box<dyn Error> { error.message.into() })?
     {
         Some(config) => Some(Arc::new(
-            units::factory_scarlett_api_vector_pg::VectorPgStore::open(pool.clone(), config)
+            units::factory_scarlett_api_vector_pg::VectorPgStore::open_http(pool.clone(), config)
                 .await
                 .map_err(|error| -> Box<dyn Error> { error.message.into() })?,
         )),
@@ -727,6 +868,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         "workflow history import complete; confirmed retirement of {retired} legacy snapshot(s)"
     );
     let listener = tokio::net::TcpListener::bind(address).await?;
+    server_process::mark_listening(listener.local_addr()?);
     let custom_providers = Arc::new(units::CustomProviders::new(
         pool.clone(),
         sandbox_env_key.clone(),
@@ -741,6 +883,21 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let feed = Arc::new(units::Feed::default());
     let (stop, _) = watch::channel(false);
     let model_router = model_router::start().await?;
+    let engine_model = model_router
+        .as_ref()
+        .map(|router| (router.base_url(), "local".to_owned()));
+    let identity = Arc::new(
+        tokio::task::spawn_blocking(|| {
+            run_identity::RunIdentity::load(
+                run_engine::workspace_root()?,
+                run_engine::configured_machine(),
+            )
+        })
+        .await
+        .map_err(|error| std::io::Error::other(format!("run engine identity: {error}")))?
+        .map_err(|error| std::io::Error::other(format!("run engine identity: {error}")))?,
+    );
+    let run_engine = run_engine::start(&pool, Arc::clone(&identity), engine_model).await?;
     let router_failure = model_router.as_ref().map(|router| router.failure());
     let router_failure = async {
         match router_failure {
@@ -758,6 +915,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let signal = async {
         tokio::select! {
             () = shutdown_signal() => {}
+            () = install_runtime::restart_requested() => {}
             // Every turn would fail without it, so let the supervisor restart us.
             () = router_failure => {}
         }
@@ -806,7 +964,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
         Some(interactive.into()),
     );
     let projects = units::ProjectReads {
-        pool,
+        pool: pool.clone(),
+        run_identity: Some(Arc::clone(&identity)),
         fleet_config: fleet_config.clone(),
         integrations,
         session_repository_registered: version_control_configured
@@ -928,7 +1087,17 @@ async fn main() -> Result<(), Box<dyn Error>> {
         stop.subscribe(),
         schedule_wake.clone(),
     ));
+    let schedules_ma18_wake = std::sync::Arc::new(tokio::sync::Notify::new());
+    let schedules_ma18 = tokio::spawn(units::run_schedules_ma18(
+        projects.clone(),
+        stop.subscribe(),
+        schedules_ma18_wake,
+    ));
     let workflow_recovery = tokio::spawn(units::run_workflow_recovery(
+        projects.clone(),
+        stop.subscribe(),
+    ));
+    let lease_recovery = tokio::spawn(units::run_lease_recovery(
         projects.clone(),
         stop.subscribe(),
     ));
@@ -940,13 +1109,30 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let background_task_reads = units::BackgroundTaskReads::from_setting(
         launch_environment::var("SCARLETT_BACKGROUND_TASK_READS").as_deref(),
     );
+    // Mount the Fabro access routes after units::router so they sit outside the
+    // Scarlett request gate: the Fabro handlers own their own authentication and
+    // error bodies (matching upstream), instead of the gate's catch-all 401/404.
+    // `/health` stays with the existing health router.
+    let remote_cleanup = tokio::spawn(
+        std::sync::Arc::new(units::fabro_sandboxes_cleanup::RemoteCleanup::new(
+            projects.pool.clone(),
+            units::fabro_sandboxes_driver::DriverProviders::new(projects.pool.clone()),
+        ))
+        .run(stop.subscribe()),
+    );
+    let fabro_access = units::fabro::access_router(&projects)?;
+    let terminals =
+        units::fabro::terminal::Terminals::new(stop.subscribe(), launch_environment::var("PATH"));
     let app = units::router(projects, feed, stage_wake, original.clone(), runtime)
+        .merge(fabro_access)
+        .layer(axum::Extension(Arc::clone(&identity)))
         .layer(axum::Extension(route_again_wake))
         .layer(axum::Extension(schedule_wake))
         .layer(axum::Extension(background_task_reads))
         .layer(axum::Extension(Arc::clone(&custom_providers)))
         .layer(axum::Extension(experiment_scoring))
-        .layer(axum::Extension(stored_judge));
+        .layer(axum::Extension(stored_judge))
+        .layer(axum::Extension(terminals.clone()));
     let app = app.layer(axum::Extension(dispatcher.abort_handle()));
     let mcp_discovery_mounted =
         units::mcp_metadata::discovery_mounted(mcp_configuration.as_deref());
@@ -987,11 +1173,17 @@ async fn main() -> Result<(), Box<dyn Error>> {
         group_review_result,
         review_comments_result,
         schedule_result,
+        schedules_ma18_result,
         workflow_recovery_result,
+        lease_recovery_result,
         experiment_scoring_result,
         managed_dataset_result,
         custom_provider_result,
         dispatch_result,
+        cleanup_result,
+        terminal_result,
+        run_engine_result,
+        _background_tasks,
     ) = tokio::join!(
         drain_dispatch_worker("notification", notifications, Duration::from_secs(5)),
         drain_dispatch_worker("GitHub backlog", github_backlog, Duration::from_secs(5)),
@@ -1000,8 +1192,18 @@ async fn main() -> Result<(), Box<dyn Error>> {
         drain_dispatch_worker("review comments", review_comments, Duration::from_secs(5)),
         drain_dispatch_worker("schedule", Some(schedules), units::SCHEDULE_DRAIN_BUDGET),
         drain_dispatch_worker(
+            "schedule-ma18",
+            Some(schedules_ma18),
+            units::SCHEDULE_DRAIN_BUDGET,
+        ),
+        drain_dispatch_worker(
             "workflow recovery",
             Some(workflow_recovery),
+            Duration::from_secs(5)
+        ),
+        drain_dispatch_worker(
+            "lease recovery",
+            Some(lease_recovery),
             Duration::from_secs(5)
         ),
         drain_dispatch_worker(
@@ -1016,7 +1218,24 @@ async fn main() -> Result<(), Box<dyn Error>> {
         ),
         tokio::time::timeout(Duration::from_secs(5), custom_providers.drain()),
         drain_dispatch_worker("dispatch", Some(dispatcher), Duration::from_secs(5)),
+        drain_dispatch_worker(
+            "remote sandbox cleanup",
+            Some(remote_cleanup),
+            Duration::from_secs(5)
+        ),
+        terminals.drain(),
+        run_engine::drain(run_engine),
+        units::background_tasks::drain(Duration::from_secs(10)),
     );
+    if let Some(mut indexes) = performance_indexes
+        && tokio::time::timeout(Duration::from_secs(5), &mut indexes)
+            .await
+            .is_err()
+    {
+        indexes.abort();
+        let _ = indexes.await;
+        eprintln!("performance index builds stopped at shutdown; the next start resumes them");
+    }
     // Turns call the router, so it stops after the workers.
     let router_result = match model_router {
         Some(router) => router.shutdown().await,
@@ -1029,12 +1248,23 @@ async fn main() -> Result<(), Box<dyn Error>> {
     group_review_result?;
     review_comments_result?;
     schedule_result?;
+    schedules_ma18_result?;
     workflow_recovery_result?;
+    lease_recovery_result?;
     experiment_scoring_result?;
     managed_dataset_result?;
     custom_provider_result??;
     dispatch_result?;
+    terminal_result?;
+    cleanup_result?;
+    run_engine_result?;
     router_result?;
+    if install_runtime::restart_is_requested() {
+        let installed_environment = install_runtime::load(&pool, &raw).await?;
+        install_runtime::re_exec(&install_runtime::pending_environment(
+            &installed_environment,
+        ))?;
+    }
     Ok(())
 }
 

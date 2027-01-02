@@ -1,11 +1,30 @@
 use std::borrow::Cow;
 
 use axum::{Extension, extract::Request, http::StatusCode, response::Response};
-use scarlett_runtime::pg::scarlett_memory::{self, MemoryError, NewMessage, NewThread, Order};
+use scarlett_runtime::pg::{
+    memory_api::{self, MemoryScope},
+    scarlett_memory::{MemoryError, NewMessage, Order},
+};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
 type QueryPair = (Cow<'static, str>, Cow<'static, str>);
+
+pub(crate) const ADDITIVE_ROUTES: &[(&str, &str)] = &[
+    ("DELETE", "/api/memory/network/threads/:threadId"),
+    ("GET", "/api/memory/network/status"),
+    ("GET", "/api/memory/network/threads"),
+    ("GET", "/api/memory/network/threads/:threadId"),
+    ("GET", "/api/memory/network/threads/:threadId/messages"),
+    ("GET", "/api/memory/threads/:threadId/branches"),
+    ("GET", "/api/memory/threads/:threadId/branch-history"),
+    ("GET", "/api/memory/threads/:threadId/parent"),
+    ("PATCH", "/api/memory/network/threads/:threadId"),
+    ("POST", "/api/memory/network/messages/delete"),
+    ("POST", "/api/memory/network/save-messages"),
+    ("POST", "/api/memory/network/threads"),
+    ("POST", "/api/memory/threads/:threadId/branch"),
+];
 
 use super::factory_scarlett_api_stored_agents::{received, received_or_undefined};
 use super::{ProjectReads, native_json, plain_loopback_request, query_pairs};
@@ -13,6 +32,11 @@ use super::{ProjectReads, native_json, plain_loopback_request, query_pairs};
 const INVALID_AGENT_QUERY: &str = "Invalid query parameters";
 const SESSION_NOT_FOUND: &str = "Session not found";
 const THREAD_NOT_FOUND: &str = "Thread not found";
+#[path = "factory-memory-scope.rs"]
+mod memory_scope;
+pub(super) use memory_scope::{MemoryPrincipal, production_principal};
+#[path = "factory-memory-branch.rs"]
+mod branch;
 #[path = "factory-memory-clone-om.rs"]
 mod clone_om;
 #[path = "factory-memory-threads.rs"]
@@ -21,19 +45,23 @@ mod mutations;
 mod observations;
 #[path = "factory-memory-working.rs"]
 mod working;
+use branch::{branch_history, branch_thread, list_branches, parent_thread};
 use mutations::{clone_thread, create_thread, delete_thread, transfer_thread, update_thread};
 use working::{update_working_memory, working_memory};
 pub(super) async fn handle(
     Extension(storage): Extension<ProjectReads>,
     request: Request,
 ) -> Response {
-    if !plain_loopback_request(&request) {
-        return native_json(
-            StatusCode::UNAUTHORIZED,
-            json!({"error":"unauthorized"}),
-            request.headers(),
-        );
-    }
+    let auth = match super::factory_request_auth::resolve_request_auth(&request) {
+        Ok(auth) => auth,
+        Err(_) => {
+            return native_json(
+                StatusCode::UNAUTHORIZED,
+                json!({"error":"unauthorized"}),
+                request.headers(),
+            );
+        }
+    };
     let Some(query) = query_pairs(&request).map(|pairs| {
         pairs
             .into_iter()
@@ -46,10 +74,38 @@ pub(super) async fn handle(
             request.headers(),
         );
     };
-    let path = request.uri().path().to_owned();
+    // An injected extension (mounted tests, future F2 resolver) wins; otherwise
+    // the authenticated principal must explicitly select an authorized project.
+    let resolver = request
+        .extensions()
+        .get::<std::sync::Arc<dyn memory_scope::MemoryPrincipal>>()
+        .cloned()
+        .unwrap_or_else(|| memory_scope::production_principal(storage.pool.clone(), auth.org_id));
+    let headers = request.headers().clone();
+    let raw_path = request.uri().path().to_owned();
+    let raw_path = raw_path.as_str();
+    // Network aliases are dispatched per route, not by prefix rewriting: the
+    // status alias takes no resource/thread params and the alias query schemas
+    // differ from the plain routes (contract sections 20/21/23).
+    let path = match network_alias_path(raw_path) {
+        Some(path) => path,
+        None if raw_path.starts_with("/api/memory/network") => {
+            return native_json(
+                StatusCode::NOT_FOUND,
+                json!({"error":"Not found"}),
+                &headers,
+            );
+        }
+        None => Cow::Borrowed(raw_path),
+    };
+    let path = path.as_ref();
     let method = request.method().clone();
+    let scope = match memory_scope::resolve(Some(&resolver), &headers).await {
+        Ok(scope) => scope,
+        Err(response) => return response,
+    };
     if method == axum::http::Method::GET {
-        return handle_get(&storage.pool, &path, &query, request.headers()).await;
+        return handle_get(&storage.pool, &scope, &path, &query, &headers).await;
     }
     if method != axum::http::Method::POST
         && method != axum::http::Method::PATCH
@@ -58,17 +114,17 @@ pub(super) async fn handle(
         return native_json(
             StatusCode::METHOD_NOT_ALLOWED,
             json!({"error":"Method not allowed"}),
-            request.headers(),
+            &headers,
         );
     }
-    let (parts, body) = request.into_parts();
+    let (_, body) = request.into_parts();
     let bytes = match axum::body::to_bytes(body, 1_048_576).await {
         Ok(bytes) => bytes,
         Err(_) => {
             return native_json(
                 StatusCode::PAYLOAD_TOO_LARGE,
                 json!({"error":"Request body too large"}),
-                &parts.headers,
+                &headers,
             );
         }
     };
@@ -81,16 +137,53 @@ pub(super) async fn handle(
                 return native_json(
                     StatusCode::BAD_REQUEST,
                     json!({"error":"Invalid JSON body"}),
-                    &parts.headers,
+                    &headers,
                 );
             }
         }
     };
-    handle_mutation(&storage.pool, &path, &method, &query, body, &parts.headers).await
+    handle_mutation(
+        &storage.pool,
+        &scope,
+        &path,
+        &method,
+        &query,
+        body,
+        &headers,
+    )
+    .await
+}
+
+/// Maps a `/api/memory/network/...` path onto the plain route it aliases.
+/// Returns `None` for non-network paths and for network paths with no alias.
+fn network_alias_path(raw_path: &str) -> Option<Cow<'_, str>> {
+    let rest = raw_path.strip_prefix("/api/memory/network/")?;
+    let plain = match rest {
+        "status" => "/api/memory/status",
+        "threads" => "/api/memory/threads",
+        "save-messages" => "/api/memory/save-messages",
+        "messages/delete" => "/api/memory/messages/delete",
+        _ => {
+            let thread = rest.strip_prefix("threads/")?;
+            let id = thread.strip_suffix("/messages").unwrap_or(thread);
+            // Only the thread itself and its /messages alias exist upstream;
+            // branch/clone/working-memory have no network alias.
+            if id.is_empty() || id.contains('/') {
+                return None;
+            }
+            return Some(Cow::Owned(raw_path.replacen(
+                "/api/memory/network",
+                "/api/memory",
+                1,
+            )));
+        }
+    };
+    Some(Cow::Borrowed(plain))
 }
 
 async fn handle_get(
     pool: &PgPool,
+    scope: &MemoryScope,
     path: &str,
     query: &[QueryPair],
     headers: &axum::http::HeaderMap,
@@ -100,23 +193,61 @@ async fn handle_get(
         return status(agent_id, headers);
     }
     if path == "/api/memory/threads" {
-        return threads(pool, agent_id, query, headers).await;
+        return threads(pool, scope, agent_id, query, headers).await;
     }
     if path == "/api/memory/working-memory" {
         let thread_id = value(query, "threadId");
-        return working_memory(pool, thread_id, agent_id, query, headers).await;
+        return working_memory(pool, scope, thread_id, agent_id, query, headers).await;
     }
     if path == "/api/memory/config" {
         return memory_config(pool, agent_id, headers).await;
     }
     if path == "/api/memory/observational-memory" {
-        return observations::get(pool, query, headers).await;
+        return observations::get(pool, &scope, query, headers).await;
     }
     if path == "/api/memory/search" {
-        return observations::search(pool, query, headers).await;
+        return observations::search(pool, &scope, query, headers).await;
     }
     if path.starts_with("/api/memory/threads/") {
-        return thread_read(pool, path, agent_id, query, headers).await;
+        if let Some(thread_id) = path
+            .strip_prefix("/api/memory/threads/")
+            .and_then(|p| p.strip_suffix("/parent"))
+        {
+            if thread_id.is_empty() || thread_id.contains('/') {
+                return native_json(StatusCode::NOT_FOUND, json!({"error":"Not found"}), headers);
+            }
+            return parent_thread(pool, scope, thread_id, headers).await;
+        }
+        if let Some(thread_id) = path
+            .strip_prefix("/api/memory/threads/")
+            .and_then(|p| p.strip_suffix("/branch-history"))
+        {
+            if thread_id.is_empty() || thread_id.contains('/') {
+                return native_json(StatusCode::NOT_FOUND, json!({"error":"Not found"}), headers);
+            }
+            return branch_history(pool, scope, thread_id, headers).await;
+        }
+        if let Some(thread_id) = path
+            .strip_prefix("/api/memory/threads/")
+            .and_then(|p| p.strip_suffix("/branches"))
+        {
+            if thread_id.is_empty() || thread_id.contains('/') {
+                return native_json(StatusCode::NOT_FOUND, json!({"error":"Not found"}), headers);
+            }
+            let page = match parse_number(value(query, "page"), 0) {
+                Ok(number) => number,
+                Err(message) => return invalid_pagination(query, headers, message),
+            };
+            let per_page = match value(query, "perPage") {
+                Some("false") => None,
+                raw => match parse_number(raw, 100) {
+                    Ok(number) => Some(number),
+                    Err(message) => return invalid_pagination(query, headers, message),
+                },
+            };
+            return list_branches(pool, scope, thread_id, page, per_page, headers).await;
+        }
+        return thread_read(pool, scope, path, agent_id, query, headers).await;
     }
     native_json(StatusCode::NOT_FOUND, json!({"error":"Not found"}), headers)
 }
@@ -145,13 +276,18 @@ fn invalid_query_field(headers: &axum::http::HeaderMap, field: &str) -> Response
 
 fn status(agent_id: Option<&str>, headers: &axum::http::HeaderMap) -> Response {
     match agent_id {
-        Some(_) => native_json(StatusCode::OK, json!({"result":true}), headers),
+        Some(_) => native_json(
+            StatusCode::OK,
+            json!({"result":true,"memoryType":"local"}),
+            headers,
+        ),
         None => invalid_agent_id(headers),
     }
 }
 
 async fn threads(
     pool: &PgPool,
+    scope: &MemoryScope,
     agent_id: Option<&str>,
     query: &[QueryPair],
     headers: &axum::http::HeaderMap,
@@ -191,6 +327,7 @@ async fn threads(
     };
     match read_threads(
         pool,
+        scope,
         resource_id,
         metadata_filter.as_ref(),
         page,
@@ -207,6 +344,7 @@ async fn threads(
 
 async fn read_threads(
     pool: &PgPool,
+    scope: &MemoryScope,
     resource_id: Option<&str>,
     metadata_filter: Option<&Value>,
     page: i64,
@@ -214,47 +352,26 @@ async fn read_threads(
     field: &str,
     direction: &str,
 ) -> Result<Value, ()> {
-    let total = match sqlx::query_scalar::<_, i64>(
-        r#"SELECT COUNT(*) FROM scarlett_threads
-           WHERE ($1::text IS NULL OR "resourceId" = $1)
-             AND ($2::jsonb IS NULL OR COALESCE(metadata, '{}'::jsonb) @> $2)"#,
-    )
-    .bind(resource_id)
-    .bind(metadata_filter)
-    .fetch_one(pool)
-    .await
-    {
-        Ok(total) => total,
-        Err(_) if !threads_table_exists(pool).await? => {
-            return Ok(json!({
-                "threads":[],
-                "total":0,
-                "page":page,
-                "perPage":per_page,
-                "hasMore":false
-            }));
-        }
-        Err(_) => return Err(()),
-    };
     let offset = page.saturating_mul(per_page);
-    let query = format!(
-        r#"SELECT jsonb_build_object('id', id, 'resourceId', "resourceId", 'title', title, 'metadata', metadata,
-           'createdAt', to_char(COALESCE("createdAtZ", "createdAt") AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
-           'updatedAt', to_char(COALESCE("updatedAtZ", "updatedAt") AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))
-           FROM scarlett_threads WHERE ($3::text IS NULL OR "resourceId" = $3)
-           AND ($4::jsonb IS NULL OR COALESCE(metadata, '{{}}'::jsonb) @> $4)
-           ORDER BY COALESCE("{field}Z", "{field}") {direction}, id {direction} LIMIT $1 OFFSET $2"#
-    );
-    let mut threads = sqlx::query_scalar::<_, Value>(&query)
-        .bind(per_page)
-        .bind(offset)
-        .bind(resource_id)
-        .bind(metadata_filter)
-        .fetch_all(pool)
-        .await
-        .map_err(|_| ())?;
+    let order = if direction == "ASC" {
+        Order::Asc
+    } else {
+        Order::Desc
+    };
+    let (mut threads, total) = memory_api::list_threads(
+        pool,
+        scope,
+        resource_id,
+        metadata_filter,
+        offset,
+        Some(per_page),
+        field,
+        order,
+    )
+    .await
+    .map_err(|_| ())?;
     for thread in &mut threads {
-        omit_invalid_metadata(thread);
+        sanitize_thread(thread);
     }
     Ok(json!({
         "threads":threads,
@@ -267,6 +384,7 @@ async fn read_threads(
 
 async fn thread_read(
     pool: &PgPool,
+    scope: &MemoryScope,
     path: &str,
     agent_id: Option<&str>,
     query: &[QueryPair],
@@ -279,33 +397,50 @@ async fn thread_read(
         return thread_not_found(headers);
     }
     if let Some(thread_id) = thread_path.strip_suffix("/working-memory") {
-        return working_memory(pool, Some(thread_id), agent_id, query, headers).await;
+        if thread_id.is_empty() || thread_id.contains('/') {
+            return native_json(StatusCode::NOT_FOUND, json!({"error":"Not found"}), headers);
+        }
+        return working_memory(pool, scope, Some(thread_id), agent_id, query, headers).await;
     }
     if let Some(thread_id) = thread_path.strip_suffix("/messages") {
-        return read_messages(pool, thread_id, query, headers).await;
+        if thread_id.is_empty() || thread_id.contains('/') {
+            return native_json(StatusCode::NOT_FOUND, json!({"error":"Not found"}), headers);
+        }
+        return read_messages(pool, scope, thread_id, query, headers).await;
     }
     if let Some(agent_id) = agent_id
         && let Some(response) = agent_gate(pool, agent_id, headers).await
     {
         return response;
     }
-    read_thread(pool, thread_path, value(query, "resourceId"), headers).await
+    if thread_path.contains('/') {
+        return native_json(StatusCode::NOT_FOUND, json!({"error":"Not found"}), headers);
+    }
+    read_thread(
+        pool,
+        scope,
+        thread_path,
+        value(query, "resourceId"),
+        headers,
+    )
+    .await
 }
 
 async fn read_thread(
     pool: &PgPool,
+    scope: &MemoryScope,
     thread_id: &str,
     resource_id: Option<&str>,
     headers: &axum::http::HeaderMap,
 ) -> Response {
-    match read_thread_by_id(pool, thread_id).await {
+    match read_thread_by_id(pool, scope, thread_id).await {
         Ok(Some(thread))
             if resource_id.is_some_and(|resource| thread["resourceId"] != resource) =>
         {
             resource_forbidden(headers)
         }
         Ok(Some(mut thread)) => {
-            omit_invalid_metadata(&mut thread);
+            sanitize_thread(&mut thread);
             native_json(StatusCode::OK, thread, headers)
         }
         Ok(None) => thread_not_found(headers),
@@ -313,6 +448,25 @@ async fn read_thread(
             Ok(false) => thread_not_found(headers),
             Ok(true) | Err(()) => storage_failure(headers),
         },
+    }
+}
+
+fn sanitize_thread(thread: &mut Value) {
+    omit_invalid_metadata(thread);
+    if let Some(metadata) = thread.get_mut("metadata").and_then(Value::as_object_mut) {
+        for key in [
+            "__mastra_thread_branch",
+            "__mastra_thread_branch_parent",
+            "__mastra_thread_branch_state",
+        ] {
+            metadata.remove(key);
+        }
+        if metadata.is_empty() {
+            thread
+                .as_object_mut()
+                .expect("thread object")
+                .remove("metadata");
+        }
     }
 }
 
@@ -324,15 +478,14 @@ fn omit_invalid_metadata(thread: &mut Value) {
     }
 }
 
-async fn read_thread_by_id(pool: &PgPool, thread_id: &str) -> Result<Option<Value>, ()> {
-    sqlx::query_scalar::<_, Value>(
-        r#"SELECT jsonb_build_object('id',id,'resourceId',"resourceId",'title',title,'metadata',metadata,'createdAt',to_char(COALESCE("createdAtZ", "createdAt") AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),'updatedAt',to_char(COALESCE("updatedAtZ", "updatedAt") AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))
-           FROM scarlett_threads WHERE id=$1"#,
-    )
-    .bind(thread_id)
-    .fetch_optional(pool)
-    .await
-    .map_err(|_| ())
+async fn read_thread_by_id(
+    pool: &PgPool,
+    scope: &MemoryScope,
+    thread_id: &str,
+) -> Result<Option<Value>, ()> {
+    memory_api::get_thread(pool, scope, thread_id)
+        .await
+        .map_err(|_| ())
 }
 
 async fn threads_table_exists(pool: &PgPool) -> Result<bool, ()> {
@@ -343,6 +496,7 @@ async fn threads_table_exists(pool: &PgPool) -> Result<bool, ()> {
 }
 async fn read_messages(
     pool: &PgPool,
+    scope: &MemoryScope,
     thread_id: &str,
     query: &[QueryPair],
     headers: &axum::http::HeaderMap,
@@ -360,9 +514,12 @@ async fn read_messages(
         Ok(number) => number,
         Err(message) => return invalid_pagination(query, headers, message),
     };
-    let per_page = match parse_number(value(query, "perPage"), 40) {
-        Ok(number) => number,
-        Err(message) => return invalid_pagination(query, headers, message),
+    let per_page = match value(query, "perPage") {
+        Some("false") => None,
+        raw => match parse_number(raw, 40) {
+            Ok(number) => Some(number.clamp(1, 500)),
+            Err(message) => return invalid_pagination(query, headers, message),
+        },
     };
     let submitted_order = match value(query, "orderBy") {
         Some(raw) => match serde_json::from_str::<serde_json::Map<String, Value>>(raw) {
@@ -398,7 +555,7 @@ async fn read_messages(
         "DESC" => Order::Desc,
         _ => return invalid_order_by(headers, "direction"),
     };
-    match load_messages(pool, thread_id, resource_id, page, per_page, order).await {
+    match load_messages(pool, scope, thread_id, resource_id, page, per_page, order).await {
         Ok(Some(body)) => native_json(StatusCode::OK, body, headers),
         Ok(None) => thread_not_found(headers),
         Err(MessageLoadError::ResourceMismatch) => resource_forbidden(headers),
@@ -414,47 +571,50 @@ enum MessageLoadError {
 
 async fn load_messages(
     pool: &PgPool,
+    scope: &MemoryScope,
     thread_id: &str,
     resource_id: Option<&str>,
     page: i64,
-    per_page: i64,
+    per_page: Option<i64>,
     order: Order,
 ) -> Result<Option<Value>, MessageLoadError> {
-    let owner = match sqlx::query_scalar::<_, String>(
-        r#"SELECT "resourceId" FROM scarlett_threads WHERE id=$1"#,
-    )
-    .bind(thread_id)
-    .fetch_optional(pool)
-    .await
-    {
-        Ok(owner) => owner,
-        Err(_) => {
-            return match threads_table_exists(pool).await {
-                Ok(false) => Ok(None),
-                Ok(true) | Err(()) => Err(MessageLoadError::Storage),
-            };
-        }
+    let thread = match memory_api::get_thread(pool, scope, thread_id).await {
+        Ok(thread) => thread,
+        Err(_) => return Err(MessageLoadError::Storage),
     };
-    let Some(owner) = owner else {
+    let Some(thread) = thread else {
         return Ok(None);
     };
+    let owner = thread["resourceId"].as_str().unwrap_or_default().to_owned();
     if resource_id.is_some_and(|resource_id| resource_id != owner) {
         return Err(MessageLoadError::ResourceMismatch);
     }
-    let total = scarlett_memory::count_messages(pool, thread_id, &owner)
+    let messages = branch::reachable_messages(pool, scope, thread_id)
         .await
         .map_err(|_| MessageLoadError::Storage)?;
-    let offset = page.saturating_mul(per_page);
-    let messages = scarlett_memory::list_messages(pool, thread_id, &owner, offset, per_page, order)
-        .await
-        .map_err(|_| MessageLoadError::Storage)?;
+    let total = messages.len() as i64;
+    let offset = per_page.map_or(0, |per_page| page.saturating_mul(per_page).max(0));
+    let messages = match (order, per_page) {
+        (_, None) => messages,
+        (Order::Asc, Some(per_page)) => messages
+            .into_iter()
+            .skip(offset as usize)
+            .take(per_page as usize)
+            .collect(),
+        (Order::Desc, Some(per_page)) => messages
+            .into_iter()
+            .rev()
+            .skip(offset as usize)
+            .take(per_page as usize)
+            .collect(),
+    };
     Ok(Some(json!({
         "messages":messages,
         "uiMessages":null,
         "total":total,
         "page":page,
-        "perPage":per_page,
-        "hasMore":offset.saturating_add(messages.len() as i64) < total
+        "perPage":per_page.map_or(json!(false),|value|json!(value)),
+        "hasMore":per_page.is_some_and(|_|offset.saturating_add(messages.len() as i64) < total)
     })))
 }
 
@@ -550,52 +710,132 @@ fn invalid_pagination(
 }
 async fn handle_mutation(
     pool: &PgPool,
+    scope: &MemoryScope,
     path: &str,
     method: &axum::http::Method,
     query: &[QueryPair],
     body: Value,
     headers: &axum::http::HeaderMap,
 ) -> Response {
-    if path == "/api/memory/observational-memory/buffer-status" {
-        return observations::buffer(pool, &body, headers).await;
+    if path == "/api/memory/observational-memory/buffer-status"
+        && *method == axum::http::Method::POST
+    {
+        return observations::buffer(pool, scope, &body, headers).await;
     }
-    if path.ends_with("/transfer") && value(query, "agentId").is_none() {
-        return session_not_found(headers);
+    let agent_id = value(query, "agentId");
+    // agentId is required per route (contract sections 20/21/23); only the
+    // branch and transfer routes accept an agent-less call (sections 15/19).
+    // Gate by the exact route shape, never by path suffix.
+    macro_rules! required_agent {
+        () => {
+            match agent_id {
+                Some(agent_id) => agent_id,
+                None => return invalid_agent_id(headers),
+            }
+        };
     }
-    let Some(agent_id) = value(query, "agentId") else {
-        return invalid_agent_id(headers);
-    };
     if path == "/api/memory/threads" && *method == axum::http::Method::POST {
-        return create_thread(pool, agent_id, &body, headers).await;
+        return create_thread(pool, scope, required_agent!(), &body, headers).await;
     }
     if path == "/api/memory/save-messages" && *method == axum::http::Method::POST {
-        return save_messages(pool, agent_id, &body, headers).await;
+        return save_messages(pool, scope, required_agent!(), &body, headers).await;
     }
     if path == "/api/memory/messages/delete" && *method == axum::http::Method::POST {
-        return delete_messages(pool, &body, headers).await;
+        let agent_id = required_agent!();
+        if let Some(response) = agent_gate(pool, agent_id, headers).await {
+            return response;
+        }
+        return delete_messages(pool, scope, &body, headers).await;
     }
-    if path.starts_with("/api/memory/threads/") {
-        let suffix = path.trim_start_matches("/api/memory/threads/");
-        if let Some(thread_id) = suffix.strip_suffix("/working-memory") {
-            return update_working_memory(pool, thread_id, agent_id, query, &body, headers).await;
-        }
-        if let Some(thread_id) = suffix.strip_suffix("/clone") {
+    if let Some(suffix) = path.strip_prefix("/api/memory/threads/") {
+        if let Some(thread_id) = suffix.strip_suffix("/working-memory")
+            && *method == axum::http::Method::POST
+        {
+            if thread_id.is_empty() || thread_id.contains('/') {
+                return native_json(StatusCode::NOT_FOUND, json!({"error":"Not found"}), headers);
+            }
+            let agent_id = required_agent!();
             if let Some(response) = agent_gate(pool, agent_id, headers).await {
                 return response;
             }
-            return clone_thread(pool, thread_id, value(query, "resourceId"), &body, headers).await;
+            return update_working_memory(pool, scope, thread_id, agent_id, query, &body, headers)
+                .await;
         }
-        if let Some(thread_id) = suffix.strip_suffix("/transfer") {
+        if let Some(thread_id) = suffix.strip_suffix("/branch")
+            && *method == axum::http::Method::POST
+        {
+            if thread_id.is_empty() || thread_id.contains('/') {
+                return native_json(StatusCode::NOT_FOUND, json!({"error":"Not found"}), headers);
+            }
+            if let Some(agent_id) = agent_id
+                && let Some(response) = agent_gate(pool, agent_id, headers).await
+            {
+                return response;
+            }
+            return branch_thread(pool, scope, thread_id, &body, headers).await;
+        }
+        if let Some(thread_id) = suffix.strip_suffix("/clone")
+            && *method == axum::http::Method::POST
+        {
+            if thread_id.is_empty() || thread_id.contains('/') {
+                return native_json(StatusCode::NOT_FOUND, json!({"error":"Not found"}), headers);
+            }
+            let agent_id = required_agent!();
             if let Some(response) = agent_gate(pool, agent_id, headers).await {
                 return response;
             }
-            return transfer_thread(pool, thread_id, &body, headers).await;
+            return clone_thread(
+                pool,
+                scope,
+                thread_id,
+                value(query, "resourceId"),
+                &body,
+                headers,
+            )
+            .await;
+        }
+        if let Some(thread_id) = suffix.strip_suffix("/transfer")
+            && *method == axum::http::Method::POST
+        {
+            if thread_id.is_empty() || thread_id.contains('/') {
+                return native_json(StatusCode::NOT_FOUND, json!({"error":"Not found"}), headers);
+            }
+            if let Some(agent_id) = agent_id
+                && let Some(response) = agent_gate(pool, agent_id, headers).await
+            {
+                return response;
+            }
+            return transfer_thread(
+                pool,
+                scope,
+                thread_id,
+                value(query, "resourceId"),
+                &body,
+                headers,
+            )
+            .await;
+        }
+        if suffix.contains('/') {
+            return native_json(StatusCode::NOT_FOUND, json!({"error":"Not found"}), headers);
         }
         if *method == axum::http::Method::PATCH {
-            return update_thread(pool, agent_id, suffix, query, &body, headers).await;
+            return update_thread(
+                pool,
+                scope,
+                required_agent!(),
+                suffix,
+                query,
+                &body,
+                headers,
+            )
+            .await;
         }
         if *method == axum::http::Method::DELETE {
-            return delete_thread(pool, suffix, value(query, "resourceId"), headers).await;
+            let agent_id = required_agent!();
+            if let Some(response) = agent_gate(pool, agent_id, headers).await {
+                return response;
+            }
+            return delete_thread(pool, scope, suffix, value(query, "resourceId"), headers).await;
         }
     }
     native_json(StatusCode::NOT_FOUND, json!({"error":"Not found"}), headers)
@@ -666,6 +906,68 @@ fn optional_record_issue(body: &Value, field: &str) -> Option<Value> {
             );
             issue(field, &message)
         })
+}
+
+const RESERVED_THREAD_METADATA_KEYS: &[&str] = &[
+    "__mastra_thread_branch",
+    "__mastra_thread_branch_parent",
+    "__mastra_thread_branch_state",
+    "memoryTokenLimiter",
+];
+
+fn server_owned_metadata_key(key: &str) -> bool {
+    key == "permissionRules" || key == "toolGrants" || key.starts_with("sessionPreferences")
+}
+
+fn reserved_metadata_key<'a>(supplied: &'a Value, stored: Option<&Value>) -> Option<&'a str> {
+    let metadata = supplied.as_object()?;
+    RESERVED_THREAD_METADATA_KEYS.iter().copied().find(|key| {
+        metadata.get(*key).is_some()
+            && stored
+                .and_then(Value::as_object)
+                .and_then(|stored| stored.get(*key))
+                != metadata.get(*key)
+    })
+}
+
+fn prepared_metadata(
+    supplied: Option<&Value>,
+    stored: Option<&Value>,
+) -> Result<Option<Value>, String> {
+    if let Some(key) = supplied.and_then(|value| reserved_metadata_key(value, stored)) {
+        return Err(key.to_owned());
+    }
+    let carried = stored.and_then(Value::as_object).map(|stored| {
+        stored
+            .iter()
+            .filter(|(key, _)| server_owned_metadata_key(key))
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect::<serde_json::Map<_, _>>()
+    });
+    if supplied.is_none() && carried.as_ref().is_none_or(serde_json::Map::is_empty) {
+        return Ok(None);
+    }
+    let mut result = Value::Object(
+        supplied
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default(),
+    );
+    if let Some(object) = result.as_object_mut() {
+        object.retain(|key, _| !server_owned_metadata_key(key));
+        if let Some(carried) = carried {
+            object.extend(carried);
+        }
+    }
+    Ok(Some(result))
+}
+
+fn reserved_metadata(headers: &axum::http::HeaderMap, key: &str) -> Response {
+    native_json(
+        StatusCode::CONFLICT,
+        json!({"error":{"code":"BRANCH_MUTATION_CONFLICT","message":format!("Thread metadata key \"{key}\" is reserved for Mastra-managed memory state.")}}),
+        headers,
+    )
 }
 
 fn unexpected_keys(body: &Value, allowed: &[&str]) -> Vec<Value> {
@@ -744,6 +1046,7 @@ fn prepare_message(message: &Value) -> Option<PreparedMessage<'_>> {
 
 async fn save_messages(
     pool: &PgPool,
+    scope: &MemoryScope,
     agent_id: &str,
     body: &Value,
     headers: &axum::http::HeaderMap,
@@ -794,7 +1097,7 @@ async fn save_messages(
             created_at: message.created_at,
         })
         .collect();
-    match scarlett_memory::raw::save_messages(pool, &rows).await {
+    match memory_api::save_messages(pool, scope, &rows).await {
         Ok(()) => {
             let saved: Vec<_> = messages
                 .iter()
@@ -813,6 +1116,11 @@ async fn save_messages(
             headers,
         ),
         Err(MemoryError::MessageScope) => session_not_found(headers),
+        Err(MemoryError::BranchConflict) => native_json(
+            StatusCode::CONFLICT,
+            json!({"error":"BRANCH_MUTATION_CONFLICT: A message mutation cannot rewrite a referenced branch prefix."}),
+            headers,
+        ),
         Err(MemoryError::TranscriptFormat(_)) => storage_failure(headers),
         Err(MemoryError::Database(_)) => storage_failure(headers),
     }
@@ -832,7 +1140,12 @@ fn valid_message_ids(value: &Value) -> bool {
     }
 }
 
-async fn delete_messages(pool: &PgPool, body: &Value, headers: &axum::http::HeaderMap) -> Response {
+async fn delete_messages(
+    pool: &PgPool,
+    scope: &MemoryScope,
+    body: &Value,
+    headers: &axum::http::HeaderMap,
+) -> Response {
     let Some(object) = body.as_object() else {
         return invalid_request_body(
             headers,
@@ -874,13 +1187,18 @@ async fn delete_messages(pool: &PgPool, body: &Value, headers: &axum::http::Head
         },
     );
     let count = ids.len();
-    match scarlett_memory::raw::delete_messages(pool, &ids).await {
+    match memory_api::delete_messages(pool, scope, &ids).await {
         Ok(()) => native_json(
             StatusCode::OK,
             json!({"success":true,"message":format!("{count} message{} deleted successfully", if count == 1 { "" } else { "s" })}),
             headers,
         ),
         Err(MemoryError::MessageScope) => session_not_found(headers),
+        Err(MemoryError::BranchConflict) => native_json(
+            StatusCode::CONFLICT,
+            json!({"error":"BRANCH_MUTATION_CONFLICT: Referenced branch-prefix messages cannot be deleted."}),
+            headers,
+        ),
         Err(MemoryError::ThreadNotFound(_)) => thread_not_found(headers),
         Err(MemoryError::TranscriptFormat(_)) => storage_failure(headers),
         Err(MemoryError::Database(_)) => storage_failure(headers),
@@ -924,5 +1242,18 @@ mod memory_content_tests {
 }
 
 #[cfg(test)]
+#[path = "factory-scarlett-api-memory-branch-tests.rs"]
+mod branch_tests;
+#[cfg(test)]
 #[path = "factory-scarlett-api-memory-mounted-message-tests.rs"]
 mod mounted_message_tests;
+
+#[cfg(test)]
+pub(crate) mod scope_testing {
+    use super::memory_scope::{MemoryPrincipal, trusted_scope};
+    use std::sync::Arc;
+
+    pub fn principal(org_id: &str, project_id: &str) -> Arc<dyn MemoryPrincipal> {
+        trusted_scope(org_id, project_id)
+    }
+}

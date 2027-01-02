@@ -1,4 +1,3 @@
-
 use crate::{
     LUNA, TARGETS,
     benchmark::{self, Benchmarks, slug},
@@ -135,7 +134,7 @@ async fn cached_scores(dir: &Path) -> Benchmarks {
     {
         Ok(scores) => scores,
         Err(error) => {
-            crate::elog!("model router: ignoring cached scores: {error:#}");
+            scarlett_scrub::elog!("model router: ignoring cached scores: {error:#}");
             Benchmarks::default()
         }
     }
@@ -160,13 +159,13 @@ async fn refresh_scores(
     let mut errors = Vec::new();
     let found = benchmark::lookup(http, cached_scores(dir).await, wanted, &mut errors).await;
     for error in errors {
-        crate::elog!("model router: {error}");
+        scarlett_scrub::elog!("model router: {error}");
     }
     let scores = match found {
         Ok((scores, true)) => Arc::new(scores),
         Ok((_, false)) => return,
         Err(error) => {
-            crate::elog!("model router: scores unavailable: {error:#}");
+            scarlett_scrub::elog!("model router: scores unavailable: {error:#}");
             return;
         }
     };
@@ -177,6 +176,6 @@ async fn refresh_scores(
         .map_err(anyhow::Error::from)
         .and_then(|r| r.map_err(anyhow::Error::from))
     {
-        crate::elog!("model router: scores not saved: {error:#}");
+        scarlett_scrub::elog!("model router: scores not saved: {error:#}");
     }
 }

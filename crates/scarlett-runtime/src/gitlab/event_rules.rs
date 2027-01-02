@@ -73,7 +73,10 @@ fn compose_handlers(board: Handler, base: Handler) -> Handler {
 }
 
 fn event_type_of(value: &Value) -> &str {
-    value.get("type").and_then(Value::as_str).unwrap_or("")
+    match value.get("type").and_then(Value::as_str) {
+        Some(event_type) => event_type,
+        None => "",
+    }
 }
 
 pub fn is_status_event_decision(decision: &Value) -> bool {
@@ -130,7 +133,10 @@ pub fn with_pull_request_trust(entry: Value, trusted: bool, actor_trusted: bool)
         return Value::Object(map);
     }
     if let Some(Value::Object(event)) = map.get_mut("event")
-        && is_pull_request_event(event.get("type").and_then(Value::as_str).unwrap_or(""))
+        && is_pull_request_event(match event.get("type").and_then(Value::as_str) {
+            Some(event_type) => event_type,
+            None => "",
+        })
     {
         event.insert("pullRequestTrusted".into(), json!(trusted));
         event.insert("actorTrusted".into(), json!(actor_trusted));

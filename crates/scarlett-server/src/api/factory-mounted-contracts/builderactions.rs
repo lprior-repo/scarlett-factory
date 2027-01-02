@@ -135,6 +135,22 @@ async fn stream(router: &Router, route: &str, id: &str, body: Value) -> TestResu
     assert_eq!(status, StatusCode::OK, "{route}: {bytes:?}");
     frames(&bytes)
 }
+async fn observed_events(
+    router: &Router,
+    route: &str,
+    id: &str,
+    query: &str,
+) -> TestResult<Vec<Value>> {
+    let (status, _, bytes) = raw(
+        router,
+        Method::POST,
+        &format!("{BASE}/{route}?runId={id}&{query}"),
+        Some(json!({})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{route}: {bytes:?}");
+    frames(&bytes)
+}
 async fn post_run(router: &Router, route: &str, id: &str, body: Value) -> TestResult<Value> {
     let (status, result) = send(
         router,
@@ -172,6 +188,47 @@ async fn saved(router: &Router) -> TestResult {
     assert_eq!(status, StatusCode::NOT_FOUND, "{impostor}");
     Ok(())
 }
+#[tokio::test]
+async fn legacy_stream_returns_the_older_event_contract() -> TestResult {
+    let fx = fixture().await?;
+    let ctx = Context::new().await?;
+    let router = ctx.router(&fx).await?;
+    let events = stream(
+        &router,
+        "stream-legacy",
+        "legacy-stream",
+        start("simple wait"),
+    )
+    .await?;
+    assert_eq!(
+        events.first().ok_or("missing legacy start")?["type"],
+        "start"
+    );
+    assert!(events.iter().any(|event| event["type"] == "step-start"));
+    assert_eq!(
+        events.last().ok_or("missing legacy step finish")?["type"],
+        "step-finish"
+    );
+    assert!(
+        events
+            .iter()
+            .all(|event| !matches!(event["type"].as_str(), Some("workflow-start" | "finish")))
+    );
+    post_run(
+        &router,
+        "resume",
+        "legacy-stream",
+        json!({"resumeData":{"approved":true}}),
+    )
+    .await?;
+    let resumed = stream(&router, "observe-stream-legacy", "legacy-stream", json!({})).await?;
+    assert_eq!(
+        resumed.last().ok_or("missing legacy finish")?["type"],
+        "finish"
+    );
+    Ok(())
+}
+
 #[tokio::test]
 async fn clarification_then_approval_survives_remount_and_replays_observed_events() -> TestResult {
     let fx = fixture().await?;
@@ -340,20 +397,20 @@ async fn no_wait_returns_while_provider_is_blocked_and_observer_follows_the_run(
         Duration::from_secs(3),
         post_run(
             &router,
-            "resume",
+            "resume-no-wait",
             "held",
             json!({"resumeData":{"approved":true}}),
         ),
     )
     .await??;
-    assert_eq!(id["message"], "Workflow run resumed");
+    assert_eq!(id["runId"], "held");
     timeout(Duration::from_secs(3), ctx.gate.entered.notified()).await?;
     let (status, run) = send(&router, Method::GET, &format!("{BASE}/runs/held"), None).await?;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(run["status"], "running");
     let request = Request::builder()
         .method(Method::POST)
-        .uri(format!("{BASE}/observe?runId=held"))
+        .uri(format!("{BASE}/observe?runId=held&offset=3"))
         .header(header::HOST, "localhost")
         .header(header::ORIGIN, "http://localhost")
         .body(Body::empty())?;
@@ -363,18 +420,82 @@ async fn no_wait_returns_while_provider_is_blocked_and_observer_follows_the_run(
     let first = timeout(Duration::from_secs(2), body.next())
         .await?
         .ok_or("missing early frame")??;
-    assert_eq!(frames(&first)?[0]["type"], "workflow-start");
+    let early = frames(&first)?;
+    assert!(early.is_empty(), "{early:?}");
     ctx.gate.release.notify_one();
     let bytes = timeout(Duration::from_secs(5), body.next())
         .await?
         .ok_or("missing observer completion")??;
+    let completion = frames(&bytes)?;
     assert_eq!(
-        frames(&bytes)?.last().unwrap()["payload"]["workflowStatus"],
+        completion.last().unwrap()["payload"]["workflowStatus"],
         "success",
-        "{bytes:?}"
+        "{completion:?}"
+    );
+    assert!(
+        completion
+            .iter()
+            .all(|event| event["type"] == "workflow-finish"),
+        "{completion:?}"
     );
     saved(&router).await
 }
+#[tokio::test]
+async fn async_routes_return_final_results_after_provider_completion() -> TestResult {
+    let fx = fixture().await?;
+    let ctx = Context::new().await?;
+    let router = ctx.router(&fx).await?;
+    post_run(&router, "create-run", "async-start", json!({})).await?;
+    let worker = tokio::spawn({
+        let router = router.clone();
+        async move {
+            post_run(&router, "start-async", "async-start", start("hold-model"))
+                .await
+                .map_err(|error| error.to_string())
+        }
+    });
+    timeout(Duration::from_secs(3), ctx.gate.entered.notified()).await?;
+    assert!(!worker.is_finished());
+    ctx.gate.release.notify_one();
+    let started = timeout(Duration::from_secs(5), worker).await???;
+    assert_eq!(started["status"], "success");
+    assert_eq!(started["result"]["workflowId"], "approved-delay");
+    assert_eq!(started["steps"]["task-execution"]["status"], "success");
+
+    let events = stream(&router, "stream", "async-resume", start("hold-model")).await?;
+    assert_eq!(events[2]["payload"]["status"], "suspended");
+    let worker = tokio::spawn({
+        let router = router.clone();
+        async move {
+            post_run(
+                &router,
+                "resume-async",
+                "async-resume",
+                json!({"resumeData":{"approved":true}}),
+            )
+            .await
+            .map_err(|error| error.to_string())
+        }
+    });
+    timeout(Duration::from_secs(3), ctx.gate.entered.notified()).await?;
+    assert!(!worker.is_finished());
+    ctx.gate.release.notify_one();
+    let resumed = timeout(Duration::from_secs(5), worker).await???;
+    assert_eq!(resumed["status"], "success");
+    assert_eq!(resumed["result"]["workflowId"], "approved-delay");
+    let (status, generated) = send(
+        &router,
+        Method::POST,
+        format!("{BASE}/start-async").as_str(),
+        Some(start("wait")),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{generated}");
+    assert_eq!(generated["status"], "success");
+    assert!(generated["runId"].as_str().is_some_and(|id| !id.is_empty()));
+    saved(&router).await
+}
+
 #[tokio::test]
 async fn existing_run_start_and_resume_acknowledge_and_reject_foreign_ownership() -> TestResult {
     let fx = fixture().await?;
@@ -417,6 +538,27 @@ async fn existing_run_start_and_resume_acknowledge_and_reject_foreign_ownership(
         "success",
         "{observed:?}"
     );
+    assert_eq!(
+        observed_events(&router, "observe", "own", "offset=2").await?,
+        observed[2..]
+    );
+    assert_eq!(
+        observed_events(&router, "observe", "own", "offset=999").await?,
+        Vec::<Value>::new()
+    );
+    let legacy = observed_events(&router, "observe-stream-legacy", "own", "offset=1").await?;
+    assert_eq!(legacy[0]["type"], "step-start");
+    assert_eq!(legacy.last().unwrap()["type"], "finish");
+    for query in ["offset=-1", "offset=nope", "offset=1&offset=2"] {
+        let (status, _) = send(
+            &router,
+            Method::POST,
+            &format!("{BASE}/observe?runId=own&{query}"),
+            Some(json!({})),
+        )
+        .await?;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{query}");
+    }
     saved(&router).await
 }
 #[tokio::test]
@@ -586,6 +728,122 @@ async fn native_planning_prompts_preserve_grounded_json_contracts() -> TestResul
         schemas[2]["required"],
         json!(["id", "inputSchema", "outputSchema", "graph"])
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn action_guards_reject_invalid_ids_states_and_resume_steps() -> TestResult {
+    let fx = fixture().await?;
+    let ctx = Context::new().await?;
+    let router = ctx.router(&fx).await?;
+    for route in ["stream", "resume-async", "observe-stream-legacy"] {
+        let (status, body) = send(
+            &router,
+            Method::POST,
+            &format!("{BASE}/{route}"),
+            Some(json!({"inputData":{},"resumeData":{}})),
+        )
+        .await?;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{route}: {body}");
+    }
+    let (status, _) = send(
+        &router,
+        Method::POST,
+        &format!("{BASE}/observe?runId=unknown"),
+        Some(json!({})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    post_run(&router, "create-run", "running", json!({})).await?;
+    let worker = tokio::spawn({
+        let router = router.clone();
+        async move { post_run(&router, "start", "running", start("hold-model")).await }
+    });
+    timeout(Duration::from_secs(3), ctx.gate.entered.notified()).await?;
+    for route in ["stream", "resume-async"] {
+        let (status, body) = send(
+            &router,
+            Method::POST,
+            &format!("{BASE}/{route}?runId=running"),
+            Some(if route == "stream" {
+                start("simple wait")
+            } else {
+                json!({"resumeData":{"approved":true}})
+            }),
+        )
+        .await?;
+        assert_eq!(status, StatusCode::CONFLICT, "{route}: {body}");
+    }
+    ctx.gate.release.notify_one();
+    timeout(Duration::from_secs(5), worker).await???;
+
+    post_run(&router, "create-run", "invalid-step", json!({})).await?;
+    post_run(&router, "start", "invalid-step", start("simple wait")).await?;
+    stream(&router, "observe", "invalid-step", json!({})).await?;
+    let (status, body) = send(
+        &router,
+        Method::POST,
+        &format!("{BASE}/resume?runId=invalid-step"),
+        Some(json!({"step":"not-a-step","resumeData":{"approved":true}})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["error"], "Invalid resume step");
+
+    post_run(&router, "create-run", "resume-live", json!({})).await?;
+    post_run(&router, "start", "resume-live", start("simple wait")).await?;
+    stream(&router, "observe", "resume-live", json!({})).await?;
+    let events = stream(
+        &router,
+        "resume-stream",
+        "resume-live",
+        json!({"resumeData":{"approved":true}}),
+    )
+    .await?;
+    assert_eq!(
+        events.last().ok_or("missing finish")?["type"],
+        "workflow-finish"
+    );
+    let (status, body) = send(
+        &router,
+        Method::POST,
+        &format!("{BASE}/resume-stream?runId=resume-live"),
+        Some(json!({"resumeData":{"approved":true}})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+
+    post_run(&router, "create-run", "legacy", json!({})).await?;
+    post_run(&router, "start", "legacy", start("simple wait")).await?;
+    stream(&router, "observe", "legacy", json!({})).await?;
+    let legacy = observed_events(&router, "observe-stream-legacy", "legacy", "").await?;
+    assert_eq!(
+        legacy.first().ok_or("missing legacy start")?["type"],
+        "start"
+    );
+    assert!(legacy.iter().any(|event| event["type"] == "step-start"));
+    assert_eq!(
+        legacy.last().ok_or("missing legacy finish")?["type"],
+        "finish"
+    );
+    post_run(
+        &router,
+        "resume",
+        "legacy",
+        json!({"resumeData":{"approved":true}}),
+    )
+    .await?;
+    stream(&router, "observe", "legacy", json!({})).await?;
+
+    let (status, body) = send(
+        &router,
+        Method::POST,
+        &format!("{BASE}/stream?runId=legacy"),
+        Some(start("simple wait")),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
     Ok(())
 }
 

@@ -81,7 +81,7 @@ pub(super) fn EditScreen(
 ) -> Element {
     let client = Client::browser(&project_id);
     let writing = use_signal(|| false);
-    let saved = use_signal(|| None::<(u64, Rc<PromptBlock>)>);
+    let mut saved = use_signal(|| None::<(u64, Rc<PromptBlock>)>);
     let block = use_query(block_id.clone(), false, {
         let client = client.clone();
         move |id: String| {
@@ -356,6 +356,7 @@ enum Running {
 
 #[component]
 fn Editor(page: Page, source: Source, block: Rc<PromptBlock>, previous: Option<String>) -> Element {
+    let open = use_signal(|| true);
     let mut draft = use_signal(|| Draft::new(&source));
     use_effect(use_reactive!(|source| {
         draft.write().refresh(&source);
@@ -377,20 +378,24 @@ fn Editor(page: Page, source: Source, block: Rc<PromptBlock>, previous: Option<S
             let Some(form) = submit(draft) else { return };
             page.start();
             running.set(Some(Running::Save));
-            let page = page.clone();
+            let mut page = page.clone();
             spawn_forever(async move {
                 let result = page.client.save(&page.block_id, &form.params()).await;
-                page.settle();
+                let is_open = page.settle() && open.try_read().is_ok();
                 finish();
                 match result {
                     Ok(saved) => {
-                        if let Ok(mut draft) = draft.try_write() {
-                            draft.mark_saved(form);
-                        }
-                        page.saved
-                            .set(Some((page.block.revision(), Rc::new(saved))));
                         toast_success("Draft saved");
-                        page.reload();
+                        if is_open {
+                            let revision = page.block.revision();
+                            if let Ok(mut draft) = draft.try_write() {
+                                draft.mark_saved(form);
+                            }
+                            if let Ok(mut saved_state) = page.saved.try_write() {
+                                *saved_state = Some((revision, Rc::new(saved)));
+                            }
+                            page.reload();
+                        }
                     }
                     Err(error) => toast_error(format!("Failed to save draft: {error}")),
                 }
@@ -409,7 +414,7 @@ fn Editor(page: Page, source: Source, block: Rc<PromptBlock>, previous: Option<S
             let page = page.clone();
             spawn_forever(async move {
                 let result = page.client.publish(&page.block_id, &form.params()).await;
-                let is_open = page.settle();
+                let is_open = page.settle() && open.try_read().is_ok();
                 finish();
                 match result {
                     Ok(()) => {
@@ -420,7 +425,9 @@ fn Editor(page: Page, source: Source, block: Rc<PromptBlock>, previous: Option<S
                     }
                     Err(error) => {
                         toast_error(format!("Failed to publish: {error}"));
-                        page.reload();
+                        if is_open {
+                            page.reload();
+                        }
                     }
                 }
             });
@@ -440,7 +447,7 @@ fn Editor(page: Page, source: Source, block: Rc<PromptBlock>, previous: Option<S
             let (page, version) = (page.clone(), version.clone());
             spawn_forever(async move {
                 let result = page.client.activate(&page.block_id, &version).await;
-                let is_open = page.settle();
+                let is_open = page.settle() && open.try_read().is_ok();
                 finish();
                 match result {
                     Ok(()) => {

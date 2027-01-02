@@ -1,7 +1,7 @@
-use std::collections::BTreeMap;
 pub use chrono::NaiveDate;
 use chrono::{DateTime, Days, NaiveTime, TimeZone, Utc};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 pub const SAMPLES: usize = 20;
 const LIMIT_FACTOR: f64 = 2.66;
 const REPORT_TIME: NaiveTime = match NaiveTime::from_hms_opt(8, 0, 0) {
@@ -23,24 +23,18 @@ pub fn latest<Z: TimeZone>(now: DateTime<Utc>, zone: &Z) -> NaiveDate {
     }
 }
 pub fn before(date: NaiveDate, days: u64) -> NaiveDate {
-    date.checked_sub_days(Days::new(days))
-        .unwrap_or(NaiveDate::MIN)
+    match date.checked_sub_days(Days::new(days)) {
+        Some(date) => date,
+        None => NaiveDate::MIN,
+    }
 }
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case", tag = "kind")]
 pub enum Signal {
     NoValue,
-    Learning {
-        days: usize,
-    },
-    Normal {
-        low: f64,
-        high: f64,
-    },
-    Unusual {
-        low: f64,
-        high: f64,
-    },
+    Learning { days: usize },
+    Normal { low: f64, high: f64 },
+    Unusual { low: f64, high: f64 },
 }
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
 pub struct Measure {
@@ -59,7 +53,31 @@ impl Measure {
             signal: value.map_or(Signal::NoValue, |value| signal(value, earlier)),
         }
     }
+
+    /// Keep the observed total for display, but compare only fully recorded days.
+    /// Partial days cannot contribute to a day-before change or the historical range.
+    pub fn of_recorded(days: impl ExactSizeIterator<Item = (Option<f64>, bool)>) -> Self {
+        let mut comparable = Vec::with_capacity(days.len());
+        let mut observed = None;
+        for (value, complete) in days {
+            observed = value;
+            comparable.push(if complete { value } else { None });
+        }
+        let mut measure = Self::of(&comparable);
+        if measure.value.is_none() {
+            measure.previous = None;
+        }
+        measure.value = observed;
+        measure
+    }
 }
+fn len_as_f64(len: usize) -> f64 {
+    match u32::try_from(len) {
+        Ok(len) => f64::from(len),
+        Err(_) => 0.0,
+    }
+}
+
 fn signal(value: f64, earlier: &[Option<f64>]) -> Signal {
     let mut samples: Vec<f64> = earlier
         .iter()
@@ -73,12 +91,12 @@ fn signal(value: f64, earlier: &[Option<f64>]) -> Signal {
         };
     }
     samples.reverse();
-    let mean = samples.iter().sum::<f64>() / samples.len() as f64;
+    let mean = samples.iter().sum::<f64>() / len_as_f64(samples.len());
     let moves = samples.windows(2).filter_map(|pair| match pair {
         [a, b] => Some((b - a).abs()),
         _ => None,
     });
-    let reach = LIMIT_FACTOR * moves.sum::<f64>() / (samples.len() - 1) as f64;
+    let reach = LIMIT_FACTOR * moves.sum::<f64>() / len_as_f64(samples.len().saturating_sub(1));
     let (low, high) = ((mean - reach).max(0.0), mean + reach);
     if value < low || value > high {
         Signal::Unusual { low, high }
@@ -204,6 +222,60 @@ mod tests {
             days.push(Some(value));
             assert!(matches!(Measure::of(&days).signal, Signal::Unusual { .. }));
         }
+    }
+    #[test]
+    fn recorded_daily_totals_keep_partial_values_but_do_not_compare_them() {
+        let partial_today =
+            Measure::of_recorded([(Some(8.0), true), (Some(4.0), false)].into_iter());
+        assert_eq!(partial_today.value, Some(4.0));
+        assert_eq!(partial_today.previous, None);
+        assert_eq!(partial_today.signal, Signal::NoValue);
+
+        let partial_yesterday =
+            Measure::of_recorded([(Some(4.0), false), (Some(8.0), true)].into_iter());
+        assert_eq!(partial_yesterday.value, Some(8.0));
+        assert_eq!(partial_yesterday.previous, None);
+        assert_eq!(partial_yesterday.signal, Signal::Learning { days: 0 });
+
+        let complete = Measure::of_recorded([(Some(8.0), true), (Some(0.0), true)].into_iter());
+        assert_eq!(complete.value, Some(0.0));
+        assert_eq!(complete.previous, Some(8.0));
+        let partial_zero =
+            Measure::of_recorded([(Some(8.0), true), (Some(0.0), false)].into_iter());
+        assert_eq!(partial_zero.value, Some(0.0));
+        assert_eq!(partial_zero.previous, None);
+        assert_eq!(partial_zero.signal, Signal::NoValue);
+
+        let absent = Measure::of_recorded([(Some(8.0), true), (None, true)].into_iter());
+        assert_eq!(absent.value, None);
+        assert_eq!(absent.previous, None);
+    }
+    #[test]
+    fn recorded_daily_totals_exclude_partial_history_from_the_range() {
+        let mut days = vec![(Some(10.0), true); SAMPLES - 1];
+        days.push((Some(500.0), false));
+        days.push((Some(10.0), true));
+        let learning = Measure::of_recorded(days.iter().copied());
+        assert_eq!(learning.previous, None);
+        assert_eq!(learning.signal, Signal::Learning { days: SAMPLES - 1 });
+
+        days.insert(0, (Some(10.0), true));
+        let normal = Measure::of_recorded(days.iter().copied());
+        assert_eq!(normal.previous, None);
+        assert_eq!(
+            normal.signal,
+            Signal::Normal {
+                low: 10.0,
+                high: 10.0
+            }
+        );
+
+        days.pop();
+        days.push((Some(500.0), false));
+        let partial = Measure::of_recorded(days.into_iter());
+        assert_eq!(partial.value, Some(500.0));
+        assert_eq!(partial.previous, None);
+        assert_eq!(partial.signal, Signal::NoValue);
     }
     #[test]
     fn a_day_without_a_value_is_not_a_zero() {

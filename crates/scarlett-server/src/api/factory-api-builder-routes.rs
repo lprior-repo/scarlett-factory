@@ -1,5 +1,6 @@
 use axum::{
     Router,
+    middleware::from_fn,
     routing::{any, get, post},
 };
 
@@ -9,6 +10,20 @@ use super::*;
 mod native_flow;
 
 pub(super) fn router() -> Router<Original> {
+    let workspace_routes = Router::new()
+        .route(
+            "/api/workspaces",
+            any(factory_scarlett_api_workspaces::handle),
+        )
+        .route(
+            "/api/workspaces/{workspace_id}",
+            any(factory_scarlett_api_workspaces::handle),
+        )
+        .route(
+            "/api/workspaces/{workspace_id}/{*rest}",
+            any(factory_scarlett_api_workspaces::handle),
+        )
+        .route_layer(from_fn(parity::mastra::stored_scope::StoredScope::resolve));
     Router::new()
         .route("/api/flow/{project}/preview", post(native_flow::preview))
         .route(
@@ -45,16 +60,5 @@ pub(super) fn router() -> Router<Original> {
             "/api/workflows/{*path}",
             any(factory_scarlett_api_workflows::handle),
         )
-        .route(
-            "/api/workspaces",
-            any(factory_scarlett_api_workspaces::handle),
-        )
-        .route(
-            "/api/workspaces/{workspace_id}",
-            any(factory_scarlett_api_workspaces::handle),
-        )
-        .route(
-            "/api/workspaces/{workspace_id}/{*rest}",
-            any(factory_scarlett_api_workspaces::handle),
-        )
+        .merge(workspace_routes)
 }

@@ -116,10 +116,10 @@ pub fn board_flow(board: &Board) -> BoardFlow {
     let (completed, canceled) = terminal_targets(board);
     let reference = |phase: &str| PhaseRef {
         phase: phase.to_owned(),
-        title: board
-            .phase(phase)
-            .map(|p| p.name.clone())
-            .unwrap_or_default(),
+        title: match board.phase(phase) {
+            Some(p) => p.name.clone(),
+            None => String::new(),
+        },
     };
     BoardFlow {
         initial_phase: board.initial_phase().to_owned(),

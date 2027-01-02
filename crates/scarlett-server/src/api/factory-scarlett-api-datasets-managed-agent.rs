@@ -8,6 +8,7 @@ use tokio::time::{sleep, timeout};
 use super::super::super::{
     factory_scarlett_api_responses::{input_messages, text_turn, turn_model},
     factory_scarlett_api_stored_agents::models::Selections,
+    parity::mastra::stored_scope::StoredScope,
 };
 use super::output_processor::ProcessorError;
 use super::*;
@@ -28,15 +29,39 @@ pub(in super::super) struct AgentRun {
     /// Read by the claim query.
     #[serde(skip_serializing_if = "Option::is_none")]
     max_concurrency: Option<u64>,
+    /// The authenticated project the experiment was created under. The
+    /// background worker has no request extensions, so the scope is saved
+    /// with the run and restored when the job is claimed. Absent means the
+    /// experiment was created without a project scope and its agent calls
+    /// stay unbilled rather than being charged to a guessed project.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) scope: Option<PersistedScope>,
+}
+
+/// The project identity saved with an agent experiment so its background
+/// worker can bill provider sends to the project that created it.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(in super::super) struct PersistedScope {
+    org_id: String,
+    project_id: uuid::Uuid,
+}
+
+impl PersistedScope {
+    pub(super) fn to_scope(&self) -> super::parity::ProjectScope {
+        super::parity::ProjectScope::new(self.org_id.clone(), self.project_id)
+    }
 }
 
 impl AgentRun {
     pub(in super::super) async fn admit(
         pool: &PgPool,
         selections: Option<&Selections>,
+        scope: Option<&StoredScope>,
         id: &str,
         request: &Value,
         headers: &HeaderMap,
+        scope: Option<&super::parity::ProjectScope>,
     ) -> Result<Self, Response> {
         if request
             .get("agentVersion")
@@ -63,10 +88,14 @@ impl AgentRun {
             whole_number(request, "maxConcurrency", 1..=i64::MAX as u64, headers)?;
         Ok(Self {
             id: id.to_owned(),
-            model: turn_model(pool, selections, id, requested.as_deref(), headers).await?,
+            model: turn_model(pool, selections, scope, id, requested.as_deref(), headers).await?,
             item_timeout_ms,
             max_retries,
             max_concurrency,
+            scope: scope.map(|scope| PersistedScope {
+                org_id: scope.org_id().to_owned(),
+                project_id: scope.project_id(),
+            }),
         })
     }
 
@@ -75,13 +104,14 @@ impl AgentRun {
         &self,
         project: &ProjectReads,
         input: &Value,
+        scope: Option<&super::parity::ProjectScope>,
     ) -> (Result<Value, ProcessorError>, i32) {
         let Some(messages) = messages(input) else {
             return (Err(ProcessorError::Input(INPUT_HELP)), 0);
         };
         let mut retries = 0_i32;
         loop {
-            let outcome = self.attempt(project, &messages).await;
+            let outcome = self.attempt(project, &messages, scope).await;
             if outcome.is_ok() || u64::from(retries.unsigned_abs()) >= self.max_retries {
                 return (outcome, retries);
             }
@@ -94,9 +124,10 @@ impl AgentRun {
         &self,
         project: &ProjectReads,
         messages: &[Value],
+        scope: Option<&super::parity::ProjectScope>,
     ) -> Result<Value, ProcessorError> {
         let headers = HeaderMap::new();
-        let turn = text_turn(project, &self.id, &self.model, messages, &headers);
+        let turn = text_turn(project, &self.id, &self.model, messages, &headers, scope);
         match timeout(Duration::from_millis(self.item_timeout_ms), turn).await {
             Ok(Ok(output)) => Ok(output),
             Ok(Err(response)) => Err(ProcessorError::Agent(error_message(response).await)),

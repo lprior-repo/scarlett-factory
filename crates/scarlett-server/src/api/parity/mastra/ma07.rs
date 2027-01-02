@@ -1,6 +1,4 @@
-use axum::Router;
-
-use crate::units::parity::{Operation, router_for};
+use crate::units::parity::Operation;
 
 pub(crate) const OPERATIONS: &[Operation] = &[
     Operation {
@@ -149,7 +147,7 @@ pub(crate) const OPERATIONS: &[Operation] = &[
         method: "POST",
         path: "/api/memory/threads/:threadId/branch",
         slice: "MA07",
-        state: crate::units::parity::State::Typed501,
+        state: crate::units::parity::State::Legacy,
         public: false,
         body_limit: 4718592,
     },
@@ -159,7 +157,7 @@ pub(crate) const OPERATIONS: &[Operation] = &[
         method: "GET",
         path: "/api/memory/threads/:threadId/parent",
         slice: "MA07",
-        state: crate::units::parity::State::Typed501,
+        state: crate::units::parity::State::Legacy,
         public: false,
         body_limit: 4718592,
     },
@@ -169,7 +167,7 @@ pub(crate) const OPERATIONS: &[Operation] = &[
         method: "GET",
         path: "/api/memory/threads/:threadId/branches",
         slice: "MA07",
-        state: crate::units::parity::State::Typed501,
+        state: crate::units::parity::State::Legacy,
         public: false,
         body_limit: 4718592,
     },
@@ -179,7 +177,7 @@ pub(crate) const OPERATIONS: &[Operation] = &[
         method: "GET",
         path: "/api/memory/threads/:threadId/branch-history",
         slice: "MA07",
-        state: crate::units::parity::State::Typed501,
+        state: crate::units::parity::State::Legacy,
         public: false,
         body_limit: 4718592,
     },
@@ -229,7 +227,7 @@ pub(crate) const OPERATIONS: &[Operation] = &[
         method: "GET",
         path: "/api/memory/network/status",
         slice: "MA07",
-        state: crate::units::parity::State::Typed501,
+        state: crate::units::parity::State::Legacy,
         public: false,
         body_limit: 4718592,
     },
@@ -239,7 +237,7 @@ pub(crate) const OPERATIONS: &[Operation] = &[
         method: "GET",
         path: "/api/memory/network/threads",
         slice: "MA07",
-        state: crate::units::parity::State::Typed501,
+        state: crate::units::parity::State::Legacy,
         public: false,
         body_limit: 4718592,
     },
@@ -249,7 +247,7 @@ pub(crate) const OPERATIONS: &[Operation] = &[
         method: "GET",
         path: "/api/memory/network/threads/:threadId",
         slice: "MA07",
-        state: crate::units::parity::State::Typed501,
+        state: crate::units::parity::State::Legacy,
         public: false,
         body_limit: 4718592,
     },
@@ -259,7 +257,7 @@ pub(crate) const OPERATIONS: &[Operation] = &[
         method: "GET",
         path: "/api/memory/network/threads/:threadId/messages",
         slice: "MA07",
-        state: crate::units::parity::State::Typed501,
+        state: crate::units::parity::State::Legacy,
         public: false,
         body_limit: 4718592,
     },
@@ -269,7 +267,7 @@ pub(crate) const OPERATIONS: &[Operation] = &[
         method: "POST",
         path: "/api/memory/network/save-messages",
         slice: "MA07",
-        state: crate::units::parity::State::Typed501,
+        state: crate::units::parity::State::Legacy,
         public: false,
         body_limit: 4718592,
     },
@@ -279,7 +277,7 @@ pub(crate) const OPERATIONS: &[Operation] = &[
         method: "POST",
         path: "/api/memory/network/threads",
         slice: "MA07",
-        state: crate::units::parity::State::Typed501,
+        state: crate::units::parity::State::Legacy,
         public: false,
         body_limit: 4718592,
     },
@@ -289,7 +287,7 @@ pub(crate) const OPERATIONS: &[Operation] = &[
         method: "PATCH",
         path: "/api/memory/network/threads/:threadId",
         slice: "MA07",
-        state: crate::units::parity::State::Typed501,
+        state: crate::units::parity::State::Legacy,
         public: false,
         body_limit: 4718592,
     },
@@ -299,7 +297,7 @@ pub(crate) const OPERATIONS: &[Operation] = &[
         method: "DELETE",
         path: "/api/memory/network/threads/:threadId",
         slice: "MA07",
-        state: crate::units::parity::State::Typed501,
+        state: crate::units::parity::State::Legacy,
         public: false,
         body_limit: 4718592,
     },
@@ -309,46 +307,31 @@ pub(crate) const OPERATIONS: &[Operation] = &[
         method: "POST",
         path: "/api/memory/network/messages/delete",
         slice: "MA07",
-        state: crate::units::parity::State::Typed501,
+        state: crate::units::parity::State::Legacy,
         public: false,
         body_limit: 4718592,
     },
 ];
 
-pub(crate) fn router() -> Router {
-    router_for(OPERATIONS)
-}
-
 #[cfg(test)]
 mod tests {
-    use axum::{
-        body::Body,
-        http::{Request, StatusCode},
-    };
-    use tower::ServiceExt;
+    use super::OPERATIONS;
 
-    use super::{OPERATIONS, router};
-    use crate::units::parity::sample_path;
-
-    #[tokio::test]
-    async fn every_ma07_operation_reaches_its_typed_slice() -> Result<(), Box<dyn std::error::Error>>
-    {
+    #[test]
+    fn ma07_slice_matches_the_native_registry() {
         assert_eq!(OPERATIONS.len(), 31);
-        let app = router();
+        assert!(OPERATIONS.iter().all(|operation| operation.slice == "MA07"
+            && operation.state == crate::units::parity::State::Legacy));
         for operation in OPERATIONS {
-            let request = Request::builder()
-                .method(operation.method)
-                .uri(sample_path(operation.path))
-                .body(Body::empty())?;
-            let response = app.clone().oneshot(request).await?;
-            assert_eq!(
-                response.status(),
-                StatusCode::NOT_IMPLEMENTED,
-                "{} {}",
-                operation.method,
-                operation.path
-            );
+            let registered = crate::units::parity::OPERATIONS
+                .iter()
+                .find(|candidate| {
+                    candidate.method == operation.method && candidate.path == operation.path
+                })
+                .unwrap_or_else(|| panic!("{} {} missing", operation.method, operation.path));
+            assert_eq!(registered.operation, operation.operation);
+            assert_eq!(registered.state, operation.state);
+            assert_eq!(registered.family, operation.family);
         }
-        Ok(())
     }
 }

@@ -1,6 +1,9 @@
+#[cfg(test)]
 use axum::Router;
 
-use crate::units::parity::{Operation, router_for};
+use crate::units::parity::Operation;
+#[cfg(test)]
+use crate::units::parity::typed501_router_for;
 
 pub(crate) const OPERATIONS: &[Operation] = &[
     Operation {
@@ -219,14 +222,15 @@ pub(crate) const OPERATIONS: &[Operation] = &[
         method: "POST",
         path: "/api/vault/requests/submit",
         slice: "MA16",
-        state: crate::units::parity::State::Typed501,
+        state: crate::units::parity::State::ExistingSurface,
         public: false,
         body_limit: 4718592,
     },
 ];
 
+#[cfg(test)]
 pub(crate) fn router() -> Router {
-    router_for(OPERATIONS)
+    typed501_router_for(OPERATIONS)
 }
 
 #[cfg(test)]
@@ -245,7 +249,10 @@ mod tests {
     {
         assert_eq!(OPERATIONS.len(), 22);
         let app = router();
-        for operation in OPERATIONS {
+        for operation in OPERATIONS
+            .iter()
+            .filter(|operation| operation.state == crate::units::parity::State::Typed501)
+        {
             let request = Request::builder()
                 .method(operation.method)
                 .uri(sample_path(operation.path))

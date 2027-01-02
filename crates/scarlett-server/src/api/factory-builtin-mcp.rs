@@ -1,4 +1,6 @@
-use super::{factory_health, factory_request_gate, native_json};
+use super::parity::error::ApiError;
+use super::parity::principal::ApiPrincipal;
+use super::{factory_health, native_json};
 use crate::launch_environment;
 use axum::{
     Extension, Router,
@@ -8,14 +10,27 @@ use axum::{
 };
 use ring::hmac;
 use serde_json::{Value, json};
-use std::sync::Arc;
+use sqlx::PgPool;
+use std::{path::PathBuf, sync::Arc};
 
+#[path = "factory-mcp-card.rs"]
+pub(super) mod card;
 #[path = "factory-builtin-mcp-catalogue.rs"]
 mod catalogue;
+#[path = "factory-mcp-events.rs"]
+mod events;
+#[path = "factory-mcp-modern.rs"]
+mod modern;
+#[path = "factory-mcp-project.rs"]
+pub(super) mod project;
 #[path = "factory-builtin-mcp-protocol.rs"]
 mod protocol;
 #[path = "factory-mcp-registry.rs"]
 pub(super) mod registry;
+#[path = "factory-mcp-resources.rs"]
+mod resources;
+#[path = "factory-mcp-tasks.rs"]
+pub(in crate::units) mod tasks;
 
 const ROOT: &str = "/.well-known/oauth-protected-resource";
 const SUFFIX: &str = "/.well-known/oauth-protected-resource/api/mcp";
@@ -27,10 +42,28 @@ struct Protection {
     challenge: HeaderValue,
 }
 
+pub(crate) struct HostOptions {
+    pub(crate) test_emit: bool,
+    pub(crate) card: bool,
+    pub(crate) artifact_store: Option<PathBuf>,
+}
+
+impl Default for HostOptions {
+    fn default() -> Self {
+        Self {
+            test_emit: false,
+            card: true,
+            artifact_store: None,
+        }
+    }
+}
+
 pub(crate) struct Settings {
     protection: Option<Protection>,
     read_only: bool,
     dev_only: bool,
+    host: HostOptions,
+    operator_project: Option<uuid::Uuid>,
 }
 
 fn flag(value: &str) -> bool {
@@ -96,8 +129,32 @@ impl Settings {
             protection,
             read_only,
             dev_only,
+            host: HostOptions::default(),
+            operator_project: None,
         })
     }
+
+    pub(crate) fn hosted_with(mut self, host: HostOptions) -> Self {
+        self.host = host;
+        self
+    }
+    pub(crate) fn with_operator_project(mut self, id: Option<&str>) -> Option<Self> {
+        self.operator_project = match id {
+            None => None,
+            Some(value) => match uuid::Uuid::parse_str(value) {
+                Ok(project) => Some(project),
+                Err(_) => {
+                    tracing::error!("SCARLETT_MCP_PROJECT_ID is not a valid UUID");
+                    return None;
+                }
+            },
+        };
+        Some(self)
+    }
+}
+
+fn explicitly_disabled() -> bool {
+    launch_environment::var("SCARLETT_BUILTIN_MCP_ENABLED").is_some_and(|value| !flag(&value))
 }
 
 pub(crate) fn discover(port: u16) -> Option<Settings> {
@@ -116,12 +173,27 @@ pub(crate) fn discover(port: u16) -> Option<Settings> {
         launch_environment::var("SCARLETT_BUILTIN_MCP_READ_ONLY").is_some_and(|value| flag(&value)),
         setting.is_none(),
     )
+    .and_then(|settings| {
+        settings
+            .with_operator_project(launch_environment::var("SCARLETT_MCP_PROJECT_ID").as_deref())
+    })
+    .map(|settings| {
+        settings.hosted_with(HostOptions {
+            test_emit: registry::dev_emit(),
+            card: !launch_environment::var("SCARLETT_MCP_CARD")
+                .is_some_and(|value| value == "0" || value.eq_ignore_ascii_case("false")),
+            artifact_store: launch_environment::var("SCARLETT_ARTIFACT_STORE")
+                .filter(|root| !root.is_empty())
+                .map(PathBuf::from),
+        })
+    })
 }
 
 struct Server {
     settings: Settings,
     routes: Router,
     release_date: String,
+    events: Arc<events::EventLog>,
 }
 
 pub(crate) fn mount(router: Router, settings: Option<Settings>) -> Router {
@@ -134,6 +206,7 @@ pub(crate) fn mount(router: Router, settings: Option<Settings>) -> Router {
                 settings,
                 routes,
                 release_date,
+                events: Arc::new(events::EventLog::new()),
             })))
         }
         None => router,
@@ -144,9 +217,91 @@ pub(crate) fn discovery_path(path: &str) -> bool {
     matches!(path, ROOT | SUFFIX)
 }
 
+pub(super) fn challenge(request: &Request) -> HeaderValue {
+    request
+        .extensions()
+        .get::<Arc<Server>>()
+        .and_then(|server| server.settings.protection.as_ref())
+        .map_or_else(
+            || HeaderValue::from_static("Bearer"),
+            |protection| protection.challenge.clone(),
+        )
+}
+
+pub(super) fn configured(request: &Request) -> bool {
+    request
+        .extensions()
+        .get::<Arc<Server>>()
+        .is_some_and(|server| server.settings.protection.is_some())
+}
+
+fn operator_token_valid(request: &Request, protection: &Protection) -> bool {
+    let mut values = request.headers().get_all(header::AUTHORIZATION).iter();
+    let Some((scheme, token)) = values
+        .next()
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.split_once(' '))
+    else {
+        return false;
+    };
+    values.next().is_none()
+        && scheme.eq_ignore_ascii_case("bearer")
+        && !token.is_empty()
+        && hmac::verify(
+            &hmac::Key::new(hmac::HMAC_SHA256, CHALLENGE),
+            token.as_bytes(),
+            protection.signature.as_ref(),
+        )
+        .is_ok()
+}
+
+async fn operator_project_org(pool: &PgPool, project_id: uuid::Uuid) -> Result<String, ApiError> {
+    sqlx::query_scalar::<_, String>("SELECT org_id FROM factory_projects WHERE id = $1")
+        .bind(project_id)
+        .fetch_optional(pool)
+        .await
+        .map_err(|error| {
+            tracing::error!(%error, "operator project lookup failed");
+            ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "Project lookup failed")
+        })?
+        .ok_or_else(|| {
+            ApiError::with_code(
+                StatusCode::NOT_FOUND,
+                "Project not found.",
+                "project_not_found",
+            )
+        })
+}
+
+pub(super) async fn operator_principal(
+    request: &Request,
+    pool: &PgPool,
+) -> Result<Option<ApiPrincipal>, ApiError> {
+    let Some(server) = request.extensions().get::<Arc<Server>>() else {
+        return Ok(None);
+    };
+    let Some(protection) = server.settings.protection.as_ref() else {
+        return Ok(None);
+    };
+    if !operator_token_valid(request, protection) {
+        return Ok(None);
+    }
+    let project_id = server.settings.operator_project;
+    let org_id = match project_id {
+        Some(id) => operator_project_org(pool, id).await?,
+        None => "local".to_owned(),
+    };
+    Ok(Some(ApiPrincipal::operator(project_id, org_id)))
+}
+
 pub(super) fn descriptor(request: &Request) -> Value {
     let Some(server) = request.extensions().get::<Arc<Server>>() else {
-        return json!({"enabled":false,"disabledReason":"config"});
+        let reason = if explicitly_disabled() {
+            "config"
+        } else {
+            "production-without-auth"
+        };
+        return json!({"enabled":false,"disabledReason":reason});
     };
     let auth = if server.settings.protection.is_some() {
         json!({"type":"protected","provider":"operator"})
@@ -154,26 +309,6 @@ pub(super) fn descriptor(request: &Request) -> Value {
         json!({"type":"open","devOnly":server.settings.dev_only})
     };
     json!({"enabled":true,"path":"/api/mcp","mcpPackageInstalled":true,"toolsets":["agents","workflows","tools"],"readOnly":server.settings.read_only,"auth":auth})
-}
-
-fn authenticated(headers: &HeaderMap, protection: &Protection) -> bool {
-    let mut values = headers.get_all(header::AUTHORIZATION).iter();
-    let Some((scheme, token)) = values
-        .next()
-        .and_then(|v| v.to_str().ok())
-        .and_then(|s| s.split_once(' '))
-    else {
-        return false;
-    };
-    if values.next().is_some() || !scheme.eq_ignore_ascii_case("bearer") || token.is_empty() {
-        return false;
-    }
-    hmac::verify(
-        &hmac::Key::new(hmac::HMAC_SHA256, CHALLENGE),
-        token.as_bytes(),
-        protection.signature.as_ref(),
-    )
-    .is_ok()
 }
 
 pub(super) async fn handle(request: Request) -> Response {
@@ -202,40 +337,24 @@ pub(super) async fn handle(request: Request) -> Response {
 }
 
 fn authorize(request: &Request, server: &Server) -> Result<(), Response> {
-    let headers = request.headers();
-    if !factory_request_gate::local_request(request) {
-        return Err(native_json(
-            StatusCode::UNAUTHORIZED,
-            json!({"error":"unauthorized"}),
-            headers,
-        ));
+    if request.extensions().get::<ApiPrincipal>().is_some() {
+        return Ok(());
     }
-    if let Some(protection) = &server.settings.protection {
-        if !authenticated(headers, protection) {
-            let mut response = native_json(
-                StatusCode::UNAUTHORIZED,
-                json!({"error":"unauthorized"}),
-                headers,
-            );
-            response
-                .headers_mut()
-                .insert(header::WWW_AUTHENTICATE, protection.challenge.clone());
-            return Err(response);
-        }
-    } else if headers.contains_key(header::AUTHORIZATION) {
-        return Err(native_json(
-            StatusCode::UNAUTHORIZED,
-            json!({"error":"Bearer authentication is not configured"}),
-            headers,
-        ));
-    }
-    Ok(())
+    let mut response = native_json(
+        StatusCode::UNAUTHORIZED,
+        json!({"error":"unauthorized"}),
+        request.headers(),
+    );
+    response
+        .headers_mut()
+        .insert(header::WWW_AUTHENTICATE, challenge(request));
+    Err(response)
 }
 
 async fn transport(request: Request, server: &Server) -> Response {
     if request.method() != Method::POST {
         return protocol::method_not_allowed(request.headers());
     }
-    let catalogue = catalogue::Catalogue::new(server, &request);
-    protocol::handle_post(request, &catalogue).await
+    let context = protocol::Context::new(server, &request);
+    protocol::handle_post(request, &context).await
 }

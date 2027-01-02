@@ -73,16 +73,13 @@ fn optional_str(node: &Value, path: &[&str]) -> Option<String> {
 }
 
 pub fn to_linear_issue(node: &Value) -> Result<LinearIssue, LinearError> {
-    let labels = node
-        .get("labels")
-        .and_then(Value::as_array)
-        .map(|labels| {
-            labels
-                .iter()
-                .filter_map(|label| optional_str(label, &["name"]))
-                .collect()
-        })
-        .unwrap_or_default();
+    let labels = match node.get("labels").and_then(Value::as_array) {
+        Some(labels) => labels
+            .iter()
+            .filter_map(|label| optional_str(label, &["name"]))
+            .collect(),
+        None => Vec::new(),
+    };
     Ok(LinearIssue {
         id: required_str(node, "id")?,
         project_id: optional_str(node, &["project", "id"]),
@@ -162,17 +159,23 @@ fn list_active_issues(
             labels: &labels,
         },
     )?;
-    let issues = page["nodes"]
-        .as_array()
+    let issues = page
+        .get("nodes")
+        .and_then(Value::as_array)
         .ok_or(LinearError::NoData)?
         .iter()
         .map(to_linear_issue)
         .collect::<Result<Vec<_>, _>>()?;
-    let info = &page["pageInfo"];
-    let next_cursor = if info["hasNextPage"].as_bool() == Some(true) {
-        info["endCursor"].as_str().map(str::to_owned)
-    } else {
-        None
+    let info = page.get("pageInfo");
+    let next_cursor = match info
+        .and_then(|info| info.get("hasNextPage"))
+        .and_then(Value::as_bool)
+    {
+        Some(true) => info
+            .and_then(|info| info.get("endCursor"))
+            .and_then(Value::as_str)
+            .map(str::to_owned),
+        _ => None,
     };
     Ok(StreamPage {
         issues,
@@ -187,6 +190,90 @@ fn resume_after(resume: &Resume) -> Option<&str> {
     }
 }
 
+fn empty_intake_page() -> IntakePage {
+    IntakePage {
+        issues: Vec::new(),
+        next_cursor: None,
+    }
+}
+
+fn list_project_only_issues(
+    client: &Client<'_>,
+    source_ids: &[String],
+    attribution: &[String],
+    projects: &Resume,
+    project_ids: &[String],
+    labels: &[String],
+) -> Result<IntakePage, LinearError> {
+    if *projects == Resume::Done {
+        return Ok(empty_intake_page());
+    }
+    let page = list_active_issues(client, resume_after(projects), project_ids, labels, &[])?;
+    let next_cursor =
+        encode_list_cursor(page.next_cursor.as_deref(), None, source_ids, attribution);
+    Ok(IntakePage {
+        issues: page
+            .issues
+            .into_iter()
+            .map(IntakeIssue::from_issue)
+            .collect(),
+        next_cursor,
+    })
+}
+
+fn collect_team_issues(
+    page: StreamPage,
+    team_ids: &[String],
+    attributed_projects: &HashSet<String>,
+) -> Result<(Vec<IntakeIssue>, Option<String>), LinearError> {
+    let mut issues = Vec::with_capacity(page.issues.len());
+    for issue in page.issues {
+        if issue
+            .project_id
+            .as_ref()
+            .is_some_and(|project| attributed_projects.contains(project))
+        {
+            continue;
+        }
+        let team_id = issue
+            .team_id
+            .as_deref()
+            .filter(|id| team_ids.iter().any(|selected| selected == id))
+            .ok_or(LinearError::OutsideSelectedTeams)?;
+        issues.push(IntakeIssue {
+            source_id: Some(encode_team_source_id(team_id)),
+            issue,
+        });
+    }
+    Ok((issues, page.next_cursor))
+}
+
+fn combine_intake_pages(
+    project_page: StreamPage,
+    team_next_cursor: Option<String>,
+    team_issues: Vec<IntakeIssue>,
+    source_ids: &[String],
+    attribution: &[String],
+) -> IntakePage {
+    let project_issues = project_page.issues.into_iter().map(IntakeIssue::from_issue);
+    let combined: Vec<IntakeIssue> = project_issues.chain(team_issues).collect();
+    let issues = dedupe_issues(
+        combined,
+        |issue| issue.issue.id.as_str(),
+        |issue| issue.source_id.as_deref(),
+    );
+    let next_cursor = encode_list_cursor(
+        project_page.next_cursor.as_deref(),
+        team_next_cursor.as_deref(),
+        source_ids,
+        attribution,
+    );
+    IntakePage {
+        issues,
+        next_cursor,
+    }
+}
+
 pub fn list_intake_issues(
     client: &Client<'_>,
     source_ids: &[String],
@@ -195,41 +282,24 @@ pub fn list_intake_issues(
     labels: &[String],
 ) -> Result<IntakePage, LinearError> {
     if source_ids.is_empty() {
-        return Ok(IntakePage {
-            issues: Vec::new(),
-            next_cursor: None,
-        });
+        return Ok(empty_intake_page());
     }
-    let attribution = attribution_source_ids.unwrap_or(source_ids);
+    let attribution = match attribution_source_ids {
+        Some(attribution) => attribution,
+        None => source_ids,
+    };
     let split = split_source_ids(source_ids);
     let cursors = decode_list_cursor(cursor, source_ids, attribution)?;
-
     if split.team_ids.is_empty() {
-        if cursors.projects == Resume::Done {
-            return Ok(IntakePage {
-                issues: Vec::new(),
-                next_cursor: None,
-            });
-        }
-        let page = list_active_issues(
+        return list_project_only_issues(
             client,
-            resume_after(&cursors.projects),
+            source_ids,
+            attribution,
+            &cursors.projects,
             &split.project_ids,
             labels,
-            &[],
-        )?;
-        let next_cursor =
-            encode_list_cursor(page.next_cursor.as_deref(), None, source_ids, attribution);
-        return Ok(IntakePage {
-            issues: page
-                .issues
-                .into_iter()
-                .map(IntakeIssue::from_issue)
-                .collect(),
-            next_cursor,
-        });
+        );
     }
-
     let project_page = if !split.project_ids.is_empty() && cursors.projects != Resume::Done {
         list_active_issues(
             client,
@@ -258,48 +328,19 @@ pub fn list_intake_issues(
             next_cursor: None,
         }
     };
-
     let attributed_projects: HashSet<String> = split_source_ids(attribution)
         .project_ids
         .into_iter()
         .collect();
-    let mut team_issues = Vec::with_capacity(team_page.issues.len());
-    for issue in team_page.issues {
-        if issue
-            .project_id
-            .as_ref()
-            .is_some_and(|p| attributed_projects.contains(p))
-        {
-            continue;
-        }
-        let team_id = issue
-            .team_id
-            .as_deref()
-            .filter(|id| split.team_ids.iter().any(|selected| selected == id))
-            .ok_or(LinearError::OutsideSelectedTeams)?;
-        team_issues.push(IntakeIssue {
-            source_id: Some(encode_team_source_id(team_id)),
-            issue,
-        });
-    }
-
-    let project_issues = project_page.issues.into_iter().map(IntakeIssue::from_issue);
-    let combined: Vec<IntakeIssue> = project_issues.chain(team_issues).collect();
-    let issues = dedupe_issues(
-        combined,
-        |i| i.issue.id.as_str(),
-        |i| i.source_id.as_deref(),
-    );
-    let next_cursor = encode_list_cursor(
-        project_page.next_cursor.as_deref(),
-        team_page.next_cursor.as_deref(),
+    let (team_issues, team_next_cursor) =
+        collect_team_issues(team_page, &split.team_ids, &attributed_projects)?;
+    Ok(combine_intake_pages(
+        project_page,
+        team_next_cursor,
+        team_issues,
         source_ids,
         attribution,
-    );
-    Ok(IntakePage {
-        issues,
-        next_cursor,
-    })
+    ))
 }
 
 pub fn list_items(
@@ -315,6 +356,10 @@ pub fn list_items(
         .filter_map(|routed| {
             let source_id = routed.source_id.filter(|s| !s.is_empty())?;
             let i = routed.issue;
+            let status = match i.state {
+                Some(state) => state,
+                None => String::new(),
+            };
             let mut metadata = json!({
                 "identifier": i.identifier,
                 "stateType": i.state_type,
@@ -328,7 +373,7 @@ pub fn list_items(
                 "source": { "type": "issue", "externalId": i.id, "url": i.url },
                 "sourceId": source_id,
                 "title": format!("{}: {}", i.identifier, i.title),
-                "status": i.state.unwrap_or_default(),
+                "status": status,
                 "labels": i.labels,
                 "assignee": i.assignee,
                 "createdAt": i.created_at,

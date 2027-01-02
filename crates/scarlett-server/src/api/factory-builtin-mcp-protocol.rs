@@ -1,5 +1,7 @@
 use super::super::{add_cors, native_json};
 use super::catalogue::Catalogue;
+use super::project::{Scope, ScopeError};
+use super::{Server, modern, resources, tasks::Tasks};
 use axum::body::to_bytes;
 use axum::extract::Request;
 use axum::http::{HeaderMap, StatusCode, header};
@@ -7,7 +9,90 @@ use axum::response::{IntoResponse, Response};
 use serde_json::{Value, json};
 const BODY_LIMIT: usize = 1_048_576;
 const BATCH_LIMIT: usize = 64;
-pub(super) async fn handle_post(request: Request, catalogue: &Catalogue<'_>) -> Response {
+const LEGACY_REVISIONS: [&str; 5] = [
+    "2025-11-25",
+    "2025-06-18",
+    "2025-03-26",
+    "2024-11-05",
+    "2024-10-07",
+];
+
+pub(super) fn versions() -> impl Iterator<Item = &'static str> {
+    std::iter::once(modern::REVISION).chain(LEGACY_REVISIONS)
+}
+
+#[derive(Debug)]
+pub(super) struct RpcError {
+    pub(super) code: i64,
+    message: String,
+    data: Option<Value>,
+}
+
+impl RpcError {
+    pub(super) fn new(code: i64, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            message: message.into(),
+            data: None,
+        }
+    }
+
+    pub(super) fn data(mut self, data: Value) -> Self {
+        self.data = Some(data);
+        self
+    }
+}
+
+impl From<(i64, String)> for RpcError {
+    fn from((code, message): (i64, String)) -> Self {
+        Self::new(code, message)
+    }
+}
+
+pub(super) struct Context<'a> {
+    pub(super) server: &'a Server,
+    pub(super) catalogue: Catalogue,
+    pub(super) scope: Result<Scope, ScopeError>,
+}
+
+impl<'a> Context<'a> {
+    pub(super) fn new(server: &'a Server, request: &Request) -> Self {
+        Self {
+            server,
+            catalogue: Catalogue::new(server, request),
+            scope: Scope::requested(request),
+        }
+    }
+
+    pub(super) async fn scope(&self) -> Result<Scope, RpcError> {
+        self.optional_scope()
+            .await?
+            .ok_or_else(|| ScopeError::NoProject.rpc())
+    }
+
+    pub(super) async fn optional_scope(&self) -> Result<Option<Scope>, RpcError> {
+        match &self.scope {
+            Ok(scope) => scope
+                .clone()
+                .verify()
+                .await
+                .map(Some)
+                .map_err(|error| error.rpc()),
+            Err(ScopeError::NoProject) => Ok(None),
+            Err(error) => Err(error.rpc()),
+        }
+    }
+
+    pub(super) fn tasks(&self, scope: &Scope) -> Tasks {
+        Tasks {
+            principal: scope.identity(),
+            scope: scope.clone(),
+            invoker: self.catalogue.invoker(),
+        }
+    }
+}
+
+pub(super) async fn handle_post(request: Request, context: &Context<'_>) -> Response {
     let headers = request.headers().clone();
     if !accepts_json(&headers) {
         return error_response(
@@ -55,9 +140,12 @@ pub(super) async fn handle_post(request: Request, catalogue: &Catalogue<'_>) -> 
                 &headers,
             );
         }
+        if modern::batch_is_modern(&headers, items) {
+            return modern::batch_rejection(&headers);
+        }
         let mut replies = Vec::with_capacity(items.len());
         for item in items {
-            if let Some(reply) = dispatch_message(item, catalogue).await {
+            if let Some(reply) = dispatch_message(item, context).await {
                 replies.push(reply);
             }
         }
@@ -67,15 +155,18 @@ pub(super) async fn handle_post(request: Request, catalogue: &Catalogue<'_>) -> 
             native_json(StatusCode::OK, Value::Array(replies), &headers)
         };
     }
-    match dispatch_message(&value, catalogue).await {
+    if let Some(response) = modern::respond(&headers, &value, context).await {
+        return response;
+    }
+    match dispatch_message(&value, context).await {
         Some(reply) => native_json(StatusCode::OK, reply, &headers),
         None => accepted(&headers),
     }
 }
 
-async fn dispatch_message(message: &Value, catalogue: &Catalogue<'_>) -> Option<Value> {
+async fn dispatch_message(message: &Value, context: &Context<'_>) -> Option<Value> {
     let Some(object) = message.as_object() else {
-        return Some(rpc_error(Value::Null, -32600, "Invalid Request"));
+        return Some(invalid_request(Value::Null));
     };
     let id = object.get("id");
     let method = object.get("method").and_then(Value::as_str);
@@ -83,36 +174,34 @@ async fn dispatch_message(message: &Value, catalogue: &Catalogue<'_>) -> Option<
         || method.is_none()
         || id.is_some_and(|value| !(value.is_string() || value.is_number()))
     {
-        return Some(rpc_error(
-            id.cloned().unwrap_or(Value::Null),
-            -32600,
-            "Invalid Request",
-        ));
+        return Some(invalid_request(id.cloned().unwrap_or(Value::Null)));
     }
     let Some(id) = id else {
         return method
             .filter(|method| method.starts_with("notifications/"))
-            .map_or_else(
-                || Some(rpc_error(Value::Null, -32600, "Invalid Request")),
-                |_| None,
-            );
+            .map_or_else(|| Some(invalid_request(Value::Null)), |_| None);
     };
     let id = id.clone();
     let params = match object.get("params") {
         None => None,
         Some(Value::Object(params)) => Some(params),
-        Some(_) => return Some(rpc_error(id, -32600, "Invalid Request")),
+        Some(_) => return Some(invalid_request(id)),
     };
     let result = match method.unwrap_or_default() {
-        "initialize" => initialize(params),
+        "initialize" => initialize(params).map_err(RpcError::from),
         "ping" => Ok(json!({})),
-        "tools/list" => Ok(catalogue.tools()),
-        "tools/call" => catalogue.call(params).await,
-        _ => return Some(rpc_error(id, -32601, "Method not found")),
+        "tools/list" => Ok(context.catalogue.tools()),
+        "tools/call" => match context.optional_scope().await {
+            Ok(_) => context.catalogue.call(params).await.map_err(RpcError::from),
+            Err(error) => Err(error),
+        },
+        "resources/list" => resources::rpc_list(context).await,
+        "resources/read" => resources::rpc_read(context, params).await,
+        _ => Err(RpcError::new(-32601, "Method not found")),
     };
     Some(match result {
         Ok(result) => json!({"jsonrpc":"2.0","id":id,"result":result}),
-        Err((code, message)) => rpc_error(id, code, &message),
+        Err(error) => rpc_error(id, error),
     })
 }
 
@@ -122,10 +211,11 @@ fn initialize(params: Option<&serde_json::Map<String, Value>>) -> Result<Value, 
         .get("protocolVersion")
         .and_then(Value::as_str)
         .ok_or_else(|| (-32602, "Invalid params".to_owned()))?;
-    let version = match version {
-        "2024-11-05" | "2025-03-26" | "2025-06-18" | "2025-11-25" => version,
-        _ => "2025-11-25",
-    };
+    let [latest, ..] = LEGACY_REVISIONS;
+    let version = LEGACY_REVISIONS
+        .into_iter()
+        .find(|revision| *revision == version)
+        .unwrap_or(latest);
     if !params.get("clientInfo").is_some_and(Value::is_object)
         || !params.get("capabilities").is_some_and(Value::is_object)
     {
@@ -133,7 +223,10 @@ fn initialize(params: Option<&serde_json::Map<String, Value>>) -> Result<Value, 
     }
     Ok(json!({
         "protocolVersion":version,
-        "capabilities":{"tools":{"listChanged":false}},
+        "capabilities":{
+            "tools":{"listChanged":false},
+            "resources":{"listChanged":false,"subscribe":false}
+        },
         "serverInfo":{"name":"Scarlett","version":env!("CARGO_PKG_VERSION")}
     }))
 }
@@ -186,8 +279,17 @@ fn json_rpc_error(
     message: &str,
     headers: &HeaderMap,
 ) -> Response {
-    native_json(status, rpc_error(id, code, message), headers)
+    native_json(status, rpc_error(id, RpcError::new(code, message)), headers)
 }
-fn rpc_error(id: Value, code: i64, message: &str) -> Value {
-    json!({"jsonrpc":"2.0","id":id,"error":{"code":code,"message":message}})
+
+fn invalid_request(id: Value) -> Value {
+    rpc_error(id, RpcError::new(-32600, "Invalid Request"))
+}
+
+pub(super) fn rpc_error(id: Value, error: RpcError) -> Value {
+    let mut body = json!({"code":error.code,"message":error.message});
+    if let Some(data) = error.data {
+        body["data"] = data;
+    }
+    json!({"jsonrpc":"2.0","id":id,"error":body})
 }

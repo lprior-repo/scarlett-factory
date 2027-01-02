@@ -20,7 +20,7 @@ use super::{
     schema::{self, FieldType, Variable},
     search::{PageItem, matches, page_items, truncate},
     shortcut::{Ancestor, Press, Shortcut, Step, page_shortcut},
-    values::{choices_shown, fixed_choices},
+    values::{Entry, choices_shown, fixed_choices},
 };
 
 fn block_on<T>(future: impl Future<Output = T>) -> T {
@@ -123,55 +123,6 @@ fn list_requests_ask_for_fifty_blocks_a_page_in_the_chosen_order() {
             "/api/stored/prompt-blocks?page=0&perPage=50&orderBy%5Bfield%5D=updatedAt&orderBy%5Bdirection%5D=ASC",
         ]
     );
-}
-
-#[test]
-fn searching_reads_every_server_page() {
-    let first = json!({
-        "promptBlocks": (0..50).map(|index| stored(&format!("p{index}"))).collect::<Vec<_>>(),
-        "total": 51
-    });
-    let last = json!({ "promptBlocks": [stored("p50")], "total": 51 });
-    let script = script([(200, first), (200, last)]);
-    let page = block_on(script.client().all_blocks(None)).unwrap();
-    assert_eq!((page.total, page.prompt_blocks.len()), (51, 51));
-    let urls: Vec<_> = script.sent().into_iter().map(|(_, url, _)| url).collect();
-    assert_eq!(
-        urls,
-        [
-            "/api/stored/prompt-blocks?page=0&perPage=50",
-            "/api/stored/prompt-blocks?page=1&perPage=50",
-        ]
-    );
-}
-
-#[test]
-fn searching_stops_at_a_short_page_despite_an_inflated_total() {
-    let script = script([(
-        200,
-        json!({ "promptBlocks": [stored("only")], "total": 500 }),
-    )]);
-    let page = block_on(script.client().all_blocks(None)).unwrap();
-    assert_eq!((page.total, page.prompt_blocks.len()), (500, 1));
-    assert_eq!(script.sent().len(), 1);
-}
-
-#[test]
-fn searching_reads_the_empty_page_after_an_exact_page_boundary() {
-    let full = || {
-        json!({
-            "promptBlocks": (0..50).map(|index| stored(&format!("p{index}"))).collect::<Vec<_>>(),
-            "total": 100
-        })
-    };
-    let script = script([
-        (200, full()),
-        (200, full()),
-        (200, json!({ "promptBlocks": [], "total": 0 })),
-    ]);
-    let page = block_on(script.client().all_blocks(None)).unwrap();
-    assert_eq!((page.total, page.prompt_blocks.len()), (100, 100));
-    assert_eq!(script.sent().len(), 3);
 }
 
 #[test]
@@ -292,10 +243,11 @@ fn an_untouched_new_prompt_sends_only_what_was_written() {
 }
 
 #[test]
-fn save_keeps_the_draft_and_publish_activates_the_version_the_save_made() {
+fn save_keeps_the_draft_and_publish_activates_the_latest_listed_version() {
     let script = script([
         (200, stored("a/b")),
         (200, stored("a/b")),
+        (200, json!({ "versions": [version("v3", 3)] })),
         (200, json!({ "success": true })),
     ]);
     let client = script.client();
@@ -309,25 +261,13 @@ fn save_keeps_the_draft_and_publish_activates_the_version_the_save_made() {
         [
             (Verb::Patch, block.into(), Some(voice())),
             (Verb::Patch, block.into(), Some(voice())),
-            (Verb::Post, format!("{block}/versions/v2/activate"), None),
+            (
+                Verb::Get,
+                format!("{block}/versions?orderBy%5Bdirection%5D=DESC&perPage=1"),
+                None
+            ),
+            (Verb::Post, format!("{block}/versions/v3/activate"), None),
         ]
-    );
-}
-
-#[test]
-fn publish_does_not_activate_an_old_draft_version_when_the_save_makes_none() {
-    let mut saved = stored("a");
-    saved.as_object_mut().unwrap().remove("resolvedVersionId");
-    let script = script([(200, saved)]);
-    let error = block_on(script.client().publish("a", &voice_form().params())).unwrap_err();
-    assert_eq!(error, Failure::NothingToPublish);
-    assert_eq!(
-        script.sent(),
-        [(
-            Verb::Patch,
-            "/api/stored/prompt-blocks/a".into(),
-            Some(voice())
-        )]
     );
 }
 
@@ -342,12 +282,15 @@ fn publish_stops_when_the_save_fails_or_makes_no_version() {
     );
     assert_eq!(refused.sent().len(), 1);
 
-    let mut saved = stored("a");
-    saved.as_object_mut().unwrap().remove("resolvedVersionId");
-    let empty = script([(200, saved)]);
+    let empty = script([(200, stored("a")), (200, json!({ "versions": [] }))]);
     let error = block_on(empty.client().publish("a", &params)).unwrap_err();
     assert_eq!(error, Failure::NothingToPublish);
-    assert_eq!(empty.sent().len(), 1);
+    assert_eq!(empty.sent().len(), 2);
+
+    let unavailable = script([(200, stored("a")), (503, json!({ "error": "Unavailable" }))]);
+    let error = block_on(unavailable.client().publish("a", &params)).unwrap_err();
+    assert_eq!(error.status(), Some(503));
+    assert_eq!(unavailable.sent().len(), 2);
 }
 
 #[test]
@@ -452,6 +395,337 @@ fn variables_round_trip_through_the_request_context_schema() {
     );
     schema::remove(&mut variables, &[2, 1]);
     assert_eq!(schema::to_schema(&variables), source);
+}
+
+#[test]
+fn prompt_schema_round_trip_preserves_all_original_constraints() {
+    let schema = json!({
+        "type": ["object", "null"],
+        "description": "Request context",
+        "additionalProperties": false,
+        "properties": {
+            "count": {
+                "type": "integer",
+                "description": "Number of retries",
+                "default": 2,
+                "minimum": 0,
+                "maximum": 8
+            },
+            "mode": {
+                "type": "string",
+                "enum": ["fast", "safe"],
+                "default": "fast",
+                "format": "enum",
+                "examples": ["fast", "safe"]
+            },
+            "settings": {
+                "type": "object",
+                "additionalProperties": {"type": "string", "format": "uri"},
+                "properties": {
+                    "enabled": {"type": "boolean", "default": true},
+                    "endpoint": {"type": "string", "format": "uri"}
+                },
+                "required": ["endpoint"]
+            },
+            "users": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                        "name": {"type": "string", "default": "anonymous"},
+                        "tags": {"type": "array", "items": {"type": "string", "enum": ["a", "b"]}}
+                    },
+                    "required": ["name"]
+                }
+            }
+        },
+        "required": ["count", "users"]
+    });
+    let source = Source {
+        name: "block".into(),
+        description: None,
+        content: "content".into(),
+        request_context_schema: Some(schema.clone()),
+        rules: None,
+    };
+    let mut form = Form::from_source(&source);
+    assert_eq!(form.params().request_context_schema, Some(schema.clone()));
+
+    schema::update(form.variables.as_mut().unwrap(), &[0], |variable| {
+        variable.description = Some("Maximum retries".into());
+    });
+    let edited = form.params().request_context_schema.unwrap();
+    assert_eq!(edited["additionalProperties"], json!(false));
+    assert_eq!(edited["type"], schema["type"]);
+    assert_eq!(
+        edited["properties"]["count"]["description"],
+        json!("Maximum retries")
+    );
+    assert_eq!(edited["properties"]["count"]["type"], json!("integer"));
+    assert_eq!(edited["properties"]["count"]["default"], json!(2));
+    assert_eq!(edited["properties"]["count"]["minimum"], json!(0));
+    assert_eq!(edited["properties"]["count"]["maximum"], json!(8));
+    assert_eq!(edited["properties"]["mode"], schema["properties"]["mode"]);
+    assert_eq!(
+        edited["properties"]["settings"],
+        schema["properties"]["settings"]
+    );
+    assert_eq!(edited["properties"]["users"], schema["properties"]["users"]);
+}
+
+#[test]
+fn string_rule_values_keep_their_input() {
+    assert_eq!(Entry::String.read("123"), json!("123"));
+    assert_eq!(Entry::String.read("true"), json!("true"));
+    assert_eq!(
+        Entry::StringList.read("123,true,null"),
+        json!(["123", "true", "null"])
+    );
+}
+
+#[test]
+fn invalid_number_rule_values_block_the_save() {
+    let source = Source {
+        name: "block".into(),
+        description: None,
+        content: "content".into(),
+        request_context_schema: Some(json!({
+            "type": "object",
+            "properties": {"count": {"type": "integer"}}
+        })),
+        rules: Some(
+            serde_json::from_value(json!({
+                "operator": "AND",
+                "conditions": [{"field": "count", "operator": "equals", "value": "12abc"}]
+            }))
+            .unwrap(),
+        ),
+    };
+    let mut draft = Draft::new(&source);
+    assert!(draft.errors().rules.is_none());
+    assert!(draft.submit().is_none());
+
+    let mut draft = Draft::new(&Source {
+        rules: Some(
+            serde_json::from_value(json!({
+                "operator": "AND",
+                "conditions": [{"field": "count", "operator": "equals", "value": null}]
+            }))
+            .unwrap(),
+        ),
+        ..source
+    });
+    assert!(draft.submit().is_some(), "a stored null stays untouched");
+    assert_eq!(
+        draft.errors().rules.as_deref(),
+        Some("Enter a valid number for count")
+    );
+
+    let mut draft = Draft::new(&Source {
+        rules: Some(
+            serde_json::from_value(json!({
+                "operator": "AND",
+                "conditions": [{"field": "count", "operator": "equals", "value": 12}]
+            }))
+            .unwrap(),
+        ),
+        ..source
+    });
+    let submitted = draft.submit().expect("a numeric value saves");
+    assert!(draft.errors().rules.is_none());
+    assert_eq!(submitted.rules, draft.form.rules);
+}
+
+#[test]
+fn changing_a_variable_kind_drops_constraints_that_no_longer_fit() {
+    let schema = json!({
+        "type": "object",
+        "properties": {
+            "count": {
+                "type": "string",
+                "description": "Retries",
+                "enum": ["one", "two"],
+                "minLength": 1,
+                "format": "enum",
+                "default": "one",
+                "x-internal": true
+            },
+            "reference": {"$ref": "#/$defs/count", "description": "Reference"}
+        }
+    });
+    let source = Source {
+        name: "block".into(),
+        description: None,
+        content: "content".into(),
+        request_context_schema: Some(schema),
+        rules: None,
+    };
+    let mut form = Form::from_source(&source);
+    let variables = form.variables.as_mut().unwrap();
+    assert_eq!(variables[0].name, "count");
+    schema::update(variables, &[0], |variable| {
+        variable.set_kind(FieldType::Number)
+    });
+    schema::update(variables, &[1], |variable| {
+        variable.set_kind(FieldType::Number)
+    });
+    let edited = form.params().request_context_schema.unwrap();
+    assert_eq!(edited["properties"]["count"]["type"], json!("number"));
+    assert_eq!(
+        edited["properties"]["count"]["description"],
+        json!("Retries")
+    );
+    assert_eq!(edited["properties"]["count"]["x-internal"], json!(true));
+    let count = edited["properties"]["count"].as_object().unwrap();
+    for key in ["enum", "minLength", "format", "default"] {
+        assert!(!count.contains_key(key), "stale {key} remained");
+    }
+    let reference = edited["properties"]["reference"].as_object().unwrap();
+    assert_eq!(reference.get("type"), Some(&json!("number")));
+    assert_eq!(reference.get("description"), Some(&json!("Reference")));
+    assert!(!reference.contains_key("$ref"));
+}
+
+#[test]
+fn schema_edits_merge_renames_removals_reordering_and_additions() {
+    let schema = json!({
+        "type": "object",
+        "properties": {
+            "first": {"type": "string", "description": "First", "minLength": 1},
+            "second": {"type": "integer", "minimum": 0},
+            "third": {"type": "boolean", "default": true}
+        },
+        "required": ["first", "second"]
+    });
+    let source = Source {
+        name: "block".into(),
+        description: None,
+        content: "content".into(),
+        request_context_schema: Some(schema),
+        rules: None,
+    };
+    let mut form = Form::from_source(&source);
+    let variables = form.variables.as_mut().unwrap();
+    variables[0].name = "renamed".into();
+    variables.swap(1, 2);
+    schema::remove(variables, &[2]);
+    variables.push(Variable {
+        name: "added".into(),
+        kind: FieldType::Text,
+        description: Some("Added".into()),
+        ..Variable::default()
+    });
+    let edited = form.params().request_context_schema.unwrap();
+    assert_eq!(
+        edited,
+        json!({
+            "type": "object",
+            "properties": {
+                "renamed": {"type": "string", "description": "First", "minLength": 1},
+                "third": {"type": "boolean", "default": true},
+                "added": {"type": "string", "description": "Added"}
+            },
+            "required": ["renamed", "added"]
+        })
+    );
+}
+
+#[test]
+fn nested_array_item_edits_and_reference_properties_keep_original_schema() {
+    let schema = json!({
+        "type": "object",
+        "properties": {
+            "users": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                        "name": {"type": "string", "default": "anonymous"},
+                        "tags": {"type": "array", "items": {"type": "string", "enum": ["a", "b"]}}
+                    },
+                    "required": ["name"]
+                }
+            },
+            "reference": {"$ref": "#/$defs/user", "description": "Before"}
+        }
+    });
+    let source = Source {
+        name: "block".into(),
+        description: None,
+        content: "content".into(),
+        request_context_schema: Some(schema.clone()),
+        rules: None,
+    };
+    let mut form = Form::from_source(&source);
+    let variables = form.variables.as_mut().unwrap();
+    let reference = variables
+        .iter()
+        .position(|v| v.name == "reference")
+        .unwrap();
+    let users = variables.iter().position(|v| v.name == "users").unwrap();
+    schema::update(variables, &[users, 0], |variable| {
+        assert_eq!(variable.name, "name");
+        variable.description = Some("Display name".into());
+    });
+    schema::update(variables, &[reference], |variable| {
+        variable.description = Some("After".into());
+    });
+    let edited = form.params().request_context_schema.unwrap();
+    assert_eq!(edited["properties"]["users"]["minItems"], json!(1));
+    assert_eq!(
+        edited["properties"]["users"]["items"]["additionalProperties"],
+        json!(false)
+    );
+    assert_eq!(
+        edited["properties"]["users"]["items"]["required"],
+        json!(["name"])
+    );
+    assert_eq!(
+        edited["properties"]["users"]["items"]["properties"]["tags"],
+        schema["properties"]["users"]["items"]["properties"]["tags"]
+    );
+    assert_eq!(
+        edited["properties"]["users"]["items"]["properties"]["name"],
+        json!({"type": "string", "default": "anonymous", "description": "Display name"})
+    );
+    assert_eq!(
+        edited["properties"]["reference"],
+        json!({"$ref": "#/$defs/user", "description": "After"})
+    );
+}
+
+#[test]
+fn a_clean_draft_rebase_carries_the_latest_original_schema() {
+    let original = Source {
+        name: "block".into(),
+        description: None,
+        content: "content".into(),
+        request_context_schema: Some(json!({
+            "type": "object",
+            "properties": {"before": {"type": "string", "minLength": 2}}
+        })),
+        rules: None,
+    };
+    let latest = Source {
+        description: Some("Latest description".into()),
+        request_context_schema: Some(json!({
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {"after": {"type": "integer", "minimum": 1}}
+        })),
+        ..original.clone()
+    };
+    let mut draft = Draft::new(&original);
+    draft.refresh(&latest);
+    assert_eq!(draft.form.variables, Form::from_source(&latest).variables);
+    assert_eq!(
+        draft.form.params().request_context_schema,
+        latest.request_context_schema.clone()
+    );
 }
 
 #[test]
@@ -665,16 +939,15 @@ fn a_newer_successful_reload_replaces_the_saved_response() {
 }
 
 #[test]
-fn empty_search_states_distinguish_no_collection_from_no_matches() {
+fn an_empty_first_server_page_shows_the_collection_empty_state() {
     let empty: PromptPage = serde_json::from_value(json!({
         "promptBlocks": [],
         "total": 0
     }))
     .unwrap();
-    assert!(empty_collection(0, "", Some(&empty)));
-    assert!(!empty_collection(0, "missing", Some(&empty)));
-    assert!(!empty_collection(1, "", Some(&empty)));
-    assert!(!empty_collection(0, "", None));
+    assert!(empty_collection(0, Some(&empty)));
+    assert!(!empty_collection(1, Some(&empty)));
+    assert!(!empty_collection(0, None));
 }
 
 #[test]
@@ -747,5 +1020,14 @@ fn addresses_keep_ids_in_one_segment() {
     assert_eq!(
         address::list("p", Some(Direction::Desc)),
         "/factories/p/prompts?sort=updatedAt&dir=desc"
+    );
+    assert_eq!(
+        address::agent("factory/1", "a/b"),
+        crate::routes::Route::EditAgent {
+            agent_id: "a/b".into(),
+            section: Vec::new(),
+            project: Some("factory/1".into()),
+            versionId: None,
+        }
     );
 }

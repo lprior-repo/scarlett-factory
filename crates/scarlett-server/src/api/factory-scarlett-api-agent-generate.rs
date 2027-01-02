@@ -1,9 +1,11 @@
 #![forbid(unsafe_code)]
 
+use axum::Router;
 use axum::body::{HttpBody, to_bytes};
 use axum::extract::{Extension, Request};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
+use axum::routing::{any, post};
 
 use serde_json::{Value, json};
 use std::future::Future;
@@ -127,6 +129,8 @@ use scarlett_runtime::turn::rig_http::RigHttp;
 use scarlett_runtime::turn::turn_wire::WireKind;
 use usage::js_numbers;
 
+#[path = "factory-scarlett-api-agent-generate/call_funding.rs"]
+pub(in crate::units) mod call_funding;
 #[path = "factory-scarlett-api-agent-generate/response_text.rs"]
 mod response_text;
 pub(super) use response_text::{TextFormat, execute as execute_response_text};
@@ -153,7 +157,83 @@ impl AgentProvider {
     }
 }
 
-const BODY_LIMIT: usize = 4 * 1024 * 1024;
+const BODY_LIMIT: usize = 4_718_592;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::units) struct RouteMetadata {
+    pub(in crate::units) method: &'static str,
+    pub(in crate::units) path: &'static str,
+}
+
+pub(in crate::units) const ROUTES: &[RouteMetadata] = &[
+    RouteMetadata {
+        method: "POST",
+        path: "/api/agents/{agent_id}/generate",
+    },
+    RouteMetadata {
+        method: "POST",
+        path: "/api/agents/{agent_id}/stream",
+    },
+    RouteMetadata {
+        method: "POST",
+        path: "/api/agents/{agent_id}/observe",
+    },
+    RouteMetadata {
+        method: "POST",
+        path: "/api/agents/{agent_id}/recover",
+    },
+    RouteMetadata {
+        method: "POST",
+        path: "/api/agents/{agent_id}/approve-tool-call",
+    },
+    RouteMetadata {
+        method: "POST",
+        path: "/api/agents/{agent_id}/decline-tool-call",
+    },
+    RouteMetadata {
+        method: "POST",
+        path: "/api/agents/{agent_id}/approve-tool-call-generate",
+    },
+    RouteMetadata {
+        method: "POST",
+        path: "/api/agents/{agent_id}/decline-tool-call-generate",
+    },
+    RouteMetadata {
+        method: "POST",
+        path: "/api/agents/{agent_id}/network",
+    },
+];
+
+pub(in crate::units) fn registration() -> Router<super::Original> {
+    Router::new()
+        .route("/api/agents/{agent_id}/generate", any(handle))
+        .route("/api/agents/{agent_id}/stream", any(handle))
+        .route(
+            "/api/agents/{agent_id}/observe",
+            post(super::factory_agent_lifecycle_routes::handle),
+        )
+        .route(
+            "/api/agents/{agent_id}/recover",
+            post(super::factory_agent_lifecycle_routes::handle),
+        )
+        .route(
+            "/api/agents/{agent_id}/approve-tool-call",
+            post(approval::decide_native),
+        )
+        .route(
+            "/api/agents/{agent_id}/decline-tool-call",
+            post(approval::decide_native),
+        )
+        .route(
+            "/api/agents/{agent_id}/approve-tool-call-generate",
+            post(approval::decide_native),
+        )
+        .route(
+            "/api/agents/{agent_id}/decline-tool-call-generate",
+            post(approval::decide_native),
+        )
+        .route("/api/agents/{agent_id}/network", any(network::handle))
+}
 
 pub(super) const RESERVED_QUEUE_THREAD_ERROR: &str = "Thread is reserved for queued turns";
 
@@ -240,8 +320,16 @@ pub(super) async fn dispatch(
         Some(_) => "generate",
         None => action,
     };
-    if !matches!(action, "generate" | "stream" | "signals" | "stream/ui")
-        || request.method() != Method::POST
+    if !matches!(
+        action,
+        "generate"
+            | "stream"
+            | "signals"
+            | "send-message"
+            | "queue-message"
+            | "queue-signal"
+            | "stream/ui"
+    ) || request.method() != Method::POST
     {
         return plain_not_found(&headers);
     }
@@ -319,7 +407,11 @@ pub(super) async fn dispatch(
         Ok(result) => result,
         Err(response) => return response,
     };
-    if action != "signals" && agent_id != "code-agent" {
+    if !matches!(
+        action,
+        "signals" | "send-message" | "queue-message" | "queue-signal"
+    ) && agent_id != "code-agent"
+    {
         let has_id = |key: &str| input.get(key).is_some_and(|value| !value.is_null());
         if has_id("threadId") != has_id("resourceId") || has_id("threadid") || has_id("resourceid")
         {
@@ -349,10 +441,12 @@ pub(super) async fn dispatch(
                 .extensions
                 .get::<std::sync::Arc<Selections>>()
                 .map(AsRef::as_ref);
-            let model = match Selections::generation(selections, agent_id, &agent, false).await {
-                Ok(model) => model,
-                Err(error) => return selection_unavailable(&error, &headers),
-            };
+            let scope = super::parity::mastra::stored_scope::StoredScope::of(&parts.extensions);
+            let model =
+                match Selections::generation(selections, scope, agent_id, &agent, false).await {
+                    Ok(model) => model,
+                    Err(error) => return selection_unavailable(&error, &headers),
+                };
             (agent, model, ToolPolicy::Unspecified)
         }
         None => match stored::resolve(
@@ -387,6 +481,8 @@ pub(super) async fn dispatch(
     let job = queue::Generation {
         storage,
         browser: browser::runtime(&parts.extensions, agent_id).cloned(),
+        browser_scope: super::parity::mastra::stored_scope::StoredScope::of(&parts.extensions)
+            .cloned(),
         auth,
         judge,
         #[cfg(test)]
@@ -400,6 +496,7 @@ pub(super) async fn dispatch(
         run_id,
         is_stream: action == "stream",
         resume,
+        scope: parts.extensions.get().cloned(),
     };
     if until_idle {
         return idle::handle(job).await;
@@ -418,6 +515,7 @@ async fn execute(
     let queue::Generation {
         storage,
         browser,
+        browser_scope,
         auth,
         judge,
         #[cfg(test)]
@@ -431,6 +529,7 @@ async fn execute(
         run_id,
         is_stream,
         mut resume,
+        scope,
     } = job;
     let agent_id = agent_id.as_str();
     let thread_target = input
@@ -605,13 +704,24 @@ async fn execute(
         }
     };
     let instructions: Vec<&str> = system.iter().map(|entry| entry.text.as_ref()).collect();
-    let browser = browser
-        .filter(|_| {
-            tools
-                .iter()
-                .any(|tool| tool["name"].as_str().and_then(browser::tool_name).is_some())
-        })
-        .map(|runtime| runtime.tools(&auth, thread_target.and_then(Value::as_str)));
+    let browser_runtime = browser.filter(|_| {
+        tools
+            .iter()
+            .any(|tool| tool["name"].as_str().and_then(browser::tool_name).is_some())
+    });
+    let browser = match (browser_runtime, browser_scope.as_ref()) {
+        (Some(runtime), Some(scope)) => {
+            Some(runtime.tools(scope, thread_target.and_then(Value::as_str)))
+        }
+        (Some(_), None) => {
+            return native_json(
+                StatusCode::BAD_REQUEST,
+                json!({"error":super::parity::mastra::stored_scope::PROJECT_REQUIRED}),
+                &headers,
+            );
+        }
+        (None, _) => None,
+    };
     let browser_only = browser.is_some()
         && tools
             .iter()
@@ -764,8 +874,17 @@ async fn execute(
             is_stream,
             key_override.is_some(),
         );
+        let funding = call_funding::for_call(
+            &storage.pool,
+            scope.as_ref(),
+            provider,
+            model,
+            agent_id,
+            &run_id,
+            call_funding::DIRECT_TIER,
+        );
         #[cfg(not(test))]
-        let endpoint = route.http(&mut wire, &tenant, &transport_policy);
+        let endpoint = route.http(&mut wire, &tenant, &transport_policy, funding);
         #[cfg(test)]
         let endpoint = match endpoint_override {
             Some(fixture) => {
@@ -781,7 +900,7 @@ async fn execute(
                 }
                 Some(provider::loopback_http(&fixture.base, &mut wire))
             }
-            None => route.http(&mut wire, &tenant, &transport_policy),
+            None => route.http(&mut wire, &tenant, &transport_policy, funding),
         };
         let http = match endpoint {
             None => {
@@ -905,6 +1024,7 @@ async fn execute(
                     BuilderStore {
                         browser,
                         pool: storage.pool.clone(),
+                        scope: browser_scope.clone(),
                     }
                 }),
                 run_id: &run_id,
@@ -942,7 +1062,12 @@ async fn execute(
             ),
             AgentProvider::Chat(_) => Vec::new(),
         };
-        let scoring = scoring::Selection::new(&input, &judge, thread_scope);
+        let scoring = scoring::Selection::new(
+            &input,
+            &judge,
+            super::factory_scarlett_api_stored_resources::requested_project(&headers),
+            thread_scope,
+        );
         let (provider_headers, provider_response) = if let Some(state) = resume.as_mut() {
             wire.body = state.wire.take();
             (HeaderMap::new(), state.response.take())
@@ -995,6 +1120,7 @@ async fn execute(
                 &BuilderStore {
                     pool: storage.pool.clone(),
                     browser,
+                    scope: browser_scope.clone(),
                 },
                 approval.as_ref(),
                 code_agent_generate,
@@ -1252,7 +1378,8 @@ fn parse_path(path: &str) -> Option<(&str, &str)> {
     if agent_id.contains('/') {
         return None;
     }
-    (!action.contains('/') || action == "stream/ui").then_some((agent_id, action))
+    (!action.contains('/') || action == "stream/ui" || action == "network/approval")
+        .then_some((agent_id, action))
 }
 
 fn plain_not_found(headers: &HeaderMap) -> Response {

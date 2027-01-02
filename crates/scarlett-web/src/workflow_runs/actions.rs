@@ -92,7 +92,7 @@ pub(super) async fn prepare(
     project: &str,
 ) -> Result<WorkflowSegment, ApiError> {
     let response: CreatedRun = post_for_project(
-        &format!("{WORKFLOWS}/{workflow_id}/create-run"),
+        &format!("{WORKFLOWS}/{}/create-run", workflow_id.api_path()),
         &json!({}),
         Some(project),
     )
@@ -107,7 +107,11 @@ pub(super) async fn start(
     project: &str,
 ) -> Result<(), ApiError> {
     let _: Acknowledgment = post_for_project(
-        &format!("{WORKFLOWS}/{workflow_id}/start?runId={run_id}"),
+        &format!(
+            "{WORKFLOWS}/{}/start?runId={}",
+            workflow_id.api_path(),
+            run_id.api_path()
+        ),
         &json!({"inputData": input}),
         Some(project),
     )
@@ -137,14 +141,10 @@ pub(super) async fn poll_active_runs(mut run: Resource<Result<Option<RunDetail>,
             return;
         }
         if run.finished() {
-            let should_refresh = matches!(
-                &*run.peek(),
-                Some(Ok(Some(detail))) if active(detail.status.as_deref())
-            );
-            if should_refresh {
-                run.restart();
-            } else {
-                return;
+            match &*run.peek() {
+                Some(Ok(Some(detail))) if !active(detail.status.as_deref()) => return,
+                Some(Ok(None)) => return,
+                _ => run.restart(),
             }
         }
     }
@@ -175,6 +175,7 @@ pub(super) fn CancelRun(
                 onclick: move |_| {
                     let Some(ticket) = action.write().begin() else { return; };
                     let path = format!("{}/cancel", detail_path(&workflow_id, &run_id));
+                    let project = project.clone();
                     spawn(async move {
                         let result = post_bare_for_project::<Acknowledgment>(&path, Some(&project)).await;
                         if let Some(reply) = action.write().finish(&ticket, result) {

@@ -11,19 +11,24 @@ use crate::{
 pub(super) const PAGE_SIZE: u32 = 50;
 pub(super) const WORKFLOWS: &str = "/api/workflows";
 
-#[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Debug, Default, Deserialize, Eq, Ord, PartialEq, PartialOrd)]
 #[serde(try_from = "String")]
 pub(crate) struct WorkflowSegment(pub(crate) String);
 
 impl WorkflowSegment {
-    pub(super) fn as_str(&self) -> &str {
+    pub(crate) fn as_str(&self) -> &str {
         &self.0
+    }
+
+    pub(crate) fn api_path(&self) -> String {
+        encode(&self.0).to_string()
     }
 }
 
 impl fmt::Display for WorkflowSegment {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        fmt::Display::fmt(&encode(&self.0), f)
+        let encoded = encode(&self.0).to_string();
+        fmt::Display::fmt(&encode(&encoded), f)
     }
 }
 
@@ -31,7 +36,11 @@ impl FromStr for WorkflowSegment {
     type Err = &'static str;
 
     fn from_str(value: &str) -> Result<Self, Self::Err> {
-        value.to_owned().try_into()
+        percent_encoding::percent_decode_str(value)
+            .decode_utf8()
+            .map_err(|_| "Workflow and run IDs must be valid UTF-8")?
+            .into_owned()
+            .try_into()
     }
 }
 
@@ -111,7 +120,7 @@ pub(super) struct SummarySnapshot {
 }
 
 fn runs_path(workflow_id: &WorkflowSegment) -> String {
-    format!("{WORKFLOWS}/{workflow_id}/runs")
+    format!("{WORKFLOWS}/{}/runs", workflow_id.api_path())
 }
 
 pub(super) async fn run_page(
@@ -156,7 +165,7 @@ fn present_json<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Val
 }
 
 pub(super) fn detail_path(workflow_id: &WorkflowSegment, run_id: &WorkflowSegment) -> String {
-    format!("{}/{run_id}", runs_path(workflow_id))
+    format!("{}/{}", runs_path(workflow_id), run_id.api_path())
 }
 
 fn scoped_detail(

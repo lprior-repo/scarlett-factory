@@ -3,7 +3,7 @@ use super::*;
 #[tokio::test]
 async fn mcp_event_discovery_and_missing_servers_return_typed_errors() -> TestResult {
     let fx = fixture().await?;
-    let router = router_for(&fx).await?;
+    let router = mcp_authenticated(&fx, router_for(&fx).await?, MCP_TEST_PROJECT).await?;
     let server_error = json!({"error": "MCP server with ID 'no-such-server' not found"});
 
     let (status, events) =
@@ -41,7 +41,11 @@ async fn mcp_event_discovery_and_missing_servers_return_typed_errors() -> TestRe
     for (method, path, body) in cases {
         let (status, response) = send(&router, method, path, Some(body)).await?;
         assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
-        assert_eq!(response, server_error, "{path}");
+        if path.ends_with("/emit") {
+            assert_eq!(response, json!({"error":"Not Found"}));
+        } else {
+            assert_eq!(response, server_error, "{path}");
+        }
     }
     Ok(())
 }
@@ -49,7 +53,7 @@ async fn mcp_event_discovery_and_missing_servers_return_typed_errors() -> TestRe
 #[tokio::test]
 async fn mcp_event_and_message_payloads_validate_before_server_lookup() -> TestResult {
     let fx = fixture().await?;
-    let router = router_for(&fx).await?;
+    let router = mcp_authenticated(&fx, router_for(&fx).await?, MCP_TEST_PROJECT).await?;
     let cases = [
         (
             "/api/mcp/no-such-server/events/ticket.created/poll",

@@ -6,7 +6,16 @@ use super::common::{Empty, ReadFailure, TabItem, Tabs, go};
 use super::fabro_model::{
     Definition, Workflow, list_runs, load_definition, start_workflow, workflows_at,
 };
-use crate::{routes::Route, workflow_runs::workflow_project};
+use crate::{
+    routes::Route,
+    workflow_runs::{WorkflowSegment, scoped, workflow_project},
+};
+
+fn fabro_route(id: String) -> Route {
+    scoped(Route::FabroWorkflowDefinition {
+        name: WorkflowSegment(id),
+    })
+}
 
 fn now() -> f64 {
     js_sys::Date::now()
@@ -24,6 +33,7 @@ pub fn FabroWorkflows() -> Element {
             h1 { "Workflows" }
             p { "The workflows this server has run, read from their runs." }
             match &*runs.read() {
+                _ if runs.state()() == UseResourceState::Pending => rsx! { p { role: "status", "Loading" } },
                 None => rsx! { p { role: "status", "Loading" } },
                 Some(Err(error)) => rsx! { ReadFailure { error: error.clone(), on_retry: move |_| runs.restart() } },
                 Some(Ok(runs)) => {
@@ -41,7 +51,7 @@ pub fn FabroWorkflows() -> Element {
                             ul { class: "s7-workflow-list",
                                 for (workflow, repos) in workflows {
                                     li { key: "{workflow.id}", class: "s7-workflow-row",
-                                        Link { to: Route::FabroWorkflowDefinition { name: workflow.id.clone() }, "{workflow.title}" }
+                                        Link { to: fabro_route(workflow.id.clone()), "{workflow.title}" }
                                         p { "{workflow.goal}" }
                                         p { "{repos}" }
                                         div { class: "s7-history", aria_label: history_label(&workflow),
@@ -93,14 +103,16 @@ enum RunSort {
 #[component]
 pub fn FabroWorkflowDetail(workflow_id: String) -> Element {
     let project = workflow_project().0;
+    let resource_project = project.clone();
     let mut runs = use_resource(move || {
-        let project = project.clone();
+        let project = resource_project.clone();
         async move { list_runs(&project).await }
     });
     let mut tab = use_signal(|| DetailTab::Overview);
     let mut sort = use_signal(|| (RunSort::Recency, true));
     rsx! {
         match &*runs.read() {
+            _ if runs.state()() == UseResourceState::Pending => rsx! { main { p { role: "status", "Loading" } } },
             None => rsx! { main { p { role: "status", "Loading" } } },
             Some(Err(error)) => rsx! { main { ReadFailure { error: error.clone(), on_retry: move |_| runs.restart() } } },
             Some(Ok(all)) => {
@@ -110,7 +122,7 @@ pub fn FabroWorkflowDetail(workflow_id: String) -> Element {
                         h1 { "Workflow" }
                         h2 { "Not found" }
                         p { "This server has no runs of a workflow named {workflow_id}." }
-                        Link { to: Route::Workflows { source: Some("fabro".into()), workflow_id: None }, "All workflows" }
+                        Link { to: scoped(Route::Workflows { source: Some("fabro".into()), workflow_id: None }), "All workflows" }
                     } };
                 };
                 let workflow = workflow.clone();
@@ -131,17 +143,19 @@ pub fn FabroWorkflowDetail(workflow_id: String) -> Element {
                 }).collect::<Vec<_>>();
                 rsx! {
                     main { class: "s7-fabro-detail",
-                        nav { aria_label: "Breadcrumb", Link { to: Route::Workflows { source: Some("fabro".into()), workflow_id: None }, "Workflows" } }
+                        nav { aria_label: "Breadcrumb", Link { to: scoped(Route::Workflows { source: Some("fabro".into()), workflow_id: None }), "Workflows" } }
                         h1 { "{workflow.title}" }
-                        Link { class: "s7-start", to: Route::Workflows { source: Some("fabro".into()), workflow_id: Some(workflow.id.clone()) }, "Start" }
+                        Link { class: "s7-start", to: scoped(Route::Workflows { source: Some("fabro".into()), workflow_id: Some(WorkflowSegment(workflow.id.clone())) }), "Start" }
                         p { "{repos}" }
                         p { "{workflow.path}" }
                         Tabs { items: vec![
-                            TabItem::link("overview", "Overview".to_owned(), Route::FabroWorkflowDefinition { name: workflow.id.clone() }.to_string(), *tab.read() == DetailTab::Overview).selectable(EventHandler::new(move |_| tab.set(DetailTab::Overview))),
-                            TabItem::link("runs", format!("Runs ({})", rows.len()), Route::FabroWorkflowDefinition { name: workflow.id.clone() }.to_string(), *tab.read() == DetailTab::Runs).selectable(EventHandler::new(move |_| tab.set(DetailTab::Runs))),
+                            TabItem::link("overview", "Overview".to_owned(), fabro_route(workflow.id.clone()).to_string(), *tab.read() == DetailTab::Overview).selectable(EventHandler::new(move |_| tab.set(DetailTab::Overview))),
+                            TabItem::link("runs", format!("Runs ({})", rows.len()), fabro_route(workflow.id.clone()).to_string(), *tab.read() == DetailTab::Runs).selectable(EventHandler::new(move |_| tab.set(DetailTab::Runs))),
                         ] }
                         if *tab.read() == DetailTab::Overview {
-                            FabroOverview { workflow: workflow.clone() }
+                            for (key, workflow) in [(format!("{project}/{workflow_id}"), workflow.clone())] {
+                                FabroOverview { key: "{key}", workflow }
+                            }
                         } else if rows.is_empty() {
                             Empty { title: "No runs", description: "This workflow has no runs that are not archived." }
                         } else {
@@ -196,6 +210,7 @@ fn FabroOverview(workflow: Workflow) -> Element {
     rsx! {
         section { id: "s7-panel-overview", role: "tabpanel", aria_labelledby: "s7-tab-overview",
             match &*definition.read() {
+                _ if definition.state()() == UseResourceState::Pending => rsx! { p { role: "status", "Loading" } },
                 None => rsx! { p { role: "status", "Loading" } },
                 Some(Err(error)) => rsx! { ReadFailure { error: error.clone(), on_retry: move |_| definition.restart() } },
                 Some(Ok(definition)) => rsx! { DefinitionFacts { definition: definition.clone() } },
@@ -259,6 +274,7 @@ pub fn FabroStart(workflow_id: Option<String>) -> Element {
     });
     rsx! {
         match &*runs.read() {
+            _ if runs.state()() == UseResourceState::Pending => rsx! { main { p { role: "status", "Loading" } } },
             None => rsx! { main { p { role: "status", "Loading" } } },
             Some(Err(error)) => rsx! { main { ReadFailure { error: error.clone(), on_retry: move |_| runs.restart() } } },
             Some(Ok(all)) => {
@@ -272,7 +288,7 @@ pub fn FabroStart(workflow_id: Option<String>) -> Element {
                             h1 { "Start a workflow" }
                             h2 { "Not found" }
                             p { "This server has no runs of workflow {workflow_id}." }
-                            Link { to: Route::Workflows { source: Some("fabro".into()), workflow_id: None }, "All workflows" }
+                            Link { to: scoped(Route::Workflows { source: Some("fabro".into()), workflow_id: None }), "All workflows" }
                         } };
                     }
                 };
@@ -292,7 +308,7 @@ pub fn FabroStart(workflow_id: Option<String>) -> Element {
                                         button {
                                             r#type: "button",
                                             aria_current: current.then_some("page"),
-                                            onclick: move |_| go(&Route::Workflows { source: Some("fabro".into()), workflow_id: Some(id.clone()) }.to_string()),
+                                            onclick: move |_| go(&scoped(Route::Workflows { source: Some("fabro".into()), workflow_id: Some(WorkflowSegment(id.clone())) }).to_string()),
                                             "{title}"
                                         }
                                     }
@@ -300,7 +316,9 @@ pub fn FabroStart(workflow_id: Option<String>) -> Element {
                             }
                         }
                         if let Some(workflow) = selected {
-                            FabroStartForm { key: "{workflow.id}", workflow }
+                            for (key, workflow) in [(workflow.id.clone(), workflow)] {
+                                FabroStartForm { key: "{key}", workflow }
+                            }
                         } else {
                             Empty { title: "Nothing to start", description: "This server has no runs yet, so it knows no workflows. Run one with fabro run first." }
                         }
@@ -355,13 +373,15 @@ mod tests {
 fn FabroStartForm(workflow: Workflow) -> Element {
     let project = workflow_project().0;
     let resource_workflow = workflow.clone();
+    let resource_project = project.clone();
     let mut definition = use_resource(move || {
         let workflow = resource_workflow.clone();
-        let project = project.clone();
+        let project = resource_project.clone();
         async move { load_definition(&workflow, &project).await }
     });
     rsx! {
         match &*definition.read() {
+            _ if definition.state()() == UseResourceState::Pending => rsx! { p { role: "status", "Loading" } },
             None => rsx! { p { role: "status", "Loading" } },
             Some(Err(error)) => rsx! { ReadFailure { error: error.clone(), on_retry: move |_| definition.restart() } },
             Some(Ok(definition)) => rsx! { StartFields { project: project.clone(), workflow: workflow.clone(), definition: definition.clone() } },
@@ -410,13 +430,13 @@ fn StartFields(project: String, workflow: Workflow, definition: Definition) -> E
                 let project = project.clone();
                 spawn(async move {
                     match start_workflow(&workflow, &inputs, &project).await {
-                        Ok(_) => go(&Route::FabroWorkflowDefinition { name: workflow.id.clone() }.to_string()),
+                        Ok(_) => go(&fabro_route(workflow.id.clone()).to_string()),
                         Err(cause) => error.set(Some(format!("Could not start the run: {cause}"))),
                     }
                     busy.set(false);
                 });
             },
-            nav { aria_label: "Breadcrumb", Link { to: Route::Workflows { source: Some("fabro".into()), workflow_id: None }, "Start" } }
+            nav { aria_label: "Breadcrumb", Link { to: scoped(Route::Workflows { source: Some("fabro".into()), workflow_id: None }), "Start" } }
             h1 { "{title}" }
             button { r#type: "submit", disabled: *busy.read(), "Start" }
             p { "{repos}" }

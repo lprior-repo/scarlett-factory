@@ -14,7 +14,7 @@ use sqlx::{PgPool, types::Json};
 use super::{controller_not_found, json_kind, native_json, plain_loopback_request};
 use crate::units::{
     ProjectReads, QueryPairs, factory_js_text::js_number,
-    factory_session_reads::guarded_session_resource_with_live_strict, hono_decode_component,
+    factory_session_reads::guarded_session_resource_strict_for_request, hono_decode_component,
     hono_query_pairs,
 };
 
@@ -54,6 +54,7 @@ pub(super) async fn handle(
     controller_id: &str,
     session_id: &str,
     request: Request,
+    scope: Option<&crate::units::parity::ProjectScope>,
 ) -> Response {
     let headers = request.headers();
     if !plain_loopback_request(&request) {
@@ -71,11 +72,12 @@ pub(super) async fn handle(
     } else {
         None
     };
-    let resource = match guarded_session_resource_with_live_strict(
+    let resource = match guarded_session_resource_strict_for_request(
         &storage.pool,
         &session_id,
         integrations,
         live_resource.as_deref(),
+        scope,
     )
     .await
     {

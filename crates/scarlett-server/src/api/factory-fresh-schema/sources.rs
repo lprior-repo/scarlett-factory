@@ -7,6 +7,8 @@ const SOURCE_FRAGMENTS: &[&str] = &[
     include_str!("../../../../../migrations/factory-provider-fresh-schema.sql"),
     include_str!("../../../../../migrations/whole-schema-spans.sql"),
     include_str!("../../../../../migrations/controller-pending-invocations.sql"),
+    include_str!("../../../../../migrations/0210-knowledge.sql"),
+    include_str!("../../../../../migrations/0290-tool-grants.sql"),
 ];
 
 pub(super) fn statements() -> Vec<&'static str> {

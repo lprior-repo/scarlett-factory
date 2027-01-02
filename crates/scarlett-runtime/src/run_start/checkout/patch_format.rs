@@ -29,9 +29,20 @@ impl<'a> Header<'a> {
     fn parse(line: &'a str) -> Option<Self> {
         let (ranges, tail) = line.strip_prefix("@@ -")?.split_once(" @@")?;
         let (old, new) = ranges.split_once(" +")?;
-        let range = |text: &str| match text.split_once(',') {
-            Some((start, count)) => Some((start.parse().ok()?, count.parse().ok()?)),
-            None => Some((text.parse().ok()?, 1)),
+        let range = |text: &str| {
+            let (start, count) = match text.split_once(',') {
+                Some((start, count)) => (start, count),
+                None => (text, "1"),
+            };
+            let start = match start.parse() {
+                Ok(start) => start,
+                Err(_) => return None,
+            };
+            let count = match count.parse() {
+                Ok(count) => count,
+                Err(_) => return None,
+            };
+            Some((start, count))
         };
         let (old_start, old) = range(old)?;
         let (new_start, new) = range(new)?;
@@ -55,9 +66,11 @@ fn starts_file(lines: &[&str], index: usize) -> bool {
 }
 
 fn next_part(lines: &[&str], index: usize) -> Option<usize> {
-    let next = (index..lines.len())
-        .find(|at| !lines[*at].is_empty())
-        .unwrap_or(lines.len());
+    let next =
+        match (index..lines.len()).find(|at| lines.get(*at).is_some_and(|line| !line.is_empty())) {
+            Some(next) => next,
+            None => lines.len(),
+        };
     let ends = lines.get(next).is_none_or(|line| {
         line.starts_with("@@")
             || *line == "-- "
@@ -69,8 +82,11 @@ fn next_part(lines: &[&str], index: usize) -> Option<usize> {
 
 fn counted_end(lines: &[&str], start: usize, header: &Header<'_>) -> Option<usize> {
     let (mut old, mut new, mut index) = (0, 0, start);
-    while old < header.old || new < header.new {
-        match lines.get(index)?.as_bytes().first() {
+    for line in lines.get(start..)? {
+        if old >= header.old && new >= header.new {
+            break;
+        }
+        match line.as_bytes().first() {
             None | Some(b' ') => (old, new) = (old + 1, new + 1),
             Some(b'-') => old += 1,
             Some(b'+') => new += 1,
@@ -79,24 +95,93 @@ fn counted_end(lines: &[&str], start: usize, header: &Header<'_>) -> Option<usiz
         }
         index += 1;
     }
-    while lines.get(index).is_some_and(|line| line.starts_with('\\')) {
-        index += 1;
+    if old != header.old || new != header.new {
+        return None;
     }
-    (old == header.old && new == header.new && next_part(lines, index).is_some()).then_some(index)
+    let trailing = match lines.get(index..) {
+        Some(rest) => rest
+            .iter()
+            .take_while(|line| line.starts_with('\\'))
+            .count(),
+        None => 0,
+    };
+    index += trailing;
+    next_part(lines, index).map(|_| index)
+}
+
+fn trim_empty_tail(lines: &[&str], start: usize, end: usize) -> usize {
+    let body = match lines.get(start..end) {
+        Some(body) => body,
+        None => return start,
+    };
+    match body.iter().rposition(|line| !line.is_empty()) {
+        Some(last) => start + last + 1,
+        None => start,
+    }
+}
+
+fn recount_hunk<'a>(
+    lines: &[&'a str],
+    index: usize,
+    header: &Header<'_>,
+    output: &mut Vec<Cow<'a, str>>,
+) -> Result<usize, String> {
+    let start = index + 1;
+    let mut end = start;
+    if let Some(rest) = lines.get(start..) {
+        for (offset, line) in rest.iter().enumerate() {
+            let at = start + offset;
+            if !matches!(
+                line.as_bytes().first(),
+                None | Some(b' ' | b'+' | b'-' | b'\\')
+            ) || *line == "-- "
+                || starts_file(lines, at)
+            {
+                break;
+            }
+            end = at + 1;
+        }
+    }
+    let Some(following) = next_part(lines, end) else {
+        return Err(format!(
+            "Patch line {}: every hunk line must start with a space, + or -",
+            end + 1
+        ));
+    };
+    let end = trim_empty_tail(lines, start, end);
+    let body = || lines.iter().skip(start).take(end - start);
+    let count = |other: char| {
+        body()
+            .filter(|line| !line.starts_with([other, '\\']))
+            .count()
+    };
+    output.push(Cow::Owned(format!(
+        "@@ -{},{} +{},{} @@{}",
+        header.old_start,
+        count('+'),
+        header.new_start,
+        count('-'),
+        header.tail
+    )));
+    output.extend(body().map(|line| Cow::Borrowed(*line)));
+    Ok(following)
 }
 
 fn recount(patch: &str) -> Result<Cow<'_, str>, String> {
-    let lines: Vec<&str> = patch
-        .strip_suffix('\n')
-        .unwrap_or(patch)
-        .split('\n')
-        .collect();
+    let source = match patch.strip_suffix('\n') {
+        Some(source) => source,
+        None => patch,
+    };
+    let lines: Vec<&str> = source.split('\n').collect();
     let mut output: Vec<Cow<'_, str>> = Vec::with_capacity(lines.len());
     let mut changed = false;
     let mut index = 0;
-    while let Some(line) = lines.get(index) {
+    for _ in 0..=lines.len() {
+        let Some(line) = lines.get(index) else {
+            break;
+        };
         if *line == "-- " {
-            output.extend(lines[index..].iter().map(|line| Cow::Borrowed(*line)));
+            output.extend(lines.iter().skip(index).map(|line| Cow::Borrowed(*line)));
             break;
         }
         if !line.starts_with("@@") {
@@ -112,46 +197,13 @@ fn recount(patch: &str) -> Result<Cow<'_, str>, String> {
         })?;
         let start = index + 1;
         if let Some(end) = counted_end(&lines, start, &header) {
-            output.extend(lines[index..end].iter().map(|line| Cow::Borrowed(*line)));
+            let hunk = lines.iter().skip(index).take(end - index);
+            output.extend(hunk.map(|line| Cow::Borrowed(*line)));
             index = end;
             continue;
         }
-        let mut end = start;
-        while lines.get(end).is_some_and(|line| {
-            matches!(
-                line.as_bytes().first(),
-                None | Some(b' ' | b'+' | b'-' | b'\\')
-            ) && *line != "-- "
-                && !starts_file(&lines, end)
-        }) {
-            end += 1;
-        }
-        let Some(following) = next_part(&lines, end) else {
-            return Err(format!(
-                "Patch line {}: every hunk line must start with a space, + or -",
-                end + 1
-            ));
-        };
-        while end > start && lines[end - 1].is_empty() {
-            end -= 1;
-        }
-        let body = &lines[start..end];
-        let count = |other: char| {
-            body.iter()
-                .filter(|line| !line.starts_with([other, '\\']))
-                .count()
-        };
-        output.push(Cow::Owned(format!(
-            "@@ -{},{} +{},{} @@{}",
-            header.old_start,
-            count('+'),
-            header.new_start,
-            count('-'),
-            header.tail
-        )));
-        output.extend(body.iter().map(|line| Cow::Borrowed(*line)));
+        index = recount_hunk(&lines, index, &header, &mut output)?;
         changed = true;
-        index = following;
     }
     if !changed {
         return Ok(Cow::Borrowed(patch));
@@ -167,20 +219,26 @@ fn convert(
 ) -> Result<String, String> {
     let mut lines = envelope.split('\n').skip(1).peekable();
     let mut output = String::new();
-    loop {
-        let line = lines
-            .next()
-            .ok_or_else(|| format!("The patch must finish with {END}"))?;
+    let mut finished = false;
+    for _ in 0..=envelope.len() {
+        let line = match lines.next() {
+            Some(line) => line,
+            None => return Err(format!("The patch must finish with {END}")),
+        };
         if line.trim_end() == END {
+            finished = true;
             break;
         }
         if line.trim().is_empty() {
             continue;
         }
         let mut body = Vec::new();
-        while let Some(line) =
-            lines.next_if(|line| !line.starts_with("*** ") || line.trim_end() == END_OF_FILE)
-        {
+        for _ in 0..=envelope.len() {
+            let Some(line) =
+                lines.next_if(|line| !line.starts_with("*** ") || line.trim_end() == END_OF_FILE)
+            else {
+                break;
+            };
             body.push(line);
         }
         if let Some(path) = line.strip_prefix("*** Add File: ") {
@@ -197,6 +255,9 @@ fn convert(
             ));
         }
     }
+    if !finished {
+        return Err(format!("The patch must finish with {END}"));
+    }
     if output.is_empty() {
         return Err("The patch changes no file".to_owned());
     }
@@ -205,7 +266,10 @@ fn convert(
 
 fn checked_path(path: &str) -> Result<&str, String> {
     let path = path.trim();
-    let path = path.strip_prefix("./").unwrap_or(path);
+    let path = match path.strip_prefix("./") {
+        Some(path) => path,
+        None => path,
+    };
     if path.is_empty()
         || path
             .split('/')
@@ -227,9 +291,11 @@ fn add_file(output: &mut String, path: &str, body: &[&str]) -> Result<(), String
                 .ok_or_else(|| format!("{path}: every line of an added file must start with +"))
         })
         .collect::<Result<Vec<_>, _>>()?;
-    while added.last().is_some_and(|line| line.trim().is_empty()) {
-        added.pop();
-    }
+    let keep = match added.iter().rposition(|line| !line.trim().is_empty()) {
+        Some(last) => last + 1,
+        None => 0,
+    };
+    added.truncate(keep);
     output.push_str(&format!(
         "diff --git a/{path} b/{path}\nnew file mode 100644\n"
     ));
@@ -311,7 +377,7 @@ fn update_file(
     let mut at = from;
     for chunk in &chunks {
         for index in at..chunk.start {
-            hunk.existing(index, true);
+            hunk.existing(index, true)?;
         }
         at = chunk.start;
         for (kind, line) in &chunk.lines {
@@ -319,13 +385,13 @@ fn update_file(
                 push_line(&mut hunk.text, '+', line);
                 hunk.new += 1;
             } else {
-                hunk.existing(at, *kind == ' ');
+                hunk.existing(at, *kind == ' ')?;
                 at += 1;
             }
         }
     }
     for index in at..to {
-        hunk.existing(index, true);
+        hunk.existing(index, true)?;
     }
     let start = |count: usize| if count == 0 { from } else { from + 1 };
     output.push_str(&format!(
@@ -348,21 +414,62 @@ struct Hunk<'a> {
 }
 
 impl Hunk<'_> {
-    fn existing(&mut self, index: usize, keep: bool) {
-        let line = self.file[index];
+    fn existing(&mut self, index: usize, keep: bool) -> Result<(), String> {
+        let Some(line) = self.file.get(index) else {
+            return Err("Patch update referenced a line outside the file".to_owned());
+        };
         let unterminated = !self.ends && index + 1 == self.file.len();
         self.old += 1;
         self.new += usize::from(keep);
         if !unterminated {
             push_line(&mut self.text, if keep { ' ' } else { '-' }, line);
-            return;
+            return Ok(());
         }
         push_line(&mut self.text, '-', line);
         self.text.push_str("\\ No newline at end of file\n");
         if keep {
             push_line(&mut self.text, '+', line);
         }
+        Ok(())
     }
+}
+
+fn parse_section<'a>(
+    path: &str,
+    section: &[&'a str],
+) -> Result<(Vec<(char, &'a str)>, bool), String> {
+    let section = match section.iter().rposition(|line| !line.is_empty()) {
+        Some(last) => match section.get(..last + 1) {
+            Some(section) => section,
+            None => return Err(format!("{path}: invalid patch section")),
+        },
+        None => &[],
+    };
+    let at_end = section
+        .last()
+        .is_some_and(|line| line.trim_end() == END_OF_FILE);
+    let section = if at_end {
+        match section.split_last() {
+            Some((_, section)) => section,
+            None => return Err(format!("{path}: invalid end-of-file marker")),
+        }
+    } else {
+        section
+    };
+    let lines = section
+        .iter()
+        .map(|line| match line.as_bytes().first() {
+            None => Ok((' ', *line)),
+            Some(kind @ (b' ' | b'+' | b'-')) => match line.get(1..) {
+                Some(text) => Ok((char::from(*kind), text)),
+                None => Err(format!("{path}: invalid changed line: {line}")),
+            },
+            _ => Err(format!(
+                "{path}: every changed line must start with a space, + or -: {line}"
+            )),
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok((lines, at_end))
 }
 
 fn locate_chunks<'a>(
@@ -373,43 +480,31 @@ fn locate_chunks<'a>(
     let mut chunks = Vec::new();
     let mut cursor = 0;
     let mut rest = body;
-    while let Some(first) = rest.first() {
+    for _ in 0..=body.len() {
+        let Some(first) = rest.first() else {
+            break;
+        };
         let mut anchored = false;
         if let Some(anchor) = first.strip_prefix("@@") {
-            rest = &rest[1..];
+            rest = match rest.get(1..) {
+                Some(rest) => rest,
+                None => return Err(format!("{path}: invalid patch section")),
+            };
             let anchor = anchor.trim();
             if !anchor.is_empty() && Header::parse(first).is_none() {
                 cursor = (cursor..file.len())
-                    .find(|index| file[*index].trim() == anchor)
+                    .find(|index| file.get(*index).is_some_and(|line| line.trim() == anchor))
                     .ok_or_else(|| format!("{path}: no line matches the @@ marker: {anchor}"))?;
                 anchored = true;
             }
         }
-        let size = rest
-            .iter()
-            .position(|line| line.starts_with("@@"))
-            .unwrap_or(rest.len());
-        let (mut section, following) = rest.split_at(size);
+        let size = match rest.iter().position(|line| line.starts_with("@@")) {
+            Some(size) => size,
+            None => rest.len(),
+        };
+        let (section, following) = rest.split_at(size);
         rest = following;
-        while section.last().is_some_and(|line| line.is_empty()) {
-            section = &section[..section.len() - 1];
-        }
-        let at_end = section
-            .last()
-            .is_some_and(|line| line.trim_end() == END_OF_FILE);
-        if at_end {
-            section = &section[..section.len() - 1];
-        }
-        let lines = section
-            .iter()
-            .map(|line| match line.as_bytes().first() {
-                None => Ok((' ', *line)),
-                Some(kind @ (b' ' | b'+' | b'-')) => Ok((char::from(*kind), &line[1..])),
-                _ => Err(format!(
-                    "{path}: every changed line must start with a space, + or -: {line}"
-                )),
-            })
-            .collect::<Result<Vec<_>, _>>()?;
+        let (lines, at_end) = parse_section(path, section)?;
         if lines.iter().all(|(kind, _)| *kind == ' ') {
             continue;
         }
@@ -449,16 +544,19 @@ fn locate(
     let last = file.len().checked_sub(old.len());
     let candidates = |same: fn(&str, &str) -> bool| {
         let first = if at_end {
-            last.unwrap_or(0).max(cursor)
+            match last {
+                Some(last) => last.max(cursor),
+                None => cursor,
+            }
         } else {
             cursor
         };
         last.into_iter()
             .flat_map(move |last| first..=last)
             .filter(move |start| {
-                old.iter()
-                    .zip(&file[*start..])
-                    .all(|(old, line)| same(old, line))
+                file.get(*start..).is_some_and(|candidate| {
+                    old.iter().zip(candidate).all(|(old, line)| same(old, line))
+                })
             })
     };
     let exact: fn(&str, &str) -> bool = |old, line| old == line;

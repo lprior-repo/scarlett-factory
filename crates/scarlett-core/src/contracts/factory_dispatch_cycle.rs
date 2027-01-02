@@ -190,7 +190,9 @@ impl Cycle {
                 Stage::Interactive => Slot::Run,
             };
             self.hold(slot);
-            batch.slots[index] = Some(slot);
+            if let Some(target) = batch.slots.get_mut(index) {
+                *target = Some(slot);
+            }
         }
         batch
     }

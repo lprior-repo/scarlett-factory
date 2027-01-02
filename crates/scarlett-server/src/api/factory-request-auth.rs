@@ -3,12 +3,28 @@ use axum::extract::Request;
 use super::factory_request_gate;
 
 pub(super) const LOCAL_USER_ID: &str = "local";
-const LOCAL_ORG_ID: Option<&str> = Some("local");
+pub(super) const LOCAL_ORG_ID: Option<&str> = Some("local");
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct RequestAuth {
     pub user_id: String,
     pub org_id: String,
+    pub project_id: Option<uuid::Uuid>,
+}
+
+impl RequestAuth {
+    #[cfg(target_os = "linux")]
+    pub(crate) fn workspace_scope(
+        &self,
+    ) -> Option<scarlett_runtime::session_runtime::workspace_scope::WorkspaceScope> {
+        Some(
+            scarlett_runtime::session_runtime::workspace_scope::WorkspaceScope::new(
+                self.org_id.clone(),
+                self.project_id?,
+                self.user_id.clone(),
+            ),
+        )
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -18,29 +34,65 @@ pub(crate) enum RequestAuthError {
 }
 
 pub(crate) fn resolve_request_auth(request: &Request) -> Result<RequestAuth, RequestAuthError> {
-    if !factory_request_gate::local_request(request) {
+    if let Some(principal) = request
+        .extensions()
+        .get::<super::parity::principal::ApiPrincipal>()
+    {
+        return Ok(RequestAuth {
+            user_id: principal.user_id().to_owned(),
+            org_id: principal.org_id().to_owned(),
+            project_id: request_project(request),
+        });
+    }
+    if !crate::connection_metadata::local_operator(request)
+        || !factory_request_gate::local_request(request)
+    {
         return Err(RequestAuthError::AuthRequired);
     }
-    local_identity()
+    local_identity(request)
 }
 
 pub(crate) fn resolve_native_flow_read_auth(
     request: &Request,
 ) -> Result<RequestAuth, RequestAuthError> {
-    if !factory_request_gate::native_flow_read(request) {
+    if let Some(principal) = request
+        .extensions()
+        .get::<super::parity::principal::ApiPrincipal>()
+    {
+        return Ok(RequestAuth {
+            user_id: principal.user_id().to_owned(),
+            org_id: principal.org_id().to_owned(),
+            project_id: request_project(request),
+        });
+    }
+    if !crate::connection_metadata::local_operator(request)
+        || !factory_request_gate::native_flow_read(request)
+    {
         return Err(RequestAuthError::AuthRequired);
     }
-    local_identity()
+    local_identity(request)
 }
 
-fn local_identity() -> Result<RequestAuth, RequestAuthError> {
+fn local_identity(request: &Request) -> Result<RequestAuth, RequestAuthError> {
     let org_id = LOCAL_ORG_ID
         .filter(|org_id| !org_id.is_empty())
         .ok_or(RequestAuthError::OrgRequired)?;
     Ok(RequestAuth {
         user_id: LOCAL_USER_ID.to_owned(),
         org_id: org_id.to_owned(),
+        project_id: request_project(request),
     })
+}
+
+fn request_project(request: &Request) -> Option<uuid::Uuid> {
+    super::parity::mastra::stored_scope::StoredScope::of(request.extensions())
+        .map(super::parity::mastra::stored_scope::StoredScope::project_id)
+        .or_else(|| {
+            request
+                .extensions()
+                .get::<super::parity::ProjectScope>()
+                .map(super::parity::ProjectScope::project_id)
+        })
 }
 
 #[cfg(test)]
@@ -55,7 +107,14 @@ mod tests {
         if let Some(origin) = origin {
             builder = builder.header("origin", origin);
         }
-        builder.body(Body::empty()).expect("request")
+        let mut request = builder.body(Body::empty()).expect("request");
+        request
+            .extensions_mut()
+            .insert(crate::connection_metadata::ConnectionMetadata::new(
+                "127.0.0.1:12345".parse().expect("peer"),
+                "127.0.0.1:4111".parse().expect("local"),
+            ));
+        request
     }
 
     #[test]
@@ -70,6 +129,7 @@ mod tests {
             Ok(RequestAuth {
                 user_id: "local".to_owned(),
                 org_id: "local".to_owned(),
+                project_id: None,
             })
         );
     }

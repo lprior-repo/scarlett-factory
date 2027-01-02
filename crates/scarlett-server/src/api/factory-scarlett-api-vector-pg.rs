@@ -20,6 +20,7 @@ const MAX_ID_BYTES: usize = 1024;
 const WRITE_CHUNK_ROWS: usize = 256;
 const INDEX_PREFIX: &str = "_scarlett_vec_";
 const TABLE_MARKER: &str = "scarlett:vector-index:v1";
+const PROJECT_TABLE_PREFIX: &str = "scarlett:vector-index:v3:project;";
 const SCORE_FLOOR: f64 = -1.0;
 
 #[derive(Clone, Debug)]
@@ -160,24 +161,38 @@ fn qualified(schema: &str, name: &str) -> String {
 
 struct IndexName<'a> {
     logical: &'a str,
+    relation: String,
     table: String,
     primary: String,
     metric_index: String,
 }
 
 impl<'a> IndexName<'a> {
-    fn new(schema: &str, logical: &'a str) -> Result<Self, VectorPgError> {
+    fn new(
+        schema: &str,
+        logical: &'a str,
+        project: Option<uuid::Uuid>,
+    ) -> Result<Self, VectorPgError> {
         if !is_identifier(logical) || logical.starts_with(INDEX_PREFIX) {
             return Err(VectorPgError::new(
                 400,
                 "Invalid vector index name or reserved prefix",
             ));
         }
-        let digest = format!("{:x}", Sha256::digest(logical.as_bytes()));
+        let identity = project.map_or_else(
+            || logical.to_owned(),
+            |project| format!("{project}\0{logical}"),
+        );
+        let digest = format!("{:x}", Sha256::digest(identity.as_bytes()));
+        let relation = project.map_or_else(
+            || logical.to_owned(),
+            |_| format!("{INDEX_PREFIX}{}", &digest[..40]),
+        );
         let stem = format!("{INDEX_PREFIX}{}", &digest[..40]);
         Ok(Self {
             logical,
-            table: qualified(schema, logical),
+            table: qualified(schema, &relation),
+            relation,
             primary: format!("{stem}_pk"),
             metric_index: format!("{stem}_ivf"),
         })
@@ -391,10 +406,24 @@ pub struct VectorPgStore {
     config: VectorPgConfig,
     extension: String,
     schema_marker: String,
+    http_projects: bool,
+    project_id: Option<uuid::Uuid>,
 }
 
 impl VectorPgStore {
     pub async fn open(pool: PgPool, config: VectorPgConfig) -> Result<Self, VectorPgError> {
+        Self::open_inner(pool, config, false).await
+    }
+
+    pub async fn open_http(pool: PgPool, config: VectorPgConfig) -> Result<Self, VectorPgError> {
+        Self::open_inner(pool, config, true).await
+    }
+
+    async fn open_inner(
+        pool: PgPool,
+        config: VectorPgConfig,
+        http_projects: bool,
+    ) -> Result<Self, VectorPgError> {
         config.validate()?;
         within_budget(async {
             let mut conn = Checkout::start(&pool).await?;
@@ -406,8 +435,13 @@ impl VectorPgStore {
                 config,
                 extension,
                 schema_marker,
+                http_projects,
+                project_id: None,
             };
             store.admit_schema(&mut tx).await?;
+            if http_projects {
+                store.refuse_legacy_rows(&mut tx).await?;
+            }
             tx.commit().await?;
             conn.committed = true;
             Ok(store)
@@ -417,6 +451,78 @@ impl VectorPgStore {
 
     pub fn config(&self) -> &VectorPgConfig {
         &self.config
+    }
+
+    pub fn project(&self, project_id: uuid::Uuid) -> Result<Self, VectorPgError> {
+        let mut config = self.config.clone();
+        config.namespace = format!("{}/{project_id}", self.config.namespace);
+        if config.namespace.len() > 255 {
+            return Err(VectorPgError::new(
+                500,
+                "Vector namespace exceeds 255 bytes after adding the project id",
+            ));
+        }
+        Ok(Self {
+            pool: self.pool.clone(),
+            config,
+            extension: self.extension.clone(),
+            schema_marker: self.schema_marker.clone(),
+            http_projects: self.http_projects,
+            project_id: self.http_projects.then_some(project_id),
+        })
+    }
+
+    fn index_name<'a>(&self, logical: &'a str) -> Result<IndexName<'a>, VectorPgError> {
+        IndexName::new(&self.config.schema, logical, self.project_id)
+    }
+
+    fn table_marker(&self, name: &IndexName<'_>) -> String {
+        match self.project_id {
+            Some(project) => format!("{PROJECT_TABLE_PREFIX}{project};{}", name.logical),
+            None => TABLE_MARKER.to_owned(),
+        }
+    }
+
+    fn owns_table(&self, name: &IndexName<'_>, comment: &str) -> bool {
+        match self.project_id {
+            Some(_) => comment == self.table_marker(name),
+            None => VectorIndexMarker::parse(comment).is_ok(),
+        }
+    }
+
+    async fn refuse_legacy_rows(&self, conn: &mut PgConnection) -> Result<(), VectorPgError> {
+        let relations: Vec<String> = sqlx::query_scalar(
+            "SELECT c.relname::text FROM pg_class c
+             JOIN pg_namespace n ON n.oid = c.relnamespace
+             WHERE n.nspname = $1 AND c.relkind = 'r'
+               AND obj_description(c.oid, 'pg_class') = $2
+             ORDER BY c.relname LIMIT 8193",
+        )
+        .bind(&self.config.schema)
+        .bind(TABLE_MARKER)
+        .fetch_all(&mut *conn)
+        .await?;
+        if relations.len() > 8192 {
+            return Err(VectorPgError::new(
+                409,
+                "Vector store legacy index listing exceeds its migration safety budget",
+            ));
+        }
+        for relation in relations {
+            let table = qualified(&self.config.schema, &relation);
+            let occupied: bool = sqlx::query_scalar(&format!(
+                "SELECT EXISTS (SELECT 1 FROM ONLY {table} LIMIT 1)"
+            ))
+            .fetch_one(&mut *conn)
+            .await?;
+            if occupied {
+                return Err(VectorPgError::new(
+                    409,
+                    "Vector store contains legacy rows without project ownership; migrate or remove them before enabling project-isolated vector routes",
+                ));
+            }
+        }
+        Ok(())
     }
 
     async fn schema_state(&self, conn: &mut PgConnection) -> Result<Option<bool>, VectorPgError> {
@@ -471,7 +577,7 @@ impl VectorPgStore {
             .fetch_optional(conn)
             .await?;
         match table {
-            Some((oid, true, Some(comment))) if VectorIndexMarker::parse(&comment).is_ok() => {
+            Some((oid, true, Some(comment))) if self.owns_table(name, &comment) => {
                 Ok(Some((oid, comment)))
             }
             Some((_, true, _)) | Some((_, false, _)) => Err(unowned_index()),
@@ -574,7 +680,7 @@ impl VectorPgStore {
     }
 
     pub async fn create_index(&self, body: &Value) -> Result<Value, VectorPgError> {
-        let name = IndexName::new(&self.config.schema, index_name(body)?)?;
+        let name = self.index_name(index_name(body)?)?;
         let dimension = positive_integer(&body["dimension"], "Dimension")?;
         if dimension > self.config.max_dimension {
             return Err(VectorPgError::new(
@@ -657,7 +763,7 @@ impl VectorPgStore {
         index_name: &str,
         semantic: Option<SemanticIndexRequest<'_>>,
     ) -> Result<Value, VectorPgError> {
-        let name = IndexName::new(&self.config.schema, index_name)?;
+        let name = self.index_name(index_name)?;
         within_budget(async {
             let mut conn = Checkout::start(&self.pool).await?;
             let mut tx = conn.begin().await?;
@@ -712,7 +818,7 @@ impl VectorPgStore {
         request: SemanticIndexRequest<'_>,
         identity: LocalEmbedderIdentity<'_>,
     ) -> Result<(), VectorPgError> {
-        let name = IndexName::new(&self.config.schema, request.index_name())?;
+        let name = self.index_name(request.index_name())?;
         if request.store_name() != self.config.store_name {
             return Err(VectorPgError::new(
                 409,
@@ -774,7 +880,8 @@ impl VectorPgStore {
         );
         sqlx::query(&ddl).execute(&mut *conn).await?;
         self.create_metric_index(conn, name, metric).await?;
-        let marker = format!("COMMENT ON TABLE {table} IS '{TABLE_MARKER}'");
+        let comment = self.table_marker(name).replace('\'', "''");
+        let marker = format!("COMMENT ON TABLE {table} IS '{comment}'");
         sqlx::query(&marker).execute(conn).await?;
         Ok(())
     }
@@ -820,7 +927,7 @@ impl VectorPgStore {
         body: &Value,
         semantic: Option<(SemanticIndexRequest<'_>, LocalEmbedderIdentity<'_>)>,
     ) -> Result<Value, VectorPgError> {
-        let name = IndexName::new(&self.config.schema, index_name(body)?)?;
+        let name = self.index_name(index_name(body)?)?;
         let batch = Upsert::parse(body, &self.config)?;
         within_budget(async {
             let mut conn = Checkout::start(&self.pool).await?;
@@ -952,7 +1059,7 @@ impl VectorPgStore {
         body: &Value,
         semantic: Option<(SemanticIndexRequest<'_>, LocalEmbedderIdentity<'_>)>,
     ) -> Result<String, VectorPgError> {
-        let name = IndexName::new(&self.config.schema, index_name(body)?)?;
+        let name = self.index_name(index_name(body)?)?;
         let input = QueryInput::parse(body, &self.config)?;
         within_budget(async {
             let mut conn = Checkout::start(&self.pool).await?;
@@ -1021,7 +1128,7 @@ impl VectorPgStore {
     }
 
     pub async fn describe_index(&self, index_name: &str) -> Result<Value, VectorPgError> {
-        let name = IndexName::new(&self.config.schema, index_name)?;
+        let name = self.index_name(index_name)?;
         within_budget(async {
             let mut conn = Checkout::start(&self.pool).await?;
             let mut tx = conn.begin().await?;
@@ -1047,14 +1154,30 @@ impl VectorPgStore {
             let mut conn = Checkout::start(&self.pool).await?;
             let mut tx = conn.begin().await?;
             self.require_schema(&mut tx).await?;
+            let project_prefix = self
+                .project_id
+                .map(|project| format!("{PROJECT_TABLE_PREFIX}{project};"));
             let candidates: Vec<(String, Option<String>)> = sqlx::query_as(
                 "SELECT c.relname::text, obj_description(c.oid, 'pg_class') FROM pg_class c
                  JOIN pg_namespace n ON n.oid = c.relnamespace
                  WHERE n.nspname = $1 AND c.relkind = 'r' AND c.relowner = n.nspowner
                    AND (obj_description(c.oid, 'pg_class') = $2 OR
-                        left(obj_description(c.oid, 'pg_class'), length('scarlett:vector-index:v2:local;')) = 'scarlett:vector-index:v2:local;')
-                 ORDER BY c.relname LIMIT $3",
-            ).bind(&self.config.schema).bind(TABLE_MARKER).bind(MAX_INDEXES as i64 + 1).fetch_all(&mut *tx).await?;
+                        left(obj_description(c.oid, 'pg_class'), length($3)) = $3 OR
+                        left(obj_description(c.oid, 'pg_class'), length($4)) = $4)
+                   AND ($5::text IS NULL OR
+                        left(obj_description(c.oid, 'pg_class'), length($5)) = $5)
+                   AND ($5::text IS NOT NULL OR
+                        left(obj_description(c.oid, 'pg_class'), length($4)) IS DISTINCT FROM $4)
+                 ORDER BY c.relname LIMIT $6",
+            )
+            .bind(&self.config.schema)
+            .bind(TABLE_MARKER)
+            .bind("scarlett:vector-index:v2:local;")
+            .bind(PROJECT_TABLE_PREFIX)
+            .bind(project_prefix)
+            .bind(MAX_INDEXES as i64 + 1)
+            .fetch_all(&mut *tx)
+            .await?;
             if candidates.len() > MAX_INDEXES {
                 return Err(VectorPgError::new(
                     413,
@@ -1062,16 +1185,41 @@ impl VectorPgStore {
                 ));
             }
             let mut names = Vec::with_capacity(candidates.len());
-            for (name, comment) in candidates {
-                match comment.as_deref() {
-                    Some(comment) if comment == TABLE_MARKER || is_semantic_marker(comment) => names.push(name),
-                    _ => return Err(unowned_index()),
+            for (relation, comment) in candidates {
+                let comment = comment.as_deref().ok_or_else(unowned_index)?;
+                if let Some(project) = self.project_id {
+                    let Some((owner, logical)) = comment
+                        .strip_prefix(PROJECT_TABLE_PREFIX)
+                        .and_then(|value| value.split_once(';'))
+                    else {
+                        return Err(unowned_index());
+                    };
+                    if uuid::Uuid::parse_str(owner).ok() != Some(project) {
+                        continue;
+                    }
+                    let name = self.index_name(logical).map_err(|_| unowned_index())?;
+                    if name.relation != relation || !self.owns_table(&name, comment) {
+                        return Err(unowned_index());
+                    }
+                    names.push(logical.to_owned());
+                } else {
+                    match comment {
+                        comment if comment == TABLE_MARKER || is_semantic_marker(comment) => {
+                            names.push(relation);
+                        }
+                        _ => return Err(unowned_index()),
+                    }
                 }
+            }
+            if self.project_id.is_some() {
+                names.sort();
+                names.dedup();
             }
             tx.commit().await?;
             conn.committed = true;
             Ok(json!(names))
-        }).await
+        })
+        .await
     }
 
     pub fn list_vectors(&self) -> Value {
@@ -1190,6 +1338,7 @@ impl<'a> Upsert<'a> {
         }
         let metadata = body
             .get("metadata")
+            .filter(|value| value.as_array().is_none_or(|items| !items.is_empty()))
             .map(|value| {
                 value
                     .as_array()

@@ -30,6 +30,7 @@ macro_rules! due_sql {
     ($head:literal, $tail:literal) => {
         concat!(
             $head,
+            " AND (org_id IS NULL OR project_id IS NULL)",
             " AND ((target->>'type' = 'workflow' AND id <> '__scarlett_notification_dispatch'\n",
             "    AND target->>'workflowId' IS DISTINCT FROM '__scarlett_notification_dispatcher')\n",
             " OR (target->>'type' = 'agent' AND target ? 'nativeScheduleCaller')) ",
@@ -244,6 +245,14 @@ async fn settle_one(conn: &mut PgTransaction<'_>, cutoff: i64) -> Result<bool, s
         schedule_run::settle_workflow(conn, &row, &run_id, row.next_fire_at, "schedule-fire")
             .await?
     };
+    let paused: bool =
+        sqlx::query_scalar("SELECT status = 'paused' FROM public.scarlett_schedules WHERE id = $1")
+            .bind(&row.id)
+            .fetch_one(&mut **conn)
+            .await?;
+    if paused {
+        return Ok(true);
+    }
     update_cursor(
         conn,
         &row,
@@ -303,7 +312,7 @@ async fn update_cursor(
         ),
     };
     sqlx::query(
-        "UPDATE public.scarlett_schedules SET status=$1, next_fire_at=$2, last_fire_at=$3, last_run_id=$4, updated_at=$5 WHERE id=$6",
+        "UPDATE public.scarlett_schedules SET status=$1, next_fire_at=$2, last_fire_at=$3, last_run_id=$4, updated_at=$5 WHERE id=$6 AND (org_id IS NULL OR project_id IS NULL)",
     )
     .bind(status)
     .bind(next_fire_at)

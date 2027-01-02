@@ -211,13 +211,16 @@ async fn send_text(
     path: &str,
     body: Value,
 ) -> TestResult<(StatusCode, axum::http::HeaderMap, String)> {
-    let request = Request::builder()
+    let mut builder = Request::builder()
         .method(Method::POST)
         .uri(path)
         .header("origin", "http://localhost")
         .header(header::HOST, "localhost")
-        .header(header::CONTENT_TYPE, "application/json")
-        .body(Body::from(body.to_string()))?;
+        .header(header::CONTENT_TYPE, "application/json");
+    if path.starts_with("/api/v1/") {
+        builder = builder.header("x-scarlett-project", super::V1_PROJECT);
+    }
+    let request = builder.body(Body::from(body.to_string()))?;
     let reply = router.clone().oneshot(request).await?;
     let (status, headers) = (reply.status(), reply.headers().clone());
     let bytes = to_bytes(reply.into_body(), 1024 * 1024).await?;
@@ -296,13 +299,17 @@ async fn responses_api_runs_the_code_agent_on_a_custom_provider() -> TestResult 
     )
     .await?;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(headers[header::CONTENT_TYPE], "text/event-stream");
+    assert_eq!(
+        headers[header::CONTENT_TYPE],
+        "text/event-stream; charset=utf-8"
+    );
     let events: Vec<Value> = body
         .lines()
         .filter_map(|line| line.strip_prefix("data: "))
         .map(serde_json::from_str)
         .collect::<Result<_, _>>()?;
     assert_eq!(events[0]["type"], "response.created", "{body}");
+    assert_eq!(events[0]["sequence_number"], 1, "{body}");
     let last = events.last().ok_or("no events")?;
     assert_eq!(last["type"], "response.completed", "{body}");
     assert_eq!(last["response"]["previous_response_id"], first["id"]);
@@ -457,10 +464,10 @@ async fn instructions_enhance_validates_required_strings_before_no_model_respons
         Some(json!({"instructions":"Be precise.","comment":"Make it clearer."})),
     )
     .await?;
-    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(
         valid["error"],
-        "No model available: this run started without a controller session context, so no model selection could be resolved."
+        "No model with a configured API key found. Please set the required environment variable for your model provider."
     );
     Ok(())
 }

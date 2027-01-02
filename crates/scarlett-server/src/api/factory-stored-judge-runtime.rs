@@ -151,8 +151,13 @@ pub(super) struct TraceScorer {
 }
 
 pub(super) struct TraceScoreTarget {
+    pub job_id: String,
     pub trace_id: String,
     pub span_id: Option<String>,
+}
+
+pub(super) fn trace_scorer_id(scorer: &TraceScorer) -> &str {
+    &scorer.definition.id
 }
 
 #[derive(sqlx::FromRow)]
@@ -264,6 +269,7 @@ enum VersionSelection<'a> {
 async fn resolve(
     connection: &mut PgConnection,
     org: &str,
+    project: Option<&str>,
     reference: &str,
     selection: VersionSelection<'_>,
 ) -> Result<Option<Definition>, sqlx::Error> {
@@ -278,7 +284,7 @@ async fn resolve(
            JOIN public.scarlett_scorer_definition_versions v
              ON v.id = COALESCE($4::text, $3::jsonb->>d.id, $3::jsonb->>$2::text, d."activeVersionId")
              AND v."scorerDefinitionId" = d.id
-           WHERE d."organizationId" = $1 AND d."projectId" IS NULL AND d.status = 'published'
+           WHERE d."organizationId" = $1 AND d."projectId" IS NOT DISTINCT FROM $5 AND d.status = 'published'
              AND v.type = 'llm-judge' AND (d.id = $2 OR ($4::text IS NULL AND v.name = $2))
              AND v.model->>'provider' = 'openai' AND octet_length(v.model::text) <= 2048
              AND octet_length(d.id) <= 256 AND octet_length(v.name) <= 256
@@ -293,6 +299,7 @@ async fn resolve(
     .bind(reference)
     .bind(pins)
     .bind(exact_version)
+    .bind(project)
     .fetch_all(connection)
     .await?
     .into_iter();
@@ -304,6 +311,7 @@ pub(super) async fn resolve_trace_scorer(
     pool: &PgPool,
     config: &StoredJudgeConfig,
     org: &str,
+    project: Option<&str>,
     reference: &str,
 ) -> Result<TraceScorer, TraceScorerError> {
     let deadline = Instant::now() + TOTAL_BUDGET;
@@ -318,7 +326,7 @@ pub(super) async fn resolve_trace_scorer(
                FROM public.scarlett_scorer_definitions d
                JOIN public.scarlett_scorer_definition_versions v
                  ON v.id = d."activeVersionId" AND v."scorerDefinitionId" = d.id
-               WHERE d."organizationId" = $1 AND d."projectId" IS NULL AND d.status = 'published'
+               WHERE d."organizationId" = $1 AND d."projectId" IS NOT DISTINCT FROM $3 AND d.status = 'published'
                  AND d.id = $2
                  AND octet_length(d.id) <= 256 AND octet_length(v.name) <= 256
                  AND coalesce(octet_length(v.description), 0) <= 4096
@@ -329,6 +337,7 @@ pub(super) async fn resolve_trace_scorer(
             )
             .bind(org)
             .bind(reference)
+            .bind(project)
             .fetch_optional(connection)
             .await
         }),
@@ -378,9 +387,10 @@ pub(super) async fn execute_trace_scoring(
     auth: RequestAuth,
     targets: Vec<TraceScoreTarget>,
     _permit: tokio::sync::SemaphorePermit<'static>,
+    owner_id: String,
 ) {
     let deadline = Instant::now() + TOTAL_BUDGET;
-    let run = score_trace_targets(&pool, &scorer, &auth, targets, deadline);
+    let run = score_trace_targets(&pool, &scorer, &auth, targets, deadline, &owner_id);
     if timeout_at(deadline, run).await.is_err() {
         tracing::warn!("trace scoring budget expired; an in-flight score may have committed");
     }
@@ -392,10 +402,11 @@ async fn score_trace_targets(
     auth: &RequestAuth,
     targets: Vec<TraceScoreTarget>,
     deadline: Instant,
+    owner_id: &str,
 ) {
     use futures_util::{StreamExt, stream};
     let mut results = stream::iter(targets)
-        .map(|target| score_one_trace(pool, scorer, auth, target, deadline))
+        .map(|target| score_one_trace(pool, scorer, auth, target, deadline, owner_id))
         .buffer_unordered(3);
     while let Some(result) = results.next().await {
         if let Err(reason) = result {
@@ -409,6 +420,40 @@ async fn score_one_trace(
     scorer: &TraceScorer,
     auth: &RequestAuth,
     target: TraceScoreTarget,
+    deadline: Instant,
+    owner_id: &str,
+) -> Result<(), &'static str> {
+    use scarlett_runtime::pg::trace_score_jobs as jobs;
+    match jobs::mark_running(pool, &target.job_id, owner_id).await {
+        Ok(true) => {}
+        Ok(false) => return Ok(()),
+        Err(error) => {
+            tracing::warn!(%error, job = %target.job_id, "Trace score job could not be claimed");
+            return Err("Trace score job claim failed");
+        }
+    }
+    let outcome = score_one_trace_inner(pool, scorer, auth, &target, deadline).await;
+    match outcome {
+        Ok(()) => {
+            if let Err(error) = jobs::record_completed(pool, &target.job_id, owner_id).await {
+                tracing::warn!(%error, "Trace score job completion was not recorded");
+            }
+        }
+        Err(reason) => {
+            if let Err(error) = jobs::record_failed(pool, &target.job_id, owner_id, reason).await {
+                tracing::warn!(%error, "Trace score job failure was not recorded");
+            }
+            return Err(reason);
+        }
+    }
+    Ok(())
+}
+
+async fn score_one_trace_inner(
+    pool: &PgPool,
+    scorer: &TraceScorer,
+    auth: &RequestAuth,
+    target: &TraceScoreTarget,
     deadline: Instant,
 ) -> Result<(), &'static str> {
     let database = Database { pool, deadline };
@@ -561,6 +606,7 @@ async fn persist_trace_score(
 
 pub(super) struct CompletedRun<'a> {
     pub auth: &'a RequestAuth,
+    pub project: Option<&'a str>,
     pub agent_id: &'a str,
     pub agent_name: &'a str,
     pub run_id: &'a str,
@@ -616,6 +662,7 @@ async fn score_requested(
                 resolve(
                     connection,
                     &run.auth.org_id,
+                    run.project,
                     reference,
                     VersionSelection::ActiveOrPinned(None),
                 )

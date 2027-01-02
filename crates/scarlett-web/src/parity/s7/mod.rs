@@ -14,7 +14,7 @@ pub mod observability;
 
 pub use fabro::{FabroStart, FabroWorkflowDetail, FabroWorkflows};
 pub use mastra::{MastraRun, MastraWorkflow, MastraWorkflowTraces, MastraWorkflows};
-pub use observability::{ObservabilityTrace, ObservabilityTraces};
+pub use observability::{ObservabilityFilters, ObservabilityTrace, ObservabilityTraces};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Screen {
@@ -149,7 +149,7 @@ impl S7 {
         run_id: Option<String>,
         trace_id: Option<String>,
     ) -> Element {
-        rsx! { ProjectWorkflows { child: rsx! { ScreenContent { screen, workflow_id, run_id, trace_id } } } }
+        rsx! { ProjectWorkflows { children: rsx! { ScreenContent { screen, workflow_id, run_id, trace_id } } } }
     }
 }
 
@@ -163,7 +163,11 @@ fn ScreenContent(
     match screen {
         Screen::FabroWorkflows => rsx! { FabroWorkflows {} },
         Screen::FabroWorkflowDetail => match workflow_id {
-            Some(workflow_id) => rsx! { FabroWorkflowDetail { workflow_id } },
+            Some(workflow_id) => rsx! {
+                for (key, workflow_id) in [(workflow_id.clone(), workflow_id)] {
+                    FabroWorkflowDetail { key: "{key}", workflow_id }
+                }
+            },
             None => rsx! { p { role: "alert", "A workflow ID is required." } },
         },
         Screen::FabroStart => rsx! { FabroStart { workflow_id } },
@@ -171,14 +175,31 @@ fn ScreenContent(
         Screen::MastraWorkflow | Screen::MastraRun | Screen::MastraWorkflowTraces => {
             match workflow_id {
                 Some(workflow_id) => {
-                    rsx! { MastraWorkflow { workflow_id, run_id, active_tab: Some(if screen == Screen::MastraWorkflowTraces { "traces" } else { "graph" }.to_owned()) } }
+                    let key = format!("{workflow_id}/{run_id:?}/{screen:?}");
+                    let active_tab = Some(
+                        if screen == Screen::MastraWorkflowTraces {
+                            "traces"
+                        } else {
+                            "graph"
+                        }
+                        .to_owned(),
+                    );
+                    rsx! {
+                        for (key, workflow_id, run_id, active_tab) in [(key, workflow_id, run_id, active_tab)] {
+                            MastraWorkflow { key: "{key}", workflow_id, run_id, active_tab }
+                        }
+                    }
                 }
                 None => rsx! { p { role: "alert", "A workflow ID is required." } },
             }
         }
-        Screen::ObservabilityTraces => rsx! { ObservabilityTraces {} },
+        Screen::ObservabilityTraces => {
+            rsx! { ObservabilityTraces { filters: ObservabilityFilters::default() } }
+        }
         Screen::ObservabilityTrace => match trace_id {
-            Some(trace_id) => rsx! { ObservabilityTrace { trace_id } },
+            Some(trace_id) => {
+                rsx! { ObservabilityTrace { trace_id, filters: ObservabilityFilters::default() } }
+            }
             None => rsx! { p { role: "alert", "A trace ID is required." } },
         },
     }

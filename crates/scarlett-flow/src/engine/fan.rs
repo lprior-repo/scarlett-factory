@@ -378,7 +378,13 @@ fn install_band(
         .iter()
         .map(|member| member.iter().copied().collect())
         .collect();
-    let band = band_from_members(n, std::mem::take(&mut piece.members), limit, fail_fast, value);
+    let band = band_from_members(
+        n,
+        std::mem::take(&mut piece.members),
+        limit,
+        fail_fast,
+        value,
+    );
     s.bands.push(band);
     let band_index = s.bands.len().checked_sub(1).ok_or(ErrorKind::Expansion)?;
     link_slots(s, band_index, &piece.templates, value.len());
@@ -491,12 +497,18 @@ fn quorum_shortfall(s: &State, routes: &[Route], region: &BTreeSet<NodeId>) -> O
             .filter(|edge| edge.to == route.exit && s.live().edge_active(edge.id))
             .filter(|edge| !region.contains(&edge.from))
             .count();
-        let available = u32::try_from(remaining).unwrap_or(u32::MAX);
-        (needed > 1 && needed > available).then_some(ErrorKind::QuorumUnreachable {
-            node: route.exit,
-            needed,
-            available,
-        })
+        let available = match u32::try_from(remaining) {
+            Ok(value) => value,
+            Err(_) => u32::MAX,
+        };
+        if needed > 1 && needed > available {
+            return Some(ErrorKind::QuorumUnreachable {
+                node: route.exit,
+                needed,
+                available,
+            });
+        }
+        None
     })
 }
 

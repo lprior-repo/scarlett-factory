@@ -1,0 +1,599 @@
+#![forbid(unsafe_code)]
+
+//! Production mount for the project-scoped schedules API (`scarlett-ma18-schedules`).
+//!
+//! Requests carrying an `x-scarlett-project` header are served by the MA18 service;
+//! everything else keeps flowing through the legacy unscoped handlers. The MA18
+//! service owns the scoped rows (those with non-null `org_id`/`project_id`), so the
+//! legacy worker is explicitly excluded from them (see `schedule_worker.rs`).
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use async_trait::async_trait;
+use axum::extract::{Extension, Request};
+use axum::http::StatusCode;
+use axum::response::Response;
+use serde_json::Value;
+use sqlx::PgPool;
+use tokio::sync::{Notify, watch};
+
+use scarlett_ma18_schedules::domain::{Schedule, Target, TargetKind, TriggerOutcome};
+use scarlett_ma18_schedules::http::HttpState;
+use scarlett_ma18_schedules::memory::task_event_matches;
+use scarlett_ma18_schedules::ports::{
+    Clock, Fire, FireOutcome, Ids, PortError, Principal, PrincipalPort, ProjectResolver,
+    ProjectScope, Projects, Scheduler, SystemClock, TargetAccess, TargetCatalog, TaskEvents,
+    TaskStreamFilter,
+};
+use scarlett_ma18_schedules::postgres::{PostgresStore, PostgresTaskRunner};
+use scarlett_ma18_schedules::service::ScheduleService;
+use scarlett_ma18_schedules::tasks::BackgroundTaskService;
+
+use super::super::factory_request_auth::resolve_request_auth;
+use super::super::factory_request_gate;
+use super::super::factory_route_dispatch_supervisor::{self, PumpOutcome};
+use super::super::factory_scarlett_api_agent_generate as generate;
+use super::super::factory_scarlett_api_agents::agent_is_registered;
+use super::super::factory_scarlett_api_workflows::workflow_is_registered;
+use super::super::factory_scarlett_api_workflows::{
+    WorkflowRunStart, is_processor_workflow, persist_scheduled_processor,
+};
+use super::{ProjectReads, native_json};
+
+const CROSS_PROCESS_RECHECK: Duration = Duration::from_secs(5);
+const DISPATCH_DEADLINE: Duration = Duration::from_secs(30);
+
+// ---------------------------------------------------------------------------
+// HTTP entry point
+// ---------------------------------------------------------------------------
+
+pub(super) async fn handle(projects: ProjectReads, request: Request) -> Response {
+    let headers = request.headers().clone();
+    if !factory_request_gate::local_request(&request) {
+        return native_json(
+            StatusCode::UNAUTHORIZED,
+            serde_json::json!({"error": "unauthorized"}),
+            &headers,
+        );
+    }
+    use tower::ServiceExt;
+    match scarlett_ma18_schedules::http::router(http_state(&projects))
+        .oneshot(request)
+        .await
+    {
+        Ok(response) => response,
+        Err(_) => native_json(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            serde_json::json!({"error": "Internal server error"}),
+            &headers,
+        ),
+    }
+}
+
+fn http_state(projects: &ProjectReads) -> HttpState {
+    let pool = projects.pool.clone();
+    let store = Arc::new(PostgresStore::new(pool.clone()));
+    let schedules = Arc::new(ScheduleService::new(
+        store.clone(),
+        Arc::new(ProductionScheduler {
+            projects: projects.clone(),
+        }),
+        Arc::new(ProductionCatalog { pool: pool.clone() }),
+        store.clone(),
+        Arc::new(SystemClock),
+        Arc::new(UuidIds),
+    ));
+    let background_tasks = Arc::new(BackgroundTaskService::new(
+        store,
+        Arc::new(PostgresTaskRunner::new(pool.clone())),
+        Arc::new(PostgresTaskEvents { pool }),
+    ));
+    HttpState {
+        schedules,
+        background_tasks,
+        projects: Arc::new(ProductionProjectResolver {
+            pool: projects.pool.clone(),
+        }),
+        principals: Arc::new(LocalPrincipal),
+    }
+}
+
+pub(super) fn service(projects: &ProjectReads) -> Arc<ScheduleService> {
+    http_state(projects).schedules
+}
+
+// ---------------------------------------------------------------------------
+// Principal / project resolution
+// ---------------------------------------------------------------------------
+
+/// The local single-tenant deployment authenticates as the loopback user and grants
+/// every MA18 permission; project membership is enforced by `ProductionProjectResolver`
+/// against `factory_projects` rather than by trusting client-supplied headers.
+struct LocalPrincipal;
+
+impl PrincipalPort for LocalPrincipal {
+    fn from_request(request: &Request) -> Result<Principal, PortError> {
+        let auth = resolve_request_auth(request)
+            .map_err(|_| PortError::Forbidden("unauthorized".to_owned()))?;
+        Ok(Principal {
+            org: auth.org_id,
+            user: auth.user_id,
+            projects: Projects::Any,
+            scopes: vec!["*".to_owned()],
+            admin: true,
+            resource_id: None,
+        })
+    }
+
+    fn requested_project(request: &Request) -> Option<String> {
+        request
+            .headers()
+            .get("x-scarlett-project")
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_owned)
+    }
+}
+
+struct ProductionProjectResolver {
+    pool: PgPool,
+}
+
+#[async_trait]
+impl ProjectResolver for ProductionProjectResolver {
+    async fn resolve(
+        &self,
+        principal: &Principal,
+        requested: Option<&str>,
+    ) -> Result<ProjectScope, PortError> {
+        let requested = requested.ok_or_else(|| {
+            PortError::Invalid("x-scarlett-project header is required".to_owned())
+        })?;
+        let project = uuid::Uuid::parse_str(requested)
+            .map_err(|_| PortError::Invalid("x-scarlett-project must be a UUID".to_owned()))?;
+        if let Projects::Only(allowed) = &principal.projects
+            && !allowed.iter().any(|id| id == requested)
+        {
+            return Err(PortError::Forbidden(
+                "project is not available to this principal".to_owned(),
+            ));
+        }
+        let owned: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM factory_projects WHERE org_id = $1 AND id = $2)",
+        )
+        .bind(&principal.org)
+        .bind(project)
+        .fetch_one(&self.pool)
+        .await
+        .map_err(|error| PortError::Internal(error.to_string()))?;
+        if !owned {
+            return Err(PortError::NotFound("Project not found".to_owned()));
+        }
+        Ok(ProjectScope {
+            org: principal.org.clone(),
+            project,
+        })
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Target catalog
+// ---------------------------------------------------------------------------
+
+struct ProductionCatalog {
+    pool: PgPool,
+}
+
+#[async_trait]
+impl TargetCatalog for ProductionCatalog {
+    async fn require(
+        &self,
+        scope: &ProjectScope,
+        principal: &Principal,
+        kind: TargetKind,
+        id: &str,
+    ) -> Result<(), PortError> {
+        if self
+            .authorize(scope, principal, kind, id, TargetAccess::Execute)
+            .await?
+        {
+            Ok(())
+        } else {
+            Err(PortError::TargetNotFound(
+                "Schedule target not found".to_owned(),
+            ))
+        }
+    }
+
+    async fn authorize(
+        &self,
+        _scope: &ProjectScope,
+        principal: &Principal,
+        kind: TargetKind,
+        id: &str,
+        access: TargetAccess,
+    ) -> Result<bool, PortError> {
+        if match kind {
+            TargetKind::Workflow => workflow_is_registered(id),
+            TargetKind::Agent => agent_is_registered(id),
+        } {
+            return Ok(true);
+        }
+        let resource = match kind {
+            TargetKind::Workflow => "stored-workflows",
+            TargetKind::Agent => "stored-agents",
+        };
+        let row = match kind {
+            TargetKind::Workflow => sqlx::query(
+                "SELECT \"authorId\" AS author, NULL::text AS visibility FROM public.scarlett_workflow_definitions WHERE id = $1",
+            ),
+            TargetKind::Agent => sqlx::query(
+                "SELECT \"authorId\" AS author, visibility FROM public.scarlett_agents WHERE id = $1",
+            ),
+        }
+        .bind(id)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(|error| PortError::Internal(error.to_string()))?;
+        let Some(row) = row else {
+            return Ok(principal.admin || principal.permits(&format!("{resource}:*")));
+        };
+        use sqlx::Row;
+        let author: Option<String> = row
+            .try_get("author")
+            .map_err(|error| PortError::Internal(error.to_string()))?;
+        let visibility: Option<String> = row
+            .try_get("visibility")
+            .map_err(|error| PortError::Internal(error.to_string()))?;
+        Ok(author.is_none()
+            || visibility.as_deref() == Some("public")
+            || author.as_deref() == Some(principal.user.as_str())
+            || principal.admin
+            || principal.permits(&format!("{resource}:*"))
+            || principal
+                .scopes
+                .iter()
+                .any(|permission| permission == &format!("{resource}:admin"))
+            || match access {
+                TargetAccess::Read => scoped_target_permission(principal, resource, "read", id),
+                TargetAccess::Execute => {
+                    scoped_target_permission(principal, resource, "execute", id)
+                }
+            })
+    }
+}
+
+fn scoped_target_permission(principal: &Principal, resource: &str, action: &str, id: &str) -> bool {
+    let required = format!("{resource}:{action}:{id}");
+    principal.scopes.iter().any(|permission| {
+        permission.split(':').count() >= 3 && wildcard_matches(permission, &required)
+    })
+}
+
+fn wildcard_matches(pattern: &str, required: &str) -> bool {
+    let pattern = pattern.split(':').collect::<Vec<_>>();
+    let required = required.split(':').collect::<Vec<_>>();
+    pattern.len() == required.len()
+        && pattern
+            .iter()
+            .zip(required)
+            .all(|(pattern, required)| *pattern == "*" || *pattern == required)
+}
+
+// ---------------------------------------------------------------------------
+// Scheduler: real firing through the production executors
+// ---------------------------------------------------------------------------
+
+struct ProductionScheduler {
+    projects: ProjectReads,
+}
+
+#[async_trait]
+impl Scheduler for ProductionScheduler {
+    async fn fire(
+        &self,
+        _scope: &ProjectScope,
+        schedule: &Schedule,
+        fire: &Fire,
+    ) -> Result<FireOutcome, PortError> {
+        match &schedule.target {
+            Target::Workflow(target) => fire_workflow(&self.projects, schedule, target, fire).await,
+            Target::Agent(target) => {
+                fire_agent(
+                    &self.projects,
+                    target.agent_id.as_str(),
+                    &target.prompt,
+                    fire,
+                )
+                .await
+            }
+        }
+    }
+}
+
+async fn fire_workflow(
+    projects: &ProjectReads,
+    schedule: &Schedule,
+    target: &scarlett_ma18_schedules::domain::WorkflowTarget,
+    fire: &Fire,
+) -> Result<FireOutcome, PortError> {
+    if !is_processor_workflow(&target.workflow_id) && !workflow_is_registered(&target.workflow_id) {
+        return Ok(FireOutcome {
+            run_id: None,
+            outcome: TriggerOutcome::Failed,
+            error: Some("Scheduled workflow is no longer registered".to_owned()),
+        });
+    }
+    // The run id IS the claim id, so a reclaimed/retried claim resumes the same
+    // durable workflow run instead of starting a duplicate (the global
+    // (workflow_name, run_id) primary key makes a second insert fail loudly).
+    let start = WorkflowRunStart {
+        workflow_id: &target.workflow_id,
+        run_id: &fire.claim_id,
+        input_data: target.input_data.clone(),
+        initial_state: target.initial_state.clone(),
+        request_context: target.request_context.clone(),
+        resource_id: target.resource_id.as_deref(),
+        schedule_trigger: Some(serde_json::json!({
+            "scheduleId": schedule.id,
+            "scheduledFireAt": fire.scheduled_fire_at,
+            "triggerKind": fire.trigger_kind.as_str(),
+        })),
+    };
+    let mut tx = projects
+        .pool
+        .begin()
+        .await
+        .map_err(|error| PortError::Internal(error.to_string()))?;
+    match persist_scheduled_processor(&mut tx, start, chrono::Utc::now()).await {
+        Ok(value) => {
+            tx.commit()
+                .await
+                .map_err(|error| PortError::Internal(error.to_string()))?;
+            let error =
+                (value.get("status").and_then(Value::as_str) != Some("success")).then(|| {
+                    value
+                        .pointer("/error/message")
+                        .and_then(Value::as_str)
+                        .unwrap_or("Scheduled workflow failed")
+                        .to_owned()
+                });
+            Ok(FireOutcome {
+                run_id: Some(fire.claim_id.clone()),
+                outcome: if error.is_some() {
+                    TriggerOutcome::Failed
+                } else {
+                    TriggerOutcome::Published
+                },
+                error,
+            })
+        }
+        Err(error) => {
+            let _ = tx.rollback().await;
+            Ok(FireOutcome {
+                run_id: None,
+                outcome: TriggerOutcome::Failed,
+                error: Some(format!("Scheduled workflow run failed: {error}")),
+            })
+        }
+    }
+}
+
+async fn fire_agent(
+    projects: &ProjectReads,
+    agent_id: &str,
+    prompt: &str,
+    fire: &Fire,
+) -> Result<FireOutcome, PortError> {
+    if agent_is_registered(agent_id) {
+        return Ok(FireOutcome {
+            run_id: None,
+            outcome: TriggerOutcome::Failed,
+            error: Some("Scheduled agent target has no native executor".to_owned()),
+        });
+    }
+    let request = Request::post(format!("/api/agents/{agent_id}/generate"))
+        .header(axum::http::header::HOST, "localhost")
+        .header(axum::http::header::ORIGIN, "http://localhost")
+        .header(axum::http::header::CONTENT_TYPE, "application/json")
+        .body(axum::body::Body::from(
+            serde_json::json!({"messages": prompt, "runId": fire.claim_id}).to_string(),
+        ))
+        .map_err(|error| PortError::Internal(error.to_string()))?;
+    let response = generate::handle(
+        Extension(projects.clone()),
+        None,
+        #[cfg(test)]
+        None,
+        request,
+    )
+    .await;
+    if !response.status().is_success() {
+        return Ok(FireOutcome {
+            run_id: None,
+            outcome: TriggerOutcome::Failed,
+            error: Some(format!(
+                "Scheduled agent generation failed: {}",
+                response.status()
+            )),
+        });
+    }
+    let body = axum::body::to_bytes(response.into_body(), 8 * 1024 * 1024)
+        .await
+        .map_err(|error| PortError::Internal(error.to_string()))?;
+    let value: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+    let has_reply = value
+        .get("text")
+        .and_then(Value::as_str)
+        .is_some_and(|text| !text.is_empty());
+    match value.get("runId").and_then(Value::as_str) {
+        Some(run_id) if run_id == fire.claim_id && has_reply => Ok(FireOutcome {
+            run_id: Some(run_id.to_owned()),
+            outcome: TriggerOutcome::Succeeded,
+            error: None,
+        }),
+        _ => Ok(FireOutcome {
+            run_id: None,
+            outcome: TriggerOutcome::Failed,
+            error: Some("Scheduled agent generation returned no confirmed run".to_owned()),
+        }),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Background task events (SSE) — backed by Postgres LISTEN/NOTIFY
+// ---------------------------------------------------------------------------
+
+struct PostgresTaskEvents {
+    pool: PgPool,
+}
+
+#[async_trait]
+impl TaskEvents for PostgresTaskEvents {
+    async fn subscribe(
+        &self,
+        scope: &ProjectScope,
+        filter: &TaskStreamFilter,
+    ) -> Result<tokio::sync::mpsc::Receiver<Result<Value, PortError>>, PortError> {
+        let (tx, rx) = tokio::sync::mpsc::channel(64);
+        let pool = self.pool.clone();
+        let scope = scope.clone();
+        let filter = filter.clone();
+        tokio::spawn(async move {
+            let result = async {
+                let mut listener = sqlx::postgres::PgListener::connect_with(&pool)
+                    .await
+                    .map_err(|error| PortError::Internal(error.to_string()))?;
+                let channel = format!("scarlett:background-tasks:{}:{}", scope.org, scope.project);
+                listener
+                    .listen(&channel)
+                    .await
+                    .map_err(|error| PortError::Internal(error.to_string()))?;
+                loop {
+                    let Some(notification) = listener
+                        .try_recv()
+                        .await
+                        .map_err(|error| PortError::Internal(error.to_string()))?
+                    else {
+                        return Err(PortError::Internal(
+                            "background task event listener disconnected".to_owned(),
+                        ));
+                    };
+                    let event: Value = serde_json::from_str(notification.payload())
+                        .map_err(|error| PortError::Internal(error.to_string()))?;
+                    if !task_event_matches(&event, &filter) {
+                        continue;
+                    }
+                    if tx.send(Ok(event)).await.is_err() {
+                        return Ok(());
+                    }
+                }
+            };
+            if let Err(error) = result.await {
+                let _ = tx.send(Err(error)).await;
+            }
+        });
+        Ok(rx)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// IDs
+// ---------------------------------------------------------------------------
+
+struct UuidIds;
+
+impl Ids for UuidIds {
+    fn new_id(&self, prefix: &str) -> String {
+        format!("{prefix}{}", uuid::Uuid::new_v4().simple())
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Production dispatch loop: makes `dispatch_due` reachable outside tests
+// ---------------------------------------------------------------------------
+
+/// Enumerates the distinct scoped `(org_id, project_id)` pairs that have active
+/// schedules due and runs `ScheduleService::dispatch_due` for each. Scoped rows are
+/// invisible to the legacy worker, so this loop is their only firing path.
+pub(super) async fn run_due(
+    projects: ProjectReads,
+    shutdown: watch::Receiver<bool>,
+    wake: Arc<Notify>,
+) -> u64 {
+    let service = service(&projects);
+    let pool = projects.pool.clone();
+    factory_route_dispatch_supervisor::run_owned(wake, shutdown, move || {
+        let service = Arc::clone(&service);
+        let pool = pool.clone();
+        async move { attempt(&service, &pool).await }
+    })
+    .await
+}
+
+#[derive(Debug, thiserror::Error)]
+enum DispatchError {
+    #[error(transparent)]
+    Store(#[from] sqlx::Error),
+    #[error("scoped schedule dispatch failed: {0}")]
+    Service(String),
+    #[error("scoped schedule dispatch exceeded its deadline")]
+    Deadline,
+}
+
+async fn attempt(
+    service: &Arc<ScheduleService>,
+    pool: &PgPool,
+) -> Result<PumpOutcome, DispatchError> {
+    let scopes = tokio::time::timeout(DISPATCH_DEADLINE, due_scopes(pool))
+        .await
+        .map_err(|_| DispatchError::Deadline)??;
+    if scopes.is_empty() {
+        let delay = tokio::time::timeout(DISPATCH_DEADLINE, earliest_due(pool))
+            .await
+            .map_err(|_| DispatchError::Deadline)??
+            .map_or(CROSS_PROCESS_RECHECK, |next| {
+                let now = SystemClock.now_ms();
+                Duration::from_millis(next.saturating_sub(now).max(0) as u64)
+                    .min(CROSS_PROCESS_RECHECK)
+            });
+        return Ok(PumpOutcome::Idle(Some(delay)));
+    }
+    let mut dispatched = 0usize;
+    for scope in scopes {
+        let count = tokio::time::timeout(DISPATCH_DEADLINE, service.dispatch_due(&scope))
+            .await
+            .map_err(|_| DispatchError::Deadline)?
+            .map_err(|error| DispatchError::Service(format!("{error:?}")))?;
+        dispatched += count;
+    }
+    Ok(if dispatched > 0 {
+        PumpOutcome::Settled
+    } else {
+        PumpOutcome::Idle(Some(CROSS_PROCESS_RECHECK))
+    })
+}
+
+async fn due_scopes(pool: &PgPool) -> Result<Vec<ProjectScope>, sqlx::Error> {
+    let rows: Vec<(String, uuid::Uuid)> = sqlx::query_as(
+        "SELECT DISTINCT org_id, project_id FROM public.scarlett_schedules \
+         WHERE org_id IS NOT NULL AND project_id IS NOT NULL AND status = 'active' \
+         AND next_fire_at <= (extract(epoch FROM transaction_timestamp()) * 1000)::bigint",
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(org, project)| ProjectScope { org, project })
+        .collect())
+}
+
+async fn earliest_due(pool: &PgPool) -> Result<Option<i64>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT next_fire_at FROM public.scarlett_schedules \
+         WHERE org_id IS NOT NULL AND project_id IS NOT NULL AND status = 'active' \
+         ORDER BY next_fire_at LIMIT 1",
+    )
+    .fetch_optional(pool)
+    .await
+}

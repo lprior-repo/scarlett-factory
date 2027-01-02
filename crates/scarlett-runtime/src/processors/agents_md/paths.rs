@@ -2,11 +2,12 @@ use super::posix;
 use super::win32;
 
 pub fn uses_windows_semantics(path: &str) -> bool {
-    let bytes = path.as_bytes();
-    let drive = bytes.len() >= 3
-        && bytes[0].is_ascii_alphabetic()
-        && bytes[1] == b':'
-        && (bytes[2] == b'/' || bytes[2] == b'\\');
+    let drive = match path.as_bytes() {
+        [first, b':', separator, ..] => {
+            first.is_ascii_alphabetic() && (*separator == b'/' || *separator == b'\\')
+        }
+        _ => false,
+    };
     drive || path.starts_with("//") || path.starts_with("\\\\")
 }
 
@@ -24,7 +25,11 @@ pub fn to_absolute(candidate: &str, base: Option<&str>, cwd: &str) -> String {
     if candidate.starts_with('/') {
         return posix::normalize(candidate);
     }
-    posix::normalize(&posix::resolve(base.unwrap_or(cwd), candidate, cwd))
+    let base = match base {
+        Some(base) => base,
+        None => cwd,
+    };
+    posix::normalize(&posix::resolve(base, candidate, cwd))
 }
 
 pub fn dirname(path: &str) -> String {
@@ -44,15 +49,25 @@ pub fn join(base: &str, child: &str) -> String {
 }
 
 pub fn is_within_root(candidate: &str, root: &str) -> bool {
-    let fold = |path: &str| {
-        let folded = if uses_windows_semantics(root) {
-            path.to_ascii_lowercase()
+    use std::borrow::Cow;
+    let windows = uses_windows_semantics(root);
+    fn fold(path: &str, windows: bool) -> Cow<'_, str> {
+        let trimmed = path.trim_end_matches('/');
+        if windows {
+            Cow::Owned(trimmed.to_ascii_lowercase())
         } else {
-            path.to_owned()
-        };
-        folded.trim_end_matches('/').to_owned()
-    };
-    let candidate = fold(candidate);
-    let root = fold(root);
-    candidate == root || candidate.starts_with(&format!("{root}/")) || root.is_empty()
+            Cow::Borrowed(trimmed)
+        }
+    }
+    let candidate = fold(candidate, windows);
+    let root = fold(root, windows);
+    let root: &str = &root;
+    let candidate: &str = &candidate;
+    if root.is_empty() {
+        return true;
+    }
+    candidate == root
+        || candidate
+            .strip_prefix(root)
+            .is_some_and(|rest| rest.starts_with('/'))
 }

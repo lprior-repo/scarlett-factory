@@ -73,14 +73,18 @@ impl McpForm {
                 .filter(|(key, _)| !key.trim().is_empty())
                 .map(|(key, value)| (key.trim(), value.as_str()))
                 .collect();
-            if !environment.is_empty() {
-                config["env"] = json!(environment);
+            if !environment.is_empty()
+                && let Some(fields) = config.as_object_mut()
+            {
+                fields.insert("env".into(), json!(environment));
             }
             config
         } else {
             let mut config = json!({"type": "http", "url": self.url.trim()});
-            if let Some(timeout) = self.timeout {
-                config["timeout"] = number_value(timeout);
+            if let Some(timeout) = self.timeout
+                && let Some(fields) = config.as_object_mut()
+            {
+                fields.insert("timeout".into(), number_value(timeout));
             }
             config
         };
@@ -98,22 +102,39 @@ impl McpForm {
             .and_then(|servers| servers.iter().next())
         {
             form.server.clone_from(server);
-            form.stdio = config["type"] == "stdio" || config["command"].is_string();
-            form.url = config["url"].as_str().unwrap_or_default().into();
-            form.timeout = config["timeout"].as_f64();
-            form.command = config["command"].as_str().unwrap_or_default().into();
-            form.arguments = config["args"]
-                .as_array()
+            let kind = config.get("type");
+            let command = config.get("command");
+            form.stdio = kind.and_then(Value::as_str) == Some("stdio")
+                || command.is_some_and(Value::is_string);
+            form.url = match config.get("url").and_then(Value::as_str) {
+                Some(url) => url.into(),
+                None => String::new(),
+            };
+            form.timeout = config.get("timeout").and_then(Value::as_f64);
+            form.command = match command.and_then(Value::as_str) {
+                Some(command) => command.into(),
+                None => String::new(),
+            };
+            form.arguments = config
+                .get("args")
+                .and_then(Value::as_array)
                 .into_iter()
                 .flatten()
                 .filter_map(Value::as_str)
                 .collect::<Vec<_>>()
                 .join("\n");
-            form.environment = config["env"]
-                .as_object()
+            form.environment = config
+                .get("env")
+                .and_then(Value::as_object)
                 .into_iter()
                 .flatten()
-                .map(|(key, value)| (key.clone(), value.as_str().unwrap_or_default().to_owned()))
+                .map(|(key, value)| {
+                    let value = match value.as_str() {
+                        Some(value) => value.to_owned(),
+                        None => String::new(),
+                    };
+                    (key.clone(), value)
+                })
                 .collect();
         }
         form

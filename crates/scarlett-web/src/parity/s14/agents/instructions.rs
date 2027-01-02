@@ -8,7 +8,7 @@ use super::{
     rule_builder::ConditionsDialog,
     section::Section,
     shared_prompt::SharedPrompt,
-    widgets::{Dialog, FieldError, Menu, MenuItem, PageTitle, use_editor, use_listing},
+    widgets::{Dialog, FieldError, Listing, Menu, MenuItem, PageTitle, use_editor, use_listing},
 };
 use crate::ui::{Button, Field, Icon};
 
@@ -21,19 +21,23 @@ enum Open {
 }
 
 fn users_of(raw: &Value, prompt: &str, own: Option<&str>) -> Vec<String> {
-    raw["agents"]
-        .as_array()
+    raw.get("agents")
+        .and_then(Value::as_array)
         .into_iter()
         .flatten()
-        .filter(|agent| agent["id"].as_str() != own)
+        .filter(|agent| agent.get("id").and_then(Value::as_str) != own)
         .filter(|agent| {
-            agent["instructions"].as_array().is_some_and(|blocks| {
-                blocks
-                    .iter()
-                    .any(|block| block["type"] == "prompt_block_ref" && block["id"] == prompt)
-            })
+            agent
+                .get("instructions")
+                .and_then(Value::as_array)
+                .is_some_and(|blocks| {
+                    blocks.iter().any(|block| {
+                        block.get("type").and_then(Value::as_str) == Some("prompt_block_ref")
+                            && block.get("id").and_then(Value::as_str) == Some(prompt)
+                    })
+                })
         })
-        .filter_map(|agent| agent["name"].as_str().map(str::to_owned))
+        .filter_map(|agent| agent.get("name").and_then(Value::as_str).map(str::to_owned))
         .collect()
 }
 
@@ -50,67 +54,19 @@ pub(super) fn InstructionsSection() -> Element {
     let has_variables = draft.has_variables();
     let locked = editor.is_locked();
     let count = draft.blocks.len();
-    let rows = draft.blocks.iter().cloned().enumerate().map(|(index, block)| {
-        let key = block.key;
-        let number = index + 1;
-        let conditions = has_variables || block.rules.is_some();
-        let body = match &block.body {
-            BlockBody::Text(content) => rsx! {
-                div { class: "cms-block-head",
-                    strong { "Block {number}" }
-                    if block.rules.is_some() { span { class: "cms-badge", "Only when its conditions match" } }
-                    Menu { label: "Actions for Block {number}",
-                        if conditions {
-                            MenuItem { onclick: move |()| open.set(Open::Conditions(key)), "Display conditions" }
-                        }
-                        if !content.trim().is_empty() {
-                            MenuItem { onclick: move |()| open.set(Open::SaveAs(key)), "Save as prompt block" }
-                        }
-                        MenuItem { danger: true, onclick: move |()| session.write().draft.blocks.retain(|block| block.key != key), "Delete block" }
-                    }
-                }
-                textarea { class: "cms-code", rows: "6", aria_label: "Block {number} content", placeholder: "Enter instructions for the agent",
-                    value: "{content}",
-                    oninput: move |event| if let Some(block) = session.write().draft.block_mut(key) {
-                        block.body = BlockBody::Text(event.value());
-                    },
-                }
-            },
-            BlockBody::Shared(id) => {
-                let used_by = agents.read().as_ref().and_then(|loaded| loaded.as_ref().ok())
-                    .map(|raw| users_of(raw, id, state.agent.as_deref())).unwrap_or_default();
-                rsx! {
-                    SharedPrompt { key: "{id}", id: id.clone(), number, block: key, conditions, has_rules: block.rules.is_some(), used_by,
-                        on_conditions: move |()| open.set(Open::Conditions(key)),
-                    }
-                }
-            }
-        };
-        rsx! {
-            li { key: "{key}", class: "cms-block", "data-dragging": (dragging() == Some(key)).to_string(),
-                ondragover: move |event| if dragging().is_some() { event.prevent_default(); },
-                ondrop: move |event| {
-                    event.prevent_default();
-                    if let Some(from) = dragging.take() { session.write().draft.move_block(from, index); }
-                },
-                button { r#type: "button", class: "cms-grip", draggable: (!locked).to_string(), aria_label: "Drag Block {number}",
-                    title: "Drag, or press the up and down arrow keys, to reorder",
-                    ondragstart: move |_| dragging.set(Some(key)),
-                    ondragend: move |_| dragging.set(None),
-                    onkeydown: move |event| {
-                        let to = match event.key() {
-                            Key::ArrowUp if index > 0 => index - 1,
-                            Key::ArrowDown if index + 1 < count => index + 1,
-                            _ => return,
-                        };
-                        event.prevent_default();
-                        session.write().draft.move_block(key, to);
-                    },
-                    {Icon::Menu.draw()}
-                }
-                div { class: "cms-block-body", {body} }
-            }
-        }
+    let rows = draft.blocks.iter().enumerate().map(|(index, block)| {
+        instruction_row(
+            block,
+            index,
+            count,
+            has_variables,
+            locked,
+            agents,
+            session,
+            state.agent.as_deref(),
+            open,
+            dragging,
+        )
     });
     rsx! {
         PageTitle { title: "Instructions", subtitle: "Write what the agent should do. Blocks are joined in order.",
@@ -123,6 +79,112 @@ pub(super) fn InstructionsSection() -> Element {
         if count == 0 { p { class: "muted", "No instruction blocks yet. Add one to get started." } }
         ol { class: "cms-blocks", {rows} }
         OpenDialog { open, schema }
+    }
+}
+
+fn text_body(
+    content: &str,
+    key: u64,
+    number: usize,
+    conditions: bool,
+    has_rules: bool,
+    mut session: Signal<super::session::Session>,
+    open: Signal<Open>,
+) -> Element {
+    let can_save = !content.trim().is_empty();
+    rsx! {
+        div { class: "cms-block-head",
+            strong { "Block {number}" }
+            if has_rules { span { class: "cms-badge", "Only when its conditions match" } }
+            Menu { label: "Actions for Block {number}",
+                if conditions {
+                    MenuItem { onclick: move |()| open.set(Open::Conditions(key)), "Display conditions" }
+                }
+                if can_save {
+                    MenuItem { onclick: move |()| open.set(Open::SaveAs(key)), "Save as prompt block" }
+                }
+                MenuItem { danger: true, onclick: move |()| session.write().draft.blocks.retain(|block| block.key != key), "Delete block" }
+            }
+        }
+        textarea { class: "cms-code", rows: "6", aria_label: "Block {number} content", placeholder: "Enter instructions for the agent",
+            value: "{content}",
+            oninput: move |event| if let Some(block) = session.write().draft.block_mut(key) {
+                block.body = BlockBody::Text(event.value());
+            },
+        }
+    }
+}
+
+fn shared_body(
+    id: &str,
+    key: u64,
+    number: usize,
+    conditions: bool,
+    has_rules: bool,
+    own: Option<&str>,
+    agents: Listing,
+    open: Signal<Open>,
+) -> Element {
+    let loaded = agents.read();
+    let used_by = match loaded.as_ref() {
+        Some(Ok(raw)) => users_of(raw, id, own),
+        Some(Err(_)) | None => Vec::new(),
+    };
+    rsx! {
+        SharedPrompt { key: "{id}", id: id.to_owned(), number, block: key, conditions, has_rules, used_by,
+            on_conditions: move |()| open.set(Open::Conditions(key)),
+        }
+    }
+}
+
+fn instruction_row(
+    block: &Block,
+    index: usize,
+    count: usize,
+    has_variables: bool,
+    locked: bool,
+    agents: Listing,
+    mut session: Signal<super::session::Session>,
+    own: Option<&str>,
+    open: Signal<Open>,
+    dragging: Signal<Option<u64>>,
+) -> Element {
+    let key = block.key;
+    let number = index + 1;
+    let has_rules = block.rules.is_some();
+    let conditions = has_variables || has_rules;
+    let body = match &block.body {
+        BlockBody::Text(content) => {
+            text_body(content, key, number, conditions, has_rules, session, open)
+        }
+        BlockBody::Shared(id) => {
+            shared_body(id, key, number, conditions, has_rules, own, agents, open)
+        }
+    };
+    rsx! {
+        li { key: "{key}", class: "cms-block", "data-dragging": (dragging() == Some(key)).to_string(),
+            ondragover: move |event| if dragging().is_some() { event.prevent_default(); },
+            ondrop: move |event| {
+                event.prevent_default();
+                if let Some(from) = dragging.take() { session.write().draft.move_block(from, index); }
+            },
+            button { r#type: "button", class: "cms-grip", draggable: (!locked).to_string(), aria_label: "Drag Block {number}",
+                title: "Drag, or press the up and down arrow keys, to reorder",
+                ondragstart: move |_| dragging.set(Some(key)),
+                ondragend: move |_| dragging.set(None),
+                onkeydown: move |event| {
+                    let to = match event.key() {
+                        Key::ArrowUp if index > 0 => index - 1,
+                        Key::ArrowDown if index + 1 < count => index + 1,
+                        _ => return,
+                    };
+                    event.prevent_default();
+                    session.write().draft.move_block(key, to);
+                },
+                {Icon::Menu.draw()}
+            }
+            div { class: "cms-block-body", {body} }
+        }
     }
 }
 
@@ -191,8 +253,10 @@ fn SaveAsPrompt(block: u64, content: String, on_close: EventHandler<()>) -> Elem
             return;
         }
         let mut body = json!({"name": name.read().trim(), "content": content});
-        if !description.read().trim().is_empty() {
-            body["description"] = json!(description.read().trim());
+        if !description.read().trim().is_empty()
+            && let Some(fields) = body.as_object_mut()
+        {
+            fields.insert("description".into(), json!(description.read().trim()));
         }
         busy.set(true);
         error.set(None);
@@ -203,17 +267,20 @@ fn SaveAsPrompt(block: u64, content: String, on_close: EventHandler<()>) -> Elem
                 .await;
             busy.set(false);
             match created {
-                Ok(created) => match created["id"].as_str() {
-                    Some(id) => {
+                Ok(Value::Object(mut created)) => match created.remove("id") {
+                    Some(Value::String(id)) => {
                         if let Some(block) = session.write().draft.block_mut(block) {
-                            block.body = BlockBody::Shared(id.to_owned());
+                            block.body = BlockBody::Shared(id);
                             block.rules = None;
                         }
                         editor.say("Prompt block created");
                         on_close.call(());
                     }
-                    None => error.set(Some("Failed to create prompt block".into())),
+                    Some(_) | None => {
+                        error.set(Some("Failed to create prompt block".into()));
+                    }
                 },
+                Ok(_) => error.set(Some("Failed to create prompt block".into())),
                 Err(failure) => {
                     error.set(Some(format!("Failed to create prompt block: {failure}")));
                 }

@@ -5,10 +5,294 @@ use crate::new_session::{CardNewSession, NewSession, UserNewSession, WorkspaceNe
 use crate::pages::*;
 use crate::parity::s14::agents::{CreateAgent, EditAgent};
 use crate::parity::s14::prompts::{CreatePrompt, EditPrompt, Prompts, PromptsWithoutProject};
-use crate::shell::AppShell;
-use crate::workflow_runs::{
-    WorkflowDefinition, WorkflowRun, WorkflowRuns, WorkflowSegment, Workflows,
+use crate::parity::{
+    ProjectRunSandbox, ProjectRunTerminal, RunSandbox, RunTerminal, RunTerminalFull, RunWorkspace,
+    RunWorkspaces,
 };
+use crate::shell::{AppShell, FactoryShell};
+use crate::workflow_runs::{
+    ProjectScope, WorkflowDefinition, WorkflowRun, WorkflowRuns, WorkflowSegment, Workflows,
+};
+
+impl Route {
+    pub(crate) fn project_id(&self) -> Option<&str> {
+        match self {
+            Self::FactoryWorkflows { project_id, .. }
+            | Self::FactoryFabroWorkflowDefinition { project_id, .. }
+            | Self::FactoryMastraWorkflowDefinition { project_id, .. }
+            | Self::FactoryObservabilityTraces { project_id, .. }
+            | Self::FactoryObservabilityTrace { project_id, .. }
+            | Self::FactoryWorkflowDefinition { project_id, .. }
+            | Self::FactoryWorkflowRuns { project_id, .. }
+            | Self::FactoryWorkflowRun { project_id, .. }
+            | Self::FactoryRunSandbox { project_id, .. }
+            | Self::FactoryRunTerminal { project_id, .. }
+            | Self::FactoryRunTerminalFull { project_id, .. } => Some(project_id),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn in_project(self, project_id: &str) -> Self {
+        let project_id = project_id.to_owned();
+        match self {
+            Self::Workflows {
+                source,
+                workflow_id,
+            } => Self::FactoryWorkflows {
+                project_id,
+                source,
+                workflow_id,
+            },
+            Self::FabroWorkflowDefinition { name } => {
+                Self::FactoryFabroWorkflowDefinition { project_id, name }
+            }
+            Self::MastraWorkflowDefinition { id, tab, run_id } => {
+                Self::FactoryMastraWorkflowDefinition {
+                    project_id,
+                    id,
+                    tab,
+                    run_id,
+                }
+            }
+            Self::ObservabilityTraces { filters } => Self::FactoryObservabilityTraces {
+                project_id,
+                filters,
+            },
+            Self::ObservabilityTrace { trace_id, filters } => Self::FactoryObservabilityTrace {
+                project_id,
+                trace_id,
+                filters,
+            },
+            Self::WorkflowDefinition { workflow_id } => Self::FactoryWorkflowDefinition {
+                project_id,
+                workflow_id,
+            },
+            Self::WorkflowRuns { workflow_id, page } => Self::FactoryWorkflowRuns {
+                project_id,
+                workflow_id,
+                page,
+            },
+            Self::WorkflowRun {
+                workflow_id,
+                run_id,
+            } => Self::FactoryWorkflowRun {
+                project_id,
+                workflow_id,
+                run_id,
+            },
+            Self::RunSandbox {
+                workflow_id,
+                run_id,
+                mode,
+            } => Self::FactoryRunSandbox {
+                project_id,
+                workflow_id,
+                run_id,
+                mode,
+            },
+            Self::RunTerminal {
+                workflow_id,
+                run_id,
+                ..
+            } => Self::FactoryRunTerminal {
+                project_id,
+                workflow_id,
+                run_id,
+            },
+            Self::RunTerminalFull {
+                workflow_id,
+                run_id,
+                ..
+            } => Self::FactoryRunTerminalFull {
+                project_id,
+                workflow_id,
+                run_id,
+            },
+            route => route,
+        }
+    }
+}
+
+#[component]
+fn FactoryWorkflowsScreen(
+    project_id: String,
+    source: Option<String>,
+    workflow_id: Option<WorkflowSegment>,
+) -> Element {
+    let child =
+        rsx! { ProjectScope { project: project_id.clone(), Workflows { source, workflow_id } } };
+    rsx! { FactoryShell { project_id, active: "workflows".to_string(), board_context: false, child } }
+}
+
+#[component]
+fn FactoryFabroDefinitionScreen(project_id: String, name: WorkflowSegment) -> Element {
+    let workflow_id = name.as_str().to_owned();
+    let key = format!("{project_id}/{name}");
+    let child = rsx! { ProjectScope { project: project_id.clone(),
+        for (key, workflow_id) in [(key, workflow_id)] {
+            crate::parity::s7::FabroWorkflowDetail { key: "{key}", workflow_id }
+        }
+    } };
+    rsx! { FactoryShell { project_id, active: "workflows".to_string(), board_context: false, child } }
+}
+
+#[component]
+fn FactoryMastraDefinitionScreen(
+    project_id: String,
+    id: WorkflowSegment,
+    tab: Option<String>,
+    run_id: Option<WorkflowSegment>,
+) -> Element {
+    let key = format!("{project_id}/{id}/{run_id:?}/{tab:?}");
+    let workflow_id = id.as_str().to_owned();
+    let run_id = run_id.map(|id| id.as_str().to_owned());
+    let child = rsx! { ProjectScope { project: project_id.clone(),
+        for (key, workflow_id, run_id, tab) in [(key, workflow_id, run_id, tab)] {
+            crate::parity::s7::MastraWorkflow { key: "{key}", workflow_id, run_id, active_tab: tab }
+        }
+    } };
+    rsx! { FactoryShell { project_id, active: "workflows".to_string(), board_context: false, child } }
+}
+
+#[component]
+fn FactoryObservabilityScreen(
+    project_id: String,
+    filters: crate::parity::s7::ObservabilityFilters,
+) -> Element {
+    let child = rsx! { ProjectScope { project: project_id.clone(), crate::parity::s7::ObservabilityTraces { filters } } };
+    rsx! { FactoryShell { project_id, active: "workflows".to_string(), board_context: false, child } }
+}
+
+#[component]
+fn FactoryTraceScreen(
+    project_id: String,
+    trace_id: WorkflowSegment,
+    filters: crate::parity::s7::ObservabilityFilters,
+) -> Element {
+    let child = rsx! { ProjectScope { project: project_id.clone(), crate::parity::s7::ObservabilityTrace { trace_id: trace_id.as_str().to_owned(), filters } } };
+    rsx! { FactoryShell { project_id, active: "workflows".to_string(), board_context: false, child } }
+}
+
+#[component]
+fn FactoryDefinitionScreen(project_id: String, workflow_id: WorkflowSegment) -> Element {
+    let child =
+        rsx! { ProjectScope { project: project_id.clone(), WorkflowDefinition { workflow_id } } };
+    rsx! { FactoryShell { project_id, active: "workflows".to_string(), board_context: false, child } }
+}
+
+#[component]
+fn FactoryRunsScreen(
+    project_id: String,
+    workflow_id: WorkflowSegment,
+    page: Option<u32>,
+) -> Element {
+    let child =
+        rsx! { ProjectScope { project: project_id.clone(), WorkflowRuns { workflow_id, page } } };
+    rsx! { FactoryShell { project_id, active: "workflows".to_string(), board_context: false, child } }
+}
+
+#[component]
+fn FactoryRunScreen(
+    project_id: String,
+    workflow_id: WorkflowSegment,
+    run_id: WorkflowSegment,
+) -> Element {
+    let child =
+        rsx! { ProjectScope { project: project_id.clone(), WorkflowRun { workflow_id, run_id } } };
+    rsx! { FactoryShell { project_id, active: "workflows".to_string(), board_context: false, child } }
+}
+
+#[component]
+fn FactorySandboxScreen(
+    project_id: String,
+    workflow_id: WorkflowSegment,
+    run_id: WorkflowSegment,
+    mode: Option<String>,
+) -> Element {
+    let child = rsx! { ProjectScope { project: project_id.clone(), ProjectRunSandbox { project_id: project_id.clone(), workflow_id, run_id, mode } } };
+    rsx! { FactoryShell { project_id, active: "workflows".to_string(), board_context: false, child } }
+}
+
+#[component]
+fn FactoryTerminalScreen(
+    project_id: String,
+    workflow_id: WorkflowSegment,
+    run_id: WorkflowSegment,
+) -> Element {
+    let child = rsx! { ProjectScope { project: project_id.clone(), ProjectRunTerminal { project_id: project_id.clone(), workflow_id, run_id, chromeless: false } } };
+    rsx! { FactoryShell { project_id, active: "workflows".to_string(), board_context: false, child } }
+}
+
+#[component]
+fn FactoryTerminalFullScreen(
+    project_id: String,
+    workflow_id: WorkflowSegment,
+    run_id: WorkflowSegment,
+) -> Element {
+    let child = rsx! { ProjectScope { project: project_id.clone(), ProjectRunTerminal { project_id: project_id.clone(), workflow_id, run_id, chromeless: true } } };
+    rsx! { FactoryShell { project_id, active: "workflows".to_string(), board_context: false, child } }
+}
+
+pub(crate) fn raw_query(location: &str) -> &str {
+    location
+        .split_once('?')
+        .map_or("", |(_, query)| query.split('#').next().unwrap_or(query))
+}
+
+pub(crate) fn with_project(path: &str, project_id: &str) -> String {
+    let (location, fragment) = path
+        .split_once('#')
+        .map_or((path, ""), |(location, fragment)| (location, fragment));
+    let (route, query) = location
+        .split_once('?')
+        .map_or((location, ""), |(route, query)| (route, query));
+    let mut pairs: Vec<&str> = query
+        .split('&')
+        .filter(|pair| !pair.is_empty() && !pair.starts_with("project="))
+        .collect();
+    let project = format!("project={}", crate::api::encode(project_id));
+    pairs.push(&project);
+    let mut target = format!("{route}?{}", pairs.join("&"));
+    if !fragment.is_empty() {
+        target.push('#');
+        target.push_str(fragment);
+    }
+    target
+}
+
+pub(crate) fn switch_path(route: &Route, location: &str, project_id: &str) -> String {
+    let project_scoped = matches!(
+        route,
+        Route::S19BuilderRoot {}
+            | Route::S19Agents {}
+            | Route::S19CreateAgent {}
+            | Route::S19EditAgent { .. }
+            | Route::S19ViewAgent { .. }
+            | Route::S19Skills {}
+            | Route::S19CreateSkill {}
+            | Route::S19EditSkill { .. }
+            | Route::S19ViewSkill { .. }
+            | Route::S19Favorites {}
+            | Route::S19Library {}
+            | Route::S19Infrastructure {}
+            | Route::S19Templates {}
+            | Route::S19Template { .. }
+    );
+    if project_scoped {
+        let query = raw_query(location);
+        let path = if query.is_empty() {
+            route.to_string()
+        } else {
+            format!("{route}?{query}")
+        };
+        with_project(&path, project_id)
+    } else {
+        Route::FactoryHome {
+            project_id: project_id.to_owned(),
+        }
+        .to_string()
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Routable)]
 pub(crate) enum Route {
@@ -51,14 +335,49 @@ pub(crate) enum Route {
         project_id: String,
         run_id: Option<String>,
     },
-    #[route("/factories/:project_id/runs/:run_id")]
-    RunDetail { project_id: String, run_id: String },
-    #[route("/factories/:project_id/runs/:run_id/ask")]
-    RunAskFabro { project_id: String, run_id: String },
+    #[route("/factories/:project_id/runs/:run_id?:..query")]
+    RunDetail {
+        project_id: String,
+        run_id: String,
+        query: String,
+    },
+    #[route("/factories/:project_id/runs/:run_id/ask?:..query")]
+    RunAskFabro {
+        project_id: String,
+        run_id: String,
+        query: String,
+    },
     #[route("/factories/:project_id/activity")]
     Activity { project_id: String },
     #[route("/factories/:project_id/attention")]
     Attention { project_id: String },
+    #[route("/factories/:project_id/integrations")]
+    Integrations { project_id: String },
+    #[route("/factories/:project_id/mcps")]
+    McpServers { project_id: String },
+    #[route("/factories/:project_id/mcps/:server_id?:tool&:task&:event&:status&:surface&:client")]
+    McpServer {
+        project_id: String,
+        server_id: String,
+        tool: Option<String>,
+        task: Option<String>,
+        event: Option<String>,
+        status: Option<String>,
+        surface: Option<String>,
+        client: Option<String>,
+    },
+    #[route("/factories/:project_id/processors")]
+    Processors { project_id: String },
+    #[route("/factories/:project_id/processors/:processor_id")]
+    Processor {
+        project_id: String,
+        processor_id: String,
+    },
+    #[route("/factories/:project_id/tools?:tool")]
+    Tools {
+        project_id: String,
+        tool: Option<String>,
+    },
     #[route("/factories/:project_id/audit")]
     Audit { project_id: String },
     #[route("/factories/:project_id/boards/:board_id?:item")]
@@ -131,15 +450,76 @@ pub(crate) enum Route {
         work_item_id: String,
         draft_session_id: String,
     },
-    #[route("/factories/:project_id/datasets?:dataset_id")]
-    Datasets {
+    #[route("/factories/:project_id/datasets")]
+    Datasets { project_id: String },
+    #[route("/factories/:project_id/datasets/:dataset_id/edit")]
+    DatasetEdit {
         project_id: String,
-        dataset_id: Option<String>,
+        dataset_id: String,
+    },
+    #[route("/factories/:project_id/datasets/:dataset_id/items/:item_id/versions")]
+    DatasetItemVersions {
+        project_id: String,
+        dataset_id: String,
+        item_id: String,
+    },
+    #[route("/factories/:project_id/datasets/:dataset_id/items/:item_id")]
+    DatasetItem {
+        project_id: String,
+        dataset_id: String,
+        item_id: String,
+    },
+    #[route("/factories/:project_id/datasets/:dataset_id/versions")]
+    DatasetVersions {
+        project_id: String,
+        dataset_id: String,
+    },
+    #[route("/factories/:project_id/datasets/:dataset_id")]
+    Dataset {
+        project_id: String,
+        dataset_id: String,
+    },
+    #[route("/factories/:project_id/experiments")]
+    Experiments { project_id: String },
+    #[route("/factories/:project_id/experiments/compare")]
+    CompareExperiments { project_id: String },
+    #[route("/factories/:project_id/experiments/review-queue")]
+    ExperimentReviewQueue { project_id: String },
+    #[route("/factories/:project_id/experiments/:experiment_id/items/:item_id")]
+    ExperimentItem {
+        project_id: String,
+        experiment_id: String,
+        item_id: String,
+    },
+    #[route("/factories/:project_id/experiments/:experiment_id")]
+    Experiment {
+        project_id: String,
+        experiment_id: String,
     },
     #[route("/factories/:project_id/fleet")]
     Fleet { project_id: String },
     #[route("/factories/:project_id/knowledge")]
     Knowledge { project_id: String },
+    #[route("/knowledge?:instance&:page&:item&:view")]
+    KnowledgeExplorer {
+        instance: Option<String>,
+        page: Option<String>,
+        item: Option<String>,
+        view: Option<String>,
+    },
+    #[route("/factories/:project_id/insights?:sql&:name&:query")]
+    Insights {
+        project_id: String,
+        sql: Option<String>,
+        name: Option<String>,
+        query: Option<String>,
+    },
+    #[route("/factories/:project_id/insights/new")]
+    InsightsNew { project_id: String },
+    #[route("/factories/:project_id/observe/metrics?:..query")]
+    ObserveMetrics { project_id: String, query: String },
+    #[route("/v2/factories/:project_id/insights?:..query")]
+    V2Insights { project_id: String, query: String },
     #[route("/factories/:project_id/metrics")]
     Metrics { project_id: String },
     #[route("/factories/:project_id/new")]
@@ -152,6 +532,86 @@ pub(crate) enum Route {
     Overview { project_id: String },
     #[route("/factories/:project_id/review")]
     Review { project_id: String },
+    #[route("/factories/:project_id/fabro/runs?:..query")]
+    ParityRuns { project_id: String, query: String },
+    #[route("/factories/:project_id/fabro/runs/:run_id?:..query")]
+    ParityRun {
+        project_id: String,
+        run_id: String,
+        query: String,
+    },
+    #[route("/factories/:project_id/fabro/runs/:run_id/stages?:..query")]
+    ParityRunStages {
+        project_id: String,
+        run_id: String,
+        query: String,
+    },
+    #[route("/factories/:project_id/fabro/runs/:run_id/stages/:stage_id?:..query")]
+    ParityRunStage {
+        project_id: String,
+        run_id: String,
+        stage_id: String,
+        query: String,
+    },
+    #[route("/factories/:project_id/fabro/runs/:run_id/children?:..query")]
+    ParityRunChildren {
+        project_id: String,
+        run_id: String,
+        query: String,
+    },
+    #[route("/factories/:project_id/fabro/runs/:run_id/usage?:..query")]
+    ParityRunUsage {
+        project_id: String,
+        run_id: String,
+        query: String,
+    },
+    #[route("/factories/:project_id/fabro/preview/runs?:..query")]
+    ParityPreviewRuns { project_id: String, query: String },
+    #[route("/factories/:project_id/fabro/preview/runs/:run_id/:tab?:..query")]
+    ParityPreviewRun {
+        project_id: String,
+        run_id: String,
+        tab: String,
+        query: String,
+    },
+    #[route("/factories/:project_id/fabro/preview/runs/:run_id/steps/:step_id?:..query")]
+    ParityPreviewStep {
+        project_id: String,
+        run_id: String,
+        step_id: String,
+        query: String,
+    },
+    #[route("/factories/:project_id/fabro/preview/runs/:run_id/pair?:..query")]
+    ParityRunPair {
+        project_id: String,
+        run_id: String,
+        query: String,
+    },
+    #[route("/factories/:project_id/runs/:run_id/files?:scope&:commit")]
+    RunFiles {
+        project_id: String,
+        run_id: String,
+        scope: Option<String>,
+        commit: Option<String>,
+    },
+    #[route("/factories/:project_id/runs/:run_id/artifacts")]
+    RunArtifacts { project_id: String, run_id: String },
+    #[route("/factories/:project_id/runs/:run_id/logs")]
+    RunLogs { project_id: String, run_id: String },
+    #[route("/factories/:project_id/runs/:run_id/events?:view")]
+    RunEvents {
+        project_id: String,
+        run_id: String,
+        view: Option<String>,
+    },
+    #[route("/factories/:project_id/runs/:run_id/source")]
+    RunSource { project_id: String, run_id: String },
+    #[route("/factories/:project_id/runs/:run_id/settings?:view")]
+    RunSettings {
+        project_id: String,
+        run_id: String,
+        view: Option<String>,
+    },
     #[route("/factories/:project_id/rules?:group#:fragment")]
     RuleDecisions {
         project_id: String,
@@ -160,6 +620,49 @@ pub(crate) enum Route {
     },
     #[route("/factories/:project_id/schedules")]
     Schedules { project_id: String },
+    #[route("/factories/:project_id/automations")]
+    Automations { project_id: String },
+    #[route("/factories/:project_id/automations/new")]
+    AutomationNew { project_id: String },
+    #[route("/factories/:project_id/automations/:id/edit")]
+    AutomationEdit { project_id: String, id: String },
+    #[route("/factories/:project_id/automations/:id")]
+    AutomationDetail { project_id: String, id: String },
+    #[route("/factories/:project_id/schedules/:schedule_id")]
+    ScheduleDetail {
+        project_id: String,
+        schedule_id: String,
+    },
+    #[route("/factories/:project_id/workflows/:workflow_id/schedules")]
+    WorkflowSchedules {
+        project_id: String,
+        workflow_id: String,
+    },
+    #[route("/factories/:project_id/scorers?:q&:source&:sort&:dir")]
+    ScorersList {
+        project_id: String,
+        q: Option<String>,
+        source: Option<String>,
+        sort: Option<String>,
+        dir: Option<String>,
+    },
+    #[route("/factories/:project_id/scorers/new")]
+    ScorerCreate { project_id: String },
+    #[route("/factories/:project_id/scorers/:scorer_id/edit?:versionId")]
+    ScorerEdit {
+        project_id: String,
+        scorer_id: String,
+        versionId: Option<String>,
+    },
+    #[route("/factories/:project_id/scorers/:scorer_id?:scoreId&:entity&:sort&:dir")]
+    ScorerDetail {
+        project_id: String,
+        scorer_id: String,
+        scoreId: Option<String>,
+        entity: Option<String>,
+        sort: Option<String>,
+        dir: Option<String>,
+    },
     #[route("/factories/:project_id/settings")]
     SettingsIndex { project_id: String },
     #[route("/factories/:project_id/settings/board?:new&:board")]
@@ -174,6 +677,16 @@ pub(crate) enum Route {
     SettingsFactoryMemory { project_id: String },
     #[route("/factories/:project_id/settings/personal-models")]
     SettingsPersonalModels { project_id: String },
+    #[route("/factories/:project_id/settings/platform")]
+    PlatformSettings { project_id: String },
+    #[route("/factories/:project_id/settings/platform/:section")]
+    PlatformSettingsSection { project_id: String, section: String },
+    #[route("/factories/:project_id/v2/settings")]
+    V2Settings { project_id: String },
+    #[route("/factories/:project_id/studio/settings")]
+    StudioSettings { project_id: String },
+    #[route("/factories/:project_id/studio/resources")]
+    StudioResources { project_id: String },
     #[route("/factories/:project_id/settings/skills/:name")]
     SettingsSkill { project_id: String, name: String },
     #[route("/factories/:project_id/settings/environments/new?:provider")]
@@ -262,6 +775,37 @@ pub(crate) enum Route {
         thread_id: String,
         sessionId: Option<String>,
     },
+    #[route("/agent-builder")]
+    S19BuilderRoot {},
+    #[route("/agent-builder/agents")]
+    S19Agents {},
+    #[route("/agent-builder/agents/create")]
+    S19CreateAgent {},
+    #[route("/agent-builder/agents/:id/edit")]
+    S19EditAgent { id: String },
+    #[route("/agent-builder/agents/:id/view")]
+    S19ViewAgent { id: String },
+    #[route("/agent-builder/skills")]
+    S19Skills {},
+    #[route("/agent-builder/skills/create")]
+    S19CreateSkill {},
+    #[route("/agent-builder/skills/:id/edit")]
+    S19EditSkill { id: String },
+    #[route("/agent-builder/skills/:id/view")]
+    S19ViewSkill { id: String },
+    #[route("/agent-builder/favorite")]
+    S19Favorites {},
+    #[route("/agent-builder/library")]
+    S19Library {},
+    #[route("/agent-builder/infrastructure")]
+    S19Infrastructure {},
+    #[route("/templates")]
+    S19Templates {},
+    #[route("/templates/:templateSlug")]
+    S19Template {
+        #[allow(non_snake_case)]
+        templateSlug: String,
+    },
     #[layout(!AppShell)]
     #[route("/install")]
     Install {},
@@ -310,32 +854,107 @@ pub(crate) enum Route {
         thread_id: String,
         sessionId: Option<String>,
     },
-    #[route("/workflows?:source&:workflow_id")]
+    #[route("/workflows?:source&:workflow_id", crate::pages::Workflows)]
     Workflows {
         source: Option<String>,
-        workflow_id: Option<String>,
+        workflow_id: Option<WorkflowSegment>,
+    },
+    #[route(
+        "/factories/:project_id/workflows?:source&:workflow_id",
+        FactoryWorkflowsScreen
+    )]
+    FactoryWorkflows {
+        project_id: String,
+        source: Option<String>,
+        workflow_id: Option<WorkflowSegment>,
     },
     #[route("/workflows/fabro/:name")]
-    FabroWorkflowDefinition { name: String },
+    FabroWorkflowDefinition { name: WorkflowSegment },
+    #[route(
+        "/factories/:project_id/workflows/fabro/:name",
+        FactoryFabroDefinitionScreen
+    )]
+    FactoryFabroWorkflowDefinition {
+        project_id: String,
+        name: WorkflowSegment,
+    },
     #[route("/workflows/mastra/:id?:tab&:run_id")]
     MastraWorkflowDefinition {
-        id: String,
+        id: WorkflowSegment,
         tab: Option<String>,
-        run_id: Option<String>,
+        run_id: Option<WorkflowSegment>,
     },
-    #[route("/observability/traces")]
-    ObservabilityTraces {},
-    #[route("/observability/traces/:trace_id")]
-    ObservabilityTrace { trace_id: String },
-    #[route("/workflows/:workflow_id")]
+    #[route(
+        "/factories/:project_id/workflows/mastra/:id?:tab&:run_id",
+        FactoryMastraDefinitionScreen
+    )]
+    FactoryMastraWorkflowDefinition {
+        project_id: String,
+        id: WorkflowSegment,
+        tab: Option<String>,
+        run_id: Option<WorkflowSegment>,
+    },
+    #[route("/observability/traces?:..filters")]
+    ObservabilityTraces {
+        filters: crate::parity::s7::ObservabilityFilters,
+    },
+    #[route(
+        "/factories/:project_id/observability/traces?:..filters",
+        FactoryObservabilityScreen
+    )]
+    FactoryObservabilityTraces {
+        project_id: String,
+        filters: crate::parity::s7::ObservabilityFilters,
+    },
+    #[route("/observability/traces/:trace_id?:..filters")]
+    ObservabilityTrace {
+        trace_id: WorkflowSegment,
+        filters: crate::parity::s7::ObservabilityFilters,
+    },
+    #[route(
+        "/factories/:project_id/observability/traces/:trace_id?:..filters",
+        FactoryTraceScreen
+    )]
+    FactoryObservabilityTrace {
+        project_id: String,
+        trace_id: WorkflowSegment,
+        filters: crate::parity::s7::ObservabilityFilters,
+    },
+    #[route("/workflows/:workflow_id", crate::pages::WorkflowDefinition)]
     WorkflowDefinition { workflow_id: WorkflowSegment },
-    #[route("/workflows/:workflow_id/runs?:page")]
+    #[route(
+        "/factories/:project_id/workflows/:workflow_id",
+        FactoryDefinitionScreen
+    )]
+    FactoryWorkflowDefinition {
+        project_id: String,
+        workflow_id: WorkflowSegment,
+    },
+    #[route("/workflows/:workflow_id/runs?:page", crate::pages::WorkflowRuns)]
     WorkflowRuns {
         workflow_id: WorkflowSegment,
         page: Option<u32>,
     },
-    #[route("/workflows/:workflow_id/runs/:run_id")]
+    #[route(
+        "/factories/:project_id/workflows/:workflow_id/runs?:page",
+        FactoryRunsScreen
+    )]
+    FactoryWorkflowRuns {
+        project_id: String,
+        workflow_id: WorkflowSegment,
+        page: Option<u32>,
+    },
+    #[route("/workflows/:workflow_id/runs/:run_id", crate::pages::WorkflowRun)]
     WorkflowRun {
+        workflow_id: WorkflowSegment,
+        run_id: WorkflowSegment,
+    },
+    #[route(
+        "/factories/:project_id/workflows/:workflow_id/runs/:run_id",
+        FactoryRunScreen
+    )]
+    FactoryWorkflowRun {
+        project_id: String,
         workflow_id: WorkflowSegment,
         run_id: WorkflowSegment,
     },
@@ -350,6 +969,63 @@ pub(crate) enum Route {
         section: Vec<String>,
         project: Option<String>,
         versionId: Option<String>,
+    },
+    #[route("/workflows/:workflow_id/runs/:run_id/sandbox?:mode")]
+    RunSandbox {
+        workflow_id: WorkflowSegment,
+        run_id: WorkflowSegment,
+        mode: Option<String>,
+    },
+    #[route(
+        "/factories/:project_id/workflows/:workflow_id/runs/:run_id/sandbox?:mode",
+        FactorySandboxScreen
+    )]
+    FactoryRunSandbox {
+        project_id: String,
+        workflow_id: WorkflowSegment,
+        run_id: WorkflowSegment,
+        mode: Option<String>,
+    },
+    #[route("/workflows/:workflow_id/runs/:run_id/terminal?:project")]
+    RunTerminal {
+        workflow_id: WorkflowSegment,
+        run_id: WorkflowSegment,
+        project: Option<String>,
+    },
+    #[route(
+        "/factories/:project_id/workflows/:workflow_id/runs/:run_id/terminal",
+        FactoryTerminalScreen
+    )]
+    FactoryRunTerminal {
+        project_id: String,
+        workflow_id: WorkflowSegment,
+        run_id: WorkflowSegment,
+    },
+    #[route("/workflows/:workflow_id/runs/:run_id/terminal/full?:project")]
+    RunTerminalFull {
+        workflow_id: WorkflowSegment,
+        run_id: WorkflowSegment,
+        project: Option<String>,
+    },
+    #[route(
+        "/factories/:project_id/workflows/:workflow_id/runs/:run_id/terminal/full",
+        FactoryTerminalFullScreen
+    )]
+    FactoryRunTerminalFull {
+        project_id: String,
+        workflow_id: WorkflowSegment,
+        run_id: WorkflowSegment,
+    },
+    #[route("/factories/:project_id/workspaces?:file")]
+    RunWorkspaces {
+        project_id: String,
+        file: Option<String>,
+    },
+    #[route("/factories/:project_id/workspaces/:workspace_id?:file")]
+    RunWorkspace {
+        project_id: String,
+        workspace_id: String,
+        file: Option<String>,
     },
     #[route("/:..segments")]
     NotFound { segments: Vec<String> },
@@ -454,6 +1130,10 @@ pub(crate) fn intake_focus(
 
 pub(crate) fn return_to_route(raw: Option<&str>) -> Option<Route> {
     let raw = raw?;
+    let raw = raw
+        .strip_prefix("/dioxus")
+        .filter(|rest| rest.starts_with('/'))
+        .unwrap_or(raw);
     if raw.starts_with('/') && !raw.starts_with("//") && !raw.starts_with("/\\") {
         Route::from_str(raw)
             .ok()
@@ -466,14 +1146,100 @@ pub(crate) fn return_to_route(raw: Option<&str>) -> Option<Route> {
 mod tests {
     use std::str::FromStr;
 
-    use super::{Route, config_route, return_to_route};
+    use super::{Route, config_route, raw_query, return_to_route, switch_path, with_project};
+    use crate::parity;
+
+    #[test]
+    fn review_trace_links_reach_the_project_observability_page() {
+        let href = crate::parity::s16::views_review::trace_href("project one", "trace/a&b");
+        assert!(matches!(
+            Route::from_str(&href),
+            Ok(Route::FactoryObservabilityTrace { project_id, trace_id, .. })
+                if project_id == "project one" && trace_id.as_str() == "trace/a&b"
+        ));
+    }
 
     fn route(path: &str) -> Route {
         Route::from_str(path).unwrap_or_else(|error| panic!("{path} should parse: {error}"))
     }
 
     #[test]
+    fn project_links_merge_the_query_and_keep_the_fragment() {
+        assert_eq!(
+            with_project("/agent-builder/agents", "alpha"),
+            "/agent-builder/agents?project=alpha"
+        );
+        assert_eq!(
+            with_project("/agent-builder/agents?tab=all", "alpha"),
+            "/agent-builder/agents?tab=all&project=alpha"
+        );
+        assert_eq!(
+            with_project("/agent-builder/agents?tab=all#details", "alpha"),
+            "/agent-builder/agents?tab=all&project=alpha#details"
+        );
+        assert_eq!(
+            with_project("/agent-builder/agents?project=old&tab=all", "a/b"),
+            "/agent-builder/agents?tab=all&project=a%2Fb"
+        );
+        assert_eq!(
+            route(&with_project("/agent-builder/agents", "alpha")),
+            Route::S19Agents {}
+        );
+    }
+
+    #[test]
+    fn factory_switching_only_preserves_project_scoped_pages() {
+        assert_eq!(
+            switch_path(
+                &Route::S19Agents {},
+                "/agent-builder/agents?project=alpha&tab=all",
+                "beta"
+            ),
+            "/agent-builder/agents?tab=all&project=beta"
+        );
+        assert_eq!(
+            switch_path(
+                &Route::S19Library {},
+                "/agent-builder/library?project=alpha",
+                "beta"
+            ),
+            "/agent-builder/library?project=beta"
+        );
+        assert_eq!(
+            switch_path(
+                &Route::FactoryHome {
+                    project_id: "alpha".into()
+                },
+                "/factories/alpha",
+                "beta"
+            ),
+            "/factories/beta"
+        );
+        assert_eq!(
+            switch_path(
+                &Route::StoredAgents {},
+                "/stored-agents?project=alpha",
+                "beta"
+            ),
+            "/factories/beta"
+        );
+    }
+
+    #[test]
     fn shipped_client_addresses_reach_their_pages_not_the_not_found_page() {
+        assert!(matches!(
+            route("/knowledge"),
+            Route::KnowledgeExplorer { .. }
+        ));
+        assert!(matches!(
+            route("/knowledge?instance=main&page=p1&item=i1&view=page"),
+            Route::KnowledgeExplorer {
+                instance: Some(instance),
+                page: Some(page),
+                item: Some(item),
+                view: Some(view),
+            } if instance == "main" && page == "p1" && item == "i1" && view == "page"
+        ));
         assert!(matches!(
             route("/factories/f1/cards/abc"),
             Route::Card { work_item_id, .. } if work_item_id == "abc"
@@ -494,6 +1260,61 @@ mod tests {
             route("/factories/f1/settings/board?board=ops"),
             Route::SettingsBoard { board: Some(board), .. } if board == "ops"
         ));
+        for (section, kind) in [
+            ("server", parity::s9::ScreenKind::Server),
+            ("models", parity::s9::ScreenKind::Models),
+            ("integrations", parity::s9::ScreenKind::Integrations),
+            ("sandboxes", parity::s9::ScreenKind::Sandboxes),
+            ("security", parity::s9::ScreenKind::Security),
+            ("storage", parity::s9::ScreenKind::Storage),
+            ("monitoring", parity::s9::ScreenKind::Monitoring),
+            ("live-events", parity::s9::ScreenKind::LiveEvents),
+        ] {
+            let path = format!("/factories/f1/settings/platform/{section}");
+            assert_eq!(
+                route(&path),
+                Route::PlatformSettingsSection {
+                    project_id: "f1".into(),
+                    section: section.into(),
+                }
+            );
+            assert_eq!(crate::pages::platform_screen(section), Some(kind));
+        }
+        for section in ["environments", "mcps", "variables", "secrets"] {
+            assert!(crate::pages::platform_screen(section).is_none());
+            assert!(crate::parity::s9::platform::is_project_settings(section));
+            assert_eq!(
+                route(&format!("/factories/f1/settings/{section}")),
+                Route::Settings {
+                    project_id: "f1".into(),
+                    section: section.into(),
+                }
+            );
+        }
+        assert_eq!(
+            route("/factories/f1/settings/platform"),
+            Route::PlatformSettings {
+                project_id: "f1".into()
+            }
+        );
+        assert_eq!(
+            route("/factories/f1/v2/settings"),
+            Route::V2Settings {
+                project_id: "f1".into()
+            }
+        );
+        assert_eq!(
+            route("/factories/f1/studio/settings"),
+            Route::StudioSettings {
+                project_id: "f1".into()
+            }
+        );
+        assert_eq!(
+            route("/factories/f1/studio/resources"),
+            Route::StudioResources {
+                project_id: "f1".into()
+            }
+        );
         for page in ["models", "preferences"] {
             assert!(matches!(
                 route(&format!("/factories/f1/settings/{page}")),
@@ -533,6 +1354,72 @@ mod tests {
             Route::WorkspaceSession { sessionId, .. } if sessionId.as_deref() == Some("session-1")
         ));
         assert_eq!(route("/stored-agents"), Route::StoredAgents {});
+        assert_eq!(route("/agent-builder"), Route::S19BuilderRoot {});
+        assert_eq!(route("/agent-builder/agents"), Route::S19Agents {});
+        assert_eq!(
+            route("/agent-builder/agents/create"),
+            Route::S19CreateAgent {}
+        );
+        assert!(matches!(
+            route("/agent-builder/agents/a%201/edit"),
+            Route::S19EditAgent { id } if id == "a 1"
+        ));
+        assert!(matches!(
+            route("/agent-builder/agents/a1/view"),
+            Route::S19ViewAgent { id } if id == "a1"
+        ));
+        assert_eq!(route("/agent-builder/skills"), Route::S19Skills {});
+        assert_eq!(
+            route("/agent-builder/skills/create"),
+            Route::S19CreateSkill {}
+        );
+        assert!(matches!(
+            route("/agent-builder/skills/s1/edit"),
+            Route::S19EditSkill { id } if id == "s1"
+        ));
+        assert!(matches!(
+            route("/agent-builder/skills/s1/view"),
+            Route::S19ViewSkill { id } if id == "s1"
+        ));
+        assert_eq!(route("/agent-builder/favorite"), Route::S19Favorites {});
+        assert_eq!(route("/agent-builder/library"), Route::S19Library {});
+        assert_eq!(
+            route("/agent-builder/infrastructure"),
+            Route::S19Infrastructure {}
+        );
+        assert_eq!(route("/templates"), Route::S19Templates {});
+        assert!(matches!(
+            route("/templates/weather-agent"),
+            Route::S19Template { templateSlug } if templateSlug == "weather-agent"
+        ));
+        assert!(matches!(
+            route("/factories/f1/scorers?q=tone&source=stored&sort=name&dir=asc"),
+            Route::ScorersList { project_id, q, source, sort, dir }
+                if project_id == "f1"
+                    && q.as_deref() == Some("tone")
+                    && source.as_deref() == Some("stored")
+                    && sort.as_deref() == Some("name")
+                    && dir.as_deref() == Some("asc")
+        ));
+        assert!(matches!(
+            route("/factories/f1/scorers/new"),
+            Route::ScorerCreate { project_id } if project_id == "f1"
+        ));
+        assert!(matches!(
+            route("/factories/f1/scorers/quality/edit?versionId=v1"),
+            Route::ScorerEdit { project_id, scorer_id, versionId }
+                if project_id == "f1" && scorer_id == "quality" && versionId.as_deref() == Some("v1")
+        ));
+        assert!(matches!(
+            route("/factories/f1/scorers/quality?scoreId=s1&entity=all&sort=score&dir=desc"),
+            Route::ScorerDetail { project_id, scorer_id, scoreId, entity, sort, dir }
+                if project_id == "f1"
+                    && scorer_id == "quality"
+                    && scoreId.as_deref() == Some("s1")
+                    && entity.as_deref() == Some("all")
+                    && sort.as_deref() == Some("score")
+                    && dir.as_deref() == Some("desc")
+        ));
         for page in ["activity", "metrics", "audit"] {
             assert!(
                 !matches!(
@@ -547,6 +1434,31 @@ mod tests {
             Route::Fleet { project_id } if project_id == "f1"
         ));
         assert!(matches!(
+            route("/factories/f1/tools?tool=weather"),
+            Route::Tools { project_id, tool: Some(tool) } if project_id == "f1" && tool == "weather"
+        ));
+        assert!(matches!(
+            route("/factories/f1/processors/agents-md-injector"),
+            Route::Processor { project_id, processor_id } if project_id == "f1" && processor_id == "agents-md-injector"
+        ));
+        assert!(matches!(
+            route("/factories/f1/mcps/server?tool=weather&status=failed&surface=tool&client=editor&task=key&event=changed"),
+            Route::McpServer { project_id, server_id, tool: Some(tool), task: Some(task), event: Some(event), status: Some(status), surface: Some(surface), client: Some(client) }
+                if project_id == "f1" && server_id == "server" && tool == "weather" && task == "key" && event == "changed" && status == "failed" && surface == "tool" && client == "editor"
+        ));
+        assert!(matches!(
+            route("/factories/f1/mcps"),
+            Route::McpServers { .. }
+        ));
+        assert!(matches!(
+            route("/factories/f1/processors"),
+            Route::Processors { .. }
+        ));
+        assert!(matches!(
+            route("/factories/f1/integrations"),
+            Route::Integrations { .. }
+        ));
+        assert!(matches!(
             route("/factories/f1/boards/ops/moves?into=build"),
             Route::BoardMoves { board_id, into: Some(into), .. } if board_id == "ops" && into == "build"
         ));
@@ -559,6 +1471,126 @@ mod tests {
             route("/factories/f1/boards/ops/config")
         );
         assert!(matches!(route("/nowhere/at/all"), Route::NotFound { .. }));
+    }
+
+    #[test]
+    fn s4_routes_are_registered_before_not_found() {
+        for path in [
+            "/factories/f1/fabro/runs",
+            "/factories/f1/fabro/runs/run1",
+            "/factories/f1/fabro/runs/run1/stages",
+            "/factories/f1/fabro/runs/run1/stages/build%401",
+            "/factories/f1/fabro/runs/run1/children",
+            "/factories/f1/fabro/runs/run1/usage",
+            "/factories/f1/fabro/preview/runs",
+            "/factories/f1/fabro/preview/runs/run1/graph",
+            "/factories/f1/fabro/preview/runs/run1/steps/build%401",
+            "/factories/f1/fabro/preview/runs/run1/pair",
+        ] {
+            assert!(!matches!(route(path), Route::NotFound { .. }), "{path}");
+        }
+    }
+
+    #[test]
+    fn fabro_and_existing_run_pages_round_trip_to_different_urls() {
+        let existing = Route::RunDetail {
+            project_id: "f1".to_owned(),
+            run_id: "run1".to_owned(),
+            query: String::new(),
+        };
+        let fabro = Route::ParityRun {
+            project_id: "f1".to_owned(),
+            run_id: "run1".to_owned(),
+            query: String::new(),
+        };
+        assert_eq!(existing.to_string(), "/factories/f1/runs/run1?");
+        assert_eq!(fabro.to_string(), "/factories/f1/fabro/runs/run1?");
+        assert_eq!(route(&existing.to_string()), existing);
+        assert_eq!(route(&fabro.to_string()), fabro);
+    }
+
+    #[test]
+    fn all_six_evidence_routes_parse_with_their_queries() {
+        assert!(matches!(
+            route("/factories/f1/runs/r1/files?scope=all&commit=abc"),
+            Route::RunFiles { project_id, run_id, scope: Some(scope), commit: Some(commit) }
+                if project_id == "f1" && run_id == "r1" && scope == "all" && commit == "abc"
+        ));
+        assert!(matches!(
+            route("/factories/f1/runs/r1/artifacts"),
+            Route::RunArtifacts { project_id, run_id } if project_id == "f1" && run_id == "r1"
+        ));
+        assert!(matches!(
+            route("/factories/f1/runs/r1/logs"),
+            Route::RunLogs { project_id, run_id } if project_id == "f1" && run_id == "r1"
+        ));
+        assert!(matches!(
+            route("/factories/f1/runs/r1/events?view=events"),
+            Route::RunEvents { view: Some(view), .. } if view == "events"
+        ));
+        assert!(matches!(
+            route("/factories/f1/runs/r1/source"),
+            Route::RunSource { project_id, run_id } if project_id == "f1" && run_id == "r1"
+        ));
+        assert!(matches!(
+            route("/factories/f1/runs/r1/settings?view=json"),
+            Route::RunSettings { view: Some(view), .. } if view == "json"
+        ));
+    }
+
+    #[test]
+    fn all_s16_routes_and_drawers_parse_before_dynamic_experiment_routes() {
+        assert!(matches!(
+            route("/factories/f1/datasets?q=alpha&tag=prod"),
+            Route::Datasets { project_id } if project_id == "f1"
+        ));
+        assert!(matches!(
+            route("/factories/f1/datasets/d1"),
+            Route::Dataset { dataset_id, .. } if dataset_id == "d1"
+        ));
+        assert!(matches!(
+            route("/factories/f1/datasets/d1/edit"),
+            Route::DatasetEdit { dataset_id, .. } if dataset_id == "d1"
+        ));
+        assert!(matches!(
+            route("/factories/f1/datasets/d1/items/i1"),
+            Route::DatasetItem { item_id, .. } if item_id == "i1"
+        ));
+        assert!(matches!(
+            route("/factories/f1/datasets/d1/items/i1/versions?version=2&compare=1&view=diff"),
+            Route::DatasetItemVersions { item_id, .. } if item_id == "i1"
+        ));
+        assert!(matches!(
+            route("/factories/f1/datasets/d1/versions?ids=1,2"),
+            Route::DatasetVersions { .. }
+        ));
+        assert!(matches!(
+            route("/factories/f1/experiments?dataset=d1"),
+            Route::Experiments { .. }
+        ));
+        assert!(matches!(
+            route("/factories/f1/experiments/compare?dataset=d1&baseline=e1&contender=e2"),
+            Route::CompareExperiments { .. }
+        ));
+        assert!(matches!(
+            route("/factories/f1/experiments/review-queue?experiment=e1&review=r1"),
+            Route::ExperimentReviewQueue { .. }
+        ));
+        assert!(matches!(
+            route("/factories/f1/experiments/e1"),
+            Route::Experiment { experiment_id, .. } if experiment_id == "e1"
+        ));
+        assert!(matches!(
+            route("/factories/f1/experiments/e1/items/i1"),
+            Route::ExperimentItem { experiment_id, item_id, .. } if experiment_id == "e1" && item_id == "i1"
+        ));
+        let raw = "search=a%2Fb+c&contender=one&contender=two%26three";
+        let path = format!("/factories/f1/experiments/compare?{raw}");
+        let query = raw_query(&path);
+        let pairs = crate::parity::s16::query_pairs(query);
+        assert_eq!(crate::parity::s16::first(&pairs, "search"), Some("a/b c"));
+        assert_eq!(crate::parity::s16::first(&pairs, "contender"), Some("one"));
+        assert_eq!(pairs["contender"][1], "two&three");
     }
 
     #[test]
@@ -620,15 +1652,49 @@ mod tests {
             route("/factories/f1/runs/run1"),
             Route::RunDetail {
                 project_id: "f1".into(),
-                run_id: "run1".into()
+                run_id: "run1".into(),
+                query: String::new(),
             }
         );
         assert_eq!(
             route("/factories/f1/runs/run1/ask"),
             Route::RunAskFabro {
                 project_id: "f1".into(),
-                run_id: "run1".into()
+                run_id: "run1".into(),
+                query: String::new(),
             }
+        );
+        assert_eq!(
+            route("/factories/f1/runs/run1?tab=events&view=stage%2B1"),
+            Route::RunDetail {
+                project_id: "f1".into(),
+                run_id: "run1".into(),
+                query: "tab=events&view=stage+1".into(),
+            }
+        );
+        assert_eq!(
+            route("/factories/f1/runs/run1/ask?name=a%2541b"),
+            Route::RunAskFabro {
+                project_id: "f1".into(),
+                run_id: "run1".into(),
+                query: "name=a%41b".into(),
+            }
+        );
+        let spaced = Route::RunAskFabro {
+            project_id: "project one".into(),
+            run_id: "run 2".into(),
+            query: "view=events&tag=a b".into(),
+        };
+        assert_eq!(route(&spaced.to_string()), spaced);
+        let filtered = Route::RunDetail {
+            project_id: "f1".into(),
+            run_id: "run@1".into(),
+            query: "tab=events&tag=a&b=c".into(),
+        };
+        assert_eq!(
+            route(&filtered.to_string()),
+            filtered,
+            "decoded query separators must survive the router round trip"
         );
     }
 
@@ -670,20 +1736,90 @@ mod tests {
             "/workflows",
             "/workflows?source=scarlett",
             "/workflows?source=fabro",
-            "/workflows?source=fabro&workflow_id=build%2Frelease",
+            "/workflows?source=fabro&workflow_id=build%252Frelease",
             "/workflows?source=mastra",
         ] {
             let parsed = route(path);
-            assert_eq!(parsed.to_string(), path);
             assert_eq!(route(&parsed.to_string()), parsed);
         }
         assert!(matches!(
+            route("/workflows?source=fabro&workflow_id=build%252Frelease"),
+            Route::Workflows {
+                source: Some(source),
+                workflow_id: Some(workflow_id),
+            } if source == "fabro" && workflow_id.as_str() == "build/release"
+        ));
+        assert!(matches!(
             route("/workflows/fabro/build"),
-            Route::FabroWorkflowDefinition { name } if name == "build"
+            Route::FabroWorkflowDefinition { name } if name.as_str() == "build"
         ));
         assert!(matches!(
             route("/workflows/mastra/build"),
-            Route::MastraWorkflowDefinition { id, .. } if id == "build"
+            Route::MastraWorkflowDefinition { id, .. } if id.as_str() == "build"
+        ));
+    }
+
+    #[test]
+    fn workflow_routes_round_trip_reserved_characters() {
+        let id = crate::workflow_runs::WorkflowSegment::try_from("a/b&c=d%e f".to_owned()).unwrap();
+        let encoded = "a%252Fb%2526c%253Dd%2525e%2520f";
+        let definition = Route::WorkflowDefinition {
+            workflow_id: id.clone(),
+        };
+        assert_eq!(definition.to_string(), format!("/workflows/{encoded}"));
+        assert_eq!(route(&definition.to_string()), definition);
+        let workflows = Route::Workflows {
+            source: Some("fabro".into()),
+            workflow_id: Some(id.clone()),
+        };
+        assert!(workflows.to_string().contains("workflow_id="));
+        assert_eq!(route(&workflows.to_string()), workflows);
+        let run = Route::MastraWorkflowDefinition {
+            id: id.clone(),
+            tab: Some("graph".into()),
+            run_id: Some(id),
+        };
+        assert!(run.to_string().contains("run_id="));
+        assert_eq!(route(&run.to_string()), run);
+    }
+
+    #[test]
+    fn observability_routes_round_trip_filters_and_project() {
+        let filters = crate::parity::s7::ObservabilityFilters {
+            entity_id: Some("a/b&c=d%e f".into()),
+            span_name: Some("step/one".into()),
+            page: 2,
+            ..Default::default()
+        };
+        let traces = Route::ObservabilityTraces {
+            filters: filters.clone(),
+        };
+        assert_eq!(route(&traces.to_string()), traces);
+        let scoped = traces.in_project("project one");
+        assert_eq!(scoped.project_id(), Some("project one"));
+        assert_eq!(route(&scoped.to_string()), scoped);
+        let trace = Route::ObservabilityTrace {
+            trace_id: crate::workflow_runs::WorkflowSegment::try_from("trace/a&b".to_owned())
+                .unwrap(),
+            filters,
+        };
+        assert_eq!(route(&trace.to_string()), trace);
+    }
+
+    #[test]
+    fn full_terminal_route_parses_without_becoming_the_normal_terminal() {
+        assert!(matches!(
+            route("/workflows/wf/runs/run/terminal/full"),
+            Route::RunTerminalFull { workflow_id, run_id, project: None }
+                if workflow_id.as_str() == "wf" && run_id.as_str() == "run"
+        ));
+        assert!(matches!(
+            route("/workflows/wf/runs/run/terminal"),
+            Route::RunTerminal { project: None, .. }
+        ));
+        assert!(matches!(
+            route("/workflows/wf/runs/run/terminal/full?project=project-one"),
+            Route::RunTerminalFull { project: Some(project), .. } if project == "project-one"
         ));
     }
 
@@ -700,5 +1836,13 @@ mod tests {
         assert_eq!(return_to_route(Some("//evil.example")), None);
         assert_eq!(return_to_route(Some("/\\evil.example")), None);
         assert_eq!(return_to_route(Some("/nowhere/at/all")), None);
+        assert!(matches!(
+            return_to_route(Some("/dioxus/factories/f1/fabro/runs/r1")),
+            Some(Route::ParityRun { project_id, run_id, .. })
+                if project_id == "f1" && run_id == "r1"
+        ));
+        assert_eq!(return_to_route(Some("/dioxus")), None);
+        assert_eq!(return_to_route(Some("/dioxus/nowhere/at/all")), None);
+        assert_eq!(return_to_route(Some("/dioxus//evil.example")), None);
     }
 }

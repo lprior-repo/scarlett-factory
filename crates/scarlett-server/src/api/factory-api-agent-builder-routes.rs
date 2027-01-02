@@ -1,8 +1,20 @@
-use axum::{Router, routing::any};
+use axum::{Router, middleware::from_fn, routing::any};
 
 use super::*;
 
 pub(super) fn router() -> Router<Original> {
+    let scoped = Router::new()
+        .route(
+            "/api/editor/builder/models/available",
+            any(factory_scarlett_api_builder::handle),
+        )
+        .route(
+            "/api/editor/builder/registries/{registry_id}/install",
+            any(factory_scarlett_api_builder::handle),
+        )
+        .route_layer(from_fn(
+            parity::mastra::stored_scope::StoredScope::resolve,
+        ));
     Router::new()
         .route(
             "/api/agent-builder",
@@ -41,6 +53,30 @@ pub(super) fn router() -> Router<Original> {
             any(factory_scarlett_api_builder::handle),
         )
         .route(
+            "/api/agent-builder/{action_id}/start-async",
+            any(factory_scarlett_api_builder::handle),
+        )
+        .route(
+            "/api/agent-builder/{action_id}/resume-async",
+            any(factory_scarlett_api_builder::handle),
+        )
+        .route(
+            "/api/agent-builder/{action_id}/resume-no-wait",
+            any(factory_scarlett_api_builder::handle),
+        )
+        .route(
+            "/api/agent-builder/{action_id}/resume-stream",
+            any(factory_scarlett_api_builder::handle),
+        )
+        .route(
+            "/api/agent-builder/{action_id}/stream-legacy",
+            any(factory_scarlett_api_builder::handle),
+        )
+        .route(
+            "/api/agent-builder/{action_id}/observe-stream-legacy",
+            any(factory_scarlett_api_builder::handle),
+        )
+        .route(
             "/api/agent-builder/{action_id}/runs/{run_id}/cancel",
             any(factory_scarlett_api_builder::handle),
         )
@@ -54,10 +90,6 @@ pub(super) fn router() -> Router<Original> {
         )
         .route(
             "/api/editor/workflow-builder/stream",
-            any(factory_scarlett_api_builder::handle),
-        )
-        .route(
-            "/api/editor/builder/models/available",
             any(factory_scarlett_api_builder::handle),
         )
         .route(
@@ -80,8 +112,5 @@ pub(super) fn router() -> Router<Original> {
             "/api/editor/builder/registries/{registry_id}/preview",
             any(factory_scarlett_api_builder::handle),
         )
-        .route(
-            "/api/editor/builder/registries/{registry_id}/install",
-            any(factory_scarlett_api_builder::handle),
-        )
+        .merge(scoped)
 }

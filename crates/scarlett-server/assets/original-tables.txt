@@ -2,6 +2,7 @@ audit_events
 channel_account_links
 custom_providers
 controller_pending_invocations
+controller_thread_category_grants
 factory_attention_receipts
 factory_board_definition_versions
 factory_board_item_tombstones
@@ -49,6 +50,16 @@ scarlett_datasets
 scarlett_experiment_results
 scarlett_experiments
 scarlett_favorites
+scarlett_knowledge_activity
+scarlett_knowledge_changes
+scarlett_knowledge_instances
+scarlett_knowledge_links
+scarlett_knowledge_notes
+scarlett_knowledge_pages
+scarlett_knowledge_pins
+scarlett_knowledge_scope_declarations
+scarlett_knowledge_sequence_items
+scarlett_knowledge_sequences
 scarlett_mcp_client_versions
 scarlett_mcp_clients
 scarlett_mcp_server_versions

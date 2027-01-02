@@ -11,7 +11,7 @@ use super::{
 };
 use crate::units::{
     factory_session_model_policy as model_context,
-    factory_session_reads::guarded_session_resource_with_live, hono_decode_component,
+    factory_session_reads::guarded_session_resource_for_request, hono_decode_component,
 };
 
 use super::permissions_read::{current_thread, view};
@@ -55,6 +55,7 @@ pub(super) async fn handle(
     query: Option<&str>,
     body: Body,
     headers: &HeaderMap,
+    scope: Option<&crate::units::parity::ProjectScope>,
 ) -> Response {
     let controller_id = hono_decode_component(controller_id);
     let session_id = hono_decode_component(session_id);
@@ -78,11 +79,12 @@ pub(super) async fn handle(
     let integrations = storage.integrations;
     let live_resource = registry.resource_for(&session_id).await;
     let hydrate = live_resource.is_none();
-    let resource = match guarded_session_resource_with_live(
+    let resource = match guarded_session_resource_for_request(
         &storage.pool,
         &session_id,
         integrations,
         live_resource.as_deref(),
+        scope,
     )
     .await
     {
@@ -96,6 +98,7 @@ pub(super) async fn handle(
         &session_id,
         &resource,
         live_thread.as_deref(),
+        scope,
     )
     .await
     {
@@ -121,7 +124,30 @@ pub(super) async fn handle(
     )
     .await
     {
-        Ok(()) => native_json(StatusCode::OK, json!({"ok": true}), headers),
+        Ok(()) => {
+            if kind == "category"
+                && parsed.as_ref().and_then(|body| body["policy"].as_str()) != Some("allow")
+                && let Some(category) = parsed.as_ref().and_then(|body| body["category"].as_str())
+            {
+                let hub = registry
+                    .session_hub_in(storage, &session_id, scope)
+                    .await
+                    .ok()
+                    .flatten();
+                if let Err(error) = super::turn::tool_grants::revoke_live(
+                    &storage.pool,
+                    hub.as_deref(),
+                    &resource,
+                    &thread,
+                    category,
+                )
+                .await
+                {
+                    return storage_error(error, kind, headers);
+                }
+            }
+            native_json(StatusCode::OK, json!({"ok": true}), headers)
+        }
         Err(WriteError::Policy(denial)) => policy_denied(denial, headers),
         Err(WriteError::Storage(error)) => storage_error(error, kind, headers),
     }
@@ -253,6 +279,99 @@ fn validation_error(issues: Vec<Value>) -> Value {
     json!({"error": "Invalid request body", "issues": issues})
 }
 
+pub(super) async fn revoke_grant(
+    storage: &ProjectReads,
+    registry: &Registry,
+    controller_id: &str,
+    session_id: &str,
+    category: &str,
+    headers: &HeaderMap,
+    scope: Option<&crate::units::parity::ProjectScope>,
+) -> Response {
+    if !CATEGORIES.contains(&category) {
+        return native_json(
+            StatusCode::BAD_REQUEST,
+            json!({"error":"Invalid path parameters","issues":[{"field":"category","message":format!("Invalid option: expected one of {}", enum_options(&CATEGORIES))}]}),
+            headers,
+        );
+    }
+    let controller_id = hono_decode_component(controller_id);
+    let session_id = hono_decode_component(session_id);
+    if controller_id != "code" {
+        return native_json(
+            StatusCode::NOT_FOUND,
+            controller_not_found(&controller_id),
+            headers,
+        );
+    }
+    let live_resource = registry.resource_for(&session_id).await;
+    let resource = match guarded_session_resource_for_request(
+        &storage.pool,
+        &session_id,
+        storage.integrations,
+        live_resource.as_deref(),
+        scope,
+    )
+    .await
+    {
+        Ok(Some(resource)) if !resource.is_empty() => resource,
+        Ok(_) => return session_not_found(headers),
+        Err(error) => return storage_error(error, "revoke", headers),
+    };
+    let live_thread = registry.thread_for(&session_id).await;
+    let thread = match current_thread(
+        &storage.pool,
+        &session_id,
+        &resource,
+        live_thread.as_deref(),
+        scope,
+    )
+    .await
+    {
+        Ok(Some(thread)) => thread,
+        Ok(None) => {
+            return native_json(StatusCode::OK, json!({"ok":true,"revoked":false}), headers);
+        }
+        Err(error) => return storage_error(error, "revoke", headers),
+    };
+    match model_context::check_authority(
+        &storage.pool,
+        LOCAL,
+        model_context::Address {
+            session: &session_id,
+            resource: &resource,
+            thread: &thread,
+        },
+        storage.integrations,
+    )
+    .await
+    {
+        Ok(Ok(())) => {}
+        Ok(Err(denial)) => return policy_denied(denial, headers),
+        Err(error) => return storage_error(error, "revoke", headers),
+    }
+    let hub = match registry.session_hub_in(storage, &session_id, scope).await {
+        Ok(hub) => hub,
+        Err(error) => return storage_error(error, "revoke", headers),
+    };
+    match super::turn::tool_grants::revoke_live(
+        &storage.pool,
+        hub.as_deref(),
+        &resource,
+        &thread,
+        category,
+    )
+    .await
+    {
+        Ok(revoked) => native_json(
+            StatusCode::OK,
+            json!({"ok":true,"revoked":revoked}),
+            headers,
+        ),
+        Err(error) => storage_error(error, "revoke", headers),
+    }
+}
+
 fn session_not_found(headers: &HeaderMap) -> Response {
     native_json(
         StatusCode::NOT_FOUND,
@@ -326,6 +445,9 @@ fn merged_rules(
     body: Option<&Value>,
 ) -> Value {
     let mut rules = view(stored, in_factory_project);
+    if let Some(rules) = rules.as_object_mut() {
+        rules.remove("grants");
+    }
     if let Some(field) = body
         .and_then(|body| {
             body.get(if kind == "tool" {
@@ -360,10 +482,10 @@ fn policy_denied(denial: model_context::PolicyDenial, headers: &HeaderMap) -> Re
 
 fn storage_error(error: impl std::fmt::Display, kind: &str, headers: &HeaderMap) -> Response {
     tracing::error!(%error, "controller permission write failed");
-    let message = if kind == "tool" {
-        "error setting controller tool permission"
-    } else {
-        "error setting controller category permission"
+    let message = match kind {
+        "tool" => "error setting controller tool permission",
+        "revoke" => "error revoking controller category grant",
+        _ => "error setting controller category permission",
     };
     native_json(
         StatusCode::INTERNAL_SERVER_ERROR,

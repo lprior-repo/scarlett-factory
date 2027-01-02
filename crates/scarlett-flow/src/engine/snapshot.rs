@@ -184,7 +184,7 @@ impl State {
         let Some((digest, body)) = rest.split_at_checked(DIGEST_BYTES) else {
             return Err(SnapshotError::Header);
         };
-        if &Sha256::digest(signed)[..] != checksum {
+        if Sha256::digest(signed).as_slice() != checksum {
             return Err(SnapshotError::Checksum);
         }
         let admitted_digest = graph.digest();
@@ -236,7 +236,8 @@ impl State {
         if self.slots.len() != graph.nodes.len()
             || self.held.len() != graph.scopes.len()
             || self.scope_demand.len() != graph.scopes.len()
-            || self.max_executions as usize > MAX_EXECUTIONS
+            || usize::try_from(self.max_executions)
+                .is_ok_and(|executions| executions > MAX_EXECUTIONS)
             || self.log_count > MAX_LOG_RECORDS
             || self.log_bytes > MAX_LOG_BYTES
             || self.log_bytes < self.log_count
@@ -282,7 +283,10 @@ impl State {
                 continue;
             }
             open += 1;
-            by_node[node_id] += 1;
+            let Some(count) = by_node.get_mut(node_id) else {
+                return false;
+            };
+            *count += 1;
             let Some(demand) = by_scope.get_mut(node.scope.as_usize()) else {
                 return false;
             };
@@ -314,10 +318,12 @@ impl State {
 
     fn firing_shape_ok(&self, firing: &Firing, node: &Node, index: usize) -> bool {
         firing.id.as_usize() == index + 1
-            && firing.generation as usize <= MAX_LOG_RECORDS
-            && self.slots[firing.node.as_usize()]
-                .fired
-                .contains(&firing.generation)
+            && usize::try_from(firing.generation)
+                .is_ok_and(|generation| generation <= MAX_LOG_RECORDS)
+            && self
+                .slots
+                .get(firing.node.as_usize())
+                .is_some_and(|slot| slot.fired.contains(&firing.generation))
             && firing.attempt != 0
             && firing.attempt <= node.retry.attempts
             && !(firing.stage == Stage::Admitting && firing.killed)
@@ -380,10 +386,13 @@ impl State {
 
     fn valid_proposals(&self, firing: &Firing) -> bool {
         let graph = self.live.graph();
-        let groups = self
-            .issued_groups
-            .get(&firing.id)
-            .map_or(&graph.nodes[firing.node.as_usize()].groups, |issued| issued);
+        let groups = match self.issued_groups.get(&firing.id) {
+            Some(issued) => issued,
+            None => match graph.nodes.get(firing.node.as_usize()) {
+                Some(node) => &node.groups,
+                None => return false,
+            },
+        };
         if !firing.groups.is_empty() && firing.groups.len() != groups.len() {
             return false;
         }
@@ -405,13 +414,19 @@ impl State {
         let Some(group) = groups.get(index) else {
             return false;
         };
-        if proposal.group as usize != index {
+        let Ok(group_index) = usize::try_from(proposal.group) else {
+            return false;
+        };
+        if group_index != index {
             return false;
         }
         let Some(tier_index) = proposal.tier else {
             return proposal.candidates.is_empty();
         };
-        let Some(tier) = group.tiers.get(tier_index as usize) else {
+        let Ok(tier_index) = usize::try_from(tier_index) else {
+            return false;
+        };
+        let Some(tier) = group.tiers.get(tier_index) else {
             return false;
         };
         let Some(first) = proposal.candidates.first() else {
@@ -450,7 +465,10 @@ impl State {
     }
 
     fn slot_ok(&self, index: usize, slot: &super::state::Slot, base_nodes: usize) -> bool {
-        let id = NodeId::new(index as u32);
+        let Ok(raw) = u32::try_from(index) else {
+            return false;
+        };
+        let id = NodeId::new(raw);
         slot.fired.bounded()
             && (index >= base_nodes) == (slot.band.is_some() || slot.added_by.is_some())
             && slot
@@ -509,7 +527,7 @@ impl State {
         if band.items.len() != copies
             || band.active.len() != copies
             || band.closed.len() != copies
-            || band.limit != fan.max_parallel as usize
+            || usize::try_from(fan.max_parallel).is_ok_and(|limit| band.limit != limit)
             || band.fail_fast != fan.fail_fast
             || band.active_count > band.limit
             || band.active_count != band.active.iter().filter(|flag| **flag).count()
@@ -552,7 +570,9 @@ impl State {
         if *id <= band.parent
             || slot.band != Some(index)
             || slot.copy != copy
-            || std::mem::replace(&mut seen[id.as_usize()], true)
+            || seen
+                .get_mut(id.as_usize())
+                .is_none_or(|flag| std::mem::replace(flag, true))
         {
             return false;
         }
@@ -611,7 +631,7 @@ impl State {
         edge: &Option<crate::graph::EdgeId>,
     ) -> bool {
         self.firing(*firing).is_some_and(|source| {
-            (*group as usize) < graph.edges.len()
+            usize::try_from(*group).is_ok_and(|group| group < graph.edges.len())
                 && edge.is_none_or(|id| {
                     graph
                         .edges
@@ -628,7 +648,7 @@ impl State {
         copies: &Vec<Vec<NodeId>>,
         items: &Rc<serde_json::Value>,
     ) -> bool {
-        *generation as usize <= MAX_LOG_RECORDS
+        usize::try_from(*generation).is_ok_and(|generation| generation <= MAX_LOG_RECORDS)
             && items
                 .as_array()
                 .is_some_and(|values| values.len() == copies.len())
@@ -639,7 +659,10 @@ impl State {
     }
 
     fn valid_token(&self, to: NodeId, token: &Token) -> bool {
-        if to.as_usize() >= self.slots.len() || token.generation as usize > MAX_LOG_RECORDS {
+        if to.as_usize() >= self.slots.len()
+            || usize::try_from(token.generation)
+                .is_ok_and(|generation| generation > MAX_LOG_RECORDS)
+        {
             return false;
         }
         if token.from.get() == 0 {
@@ -665,11 +688,16 @@ impl State {
             };
             if firing.outcome.is_none()
                 || !matches!(firing.stage, Stage::Done | Stage::Routing)
-                || std::mem::replace(&mut seen[id.as_usize() - 1], true)
+                || seen
+                    .get_mut(id.as_usize().saturating_sub(1))
+                    .is_none_or(|flag| std::mem::replace(flag, true))
             {
                 return false;
             }
-            last[firing.node.as_usize()] = Some(*id);
+            let Some(last_final) = last.get_mut(firing.node.as_usize()) else {
+                return false;
+            };
+            *last_final = Some(*id);
         }
         if self
             .firings
@@ -694,7 +722,9 @@ impl State {
 }
 
 fn fill_slot_result(firings: &[Firing], slot: &mut super::state::Slot, id: FiringId) -> bool {
-    let firing = &firings[id.as_usize() - 1];
+    let Some(firing) = firings.get(id.as_usize().saturating_sub(1)) else {
+        return false;
+    };
     let Some(outcome) = &firing.outcome else {
         return false;
     };

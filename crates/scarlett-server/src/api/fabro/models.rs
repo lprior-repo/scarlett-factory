@@ -69,6 +69,7 @@ pub struct Caller {
     pub org_id: String,
     pub user_id: String,
     pub project_id: String,
+    pub scope: super::super::parity::ProjectScope,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -102,6 +103,8 @@ pub struct ProviderEntry {
     pub adapter: String,
     pub base_url: String,
     pub api_key_url: Option<String>,
+    /// Registry `apiKeyHeader`; defaults to `Authorization` (Bearer) when absent.
+    pub api_key_header: Option<String>,
     pub priority: i32,
     pub aliases: Vec<String>,
     pub default_model: Option<String>,
@@ -1533,6 +1536,7 @@ mod tests {
 
     fn caller(org: &str) -> Caller {
         Caller {
+            scope: super::super::parity::ProjectScope::new(org, uuid::Uuid::nil()),
             org_id: org.to_owned(),
             user_id: format!("user-{org}"),
             project_id: format!("project-{org}"),
@@ -1571,6 +1575,7 @@ mod tests {
             adapter: "http".to_owned(),
             base_url: "https://provider.invalid/v1".to_owned(),
             api_key_url: None,
+            api_key_header: None,
             priority: 10,
             aliases: vec![format!("{id}-alias")],
             default_model: models.first().map(|model| model.id.clone()),

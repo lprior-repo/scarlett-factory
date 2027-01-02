@@ -11,6 +11,8 @@ mod tests;
 
 const STATEMENT_TIMEOUT: &str = "SET LOCAL statement_timeout = '4s'";
 
+use super::factory_js_text::json_type as received;
+use super::observability_scope::ObservabilityScope;
 use super::observability_signal_delete::Kind;
 const SCORE_FIELDS: &[&str] = &[
     "scoreId",
@@ -192,16 +194,16 @@ struct Signal {
 pub(super) async fn handle(
     pool: &PgPool,
     body: Option<Value>,
-    local: bool,
+    scope: Option<&ObservabilityScope>,
     kind: Kind,
     replacement: Option<&str>,
 ) -> Result<(StatusCode, Value), String> {
-    if !local {
+    let Some(scope) = scope else {
         return Ok((
             StatusCode::NOT_IMPLEMENTED,
             json!({"error":"Observability storage domain is not available"}),
         ));
-    }
+    };
     let Some(body) = body else {
         return Ok(root_issue("undefined"));
     };
@@ -233,22 +235,23 @@ pub(super) async fn handle(
             ));
         }
     };
-    let parsed = match validate_signal(kind, record, replacement) {
+    let parsed = match validate_signal(scope, kind, record, replacement) {
         Ok(signal) => signal,
         Err(response) => return Ok(response),
     };
     let signal = if context_mode == "resolve" {
-        match context::resolve(pool, parsed).await? {
+        match context::resolve(pool, scope, parsed).await? {
             Ok(signal) => signal,
             Err(response) => return Ok(response),
         }
     } else {
         parsed
     };
-    persist(pool, signal, replacement.is_some()).await
+    persist(pool, scope, signal, replacement.is_some()).await
 }
 
 fn validate_signal(
+    scope: &ObservabilityScope,
     kind: Kind,
     source: &Map<String, Value>,
     replacement: Option<&str>,
@@ -260,7 +263,16 @@ fn validate_signal(
         Some(value) => return Err(field_issue(id_field, &invalid_type("string", value))),
     };
     let id = if let Some(path_id) = replacement {
-        if supplied_id.as_deref() != Some(path_id) || path_id.trim().is_empty() {
+        let Some(body_id) = supplied_id.as_deref() else {
+            return Err(field_issue(
+                id_field,
+                &format!(
+                    "Invalid input: expected string, received {}",
+                    received(source.get(id_field))
+                ),
+            ));
+        };
+        if body_id != path_id || path_id.trim().is_empty() {
             return Err((
                 StatusCode::BAD_REQUEST,
                 json!({"error":"URL and body feedbackId must match"}),
@@ -292,12 +304,6 @@ fn validate_signal(
             ));
         }
     };
-    if replacement.is_some() && source.get("feedbackId").is_none() {
-        return Err((
-            StatusCode::BAD_REQUEST,
-            json!({"error":"URL and body feedbackId must match"}),
-        ));
-    }
     let timestamp = match source.get("timestamp") {
         Some(Value::String(value)) => parse_timestamp(value)
             .ok_or_else(|| field_issue("timestamp", "Invalid ISO datetime"))?,
@@ -432,9 +438,12 @@ fn validate_signal(
     );
     payload.insert(
         "organizationId".to_owned(),
-        Value::String("local".to_owned()),
+        Value::String(scope.organization_id().to_owned()),
     );
-    payload.insert("userId".to_owned(), Value::String("local".to_owned()));
+    payload.insert(
+        "userId".to_owned(),
+        Value::String(scope.user_id().to_owned()),
+    );
     payload.insert("resourceId".to_owned(), Value::Null);
     if kind == Kind::Feedback {
         payload
@@ -460,6 +469,7 @@ fn validate_signal(
 
 async fn persist(
     pool: &PgPool,
+    scope: &ObservabilityScope,
     signal: Signal,
     replacement: bool,
 ) -> Result<(StatusCode, Value), String> {
@@ -469,9 +479,9 @@ async fn persist(
         .await
         .map_err(db_error)?;
     lock_identity(&mut tx, signal.kind, &signal.id).await?;
-    let mut existing = load_existing(&mut tx, signal.kind, &signal.id).await?;
-    if existing.is_none() && !write_payload(&mut tx, &signal).await? {
-        existing = load_existing(&mut tx, signal.kind, &signal.id).await?;
+    let mut existing = load_existing(&mut tx, scope, signal.kind, &signal.id).await?;
+    if existing.is_none() && !write_payload(&mut tx, scope, &signal).await? {
+        existing = load_existing(&mut tx, scope, signal.kind, &signal.id).await?;
         if existing.is_none() {
             let operation = match (signal.kind, replacement) {
                 (Kind::Score, _) => "score",
@@ -485,27 +495,16 @@ async fn persist(
     }
     let response = match (signal.kind, replacement, existing) {
         (Kind::Score, _, Some(existing)) => {
-            if !local_record(&existing.payload)
-                || !scope_matches(&existing.payload, &signal.payload)
-            {
+            if !existing.owned || !same_resource(&existing.payload, &signal.payload) {
                 tx.rollback().await.map_err(db_error)?;
                 return Ok(not_found("Score"));
-            }
-            if !same_millisecond(existing.timestamp, signal.timestamp) {
-                tx.rollback().await.map_err(db_error)?;
-                return Ok((
-                    StatusCode::CONFLICT,
-                    json!({"error":"Score already exists with a different timestamp"}),
-                ));
             }
             replace_payload(&mut tx, &signal).await?;
             score_response(&signal)
         }
         (Kind::Score, _, None) => score_response(&signal),
         (Kind::Feedback, false, Some(existing)) => {
-            if !local_record(&existing.payload)
-                || !scope_matches(&existing.payload, &signal.payload)
-            {
+            if !existing.owned || !same_resource(&existing.payload, &signal.payload) {
                 tx.rollback().await.map_err(db_error)?;
                 return Ok(not_found("Feedback"));
             }
@@ -537,6 +536,7 @@ async fn persist(
 struct Existing {
     payload: Value,
     timestamp: DateTime<Utc>,
+    owned: bool,
 }
 
 async fn lock_identity(
@@ -555,31 +555,39 @@ async fn lock_identity(
 
 async fn load_existing(
     tx: &mut Transaction<'_, Postgres>,
+    scope: &ObservabilityScope,
     kind: Kind,
     id: &str,
 ) -> Result<Option<Existing>, String> {
-    sqlx::query_as::<_, (Value, DateTime<Utc>)>(
-        "SELECT payload, timestamp FROM scarlett_observability_events WHERE kind=$1 AND id=$2 FOR UPDATE",
-    )
+    sqlx::query_as::<_, (Value, DateTime<Utc>, bool)>(&format!(
+        "SELECT payload, timestamp, COALESCE({}, false) FROM scarlett_observability_events WHERE kind=$1 AND id=$2 FOR UPDATE",
+        scope.event_predicate("")
+    ))
     .bind(kind.name())
     .bind(id)
     .fetch_optional(&mut **tx)
     .await
-    .map(|row| row.map(|(payload, timestamp)| Existing { payload, timestamp }))
+    .map(|row| row.map(|(payload, timestamp, owned)| Existing {
+            payload,
+            timestamp,
+            owned,
+        }))
     .map_err(db_error)
 }
 
 async fn write_payload(
     tx: &mut Transaction<'_, Postgres>,
+    scope: &ObservabilityScope,
     signal: &Signal,
 ) -> Result<bool, String> {
     let result = sqlx::query(
-        "INSERT INTO scarlett_observability_events (kind,id,payload,timestamp) VALUES ($1,$2,$3,$4) ON CONFLICT (kind,id) DO NOTHING",
+        "INSERT INTO scarlett_observability_events (kind,id,payload,timestamp,project_id) VALUES ($1,$2,$3,$4,$5) ON CONFLICT (kind,id) DO NOTHING",
     )
     .bind(signal.kind.name())
     .bind(&signal.id)
     .bind(&signal.payload)
     .bind(signal.timestamp)
+    .bind(scope.project_id())
     .execute(&mut **tx)
     .await
     .map_err(db_error)?;
@@ -611,7 +619,7 @@ fn replacement_identity_error(
     existing: &Existing,
     requested: &Signal,
 ) -> Option<(StatusCode, Value)> {
-    if !local_record(&existing.payload) || !scope_matches(&existing.payload, &requested.payload) {
+    if !existing.owned || !same_resource(&existing.payload, &requested.payload) {
         return Some(not_found("Feedback"));
     }
     if existing.payload.get("traceId").and_then(Value::as_str) != Some(requested.trace_id.as_str())
@@ -625,33 +633,9 @@ fn replacement_identity_error(
     None
 }
 
-fn scope_matches(existing: &Value, requested: &Value) -> bool {
-    ["organizationId", "userId"].into_iter().all(|field| {
-        let current = existing
-            .get(field)
-            .and_then(Value::as_str)
-            .filter(|value| !value.is_empty());
-        let next = requested
-            .get(field)
-            .and_then(Value::as_str)
-            .filter(|value| !value.is_empty());
-        current == next
-            || matches!(
-                (current, next),
-                (None, Some("local")) | (Some("local"), None)
-            )
-    }) && existing.get("resourceId").and_then(Value::as_str)
+fn same_resource(existing: &Value, requested: &Value) -> bool {
+    existing.get("resourceId").and_then(Value::as_str)
         == requested.get("resourceId").and_then(Value::as_str)
-}
-
-fn local_record(payload: &Value) -> bool {
-    ["organizationId", "userId"]
-        .into_iter()
-        .all(|field| match payload.get(field) {
-            None | Some(Value::Null) => true,
-            Some(Value::String(value)) => value == "local",
-            Some(_) => false,
-        })
 }
 
 fn score_response(signal: &Signal) -> (StatusCode, Value) {

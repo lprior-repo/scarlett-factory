@@ -7,6 +7,7 @@ use serde_json::{Map, Value, json};
 use sqlx::{PgPool, Row};
 
 use super::factory_scarlett_api_stored_agents::{invalid_body, read_body};
+use super::parity::mastra::stored_scope::{StoredAction, StoredResource, StoredScope};
 use super::{ProjectReads, local_mutation_request, native_json};
 
 pub(super) async fn ensure_schema(pool: &PgPool) -> Result<(), sqlx::Error> {
@@ -17,66 +18,86 @@ pub(super) async fn ensure_schema(pool: &PgPool) -> Result<(), sqlx::Error> {
         "CREATE TABLE IF NOT EXISTS scarlett_workspace_versions (id TEXT PRIMARY KEY NOT NULL,\"workspaceId\" TEXT NOT NULL,\"versionNumber\" INTEGER NOT NULL,name TEXT NOT NULL,description TEXT,filesystem JSONB,sandbox JSONB,mounts JSONB,search JSONB,skills JSONB,tools JSONB,\"autoSync\" BOOLEAN,\"operationTimeout\" NUMERIC,\"changedFields\" JSONB,\"changeMessage\" TEXT,\"createdAt\" TIMESTAMP NOT NULL,\"createdAtZ\" TIMESTAMPTZ DEFAULT NOW())",
         "CREATE TABLE IF NOT EXISTS scarlett_skills (id TEXT PRIMARY KEY NOT NULL,status TEXT NOT NULL,\"activeVersionId\" TEXT,\"authorId\" TEXT,visibility TEXT,\"favoriteCount\" INTEGER DEFAULT 0,\"createdAt\" TIMESTAMP NOT NULL,\"updatedAt\" TIMESTAMP NOT NULL,\"createdAtZ\" TIMESTAMPTZ DEFAULT NOW(),\"updatedAtZ\" TIMESTAMPTZ DEFAULT NOW())",
         "CREATE TABLE IF NOT EXISTS scarlett_skill_versions (id TEXT PRIMARY KEY NOT NULL,\"skillId\" TEXT NOT NULL,\"versionNumber\" INTEGER NOT NULL,name TEXT NOT NULL,description TEXT NOT NULL,instructions TEXT NOT NULL,license TEXT,compatibility JSONB,source JSONB,\"references\" JSONB,scripts JSONB,assets JSONB,files JSONB,metadata JSONB,tree JSONB,\"changedFields\" JSONB,\"changeMessage\" TEXT,\"createdAt\" TIMESTAMP NOT NULL,\"createdAtZ\" TIMESTAMPTZ DEFAULT NOW())",
-        "CREATE TABLE IF NOT EXISTS scarlett_workflow_definitions (id TEXT PRIMARY KEY NOT NULL,description TEXT,metadata JSONB,\"inputSchema\" JSONB NOT NULL,\"outputSchema\" JSONB NOT NULL,\"stateSchema\" JSONB,\"requestContextSchema\" JSONB,graph JSONB NOT NULL,schedule JSONB,status TEXT NOT NULL,source TEXT NOT NULL,\"authorId\" TEXT,\"createdAt\" TIMESTAMP NOT NULL,\"updatedAt\" TIMESTAMP NOT NULL,\"createdAtZ\" TIMESTAMPTZ DEFAULT NOW(),\"updatedAtZ\" TIMESTAMPTZ DEFAULT NOW())",
+        "CREATE TABLE IF NOT EXISTS scarlett_workflow_definitions (id TEXT NOT NULL,description TEXT,metadata JSONB,\"inputSchema\" JSONB NOT NULL,\"outputSchema\" JSONB NOT NULL,\"stateSchema\" JSONB,\"requestContextSchema\" JSONB,graph JSONB NOT NULL,schedule JSONB,status TEXT NOT NULL,source TEXT NOT NULL,\"authorId\" TEXT,\"createdAt\" TIMESTAMP NOT NULL,\"updatedAt\" TIMESTAMP NOT NULL,\"createdAtZ\" TIMESTAMPTZ DEFAULT NOW(),\"updatedAtZ\" TIMESTAMPTZ DEFAULT NOW(),org_id TEXT,project_id UUID)",
         "CREATE TABLE IF NOT EXISTS scarlett_skill_blobs (hash TEXT PRIMARY KEY NOT NULL,content TEXT NOT NULL,size INTEGER NOT NULL,\"mimeType\" TEXT,\"createdAt\" TIMESTAMP NOT NULL)",
     ] {
         sqlx::query(ddl).execute(pool).await?;
     }
-    Ok(())
+    sqlx::raw_sql(include_str!(
+        "../../../../../migrations/0474-stored-workflow-scope.sql"
+    ))
+    .execute(pool)
+    .await?;
+    super::factory_scarlett_api_stored_agents::scope_schema(pool).await
 }
 
 pub(super) async fn toggle_favorite(
     pool: &PgPool,
-    user_id: &str,
-    entity_type: &str,
+    scope: &StoredScope,
+    resource: StoredResource,
     entity_id: &str,
     favorited: bool,
 ) -> Result<Value, sqlx::Error> {
-    let entity_table = match entity_type {
-        "agent" => "scarlett_agents",
-        "skill" => "scarlett_skills",
-        _ => {
+    let (entity_type, table) = match resource {
+        StoredResource::Agents => ("agent", "scarlett_agents"),
+        StoredResource::Skills => ("skill", "scarlett_skills"),
+        StoredResource::Workspaces => {
             return Err(sqlx::Error::Protocol(
                 "unsupported favorite entity type".to_owned(),
             ));
         }
     };
     let mut transaction = pool.begin().await?;
-    let exists = sqlx::query(&format!("SELECT id FROM {entity_table} WHERE id=$1 AND (\"authorId\"=$2 OR \"authorId\" IS NULL OR visibility='public') FOR UPDATE"))
-        .bind(entity_id).bind(user_id)
-        .fetch_optional(&mut *transaction)
-        .await?;
-    if exists.is_none() {
+    let (owner, public) = sqlx::query_as::<_, (Option<String>, bool)>(&format!(
+        r#"SELECT "authorId",(visibility='public' AND ($4 OR status='published')) IS TRUE
+           FROM {table} WHERE id=$1 AND org_id=$2 AND project_id=$3::uuid FOR UPDATE"#
+    ))
+    .bind(entity_id)
+    .bind(scope.org_id())
+    .bind(scope.project_key())
+    .bind(resource != StoredResource::Agents)
+    .fetch_optional(&mut *transaction)
+    .await?
+    .ok_or(sqlx::Error::RowNotFound)?;
+    if !scope.allows(
+        resource,
+        StoredAction::Read,
+        entity_id,
+        owner.as_deref(),
+        public,
+    ) {
         return Err(sqlx::Error::RowNotFound);
     }
-    let changed = if favorited {
-        sqlx::query("INSERT INTO scarlett_favorites (\"userId\",\"entityType\",\"entityId\",\"createdAt\") VALUES ($1,$2,$3,now()) ON CONFLICT (\"userId\",\"entityType\",\"entityId\") DO NOTHING")
-            .bind(user_id)
-            .bind(entity_type)
-            .bind(entity_id)
-            .execute(&mut *transaction)
-            .await?
-            .rows_affected() > 0
+    let statement = if favorited {
+        r#"INSERT INTO scarlett_favorites ("userId","entityType","entityId","createdAt",org_id,project_id)
+           VALUES ($1,$2,$3,now(),$4,$5::uuid) ON CONFLICT DO NOTHING"#
     } else {
-        sqlx::query("DELETE FROM scarlett_favorites WHERE \"userId\"=$1 AND \"entityType\"=$2 AND \"entityId\"=$3")
-            .bind(user_id)
-            .bind(entity_type)
-            .bind(entity_id)
-            .execute(&mut *transaction)
-            .await?
-            .rows_affected() > 0
+        r#"DELETE FROM scarlett_favorites WHERE "userId"=$1 AND "entityType"=$2 AND "entityId"=$3
+           AND org_id=$4 AND project_id=$5::uuid"#
     };
-    let count = sqlx::query_scalar::<_, i32>("SELECT COUNT(*)::integer FROM scarlett_favorites WHERE \"entityType\"=$1 AND \"entityId\"=$2")
+    let changed = sqlx::query(statement)
+        .bind(scope.user_id())
         .bind(entity_type)
         .bind(entity_id)
-        .fetch_one(&mut *transaction)
-        .await?;
-    sqlx::query(&format!("UPDATE {entity_table} SET \"favoriteCount\"=$2,\"updatedAt\"=CASE WHEN $3 THEN now() ELSE \"updatedAt\" END WHERE id=$1"))
-        .bind(entity_id)
-        .bind(count)
-        .bind(changed)
+        .bind(scope.org_id())
+        .bind(scope.project_key())
         .execute(&mut *transaction)
-        .await?;
+        .await?
+        .rows_affected()
+        > 0;
+    let count: i32 = sqlx::query_scalar(&format!(
+        r#"UPDATE {table} SET "updatedAt"=CASE WHEN $5 THEN now() ELSE "updatedAt" END,
+           "favoriteCount"=(SELECT COUNT(*)::integer FROM scarlett_favorites WHERE "entityType"=$4
+               AND "entityId"=$1 AND org_id=$2 AND project_id=$3::uuid)
+           WHERE id=$1 AND org_id=$2 AND project_id=$3::uuid RETURNING "favoriteCount""#
+    ))
+    .bind(entity_id)
+    .bind(scope.org_id())
+    .bind(scope.project_key())
+    .bind(entity_type)
+    .bind(changed)
+    .fetch_one(&mut *transaction)
+    .await?;
     transaction.commit().await?;
     Ok(json!({"favorited":favorited,"favoriteCount":count}))
 }
@@ -264,9 +285,16 @@ fn pagination(uri: &axum::http::Uri) -> (i64, i64) {
     pagination_with_default(uri, 100)
 }
 
-async fn get_record(pool: &PgPool, sql: &str, id: &str) -> Result<Option<Value>, sqlx::Error> {
+async fn get_scoped_record(
+    pool: &PgPool,
+    sql: &str,
+    id: &str,
+    scope: &StoredScope,
+) -> Result<Option<Value>, sqlx::Error> {
     sqlx::query(sql)
         .bind(id)
+        .bind(scope.org_id())
+        .bind(scope.project_key())
         .fetch_optional(pool)
         .await
         .map(|row| row.map(|row| value(&row, "record")))
@@ -300,11 +328,9 @@ fn response_version(version: Value, optional: &[&str]) -> Value {
     response_version_fields(version, optional, None)
 }
 
-#[path = "factory-stored-mcp.rs"]
-mod clients;
 #[path = "factory-stored-skills.rs"]
 mod skill_store;
-pub(super) use skill_store::import_registry_skill;
+pub(super) use skill_store::{import_registry_skill, import_skills_sh};
 #[path = "factory-stored-workspaces.rs"]
 mod spaces;
 
@@ -314,16 +340,26 @@ pub(super) use workflow_write::{save_workflow_definition, save_workflow_definiti
 
 pub(super) async fn delete_workflow_definition(
     pool: &PgPool,
+    scope: &StoredScope,
     id: &str,
 ) -> Result<bool, sqlx::Error> {
-    let result = sqlx::query("DELETE FROM scarlett_workflow_definitions WHERE id=$1")
-        .bind(id)
-        .execute(pool)
-        .await?;
+    let result = sqlx::query(
+        "DELETE FROM scarlett_workflow_definitions WHERE id=$1 AND org_id=$2 AND project_id=$3::uuid",
+    )
+    .bind(id)
+    .bind(scope.org_id())
+    .bind(scope.project_key())
+    .execute(pool)
+    .await?;
     Ok(result.rows_affected() > 0)
 }
 
-async fn workflows(pool: &PgPool, request: Request, headers: &HeaderMap) -> Response {
+async fn workflows(
+    pool: &PgPool,
+    scope: &StoredScope,
+    request: Request,
+    headers: &HeaderMap,
+) -> Response {
     let path = request.uri().path().to_owned();
     let method = request.method().clone();
     let tail = path.strip_prefix("/api/stored/workflows").unwrap_or("");
@@ -333,8 +369,8 @@ async fn workflows(pool: &PgPool, request: Request, headers: &HeaderMap) -> Resp
                 let status = query(request.uri(), "status").unwrap_or_else(|| "active".to_owned());
                 let author_id = query(request.uri(), "authorId");
                 let author_filter_present = author_id.is_some();
-                let rows = match sqlx::query("SELECT to_jsonb(w) AS record FROM scarlett_workflow_definitions w WHERE w.status=$1 AND (NOT $2::boolean OR w.\"authorId\"=$3) ORDER BY w.\"updatedAt\" DESC")
-                    .bind(&status).bind(author_filter_present).bind(author_id.as_deref()).fetch_all(pool).await {
+                let rows = match sqlx::query("SELECT to_jsonb(w) AS record FROM scarlett_workflow_definitions w WHERE w.status=$1 AND w.org_id=$4 AND w.project_id=$5::uuid AND (NOT $2::boolean OR w.\"authorId\"=$3) ORDER BY w.\"updatedAt\" DESC")
+                    .bind(&status).bind(author_filter_present).bind(author_id.as_deref()).bind(scope.org_id()).bind(scope.project_key()).fetch_all(pool).await {
                     Ok(rows) => rows,
                     Err(_) => return err(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error", headers),
                 };
@@ -342,7 +378,10 @@ async fn workflows(pool: &PgPool, request: Request, headers: &HeaderMap) -> Resp
                     .into_iter()
                     .map(|row| {
                         let mut record = value(&row, "record");
-                        strip(&mut record, &["createdAtZ", "updatedAtZ"]);
+                        strip(
+                            &mut record,
+                            &["createdAtZ", "updatedAtZ", "org_id", "project_id"],
+                        );
                         strip_nulls(
                             &mut record,
                             &[
@@ -369,7 +408,7 @@ async fn workflows(pool: &PgPool, request: Request, headers: &HeaderMap) -> Resp
                     Ok(_) => return invalid_body(headers),
                     Err(response) => return response,
                 };
-                let (status, body) = save_workflow_definition(pool, &config).await;
+                let (status, body) = save_workflow_definition(pool, scope, &config).await;
                 native_json(status, body, headers)
             }
             _ => err(
@@ -384,15 +423,16 @@ async fn workflows(pool: &PgPool, request: Request, headers: &HeaderMap) -> Resp
         return err(StatusCode::NOT_FOUND, "Not Found", headers);
     }
     match method {
-        Method::GET => match get_record(
+        Method::GET => match get_scoped_record(
             pool,
-            "SELECT to_jsonb(w) AS record FROM scarlett_workflow_definitions w WHERE w.id=$1",
+            "SELECT to_jsonb(w) AS record FROM scarlett_workflow_definitions w WHERE w.id=$1 AND w.org_id=$2 AND w.project_id=$3::uuid",
             id,
+            scope,
         )
         .await
         {
             Ok(Some(mut value)) => {
-                strip(&mut value, &["createdAtZ", "updatedAtZ"]);
+                strip(&mut value, &["createdAtZ", "updatedAtZ", "org_id", "project_id"]);
                 strip_nulls(
                     &mut value,
                     &[
@@ -417,7 +457,7 @@ async fn workflows(pool: &PgPool, request: Request, headers: &HeaderMap) -> Resp
             ),
         },
         Method::DELETE => {
-            let deleted = match delete_workflow_definition(pool, id).await {
+            let deleted = match delete_workflow_definition(pool, scope, id).await {
                 Ok(deleted) => deleted,
                 Err(_) => {
                     return err(
@@ -454,7 +494,6 @@ pub(super) async fn handle(
 ) -> Response {
     let path = request.uri().path().to_owned();
     let prefix = [
-        "/api/stored/mcp-clients",
         "/api/stored/skills",
         "/api/stored/workflows",
         "/api/stored/workspaces",
@@ -476,12 +515,14 @@ pub(super) async fn handle(
             &headers,
         );
     }
-    if path.starts_with("/api/stored/mcp-clients") {
-        clients::mcp(&storage.pool, request, &headers).await
-    } else if path.starts_with("/api/stored/skills") {
+    if path.starts_with("/api/stored/skills") {
         skill_store::skills(&storage.pool, request, &headers).await
     } else if path.starts_with("/api/stored/workflows") {
-        workflows(&storage.pool, request, &headers).await
+        let scope = match StoredScope::resolve_for(&request, &storage.pool).await {
+            Ok(scope) => scope,
+            Err(response) => return response,
+        };
+        workflows(&storage.pool, &scope, request, &headers).await
     } else {
         spaces::workspaces(&storage.pool, request, &headers).await
     }

@@ -17,15 +17,18 @@ const MAX_EVENTS: i32 = 65_536;
 const MAX_RUN_BYTES: usize = 16 * 1024 * 1024;
 const IDLE_LIMIT: Duration = Duration::from_secs(300);
 
-pub(super) struct Journal {
+pub(crate) struct Journal {
     pool: PgPool,
     run_id: String,
     owner: String,
     agent_id: String,
     index: i32,
     bytes: usize,
+    /// Counts the resumes, so a holder that was replaced cannot append to or close the run.
+    epoch: i32,
     closed: bool,
     truncated: bool,
+    lease: Option<super::factory_scarlett_api_agent_subscribe::lease::HeldLease>,
 }
 
 /// The claim on a run id, taken at the last moment before the run's first model call. Work that
@@ -104,7 +107,54 @@ impl AppendPlan {
 }
 
 impl Journal {
-    pub(super) async fn open(
+    pub(crate) async fn open(
+        resume: bool,
+        pool: &PgPool,
+        agent_id: &str,
+        run_id: &str,
+        owner: &str,
+        scope: Option<(&str, &str)>,
+        headers: &HeaderMap,
+    ) -> Result<Self, Response> {
+        let lease = match scope {
+            Some((resource, thread)) => {
+                match super::factory_scarlett_api_agent_subscribe::lease::acquire(
+                    pool, agent_id, Some(resource), thread, run_id,
+                )
+                .await
+                {
+                    Ok(lease) => Some(super::factory_scarlett_api_agent_subscribe::lease::HeldLease::track(lease, None)),
+                    Err(super::factory_scarlett_api_agent_subscribe::lease::LeaseError::Conflict) => {
+                        return Err(native_json(
+                            StatusCode::CONFLICT,
+                            json!({"error":"Thread already has an active run"}),
+                            headers,
+                        ));
+                    }
+                    Err(super::factory_scarlett_api_agent_subscribe::lease::LeaseError::Database) => {
+                        return Err(native_json(
+                            StatusCode::INTERNAL_SERVER_ERROR,
+                            json!({"error":"Could not acquire thread lease"}),
+                            headers,
+                        ));
+                    }
+                }
+            }
+            None => None,
+        };
+        match Self::open_snapshot(resume, pool, agent_id, run_id, owner, scope, headers).await {
+            Ok(mut journal) => {
+                journal.lease = lease;
+                Ok(journal)
+            }
+            Err(response) => {
+                drop(lease);
+                Err(response)
+            }
+        }
+    }
+
+    async fn open_snapshot(
         resume: bool,
         pool: &PgPool,
         agent_id: &str,
@@ -115,16 +165,16 @@ impl Journal {
     ) -> Result<Self, Response> {
         let (resource, thread) = scope.unzip();
         if resume {
-            let row = sqlx::query_as::<_,(i32,i64,bool)>(r#"UPDATE public.scarlett_workflow_snapshot SET snapshot=snapshot || '{"status":"running"}'::jsonb,"updatedAt"=now(),"updatedAtZ"=now()
+            let row = sqlx::query_as::<_,(i32,i64,bool,i32)>(r#"UPDATE public.scarlett_workflow_snapshot SET snapshot=snapshot || jsonb_build_object('status','running','epoch',COALESCE((snapshot->>'epoch')::int,0)+1),"updatedAt"=now(),"updatedAtZ"=now()
                 WHERE workflow_name=$1 AND run_id=$2 AND snapshot->>'owner'=$3 AND snapshot->>'agentId'=$4
                 AND snapshot->>'status'='suspended' AND COALESCE(snapshot->>'replayTruncated'='true',false)=false
                 AND (snapshot->>'count')::int BETWEEN 0 AND 65536
                 AND COALESCE((snapshot->>'bytes')::bigint,0) BETWEEN 0 AND 16777216
                 AND "resourceId" IS NOT DISTINCT FROM $5 AND snapshot->>'threadId' IS NOT DISTINCT FROM $6
-                RETURNING (snapshot->>'count')::int, (snapshot->>'bytes')::bigint, COALESCE(snapshot->>'replayTruncated'='true',false)"#)
+                RETURNING (snapshot->>'count')::int, (snapshot->>'bytes')::bigint, COALESCE(snapshot->>'replayTruncated'='true',false), (snapshot->>'epoch')::int"#)
                 .bind(WORKFLOW).bind(run_id).bind(owner).bind(agent_id).bind(resource).bind(thread).fetch_optional(pool).await;
             return match row {
-                Ok(Some((index, bytes, truncated)))
+                Ok(Some((index, bytes, truncated, epoch)))
                     if (0..=MAX_EVENTS).contains(&index)
                         && (0..=MAX_RUN_BYTES as i64).contains(&bytes) =>
                 {
@@ -135,8 +185,10 @@ impl Journal {
                         agent_id: agent_id.to_owned(),
                         index,
                         bytes: bytes as usize,
+                        epoch,
                         closed: truncated,
                         truncated,
+                        lease: None,
                     })
                 }
                 Ok(Some(_)) => Err(native_json(
@@ -179,8 +231,10 @@ impl Journal {
                 agent_id: agent_id.to_owned(),
                 index: 0,
                 bytes: 0,
+                epoch: 0,
                 closed: false,
                 truncated: false,
+                lease: None,
             }),
             Ok(_) => Err(already_exists(headers)),
             Err(error) => {
@@ -226,6 +280,7 @@ impl Journal {
     /// Frees the id of a run that failed before any event or model call. When that fails too, the
     /// run is closed like any other dropped one and its id stays used.
     pub(super) async fn release(mut self) {
+        drop(self.lease.take());
         let released = sqlx::query(
             "DELETE FROM public.scarlett_workflow_snapshot \
              WHERE workflow_name=$1 AND run_id=$2 AND snapshot->>'owner'=$3 \
@@ -410,16 +465,20 @@ impl Journal {
                 "Agent event journal append plan is stale".to_owned(),
             ));
         }
+        if let Some(lease) = &self.lease {
+            super::factory_scarlett_api_agent_subscribe::lease::renew_in(tx, &lease.lease).await?;
+        }
         let inserted: Option<i32> = sqlx::query_scalar(r#"WITH advanced AS (
             UPDATE public.scarlett_workflow_snapshot SET
                 snapshot=snapshot || jsonb_build_object('count',$6::int,'status',$7::text,'bytes',$9::bigint)
                     || CASE WHEN $10::boolean THEN '{"replayTruncated":true}'::jsonb ELSE '{}'::jsonb END,
                 "updatedAt"=now(),"updatedAtZ"=now()
             WHERE workflow_name=$1 AND run_id=$2 AND snapshot->>'owner'=$4 AND snapshot->>'agentId'=$5
-              AND snapshot->>'status'='running' AND (snapshot->>'count')::int=$3 RETURNING run_id
+              AND snapshot->>'status'='running' AND (snapshot->>'count')::int=$3
+              AND COALESCE((snapshot->>'epoch')::int,0)=$11 RETURNING run_id
         ), appended AS (
             INSERT INTO public.scarlett_workflow_run_entries (workflow_name,run_id,seq,kind,payload)
-            SELECT $1,advanced.run_id,$3 + part.ord::int - 1,'agent-event',part.event
+            SELECT $1,advanced.run_id,$3 + part.ord::int - 1,'agent-event',part.event || jsonb_build_object('journaledAt', floor(extract(epoch from now()) * 1000)::bigint)
             FROM advanced CROSS JOIN jsonb_array_elements($8::jsonb) WITH ORDINALITY AS part(event,ord)
         ) SELECT $6::int FROM advanced"#)
             .bind(WORKFLOW)
@@ -432,6 +491,7 @@ impl Journal {
             .bind(sqlx::types::Json(&plan.events))
             .bind(plan.next_bytes as i64)
             .bind(plan.truncated)
+            .bind(self.epoch)
             .fetch_optional(&mut **tx)
             .await?;
         if inserted.is_none() {
@@ -459,7 +519,7 @@ impl Journal {
         Ok(())
     }
 
-    pub(super) async fn append(
+    pub(crate) async fn append(
         &mut self,
         chunk: &mut String,
         status: &str,
@@ -507,28 +567,36 @@ async fn close_run(
     run_id: &str,
     owner: &str,
     agent_id: &str,
+    epoch: i32,
     status: &str,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(r#"UPDATE public.scarlett_workflow_snapshot SET snapshot=jsonb_set(snapshot,'{status}',to_jsonb($5::text)),
-        "updatedAt"=now(),"updatedAtZ"=now() WHERE workflow_name=$1 AND run_id=$2 AND snapshot->>'owner'=$3 AND snapshot->>'agentId'=$4 AND snapshot->>'status'='running'"#)
-        .bind(WORKFLOW).bind(run_id).bind(owner).bind(agent_id).bind(status).execute(pool).await?;
+        "updatedAt"=now(),"updatedAtZ"=now() WHERE workflow_name=$1 AND run_id=$2 AND snapshot->>'owner'=$3 AND snapshot->>'agentId'=$4 AND snapshot->>'status'='running'
+        AND COALESCE((snapshot->>'epoch')::int,0)=$6"#)
+        .bind(WORKFLOW).bind(run_id).bind(owner).bind(agent_id).bind(status).bind(epoch).execute(pool).await?;
     Ok(())
 }
 
 impl Drop for Journal {
     fn drop(&mut self) {
-        if self.closed {
+        let lease = self.lease.take();
+        if self.closed && lease.is_none() {
             return;
         }
         let pool = self.pool.clone();
         let run_id = std::mem::take(&mut self.run_id);
         let owner = self.owner.clone();
         let agent_id = self.agent_id.clone();
+        let epoch = self.epoch;
+        let closed = self.closed;
         if let Ok(runtime) = tokio::runtime::Handle::try_current() {
             runtime.spawn(async move {
-                if let Err(error) = close_run(&pool, &run_id, &owner, &agent_id, "aborted").await {
+                if !closed
+                    && let Err(error) = close_run(&pool, &run_id, &owner, &agent_id, epoch, "aborted").await
+                {
                     tracing::warn!(%error,"Could not close dropped stream journal");
                 }
+                drop(lease);
             });
         }
     }
@@ -555,21 +623,32 @@ struct Cursor {
     run_id: String,
     owner: String,
     agent_id: String,
-    offset: i32,
+    offset: f64,
+    unnumbered_seq: Option<i32>,
     idle: Instant,
     truncation_reported: bool,
+    closed: bool,
 }
 
 impl Cursor {
     async fn next(&mut self) -> Result<Option<String>, sqlx::Error> {
         loop {
+            if self.closed {
+                return Ok(None);
+            }
             let row: Option<(String, i32, bool, Value)> = sqlx::query_as(
                 r#"SELECT (snapshot::jsonb)->>'status',((snapshot::jsonb)->>'count')::int,
                 COALESCE((snapshot::jsonb)->>'replayTruncated'='true',false),
-                COALESCE((SELECT jsonb_agg(page.payload ORDER BY page.seq) FROM (
-                    SELECT seq,payload FROM public.scarlett_workflow_run_entries
-                    WHERE workflow_name=$1 AND run_id=$2 AND seq >= $5 AND kind='agent-event'
-                    ORDER BY seq LIMIT 64) page),'[]'::jsonb)
+                COALESCE((SELECT jsonb_agg(jsonb_build_object('seq',page.seq,'event',page.payload) ORDER BY page.ordering,page.position,page.unnumbered_position) FROM (
+                    SELECT seq,payload,0 AS ordering,(payload->>'index')::float8 AS position,0 AS unnumbered_position
+                    FROM public.scarlett_workflow_run_entries
+                    WHERE workflow_name=$1 AND run_id=$2 AND kind='agent-event'
+                      AND payload->>'index' IS NOT NULL AND (payload->>'index')::float8 >= $5::float8
+                    UNION ALL
+                    SELECT seq,payload,1,NULL::float8,seq FROM public.scarlett_workflow_run_entries
+                    WHERE workflow_name=$1 AND run_id=$2 AND kind='agent-event'
+                      AND payload->>'index' IS NULL AND ($6::int IS NULL OR seq > $6::int)
+                    ORDER BY ordering,position,unnumbered_position LIMIT 64) page),'[]'::jsonb)
                 FROM public.scarlett_workflow_snapshot WHERE workflow_name=$1 AND run_id=$2
                     AND (snapshot::jsonb)->>'owner'=$3 AND (snapshot::jsonb)->>'agentId'=$4"#,
             )
@@ -578,24 +657,45 @@ impl Cursor {
             .bind(&self.owner)
             .bind(&self.agent_id)
             .bind(self.offset)
+            .bind(self.unnumbered_seq)
             .fetch_optional(&self.pool)
             .await?;
             let Some((status, count, truncated, events)) = row else {
                 return Err(sqlx::Error::RowNotFound);
             };
             if let Some(events) = events.as_array().filter(|events| !events.is_empty()) {
+                let terminal = events.iter().position(|row| {
+                    matches!(
+                        row["event"].get("type").and_then(Value::as_str),
+                        Some("finish" | "error" | "abort")
+                    )
+                });
+                let events = terminal.map_or(events.as_slice(), |index| &events[..=index]);
                 let mut output = String::new();
-                for event in events {
-                    encode(&mut output, event);
+                self.offset = events
+                    .iter()
+                    .filter_map(|row| row["event"].get("index")?.as_f64())
+                    .max_by(f64::total_cmp)
+                    .map_or(self.offset, |index| index + 1.0);
+                self.unnumbered_seq = events
+                    .iter()
+                    .filter(|row| row["event"].get("index").is_none())
+                    .filter_map(|row| row["seq"].as_i64())
+                    .max()
+                    .and_then(|seq| i32::try_from(seq).ok())
+                    .or(self.unnumbered_seq);
+                self.closed = terminal.is_some();
+                for row in events {
+                    let mut event = row["event"].clone();
+                    if let Some(object) = event.as_object_mut() {
+                        object.remove("journaledAt");
+                    }
+                    encode(&mut output, &event);
                 }
-                self.offset = i32::try_from(events.len())
-                    .ok()
-                    .and_then(|n| self.offset.checked_add(n))
-                    .ok_or_else(|| sqlx::Error::Protocol("event offset overflow".into()))?;
                 self.idle = Instant::now() + IDLE_LIMIT;
                 return Ok(Some(output));
             }
-            if truncated && self.offset >= count && !self.truncation_reported {
+            if truncated && self.offset >= f64::from(count) && !self.truncation_reported {
                 self.truncation_reported = true;
                 let event = json!({"type":"error","runId":self.run_id,"from":"AGENT","payload":{"error":"Agent event journal limit exceeded"}});
                 let mut output = String::new();
@@ -605,7 +705,7 @@ impl Cursor {
             if status != "running" || Instant::now() >= self.idle {
                 return Ok(None);
             }
-            if self.offset < count {
+            if self.offset < f64::from(count) {
                 return Err(sqlx::Error::RowNotFound);
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
@@ -618,7 +718,7 @@ pub(super) fn observe(
     run_id: String,
     owner: &str,
     agent_id: &str,
-    offset: i32,
+    offset: f64,
     headers: &HeaderMap,
 ) -> Response {
     let cursor = Cursor {
@@ -627,8 +727,10 @@ pub(super) fn observe(
         owner: owner.to_owned(),
         agent_id: agent_id.to_owned(),
         offset,
+        unnumbered_seq: None,
         idle: Instant::now() + IDLE_LIMIT,
         truncation_reported: false,
+        closed: false,
     };
     let chunks = stream::try_unfold(cursor, |mut cursor| async move {
         let chunk = cursor.next().await.map_err(|error| {

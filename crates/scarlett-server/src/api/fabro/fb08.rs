@@ -1,6 +1,22 @@
 use axum::Router;
+use sqlx::PgPool;
+use std::sync::Arc;
 
-use crate::units::parity::{Operation, router_for};
+use crate::units::parity::{Operation, State};
+use crate::units::{fabro_sandboxes, fabro_sandboxes_production};
+
+pub(crate) fn production_router<S>(pool: PgPool) -> Router<S>
+where
+    S: Clone + Send + Sync + 'static,
+{
+    let ports = fabro_sandboxes_production::DatabasePorts::new(pool);
+    let state = Arc::new(fabro_sandboxes::SandboxPorts {
+        runs: Arc::new(ports.clone()),
+        providers: Arc::new(ports.clone()),
+        inventory: Arc::new(ports),
+    });
+    Router::new().nest("/api/v1", fabro_sandboxes::routes(state))
+}
 
 pub(crate) const OPERATIONS: &[Operation] = &[
     Operation {
@@ -9,7 +25,7 @@ pub(crate) const OPERATIONS: &[Operation] = &[
         method: "POST",
         path: "/api/v1/runs/{id}/preview",
         slice: "FB08",
-        state: crate::units::parity::State::Typed501,
+        state: crate::units::parity::State::ExistingSurface,
         public: false,
         body_limit: 4718592,
     },
@@ -19,7 +35,7 @@ pub(crate) const OPERATIONS: &[Operation] = &[
         method: "POST",
         path: "/api/v1/runs/{id}/ssh",
         slice: "FB08",
-        state: crate::units::parity::State::Typed501,
+        state: crate::units::parity::State::ExistingSurface,
         public: false,
         body_limit: 4718592,
     },
@@ -29,7 +45,7 @@ pub(crate) const OPERATIONS: &[Operation] = &[
         method: "GET",
         path: "/api/v1/sandboxes",
         slice: "FB08",
-        state: crate::units::parity::State::Typed501,
+        state: crate::units::parity::State::ExistingSurface,
         public: false,
         body_limit: 4718592,
     },
@@ -39,7 +55,7 @@ pub(crate) const OPERATIONS: &[Operation] = &[
         method: "GET",
         path: "/api/v1/sandboxes/{id}",
         slice: "FB08",
-        state: crate::units::parity::State::Typed501,
+        state: crate::units::parity::State::ExistingSurface,
         public: false,
         body_limit: 4718592,
     },
@@ -49,7 +65,7 @@ pub(crate) const OPERATIONS: &[Operation] = &[
         method: "GET",
         path: "/api/v1/runs/{id}/sandbox",
         slice: "FB08",
-        state: crate::units::parity::State::Typed501,
+        state: crate::units::parity::State::ExistingSurface,
         public: false,
         body_limit: 4718592,
     },
@@ -59,7 +75,7 @@ pub(crate) const OPERATIONS: &[Operation] = &[
         method: "GET",
         path: "/api/v1/runs/{id}/sandbox/services",
         slice: "FB08",
-        state: crate::units::parity::State::Typed501,
+        state: crate::units::parity::State::ExistingSurface,
         public: false,
         body_limit: 4718592,
     },
@@ -69,7 +85,7 @@ pub(crate) const OPERATIONS: &[Operation] = &[
         method: "POST",
         path: "/api/v1/runs/{id}/sandbox/vnc",
         slice: "FB08",
-        state: crate::units::parity::State::Typed501,
+        state: crate::units::parity::State::ExistingSurface,
         public: false,
         body_limit: 4718592,
     },
@@ -79,7 +95,7 @@ pub(crate) const OPERATIONS: &[Operation] = &[
         method: "GET",
         path: "/api/v1/runs/{id}/sandbox/files",
         slice: "FB08",
-        state: crate::units::parity::State::Typed501,
+        state: crate::units::parity::State::ExistingSurface,
         public: false,
         body_limit: 4718592,
     },
@@ -89,7 +105,7 @@ pub(crate) const OPERATIONS: &[Operation] = &[
         method: "GET",
         path: "/api/v1/runs/{id}/sandbox/file",
         slice: "FB08",
-        state: crate::units::parity::State::Typed501,
+        state: crate::units::parity::State::ExistingSurface,
         public: false,
         body_limit: 4718592,
     },
@@ -99,46 +115,24 @@ pub(crate) const OPERATIONS: &[Operation] = &[
         method: "PUT",
         path: "/api/v1/runs/{id}/sandbox/file",
         slice: "FB08",
-        state: crate::units::parity::State::Typed501,
+        state: crate::units::parity::State::ExistingSurface,
         public: false,
         body_limit: 4718592,
     },
 ];
 
-pub(crate) fn router() -> Router {
-    router_for(OPERATIONS)
-}
-
 #[cfg(test)]
 mod tests {
-    use axum::{
-        body::Body,
-        http::{Request, StatusCode},
-    };
-    use tower::ServiceExt;
+    use super::OPERATIONS;
+    use crate::units::parity::State;
 
-    use super::{OPERATIONS, router};
-    use crate::units::parity::sample_path;
-
-    #[tokio::test]
-    async fn every_fb08_operation_reaches_its_typed_slice() -> Result<(), Box<dyn std::error::Error>>
-    {
+    #[test]
+    fn every_fb08_operation_is_an_existing_surface() {
         assert_eq!(OPERATIONS.len(), 10);
-        let app = router();
-        for operation in OPERATIONS {
-            let request = Request::builder()
-                .method(operation.method)
-                .uri(sample_path(operation.path))
-                .body(Body::empty())?;
-            let response = app.clone().oneshot(request).await?;
-            assert_eq!(
-                response.status(),
-                StatusCode::NOT_IMPLEMENTED,
-                "{} {}",
-                operation.method,
-                operation.path
-            );
-        }
-        Ok(())
+        assert!(
+            OPERATIONS
+                .iter()
+                .all(|operation| operation.state == State::ExistingSurface)
+        );
     }
 }

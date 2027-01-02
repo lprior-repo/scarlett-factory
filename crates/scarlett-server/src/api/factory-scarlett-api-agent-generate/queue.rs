@@ -12,7 +12,9 @@ use super::super::{
         self as runs, ThreadRunError, ThreadRunGuard, ThreadWorkAdmission,
     },
     factory_stored_judge_runtime::StoredJudgeConfig,
+    parity::mastra::stored_scope::StoredScope,
 };
+use super::super::parity::ProjectScope;
 use super::{ProjectReads, ToolPolicy, memory, native_json};
 
 #[path = "signal_route.rs"]
@@ -25,6 +27,7 @@ const TURN_LIMIT: Duration = Duration::from_secs(180);
 pub(super) struct Generation {
     pub storage: ProjectReads,
     pub browser: Option<std::sync::Arc<crate::units::browser::Runtime>>,
+    pub browser_scope: Option<StoredScope>,
     pub auth: RequestAuth,
     pub judge: StoredJudgeConfig,
     #[cfg(test)]
@@ -38,12 +41,15 @@ pub(super) struct Generation {
     pub run_id: String,
     pub is_stream: bool,
     pub resume: Option<super::approval::Cursor>,
+    pub scope: Option<ProjectScope>,
 }
 
 pub(super) struct Pending {
     routing: Routing,
     target: QueueTarget,
     signal: Value,
+    defer: bool,
+    expose_signal: bool,
 }
 
 pub(super) fn decode(
@@ -53,12 +59,25 @@ pub(super) fn decode(
     input: Value,
     headers: &HeaderMap,
 ) -> Result<(Value, Option<Pending>), Response> {
-    if action != "signals" {
+    if !matches!(
+        action,
+        "signals" | "send-message" | "queue-message" | "queue-signal"
+    ) {
         return Ok((input, None));
     }
-    let mut queued = factory_agent_queue_input::parse(Some(input), true)
-        .map_err(|(status, body)| native_json(status, body, headers))?;
-    let routing = signal_route::resolve(storage, agent, &mut queued, headers)?;
+    let is_signal = matches!(action, "signals" | "queue-signal");
+    let defer = matches!(action, "queue-message" | "queue-signal");
+    let parsed = if defer {
+        factory_agent_queue_input::parse_queue(Some(input), is_signal)
+    } else {
+        factory_agent_queue_input::parse(Some(input), is_signal)
+    };
+    let mut queued = parsed.map_err(|(status, body)| native_json(status, body, headers))?;
+    let routing = if defer {
+        Routing::Wake
+    } else {
+        signal_route::resolve(storage, agent, &mut queued, headers)?
+    };
     let (target, input, signal) = queued.into_execution();
     Ok((
         input,
@@ -66,6 +85,8 @@ pub(super) fn decode(
             target,
             signal,
             routing,
+            defer,
+            expose_signal: is_signal,
         }),
     ))
 }
@@ -117,7 +138,11 @@ struct Destination {
     expected: Option<String>,
 }
 
-fn destination(job: &Generation, target: QueueTarget) -> Result<Destination, Response> {
+fn destination(
+    job: &Generation,
+    target: QueueTarget,
+    defer: bool,
+) -> Result<Destination, Response> {
     match target {
         QueueTarget::Thread {
             resource_id,
@@ -147,7 +172,7 @@ fn destination(job: &Generation, target: QueueTarget) -> Result<Destination, Res
             Ok(Destination {
                 resource,
                 thread: active.thread_id,
-                expected: Some(run_id),
+                expected: if defer { None } else { Some(run_id) },
             })
         }
     }
@@ -157,6 +182,7 @@ pub(super) struct Scheduled {
     admission: ThreadWorkAdmission,
     receipt: oneshot::Sender<Response>,
     signal: Value,
+    expose_signal: bool,
 }
 
 impl Scheduled {
@@ -168,11 +194,11 @@ impl Scheduled {
         let headers = headers.clone();
         let run_id = run_id.to_owned();
         async move {
-            let reply = native_json(
-                StatusCode::OK,
-                json!({"accepted":true, "runId":run_id, "signal":self.signal}),
-                &headers,
-            );
+            let mut body = json!({"accepted":true, "runId":run_id});
+            if self.expose_signal {
+                body["signal"] = self.signal.clone();
+            }
+            let reply = native_json(StatusCode::OK, body, &headers);
             self.receipt
                 .send(reply)
                 .map_err(|_| rejected(ThreadRunError::ReservationCanceled, &headers))?;
@@ -218,7 +244,7 @@ async fn check_owner(
 
 pub(super) async fn submit(mut job: Generation, pending: Pending) -> Response {
     let headers = &job.headers;
-    let target = match destination(&job, pending.target) {
+    let target = match destination(&job, pending.target, pending.defer) {
         Ok(target) => target,
         Err(response) => return response,
     };
@@ -236,7 +262,14 @@ pub(super) async fn submit(mut job: Generation, pending: Pending) -> Response {
         return super::invalid_request(headers, "signal.id", "Expected a nonempty signal ID");
     };
     if !matches!(pending.routing, Routing::Wake) {
-        return signal_route::route(&job, &target, pending.routing, pending.signal).await;
+        return signal_route::route(
+            &job,
+            &target,
+            pending.routing,
+            pending.signal,
+            pending.expose_signal,
+        )
+        .await;
     }
     let Ok(permit) = WORK.try_acquire() else {
         return rejected(ThreadRunError::QueueFull, headers);
@@ -255,7 +288,8 @@ pub(super) async fn submit(mut job: Generation, pending: Pending) -> Response {
         Ok(admission) => admission,
         Err(error) => return rejected(error, headers),
     };
-    if matches!(pending.routing, Routing::Wake)
+    if !pending.defer
+        && matches!(pending.routing, Routing::Wake)
         && matches!(&admission, ThreadWorkAdmission::Deferred(_))
     {
         return native_json(
@@ -279,6 +313,7 @@ pub(super) async fn submit(mut job: Generation, pending: Pending) -> Response {
         admission,
         receipt,
         signal: pending.signal,
+        expose_signal: pending.expose_signal,
     };
     let response_headers = headers.clone();
     let execution = tokio::spawn(async move {

@@ -27,6 +27,7 @@ pub(super) struct SteerRequest<'a> {
     pub(super) follow_up: bool,
     pub(super) raw_body: Option<&'a [u8]>,
     pub(super) headers: &'a HeaderMap,
+    pub(super) scope: Option<&'a crate::units::parity::ProjectScope>,
 }
 
 pub(super) async fn handle(
@@ -41,6 +42,7 @@ pub(super) async fn handle(
         follow_up,
         raw_body,
         headers,
+        scope,
     } = request;
     let operation = if follow_up {
         "error queuing controller follow-up"
@@ -106,6 +108,14 @@ pub(super) async fn handle(
             headers,
         );
     };
+    if !follow_up
+        && let Err(mut response) =
+            super::abort::interrupt_current_in(registry, storage, &session_id, Some(runtime), scope)
+                .await
+    {
+        *response.headers_mut() = headers.clone();
+        return response;
+    }
     fields.retain(|name, _| matches!(name.as_str(), "message" | "requestContext" | "files"));
     let message = FollowUp {
         signal: Value::Object(fields),
@@ -118,6 +128,7 @@ pub(super) async fn handle(
         &session_id,
         message,
         (operation, headers),
+        scope,
     ))
     .await
 }

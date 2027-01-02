@@ -1,5 +1,5 @@
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Child, Command};
 
 use crate::cluster::{self, Cluster, Spec, Storage, lab_port, require_tool};
 use crate::error::{BenchError, Result};
@@ -34,17 +34,32 @@ fn build(profile: &str) -> Result<()> {
     let status = Command::new(cargo)
         .current_dir(workspace_root())
         .args(["build", "--locked", "-j", "4", "--profile", profile])
-        .args(["-p", "scarlett-latency", "-p", "scarlett-server", "--bin", "scarlett-latency", "--bin", "dev"])
+        .args([
+            "-p",
+            "scarlett-latency",
+            "-p",
+            "scarlett-server",
+            "--bin",
+            "scarlett-latency",
+            "--bin",
+            "dev",
+        ])
         .status()?;
     if status.success() {
         Ok(())
     } else {
-        Err(BenchError::Prerequisite(format!("cargo build --profile {profile} failed")))
+        Err(BenchError::Prerequisite(format!(
+            "cargo build --profile {profile} failed"
+        )))
     }
 }
 
 fn check_profile(profile: &str) -> Result<()> {
-    if PROFILES.contains(&profile) { Ok(()) } else { Err(usage("--profile must be release, production or both")) }
+    if PROFILES.contains(&profile) {
+        Ok(())
+    } else {
+        Err(usage("--profile must be release, production or both"))
+    }
 }
 
 struct Bench {
@@ -54,13 +69,20 @@ struct Bench {
 }
 
 fn parse_bench(args: &[String]) -> Result<Bench> {
-    let (storage, flags) = args.split_first().ok_or_else(|| usage("bench needs tmpfs or disk"))?;
+    let (storage, flags) = args
+        .split_first()
+        .ok_or_else(|| usage("bench needs tmpfs or disk"))?;
     let storage = Storage::parse(storage)?;
-    let mut profiles = PROFILES.iter().map(|name| String::from(*name)).collect::<Vec<_>>();
+    let mut profiles = PROFILES
+        .iter()
+        .map(|name| String::from(*name))
+        .collect::<Vec<_>>();
     let mut forward = Vec::new();
     let mut flags = flags.iter();
     while let Some(flag) = flags.next() {
-        let value = flags.next().ok_or_else(|| BenchError::Usage(format!("{flag} needs a value")))?;
+        let value = flags
+            .next()
+            .ok_or_else(|| BenchError::Usage(format!("{flag} needs a value")))?;
         match (flag.as_str(), value.as_str()) {
             ("--profile", "both") => {}
             ("--profile", single) => {
@@ -73,11 +95,29 @@ fn parse_bench(args: &[String]) -> Result<Bench> {
             _ => forward.extend([String::from(flag.as_str()), String::from(value.as_str())]),
         }
     }
-    Ok(Bench { storage, profiles, forward })
+    Ok(Bench {
+        storage,
+        profiles,
+        forward,
+    })
 }
 
 fn exit_code(status: std::process::ExitStatus) -> u8 {
-    status.code().map_or(2, |code| u8::try_from(code).map_or(2, |byte| byte))
+    status
+        .code()
+        .map_or(2, |code| u8::try_from(code).map_or(2, |byte| byte))
+}
+
+fn wait_registered(child: &mut Child) -> Result<std::process::ExitStatus> {
+    let pid = child.id();
+    cluster::register_pid(pid);
+    let waited = child.wait();
+    if waited.is_err() {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    cluster::unregister_pid(pid);
+    waited.map_err(Into::into)
 }
 
 fn measure_command(binary: &Path, profile: &str, storage: Storage, cluster: &Cluster) -> Command {
@@ -90,7 +130,11 @@ fn measure_command(binary: &Path, profile: &str, storage: Storage, cluster: &Clu
         .arg(cluster.work())
         .arg("--server-bin")
         .arg(dir.join("dev"))
-        .env("DATABASE_URL", cluster.url());
+        .arg("--database-url")
+        .arg(cluster.url())
+        .env(cluster::IDENTITY_ENV, cluster.identity())
+        .env(cluster::URL_ENV, cluster.url())
+        .env_remove("DATABASE_URL");
     command
 }
 
@@ -100,14 +144,23 @@ pub fn bench(args: &[String]) -> Result<u8> {
     let mut worst = 0_u8;
     for profile in &bench.profiles {
         build(profile)?;
-        let spec = Spec { storage: bench.storage, port, target_dir: target_dir()?, perf_out: None };
+        let spec = Spec {
+            storage: bench.storage,
+            port,
+            target_dir: target_dir()?,
+            perf_out: None,
+        };
         let cluster = Cluster::start(&spec, false)?;
-        eprintln!("profile={profile} storage={} filesystem={} fsync=on synchronous_commit=on full_page_writes=on", bench.storage.label(), cluster.filesystem()?);
+        eprintln!(
+            "profile={profile} storage={} device={} fsync=on synchronous_commit=on full_page_writes=on",
+            bench.storage.label(),
+            cluster.device()?
+        );
         let binary = target_dir()?.join(profile).join("scarlett-latency");
-        let mut child = measure_command(&binary, profile, bench.storage, &cluster).args(&bench.forward).spawn()?;
-        cluster::register_pid(child.id());
-        let status = child.wait()?;
-        cluster::unregister_pid(child.id());
+        let mut child = measure_command(&binary, profile, bench.storage, &cluster)
+            .args(&bench.forward)
+            .spawn()?;
+        let status = wait_registered(&mut child)?;
         worst = worst.max(exit_code(status));
     }
     Ok(worst)
@@ -132,7 +185,9 @@ fn parse_profile(args: &[String]) -> Result<Profile> {
     };
     let mut flags = flags.iter();
     while let Some(flag) = flags.next() {
-        let value = flags.next().ok_or_else(|| BenchError::Usage(format!("{flag} needs a value")))?;
+        let value = flags
+            .next()
+            .ok_or_else(|| BenchError::Usage(format!("{flag} needs a value")))?;
         match flag.as_str() {
             "--profile" => {
                 check_profile(value)?;
@@ -152,7 +207,10 @@ fn write_query(cluster: &Cluster, sql: &str, path: &Path) -> Result<()> {
         .args(["-U", "scarlett", "-d", "postgres", "-c", sql])
         .output()?;
     if !output.status.success() {
-        return Err(BenchError::Engine(format!("psql failed: {}", String::from_utf8_lossy(&output.stderr))));
+        return Err(BenchError::Engine(format!(
+            "psql failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        )));
     }
     std::fs::write(path, output.stdout)?;
     Ok(())
@@ -165,7 +223,10 @@ fn write_perf_report(data: &Path, sort: &str, path: &Path) -> Result<()> {
         .args(["--no-children", "--sort", sort, "--stdio"])
         .output()?;
     if !output.status.success() {
-        return Err(BenchError::Engine(format!("perf report failed: {}", String::from_utf8_lossy(&output.stderr))));
+        return Err(BenchError::Engine(format!(
+            "perf report failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        )));
     }
     let text = String::from_utf8_lossy(&output.stdout);
     let head: Vec<&str> = text.lines().take(REPORT_LINES).collect();
@@ -180,31 +241,61 @@ pub fn profile(args: &[String]) -> Result<u8> {
     build(&request.profile)?;
     let root = match std::env::var_os("LATENCY_PROFILE_OUT") {
         Some(path) => PathBuf::from(path),
-        None => PathBuf::from("/tmp/latency-profile"),
+        None => crate::server::work_root()?.join("latency-profile"),
     };
-    let out = root
-        .join(format!("{}-{}-{}", request.profile, request.storage.label(), request.operation));
+    let out = root.join(format!(
+        "{}-{}-{}",
+        request.profile,
+        request.storage.label(),
+        request.operation
+    ));
     std::fs::create_dir_all(&out)?;
-    let spec = Spec { storage: request.storage, port, target_dir: target_dir()?, perf_out: Some(PathBuf::from(&out)) };
+    let spec = Spec {
+        storage: request.storage,
+        port,
+        target_dir: target_dir()?,
+        perf_out: Some(PathBuf::from(&out)),
+    };
     let mut cluster = Cluster::start(&spec, true)?;
     cluster.psql("CREATE EXTENSION pg_stat_statements")?;
-    let binary = target_dir()?.join(&request.profile).join("scarlett-latency");
+    let binary = target_dir()?
+        .join(&request.profile)
+        .join("scarlett-latency");
     let result = std::fs::File::create(out.join("result.txt"))?;
     let errors = std::fs::File::create(out.join("bench.err"))?;
     let mut inner = measure_command(&binary, &request.profile, request.storage, &cluster);
-    inner.args(["--only", &request.operation, "--scale-percent", &request.scale, "--limit-us", UNLIMITED_US]);
-    let mut child = under_perf(&inner, &out.join("bench.data")).stdout(result).stderr(errors).spawn()?;
-    cluster::register_pid(child.id());
-    let status = child.wait()?;
-    cluster::unregister_pid(child.id());
+    inner.args([
+        "--only",
+        &request.operation,
+        "--scale-percent",
+        &request.scale,
+        "--limit-us",
+        UNLIMITED_US,
+    ]);
+    let mut child = under_perf(&inner, &out.join("bench.data"))
+        .stdout(result)
+        .stderr(errors)
+        .spawn()?;
+    let status = wait_registered(&mut child)?;
     let code = exit_code(status);
     let later = (|| -> Result<()> {
         write_query(&cluster, STATEMENTS_SQL, &out.join("statements.txt"))?;
         write_query(&cluster, WAL_SQL, &out.join("wal.txt"))?;
-        std::fs::copy(cluster.work().join("postgres.log"), out.join("postgres.log"))?;
+        std::fs::copy(
+            cluster.work().join("postgres.log"),
+            out.join("postgres.log"),
+        )?;
         cluster.stop();
-        write_perf_report(&out.join("bench.data"), "dso,sym", &out.join("bench-report.txt"))?;
-        write_perf_report(&out.join("postgres.data"), "comm,dso,sym", &out.join("postgres-report.txt"))?;
+        write_perf_report(
+            &out.join("bench.data"),
+            "dso,sym",
+            &out.join("bench-report.txt"),
+        )?;
+        write_perf_report(
+            &out.join("postgres.data"),
+            "comm,dso,sym",
+            &out.join("postgres-report.txt"),
+        )?;
         Ok(())
     })();
     if let Err(error) = later {

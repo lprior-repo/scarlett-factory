@@ -1,0 +1,25 @@
+[package]
+name = "scarlett-scrub"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+ai-deals-core = { path = "../ai-deals-core" }
+anyhow = "1"
+axum = { version = "0.8", default-features = false }
+base64 = { version = "0.23", default-features = false, features = ["alloc"] }
+bytes = "1"
+memchr = "2"
+regex = { version = "1", default-features = false, features = ["std"] }
+scrubber = { version = "=1.0.0", features = ["json"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["arbitrary_precision", "raw_value"] }
+tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["test-util"] }
+
+[lints]
+workspace = true

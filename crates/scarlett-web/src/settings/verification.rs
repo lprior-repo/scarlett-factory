@@ -13,11 +13,11 @@ struct State {
     error: Option<String>,
 }
 
-async fn load() -> Result<State, ApiError> {
-    api::get("/web/verification").await
+async fn load(project_id: &str) -> Result<State, ApiError> {
+    api::get_project("/web/verification", project_id).await
 }
 
-pub(crate) async fn summary() -> Result<
+pub(crate) async fn summary(project_id: &str) -> Result<
     (
         bool,
         bool,
@@ -26,7 +26,7 @@ pub(crate) async fn summary() -> Result<
     ),
     ApiError,
 > {
-    load().await.map(|state| {
+    load(project_id).await.map(|state| {
         (
             state.enabled,
             state.running,
@@ -44,31 +44,38 @@ pub(crate) async fn summary() -> Result<
     })
 }
 
-async fn review() -> Result<State, ApiError> {
-    api::post("/web/verification/review", &serde_json::json!({})).await
+async fn review(project_id: &str) -> Result<State, ApiError> {
+    api::post_project("/web/verification/review", project_id, &serde_json::json!({})).await
 }
 
 #[component]
-pub(super) fn Verification() -> Element {
-    let mut state = use_resource(load);
+pub(super) fn Verification(project_id: String) -> Element {
+    let mut state = use_resource({
+        let project_id = project_id.clone();
+        move || {
+            let project_id = project_id.clone();
+            async move { load(&project_id).await }
+        }
+    });
     let mut busy = use_signal(|| false);
     let mut failure = use_signal(|| None::<String>);
-    let action = move |_| async move {
-        if busy() {
-            return;
-        }
-        busy.set(true);
-        failure.set(None);
-        match review().await {
-            Ok(_) => state.restart(),
-            Err(error) => {
-                failure.set(Some(error.to_string()));
-                // A refused or failed review changes the server state (for
-                // example another review is already running); re-read it.
-                state.restart();
+    let action = move |_| {
+        let project_id = project_id.clone();
+        async move {
+            if busy() {
+                return;
             }
+            busy.set(true);
+            failure.set(None);
+            match review(&project_id).await {
+                Ok(_) => state.restart(),
+                Err(error) => {
+                    failure.set(Some(error.to_string()));
+                    state.restart();
+                }
+            }
+            busy.set(false);
         }
-        busy.set(false);
     };
     let refresh = move |_| state.restart();
     rsx! {

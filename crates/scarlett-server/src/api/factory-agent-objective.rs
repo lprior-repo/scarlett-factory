@@ -1,7 +1,7 @@
 use axum::extract::{Extension, Path, Request};
 use axum::http::{Method, StatusCode};
 use axum::response::Response;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::agent_reads::{goal_response, query_value};
 use super::{
@@ -13,6 +13,10 @@ pub(super) async fn handle(
     Path((agent_id, thread_id)): Path<(String, String)>,
     request: Request,
 ) -> Response {
+    let scope = request
+        .extensions()
+        .get::<super::parity::ProjectScope>()
+        .cloned();
     let headers = request.headers().clone();
     let method = request.method().clone();
     let operation = match method {
@@ -44,25 +48,12 @@ pub(super) async fn handle(
             Err(response) => return response,
         }
     };
-    let validation_method = match operation {
-        Operation::Set => Method::POST,
-        Operation::Update => Method::PUT,
-        Operation::Delete => Method::DELETE,
-    };
-    if let Some(response) = super::factory_scarlett_api_agent_controller::validate_goal_body(
-        validation_method,
-        body.as_ref(),
-        &headers,
-    ) {
+    if operation != Operation::Delete
+        && let Some(response) = validate_agent_goal(operation, body.as_ref(), &headers)
+    {
         return response;
     }
-    let owner = match sqlx::query_scalar::<_, String>(
-        r#"SELECT "resourceId" FROM scarlett_threads WHERE id = $1"#,
-    )
-    .bind(&thread_id)
-    .fetch_optional(&storage.pool)
-    .await
-    {
+    let owner = match read_thread_owner(&storage, &thread_id, scope.as_ref()).await {
         Ok(Some(owner)) => owner,
         Ok(None) => return thread_not_found(&headers),
         Err(error) => return storage_error(error, operation, &headers),
@@ -73,17 +64,18 @@ pub(super) async fn handle(
     {
         return native_json(
             StatusCode::FORBIDDEN,
-            json!({"error":"Access denied: thread resource mismatch"}),
+            json!({"error":"Access denied: thread belongs to a different resource"}),
             &headers,
         );
     }
     match operation {
         Operation::Set => {
-            match super::factory_scarlett_api_agent_controller::set_goal(
+            match super::factory_scarlett_api_agent_controller::set_agent_goal(
                 &storage.pool,
                 &thread_id,
                 &owner,
                 body.as_ref(),
+                scope.as_ref(),
             )
             .await
             {
@@ -92,24 +84,24 @@ pub(super) async fn handle(
                 Err(error) => storage_error(error, Operation::Set, &headers),
             }
         }
-        Operation::Update => {
-            match super::factory_scarlett_api_agent_controller::update_goal(
-                &storage.pool,
-                &thread_id,
-                &owner,
-                body.as_ref(),
-            )
-            .await
-            {
-                Ok(goal) => native_json(StatusCode::OK, goal_response(goal), &headers),
-                Err(error) => storage_error(error, Operation::Update, &headers),
-            }
-        }
+        Operation::Update => match super::factory_scarlett_api_agent_controller::update_agent_goal(
+            &storage.pool,
+            &thread_id,
+            &owner,
+            body.as_ref(),
+            scope.as_ref(),
+        )
+        .await
+        {
+            Ok(goal) => native_json(StatusCode::OK, goal_response(goal), &headers),
+            Err(error) => storage_error(error, Operation::Update, &headers),
+        },
         Operation::Delete => {
             match super::factory_scarlett_api_agent_controller::delete_goal(
                 &storage.pool,
                 &thread_id,
                 &owner,
+                scope.as_ref(),
             )
             .await
             {
@@ -118,6 +110,82 @@ pub(super) async fn handle(
             }
         }
     }
+}
+
+async fn read_thread_owner(
+    storage: &ProjectReads,
+    thread_id: &str,
+    scope: Option<&super::parity::ProjectScope>,
+) -> Result<Option<String>, sqlx::Error> {
+    let Some(scope) = scope else {
+        return sqlx::query_scalar::<_, String>(
+            r#"SELECT "resourceId" FROM scarlett_threads WHERE id = $1"#,
+        )
+        .bind(thread_id)
+        .fetch_optional(&storage.pool)
+        .await;
+    };
+    let predicate =
+        super::factory_scarlett_api_agent_controller::lifecycle::thread_scope_predicate("$2", "$3");
+    let sql =
+        format!("SELECT t.\"resourceId\" FROM scarlett_threads t WHERE t.id = $1 AND {predicate}");
+    sqlx::query_scalar::<_, String>(&sql)
+        .bind(thread_id)
+        .bind(scope.org_id())
+        .bind(scope.project_id())
+        .fetch_optional(&storage.pool)
+        .await
+}
+
+fn validate_agent_goal(
+    operation: Operation,
+    body: Option<&Value>,
+    headers: &axum::http::HeaderMap,
+) -> Option<Response> {
+    let Some(body) = body else {
+        return (operation == Operation::Set).then(|| {
+            native_json(
+                StatusCode::BAD_REQUEST,
+                json!({"error":"Invalid request body","issues":[{"field":"objective","message":"Invalid input: expected string, received undefined"}]}),
+                headers,
+            )
+        });
+    };
+    let Value::Object(fields) = body else {
+        return Some(native_json(
+            StatusCode::BAD_REQUEST,
+            json!({"error":"Invalid request body","issues":[{"field":"root","message":"Invalid input: expected object"}]}),
+            headers,
+        ));
+    };
+    let mut issues = Vec::new();
+    if operation == Operation::Set && !fields.get("objective").is_some_and(Value::is_string) {
+        issues.push(json!({"field":"objective","message":"Invalid input: expected string"}));
+    }
+    for field in ["objective", "judgeModelId"] {
+        if fields.get(field).is_some_and(|value| !value.is_string()) {
+            issues.push(json!({"field":field,"message":"Invalid input: expected string"}));
+        }
+    }
+    if fields
+        .get("maxRuns")
+        .is_some_and(|value| !value.is_number())
+    {
+        issues.push(json!({"field":"maxRuns","message":"Invalid input: expected number"}));
+    }
+    if fields
+        .get("status")
+        .is_some_and(|value| !matches!(value.as_str(), Some("active" | "paused" | "done")))
+    {
+        issues.push(json!({"field":"status","message":"Invalid enum value"}));
+    }
+    (!issues.is_empty()).then(|| {
+        native_json(
+            StatusCode::BAD_REQUEST,
+            json!({"error":"Invalid request body","issues":issues}),
+            headers,
+        )
+    })
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
