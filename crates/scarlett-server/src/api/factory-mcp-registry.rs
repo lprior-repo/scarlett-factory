@@ -46,6 +46,30 @@ impl Hosted {
         Ok(Some(Self(Arc::clone(server))))
     }
 
+    /// Every REST surface that reads project-bound data is admitted here,
+    /// before any hosted handler runs. Handlers receive the verified scope
+    /// instead of resolving project identity a second time.
+    pub(in crate::units) fn needs_scope(&self, request: &Request) -> bool {
+        let path = request.uri().path();
+        if path == "/api/mcp/v0/servers" {
+            return true;
+        }
+        if path
+            .strip_prefix("/api/mcp/v0/servers/")
+            .is_some_and(|id| !id.is_empty())
+        {
+            return true;
+        }
+        match self.route(request) {
+            "resources" | "tasks" | "events" => true,
+            route => {
+                route.starts_with("resources/")
+                    || route.starts_with("tasks/")
+                    || route.starts_with("events/")
+            }
+        }
+    }
+
     pub(in crate::units) fn route<'a>(&self, request: &'a Request) -> &'a str {
         request
             .uri()
@@ -101,22 +125,25 @@ impl Hosted {
         )
     }
 
-    fn tasks(&self, request: &Request, catalogue: &Catalogue) -> Result<Tasks, ScopeError> {
-        Ok(Tasks {
-            scope: Scope::of(request)?,
+    fn tasks(&self, scope: Scope, catalogue: &Catalogue) -> Tasks {
+        Tasks {
+            scope,
             invoker: catalogue.invoker(),
-        })
+        }
     }
 
-    pub(in crate::units) async fn get(&self, request: Request) -> Option<Response> {
+    pub(in crate::units) async fn get(
+        &self,
+        request: Request,
+        scope: Option<Scope>,
+    ) -> Option<Response> {
         let headers = request.headers();
         let catalogue = Catalogue::new(&self.0, &request);
         let body = match self.route(&request) {
             "tools" => catalogue.registry_tools(),
             "resources" => {
-                let scope = match Scope::of(&request) {
-                    Ok(scope) => scope,
-                    Err(error) => return Some(error.rest(&request)),
+                let Some(scope) = scope else {
+                    return Some(ScopeError::NoProject.rest(&request));
                 };
                 let root = self.0.settings.host.artifact_store.clone();
                 match resources::list(&scope, root).await {
@@ -125,10 +152,10 @@ impl Hosted {
                 }
             }
             "tasks" if catalogue.offers(SURFACE) => {
-                let tasks = match self.tasks(&request, &catalogue) {
-                    Ok(tasks) => tasks,
-                    Err(error) => return Some(error.rest(&request)),
+                let Some(scope) = scope else {
+                    return Some(ScopeError::NoProject.rest(&request));
                 };
+                let tasks = self.tasks(scope, &catalogue);
                 let query = request.uri().query().unwrap_or_default();
                 let pairs = url::form_urlencoded::parse(query.as_bytes()).collect::<Vec<_>>();
                 let value = |name: &str| {
@@ -177,7 +204,12 @@ impl Hosted {
         Some(native_json(StatusCode::OK, body, headers))
     }
 
-    pub(in crate::units) async fn post(&self, request: Request, body: Option<&Value>) -> Response {
+    pub(in crate::units) async fn post(
+        &self,
+        request: Request,
+        body: Option<&Value>,
+        scope: Option<Scope>,
+    ) -> Response {
         let segments = self.route(&request).split('/').collect::<Vec<_>>();
         let (area, name, action) = match segments[..] {
             [area, action] => (area, "", action),
@@ -191,9 +223,9 @@ impl Hosted {
         let body = body.unwrap_or(&Value::Null);
         match area.as_str() {
             "tools" => self.execute(request, &name, body).await,
-            "resources" => self.read_resource(request, body).await,
-            "events" => self.event(request, &name, &action, body).await,
-            "tasks" => self.task(request, &name, &action, body).await,
+            "resources" => self.read_resource(request, body, scope).await,
+            "events" => self.event(request, &name, &action, body, scope).await,
+            "tasks" => self.task(request, &name, &action, body, scope).await,
             _ => failed(StatusCode::NOT_FOUND, "Not Found", request.headers()),
         }
     }
@@ -218,10 +250,14 @@ impl Hosted {
         }
     }
 
-    async fn read_resource(&self, request: Request, body: &Value) -> Response {
-        let scope = match Scope::of(&request) {
-            Ok(scope) => scope,
-            Err(error) => return error.rest(&request),
+    async fn read_resource(
+        &self,
+        request: Request,
+        body: &Value,
+        scope: Option<Scope>,
+    ) -> Response {
+        let Some(scope) = scope else {
+            return ScopeError::NoProject.rest(&request);
         };
         let uri = body["uri"].as_str().unwrap_or_default();
         let root = self.0.settings.host.artifact_store.clone();
@@ -231,11 +267,17 @@ impl Hosted {
         }
     }
 
-    async fn event(&self, request: Request, name: &str, action: &str, body: &Value) -> Response {
+    async fn event(
+        &self,
+        request: Request,
+        name: &str,
+        action: &str,
+        body: &Value,
+        scope: Option<Scope>,
+    ) -> Response {
         let headers = request.headers();
-        let scope = match Scope::of(&request) {
-            Ok(scope) => scope,
-            Err(error) => return error.rest(&request),
+        let Some(scope) = scope else {
+            return ScopeError::NoProject.rest(&request);
         };
         let subscription = Subscription {
             name,
@@ -273,16 +315,23 @@ impl Hosted {
         }
     }
 
-    async fn task(&self, request: Request, key: &str, action: &str, body: &Value) -> Response {
+    async fn task(
+        &self,
+        request: Request,
+        key: &str,
+        action: &str,
+        body: &Value,
+        scope: Option<Scope>,
+    ) -> Response {
         let headers = request.headers();
         let catalogue = Catalogue::new(&self.0, &request);
         if !catalogue.offers(SURFACE) {
             return failed(StatusCode::NOT_FOUND, "Task not found", headers);
         }
-        let tasks = match self.tasks(&request, &catalogue) {
-            Ok(tasks) => tasks,
-            Err(error) => return error.rest(&request),
+        let Some(scope) = scope else {
+            return ScopeError::NoProject.rest(&request);
         };
+        let tasks = self.tasks(scope, &catalogue);
         let done = |()| json!({"success":true});
         let reply = match action {
             "find" => {

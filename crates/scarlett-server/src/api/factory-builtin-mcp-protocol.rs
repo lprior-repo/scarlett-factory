@@ -60,12 +60,27 @@ impl<'a> Context<'a> {
         Self {
             server,
             catalogue: Catalogue::new(server, request),
-            scope: Scope::of(request),
+            scope: Scope::requested(request),
         }
     }
 
-    pub(super) fn scope(&self) -> Result<&Scope, RpcError> {
-        self.scope.as_ref().map_err(|error| error.rpc())
+    pub(super) async fn scope(&self) -> Result<Scope, RpcError> {
+        self.optional_scope()
+            .await?
+            .ok_or_else(|| ScopeError::NoProject.rpc())
+    }
+
+    pub(super) async fn optional_scope(&self) -> Result<Option<Scope>, RpcError> {
+        match &self.scope {
+            Ok(scope) => scope
+                .clone()
+                .verify()
+                .await
+                .map(Some)
+                .map_err(|error| error.rpc()),
+            Err(ScopeError::NoProject) => Ok(None),
+            Err(error) => Err(error.rpc()),
+        }
     }
 
     pub(super) fn tasks(&self, scope: &Scope) -> Tasks {
@@ -175,7 +190,10 @@ async fn dispatch_message(message: &Value, context: &Context<'_>) -> Option<Valu
         "initialize" => initialize(params).map_err(RpcError::from),
         "ping" => Ok(json!({})),
         "tools/list" => Ok(context.catalogue.tools()),
-        "tools/call" => context.catalogue.call(params).await.map_err(RpcError::from),
+        "tools/call" => match context.optional_scope().await {
+            Ok(_) => context.catalogue.call(params).await.map_err(RpcError::from),
+            Err(error) => Err(error),
+        },
         "resources/list" => resources::rpc_list(context).await,
         "resources/read" => resources::rpc_read(context, params).await,
         _ => Err(RpcError::new(-32601, "Method not found")),

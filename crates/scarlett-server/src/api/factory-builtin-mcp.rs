@@ -19,7 +19,7 @@ mod events;
 #[path = "factory-mcp-modern.rs"]
 mod modern;
 #[path = "factory-mcp-project.rs"]
-mod project;
+pub(super) mod project;
 #[path = "factory-builtin-mcp-protocol.rs"]
 mod protocol;
 #[path = "factory-mcp-registry.rs"]
@@ -28,9 +28,6 @@ pub(super) mod registry;
 mod resources;
 #[path = "factory-mcp-tasks.rs"]
 mod tasks;
-
-#[cfg(test)]
-pub(crate) use project::McpProject;
 
 const ROOT: &str = "/.well-known/oauth-protected-resource";
 const SUFFIX: &str = "/.well-known/oauth-protected-resource/api/mcp";

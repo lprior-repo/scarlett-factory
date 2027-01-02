@@ -53,6 +53,11 @@ fn mismatch(message: impl Into<String>) -> RpcError {
     RpcError::new(-32020, message)
 }
 
+fn unsupported(claimed: &str) -> RpcError {
+    RpcError::new(-32022, format!("Unsupported protocol version: {claimed}"))
+        .data(json!({"supported":[REVISION],"requested":claimed}))
+}
+
 fn envelope_problem(key: &str, problem: &str) -> RpcError {
     RpcError::new(
         -32602,
@@ -85,13 +90,19 @@ fn classify(headers: &HeaderMap, message: &Value) -> Result<bool, RpcError> {
     let method = message["method"].as_str().unwrap_or_default();
     let claimed = claim(message);
     let header = text(headers, "mcp-protocol-version");
-    if method == "initialize" && claimed.and_then(Value::as_str) != Some(REVISION) {
-        return match modern_header(headers) {
-            Some(version) => Err(mismatch(format!(
+    if method == "initialize" && claimed.is_none() {
+        if let Some(version) = modern_header(headers) {
+            return Err(mismatch(format!(
                 "MCP-Protocol-Version header names {version}, which does not support initialize"
-            ))),
-            None => Ok(false),
-        };
+            )));
+        }
+        if let Some(version) = message["params"]["protocolVersion"]
+            .as_str()
+            .filter(|version| *version >= REVISION)
+        {
+            return Err(unsupported(version));
+        }
+        return Ok(false);
     }
     let Some(claimed) = claimed else {
         let Some(version) = modern_header(headers) else {
@@ -135,10 +146,7 @@ fn classify(headers: &HeaderMap, message: &Value) -> Result<bool, RpcError> {
         )));
     }
     if claimed != REVISION {
-        return Err(
-            RpcError::new(-32022, format!("Unsupported protocol version: {claimed}"))
-                .data(json!({"supported":[REVISION],"requested":claimed})),
-        );
+        return Err(unsupported(claimed));
     }
     if header.is_none() {
         return Err(mismatch("Missing required MCP-Protocol-Version header"));
@@ -254,8 +262,9 @@ async fn dispatch(method: &str, params: &Params, context: &Context<'_>) -> Resul
 
 async fn call(params: &Params, context: &Context<'_>) -> Result<Value, RpcError> {
     let wants_task = params["_meta"][CAPABILITIES_KEY]["extensions"][TASKS_EXTENSION].is_object();
+    let scope = context.optional_scope().await?;
     if wants_task
-        && let Ok(scope) = &context.scope
+        && let Some(scope) = &scope
         && let Some(start) = context.catalogue.workflow_start(params)?
     {
         let tasks = context.tasks(scope);
@@ -276,8 +285,8 @@ async fn task(method: &str, params: &Params, context: &Context<'_>) -> Result<Va
         .and_then(Value::as_str)
         .filter(|id| !id.is_empty())
         .ok_or_else(|| RpcError::new(-32602, "Invalid params"))?;
-    let scope = context.scope()?;
-    let tasks = context.tasks(scope);
+    let scope = context.scope().await?;
+    let tasks = context.tasks(&scope);
     let principal = context.server.principal();
     if method == "tasks/get" {
         return tasks
@@ -355,8 +364,8 @@ async fn poll(params: &Params, context: &Context<'_>) -> Result<Value, RpcError>
                 .ok_or_else(|| RpcError::new(-32602, "Invalid params"))?,
         ),
     };
-    let scope = context.scope()?;
-    events::poll(&context.server.events, scope, &subscription, limit)
+    let scope = context.scope().await?;
+    events::poll(&context.server.events, &scope, &subscription, limit)
         .await
         .map_err(|error| error.rpc())
 }
@@ -367,8 +376,8 @@ async fn stream(
     context: &Context<'_>,
 ) -> Result<impl futures_util::Stream<Item = String> + Send + 'static + use<>, RpcError> {
     let subscription = subscription(params)?;
-    let scope = context.scope()?;
-    let frames = events::stream(&context.server.events, scope, &subscription)
+    let scope = context.scope().await?;
+    let frames = events::stream(&context.server.events, &scope, &subscription)
         .await
         .map_err(|error| error.rpc())?;
     let id = id.clone();

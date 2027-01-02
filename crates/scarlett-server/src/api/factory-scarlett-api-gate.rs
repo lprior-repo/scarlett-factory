@@ -20,7 +20,7 @@ const ALLOW_HEADERS: HeaderValue = HeaderValue::from_static(
 );
 
 pub(super) async fn handle(mut request: Request, next: Next) -> Response {
-    if !is_api_path(request.uri().path()) {
+    if !is_api_path(request.uri().path()) || request.uri().path() == "/api/mcp/server-card" {
         return next.run(request).await;
     }
     let native_flow_read = super::factory_request_gate::native_flow_read(&request);

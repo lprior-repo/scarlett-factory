@@ -1,4 +1,7 @@
-use super::{Server, flag, project::McpProject};
+use super::{
+    Server, flag,
+    project::{McpProject, Scope},
+};
 use axum::{
     Router,
     body::{Body, to_bytes},
@@ -235,7 +238,7 @@ impl Catalogue {
         Self {
             invoker: Invoker {
                 routes: server.routes.clone(),
-                project: McpProject::of(request),
+                project: Scope::requested(request).ok().map(|scope| scope.project),
             },
             groups,
             read_only,
@@ -479,9 +482,7 @@ impl Invoker {
             .header(header::CONTENT_TYPE, "application/json")
             .header(header::ACCEPT, "application/json");
         if let Some(project) = &self.project {
-            request = request
-                .header("x-scarlett-project", &project.project_id)
-                .extension(project.clone());
+            request = request.header("x-scarlett-project", &project.project_id);
         }
         let request = request
             .body(body.map_or_else(Body::empty, |value| Body::from(value.to_string())))

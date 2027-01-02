@@ -6,9 +6,23 @@ use axum::{
 };
 use serde_json::{Value, json};
 
+use super::builtin_mcp::project::Scope;
 use super::builtin_mcp::registry::{Hosted, emit_allowed};
 use super::factory_scarlett_api_builder::plain_not_found;
 use super::{factory_health, factory_js_text, local_auth_host, native_json, native_raw_json};
+
+/// The one admission point for project-scoped MCP REST calls. Both the GET and
+/// POST routers resolve the caller's header here, and the verified scope is
+/// passed to the hosted handler so no second resolver exists.
+async fn gated_scope(request: &Request, server: &Hosted) -> Result<Option<Scope>, Response> {
+    if !server.needs_scope(request) {
+        return Ok(None);
+    }
+    Scope::of(request)
+        .await
+        .map(Some)
+        .map_err(|error| error.rest(request))
+}
 
 fn number_message(number: f64, min: f64, max: Option<f64>) -> Option<String> {
     if number.is_nan() {
@@ -324,6 +338,13 @@ async fn post_server(mut request: Request, hosted: Option<Hosted>) -> Response {
     let Some((schema, not_found)) = post_route(request.uri().path()) else {
         return plain_not_found(request.headers());
     };
+    let scope = match &hosted {
+        Some(server) => match gated_scope(&request, server).await {
+            Ok(scope) => scope,
+            Err(response) => return response,
+        },
+        None => None,
+    };
     let limit = if hosted.is_some() {
         1_048_576
     } else {
@@ -428,13 +449,19 @@ async fn post_server(mut request: Request, hosted: Option<Hosted>) -> Response {
         );
     }
     if let Some(server) = hosted {
-        return server.post(request, body.as_ref()).await;
+        return server.post(request, body.as_ref(), scope).await;
     }
     native_json(
         StatusCode::NOT_FOUND,
         json!({"error": not_found}),
         request.headers(),
     )
+}
+
+#[allow(dead_code)]
+fn assert_handle_send(request: Request) {
+    fn assert_send<T: Send>(_: T) {}
+    assert_send(handle(request));
 }
 
 pub(super) async fn handle(request: Request) -> Response {
@@ -470,6 +497,13 @@ pub(super) async fn handle(request: Request) -> Response {
         }
         return plain_not_found(request.headers());
     }
+    let scope = match &hosted {
+        Some(server) => match gated_scope(&request, server).await {
+            Ok(scope) => scope,
+            Err(response) => return response,
+        },
+        None => None,
+    };
     if !super::factory_catalog_routes::local_origin(request.headers()) {
         return native_json(
             StatusCode::UNAUTHORIZED,
@@ -514,7 +548,7 @@ pub(super) async fn handle(request: Request) -> Response {
     let headers = request.headers().clone();
     let path = path.to_owned();
     if let Some(server) = hosted
-        && let Some(response) = server.get(request).await
+        && let Some(response) = server.get(request, scope).await
     {
         return response;
     }

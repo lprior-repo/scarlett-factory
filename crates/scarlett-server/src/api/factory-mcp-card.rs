@@ -59,7 +59,7 @@ fn names_tag(header: Option<&HeaderValue>, etag: &str) -> bool {
         })
 }
 
-pub(super) async fn handle(request: Request) -> Response {
+pub(in crate::units) async fn handle(request: Request) -> Response {
     let missing = || {
         native_json(
             StatusCode::NOT_FOUND,

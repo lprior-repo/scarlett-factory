@@ -88,7 +88,7 @@ async fn blocking<T: Send + 'static>(
 
 pub(super) async fn rpc_list(context: &Context<'_>) -> Result<Value, RpcError> {
     let root = context.server.settings.host.artifact_store.clone();
-    list(context.scope()?, root)
+    list(&context.scope().await?, root)
         .await
         .map_err(|error| error.rpc())
 }
@@ -102,7 +102,7 @@ pub(super) async fn rpc_read(
         .and_then(Value::as_str)
         .ok_or_else(|| RpcError::new(-32602, "Invalid params"))?;
     let root = context.server.settings.host.artifact_store.clone();
-    read(context.scope()?, uri, root)
+    read(&context.scope().await?, uri, root)
         .await
         .map_err(|error| error.rpc())
 }

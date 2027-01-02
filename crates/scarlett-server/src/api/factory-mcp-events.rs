@@ -26,6 +26,8 @@ const PROJECT_ARGUMENT: &str = "factory_project_id";
 struct Kind {
     name: &'static str,
     description: &'static str,
+    delivery: &'static [&'static str],
+    emittable: bool,
     rows: Option<&'static [&'static str]>,
 }
 
@@ -33,26 +35,36 @@ const KINDS: [Kind; 5] = [
     Kind {
         name: "scarlett.stage_enter",
         description: "A card entered a board stage.",
+        delivery: &["poll", "push"],
+        emittable: false,
         rows: Some(&["stage_enter"]),
     },
     Kind {
         name: "scarlett.stage_exit",
         description: "A card left a board stage.",
+        delivery: &["poll", "push"],
+        emittable: false,
         rows: Some(&["stage_exit"]),
     },
     Kind {
         name: "scarlett.run",
         description: "An agent run started or ended.",
+        delivery: &["poll", "push"],
+        emittable: false,
         rows: Some(&["run_start", "run_end"]),
     },
     Kind {
         name: "scarlett.publish",
         description: "A run published its work.",
+        delivery: &["poll", "push"],
+        emittable: false,
         rows: Some(&["publish"]),
     },
     Kind {
         name: CUSTOM,
         description: "A test event sent from the development server.",
+        delivery: &["poll", "push"],
+        emittable: true,
         rows: None,
     },
 ];
@@ -255,7 +267,7 @@ pub(super) fn descriptors(studio: bool) -> Vec<Value> {
         .map(|kind| {
             let mut descriptor = json!({
                 "name":kind.name,
-                "delivery":["poll","push"],
+                "delivery":kind.delivery,
                 "description":kind.description
             });
             if kind.rows.is_some() {
@@ -268,7 +280,7 @@ pub(super) fn descriptors(studio: bool) -> Vec<Value> {
             }
             descriptor["payloadSchema"] = json!({"type":"object"});
             if studio {
-                descriptor["emittable"] = json!(kind.rows.is_none());
+                descriptor["emittable"] = json!(kind.emittable);
             }
             descriptor
         })
@@ -511,8 +523,12 @@ impl Live {
             return;
         }
         match wake {
-            Some(wake) if wake.changed().await.is_ok() => {}
-            _ => sleep(TABLE_INTERVAL).await,
+            Some(wake) => {
+                if wake.changed().await.is_err() {
+                    sleep(TABLE_INTERVAL).await;
+                }
+            }
+            None => sleep(TABLE_INTERVAL).await,
         }
     }
 

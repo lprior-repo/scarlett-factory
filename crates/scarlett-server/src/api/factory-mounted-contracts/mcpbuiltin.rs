@@ -1,12 +1,148 @@
 use super::*;
-use crate::units::builtin_mcp::{Settings, mount};
+use crate::units::builtin_mcp::{HostOptions, Settings, mount};
 
+#[path = "mcpparity.rs"]
+mod parity;
+#[path = "mcpparityevents.rs"]
+mod parity_events;
+#[path = "mcpparitytasks.rs"]
+mod parity_tasks;
 #[path = "mcpregistry.rs"]
 mod registry;
 
 const TOKEN: &str = "example-local-test-token-1234567890";
 const META: &str = "/.well-known/oauth-protected-resource";
 const ORIGIN: &str = "http://localhost:4111";
+const PROJECT: &str = "a7100000-0000-4000-8000-000000000001";
+const OTHER_PROJECT: &str = "a7100000-0000-4000-8000-000000000002";
+const MODERN: &str = "2026-07-28";
+
+/// Seeds the project the request names, then attaches the same header a real
+/// client sends. No project identity is injected through request extensions:
+/// production parses and verifies this header on every call.
+async fn seed_project(fx: &Fixture, org_id: &str, project: &str) -> TestResult {
+    sqlx::query(
+        "INSERT INTO factory_projects (id, org_id, created_by, name, created_at, updated_at) \
+         VALUES ($1::uuid, $2, 'local', 'MCP contract project', now(), now()) \
+         ON CONFLICT (id) DO NOTHING",
+    )
+    .bind(project)
+    .bind(org_id)
+    .execute(&fx.pool)
+    .await?;
+    Ok(())
+}
+
+async fn in_project(fx: &Fixture, router: Router, project: &str) -> TestResult<Router> {
+    seed_project(fx, "local", project).await?;
+    let project = axum::http::HeaderValue::from_str(project)?;
+    Ok(router.layer(axum::middleware::map_request(
+        move |mut request: Request<Body>| {
+            let project = project.clone();
+            async move {
+                request
+                    .headers_mut()
+                    .insert("x-scarlett-project", project);
+                request
+            }
+        },
+    )))
+}
+
+fn hosted(router: Router, host: HostOptions) -> Router {
+    mount(
+        router,
+        Settings::new(None, ORIGIN, None, false, false).map(|settings| settings.hosted_with(host)),
+    )
+}
+
+fn modern_request(
+    path: &str,
+    method: &str,
+    named: Option<&str>,
+    capabilities: Value,
+    mut params: Value,
+) -> TestResult<Request<Body>> {
+    params["_meta"] = json!({
+        "io.modelcontextprotocol/protocolVersion":MODERN,
+        "io.modelcontextprotocol/clientCapabilities":capabilities
+    });
+    let mut request = Request::builder()
+        .method(Method::POST)
+        .uri(path)
+        .header(header::HOST, "localhost")
+        .header(header::ORIGIN, "http://localhost")
+        .header(header::CONTENT_TYPE, "application/json")
+        .header("mcp-protocol-version", MODERN)
+        .header("mcp-method", method);
+    if let Some(named) = named {
+        request = request.header("mcp-name", named);
+    }
+    let message = json!({"jsonrpc":"2.0","id":7,"method":method,"params":params});
+    Ok(request.body(Body::from(message.to_string()))?)
+}
+
+async fn modern(
+    router: &Router,
+    method: &str,
+    named: Option<&str>,
+    capabilities: Value,
+    params: Value,
+) -> TestResult<(StatusCode, Value)> {
+    let request = modern_request("/api/mcp/scarlett/mcp", method, named, capabilities, params)?;
+    let response = timeout(Duration::from_secs(30), router.clone().oneshot(request)).await??;
+    let status = response.status();
+    let bytes = to_bytes(response.into_body(), 4 * 1024 * 1024).await?;
+    Ok((status, serde_json::from_slice(&bytes)?))
+}
+
+#[tokio::test]
+async fn project_scoped_rest_requires_a_known_project_owned_by_the_caller() -> TestResult {
+    const FOREIGN_PROJECT: &str = "a7100000-0000-4000-8000-000000000003";
+    const UNKNOWN_PROJECT: &str = "a7100000-0000-4000-8000-000000000004";
+    let fx = fixture().await?;
+    seed_project(&fx, "local", PROJECT).await?;
+    seed_project(&fx, "foreign", FOREIGN_PROJECT).await?;
+    let router = hosted(router_for(&fx).await?, HostOptions::default());
+    for (method, path, body) in [
+        (Method::GET, "/api/mcp/v0/servers", None),
+        (Method::GET, "/api/mcp/v0/servers/scarlett", None),
+        (Method::GET, "/api/mcp/scarlett/events", None),
+        (Method::GET, "/api/mcp/scarlett/tasks", None),
+        (Method::POST, "/api/mcp/scarlett/tasks/find", Some(json!({"taskId":"missing"}))),
+    ] {
+        for (project, expected, code) in [
+            (None, StatusCode::BAD_REQUEST, Some("project_required")),
+            (Some(UNKNOWN_PROJECT), StatusCode::NOT_FOUND, Some("project_not_found")),
+            (Some(FOREIGN_PROJECT), StatusCode::NOT_FOUND, Some("project_not_found")),
+            (Some(PROJECT), if method == Method::POST { StatusCode::NOT_FOUND } else { StatusCode::OK }, None),
+        ] {
+            let mut request = Request::builder()
+                .method(method.clone())
+                .uri(path)
+                .header(header::HOST, "localhost")
+                .header(header::ORIGIN, "http://localhost");
+            if let Some(project) = project {
+                request = request.header("x-scarlett-project", project);
+            }
+            let bytes = if let Some(body) = &body {
+                request = request.header(header::CONTENT_TYPE, "application/json");
+                Body::from(body.to_string())
+            } else {
+                Body::empty()
+            };
+            let response = router.clone().oneshot(request.body(bytes)?).await?;
+            let status = response.status();
+            let bytes = to_bytes(response.into_body(), 1024 * 1024).await?;
+            let value: Value = serde_json::from_slice(&bytes)?;
+            assert_eq!(status, expected, "{method} {path}: {value}");
+            if let Some(code) = code {
+                assert_eq!(value["code"], code, "{method} {path}: {value}");
+            }
+        }
+    }
+    Ok(())
+}
 
 fn tool(name: &str, args: Value) -> Value {
     json!({"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":name,"arguments":args}})
