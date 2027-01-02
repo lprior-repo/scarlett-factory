@@ -246,14 +246,14 @@ pub fn apply_generation<T: Clone>(
 pub fn EvidenceNav(context: ScreenContext, active: Option<EvidenceTab>) -> Element {
     rsx! {
         nav { aria_label: "Evidence views",
-            a {
-                href: context.path("files"),
+            Link {
+                to: context.path("files").trim_start_matches("/dioxus").to_owned(),
                 aria_current: if active.is_none() { "page" } else { "false" },
                 "Files"
             }
             for tab in TABS {
-                a {
-                    href: context.path(tab.suffix()),
+                Link {
+                    to: context.path(tab.suffix()).trim_start_matches("/dioxus").to_owned(),
                     aria_current: if active == Some(tab) { "page" } else { "false" },
                     "{tab.label()}"
                 }

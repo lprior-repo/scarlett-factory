@@ -280,7 +280,7 @@ fn sandbox_row(id: &str, enabled: bool, path: Option<&str>, project_id: &str) ->
             div { "{status}" }
             if !enabled {
                 if let Some(to) = secret_target.as_ref() {
-                    Link { to: to.clone(), "Add secret →" }
+                    a { href: format!("/dioxus{to}"), "Add secret →" }
                 }
             }
         }

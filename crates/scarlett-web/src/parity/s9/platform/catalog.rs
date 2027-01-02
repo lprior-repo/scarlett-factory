@@ -150,7 +150,7 @@ fn provider_row(provider: &Provider, priority: bool, project_id: &str) -> Elemen
                     a { href: "{url}", target: "_blank", rel: "noreferrer", "Get API key →" }
                 }
                 if !configured && let Some(to) = secret_target.as_ref() {
-                    Link { to: to.clone(), "Add secret →" }
+                    a { href: format!("/dioxus{to}"), "Add secret →" }
                 }
                 span { hidden: true, "{id}" }
             }
