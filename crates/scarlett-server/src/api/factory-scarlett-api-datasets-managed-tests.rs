@@ -572,3 +572,25 @@ async fn stopping_the_server_hands_an_agent_item_back() -> TestResult {
     assert_eq!(experiment(&router).await?["status"], "running");
     Ok(())
 }
+
+#[test]
+fn merged_request_context_item_overrides_experiment() {
+    let merged = merged_request_context(
+        Some(&json!({"tenant": "exp", "expOnly": true})),
+        Some(&json!({"tenant": "item", "itemOnly": true})),
+    );
+    assert_eq!(
+        merged.map(|context| context.0),
+        Some(json!({"tenant": "item", "expOnly": true, "itemOnly": true}))
+    );
+    assert_eq!(
+        merged_request_context(Some(&json!({"a": 1})), None).map(|context| context.0),
+        Some(json!({"a": 1}))
+    );
+    assert_eq!(
+        merged_request_context(None, Some(&json!({"b": 2}))).map(|context| context.0),
+        Some(json!({"b": 2}))
+    );
+    assert_eq!(merged_request_context(None, None), None);
+    assert_eq!(merged_request_context(Some(&json!([])), Some(&json!([]))), None);
+}

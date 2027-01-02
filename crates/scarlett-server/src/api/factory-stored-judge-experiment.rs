@@ -212,6 +212,87 @@ pub(in super::super) async fn judge_experiment(
     ExperimentJudgment(Some(outcomes))
 }
 
+pub(in super::super) async fn run_scorer_target(
+    pool: &PgPool,
+    config: &StoredJudgeConfig,
+    scope: &StoredScope,
+    auth: &RequestAuth,
+    experiment_id: &str,
+    dataset_id: &str,
+    item_id: &str,
+    attempt: i32,
+    reference: &str,
+    input: &Value,
+) -> Result<Value, String> {
+    if !valid_reference(reference) || input.is_null() {
+        return Err(SCORER_INPUT_HELP.to_owned());
+    }
+    let Some(gateway) = &config.0 else {
+        return Err(SCORER_UNAVAILABLE.to_owned());
+    };
+    let deadline = Instant::now() + TOTAL_BUDGET;
+    let Ok(_permit) = ADMISSION.acquire().await else {
+        return Err(SCORER_UNAVAILABLE.to_owned());
+    };
+    let db = Database { pool, deadline };
+    let definition = match db
+        .run(async |conn| {
+            resolve(
+                conn,
+                scope.org_id(),
+                scope.project_key(),
+                reference,
+                VersionSelection::ActiveOrPinned(None),
+            )
+            .await
+        })
+        .await
+    {
+        Ok(Some(definition)) => definition,
+        Ok(None) => return Err(SCORER_MISSING.to_owned()),
+        Err(error) => {
+            tracing::warn!(%error, "scorer target lookup failed");
+            return Err(SCORER_UNAVAILABLE.to_owned());
+        }
+    };
+    let (Some(model), Some(range)) = (definition.model(), definition.range()) else {
+        return Err(SCORER_UNSUPPORTED.to_owned());
+    };
+    let prompt =
+        scoring_prompt(input, &Value::Null).map_err(|_| SCORER_INPUT_HELP.to_owned())?;
+    let sampling_key = format!("scorer-target:{experiment_id}:{item_id}:{attempt}");
+    if !sampled(None, definition.default_sampling.as_ref(), &sampling_key) {
+        return Ok(json!({"scorerId":definition.id,"scorerName":definition.name,"score":null,"reason":null,"sampled":false}));
+    }
+    match evaluate(
+        gateway,
+        model,
+        &definition.id,
+        definition.instructions.trim(),
+        prompt,
+        &auth.user_id,
+        scope.org_id(),
+        scope.project_key(),
+        range,
+    )
+    .await
+    {
+        Ok((judged, _usage)) => Ok(json!({
+            "scorerId":definition.id,
+            "scorerName":definition.name,
+            "score":judged.score,
+            "reason":judged.reason.trim(),
+            "datasetId":dataset_id,
+        })),
+        Err(error) => Err(error.to_owned()),
+    }
+}
+
+const SCORER_INPUT_HELP: &str = "A scorer item needs a non-null input and a valid scorer id";
+const SCORER_UNAVAILABLE: &str = "Native scorer targets require a configured stored judge";
+const SCORER_MISSING: &str = "The stored scorer is not published in this project";
+const SCORER_UNSUPPORTED: &str = "The stored scorer has no usable judge model or score range";
+
 pub(in super::super) struct SettledJudgment {
     pub status: &'static str,
     pub scores: Value,

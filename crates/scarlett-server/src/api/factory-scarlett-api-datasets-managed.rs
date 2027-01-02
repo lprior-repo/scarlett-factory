@@ -525,6 +525,9 @@ pub(super) async fn create_experiment(
             );
         }
     };
+    let experiment_context = request_value
+        .get("requestContext")
+        .filter(|value| value.is_object());
     for batch in items.chunks(1_000) {
         let mut builder = QueryBuilder::<Postgres>::new(
             r#"INSERT INTO scarlett_dataset_run_jobs("experimentId","datasetId","itemId","itemDatasetVersion",input,"groundTruth",metadata,"requestContext","agentRun") "#,
@@ -537,7 +540,7 @@ pub(super) async fn create_experiment(
                 .push_bind(Json(&item.input))
                 .push_bind(item.ground_truth.as_ref().map(Json))
                 .push_bind(item.metadata.as_ref().map(Json))
-                .push_bind(item.request_context.as_ref().map(Json))
+                .push_bind(merged_request_context(experiment_context, item.request_context.as_ref()))
                 .push_bind(agent.as_ref().map(Json));
         });
         if builder.build().execute(&mut *transaction).await.is_err() {
@@ -561,6 +564,29 @@ pub(super) async fn create_experiment(
         json!({"experimentId":experiment_id,"status":"running","totalItems":items.len(),"datasetVersion":version,"succeededCount":0,"failedCount":0,"startedAt":started_at.to_rfc3339_opts(chrono::SecondsFormat::Millis,true),"completedAt":null,"results":[]}),
         headers,
     )
+}
+
+/// Experiment-level context is the default; item-level keys override it.
+fn merged_request_context(
+    experiment: Option<&Value>,
+    item: Option<&Value>,
+) -> Option<Json<Value>> {
+    let item = item.filter(|value| value.is_object());
+    let experiment = experiment.filter(|value| value.is_object());
+    match (experiment, item) {
+        (None, None) => None,
+        (Some(_), None) => experiment.map(|value| Json(value.clone())),
+        (None, Some(_)) => item.map(|value| Json(value.clone())),
+        (Some(experiment), Some(item)) => {
+            let mut merged = experiment
+                .as_object()
+                .map_or_else(serde_json::Map::new, Clone::clone);
+            if let Some(entries) = item.as_object() {
+                merged.extend(entries.clone());
+            }
+            Some(Json(Value::Object(merged)))
+        }
+    }
 }
 
 fn has_scorers(value: Option<&Value>) -> bool {

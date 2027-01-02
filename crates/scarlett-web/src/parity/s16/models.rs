@@ -67,6 +67,7 @@ pub struct Experiment {
     pub name: Option<String>,
     pub description: Option<String>,
     pub metadata: Option<BTreeMap<String, Value>>,
+    pub request_context: Option<BTreeMap<String, Value>>,
     pub status: String,
     pub total_items: i64,
     pub succeeded_count: i64,

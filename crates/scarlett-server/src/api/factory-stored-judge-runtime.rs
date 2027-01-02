@@ -28,7 +28,7 @@ use super::parity::mastra::stored_scope::StoredScope;
 mod experiment;
 pub(super) use experiment::{
     ExperimentJudges, ExperimentJudgment, ExperimentScore, judge_experiment,
-    published_experiment_pins, resolve_experiment_judges,
+    published_experiment_pins, resolve_experiment_judges, run_scorer_target,
 };
 
 #[path = "factory-stored-judge-trace.rs"]

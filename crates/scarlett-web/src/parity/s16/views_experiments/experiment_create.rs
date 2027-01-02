@@ -45,7 +45,14 @@ pub(super) fn NewExperimentForm(
             .map(|value| value.to_string())
             .unwrap_or_default()
     });
-    let mut request_context = use_signal(String::new);
+    let mut request_context = use_signal(|| {
+        initial
+            .as_ref()
+            .and_then(|experiment| experiment.request_context.clone())
+            .map_or_else(String::new, |context| {
+                serde_json::to_string(&context).unwrap_or_default()
+            })
+    });
     let mut agent_version = use_signal(|| {
         initial
             .as_ref()
