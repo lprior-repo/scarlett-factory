@@ -239,9 +239,10 @@ pub(super) fn optional_text(value: Option<String>) -> Value {
 }
 
 pub(super) fn sequence_occurred_at(row: &PgRow) -> DbResult<Option<Timestamp>> {
-    optional_date(row, "occurred_at")?
+    row.try_get::<Option<i64>, _>("occurred_at_ms")
+        .map_err(|cause| decode_error("Knowledge row could not be decoded", cause))?
         .map(|value| {
-            Timestamp::from_millisecond(value.as_millisecond()).map_err(|_| {
+            Timestamp::from_millisecond(value).map_err(|_| {
                 error(
                     StatusCode::INTERNAL_SERVER_ERROR,
                     "Knowledge sequence timestamp is out of range",
