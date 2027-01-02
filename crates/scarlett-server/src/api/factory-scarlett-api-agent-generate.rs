@@ -415,7 +415,8 @@ pub(super) async fn dispatch(
     }
     let until_idle =
         path.ends_with("/stream") && input.get("untilIdle").is_some_and(|v| v != false);
-    let (input, pending) = match queue::decode(&storage, agent_id, action, input, &headers) {
+    let (input, pending) = match queue::decode(&storage, &scope, agent_id, action, input, &headers)
+    {
         Ok(result) => result,
         Err(response) => return response,
     };
