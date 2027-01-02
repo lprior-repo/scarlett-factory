@@ -11,6 +11,7 @@ mod quota;
 mod region;
 mod restart;
 mod retry;
+mod rules;
 mod routing;
 mod settle;
 mod snapshot;
@@ -23,6 +24,7 @@ mod work;
 
 pub use owed::owed;
 pub use protocol::*;
+pub use rules::{Rules, RulesVersion};
 pub(crate) use quota::replay_input;
 pub use snapshot::SnapshotError;
 pub use state::State;
@@ -166,12 +168,20 @@ fn dispatch_event(state: &mut State, event: &Event, out: &mut Out) {
             entry,
             execution,
             max_executions,
+        }
+        | Event::StartedUnder {
+            context,
+            entry,
+            execution,
+            max_executions,
+            ..
         } => admit::begin(
             state,
             Rc::clone(context),
             *entry,
             *execution,
             *max_executions,
+            rules::of(event),
             None,
             out,
         ),
@@ -187,6 +197,7 @@ fn dispatch_event(state: &mut State, event: &Event, out: &mut Out) {
             *entry,
             *execution,
             *max_executions,
+            rules::of(event),
             Some(prior_firings),
             out,
         ),
