@@ -8,15 +8,6 @@ pub struct VerifiedLineage {
     pub run_branch: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct FinalLineage {
-    pub final_sha: String,
-    pub final_diff_hash: String,
-    pub final_state: String,
-    pub final_truncated: bool,
-    pub concluded_at: jiff::Timestamp,
-}
-
 #[derive(Debug, thiserror::Error)]
 pub enum LineageError {
     #[error("database failed while recording run lineage: {0}")]
@@ -27,32 +18,27 @@ pub enum LineageError {
         org_id: String,
         project_id: String,
     },
-    #[error(
-        "final diff blob {hash} is not owned by API run {run_id} in its organization and project"
-    )]
-    DiffNotOwned { run_id: Uuid, hash: String },
     #[error("run lineage has invalid {field}")]
     InvalidLineage { field: &'static str },
-    #[error("run {run_id} has no verified base lineage")]
-    BaseLineageMissing { run_id: Uuid },
     #[error("run {run_id} already has a different verified base lineage")]
     ConflictingBase { run_id: Uuid },
 }
 
-fn require(value: &str, field: &'static str) -> Result<(), LineageError> {
-    if value.trim().is_empty() {
+fn require(value: &str, field: &'static str, max_len: usize) -> Result<(), LineageError> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() || trimmed.len() > max_len {
         Err(LineageError::InvalidLineage { field })
     } else {
         Ok(())
     }
 }
 
-fn require_diff_hash(value: &str) -> Result<(), LineageError> {
-    if value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+fn require_base_commit(value: &str) -> Result<(), LineageError> {
+    if (4..=128).contains(&value.len()) && value.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         Ok(())
     } else {
         Err(LineageError::InvalidLineage {
-            field: "final diff hash",
+            field: "base commit",
         })
     }
 }
@@ -94,10 +80,10 @@ pub async fn record_base(
     run_id: Uuid,
     lineage: &VerifiedLineage,
 ) -> Result<(), LineageError> {
-    require(&lineage.repository, "repository")?;
-    require(&lineage.base_branch, "base branch")?;
-    require(&lineage.base_commit, "base commit")?;
-    require(&lineage.run_branch, "run branch")?;
+    require(&lineage.repository, "repository", 2048)?;
+    require(&lineage.base_branch, "base branch", 255)?;
+    require_base_commit(&lineage.base_commit)?;
+    require(&lineage.run_branch, "run branch", 255)?;
     require_run(transaction, org_id, project_id, run_id).await?;
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 130))")
         .bind(run_id.to_string())
@@ -159,55 +145,73 @@ impl BaseRow {
     }
 }
 
-pub async fn record_final(
-    transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PullRequestLineage {
+    pub lineage: VerifiedLineage,
+    pub final_sha: String,
+    pub diff: Vec<u8>,
+    pub final_state: String,
+    pub final_truncated: bool,
+    pub concluded_at: chrono::DateTime<chrono::Utc>,
+}
+
+pub async fn pull_request_lineage(
+    pool: &sqlx::PgPool,
     org_id: &str,
     project_id: &str,
     run_id: Uuid,
-    final_metadata: &FinalLineage,
-) -> Result<(), LineageError> {
-    require(&final_metadata.final_sha, "final SHA")?;
-    require_diff_hash(&final_metadata.final_diff_hash)?;
-    require(&final_metadata.final_state, "final state")?;
-    require_run(transaction, org_id, project_id, run_id).await?;
-    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 130))")
-        .bind(run_id.to_string())
-        .execute(&mut **transaction)
-        .await?;
-    let owned: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM public.scarlett_api_blob_owners
-         WHERE org = $1 AND project_id = $2 AND run_id = $3 AND hash = $4)",
+) -> Result<Option<PullRequestLineage>, LineageError> {
+    let row = sqlx::query_as::<_, ProjectionRow>(
+        "SELECT l.repository, l.base_branch, l.base_commit, l.run_branch,
+                c.final_sha, c.final_state, c.final_truncated,
+                c.concluded_at, b.content
+         FROM public.scarlett_api_run_lineage l
+         JOIN public.scarlett_api_run_changes c
+           ON c.org = l.org_id AND c.project_id = l.project_id AND c.run_id = l.run_id
+         JOIN public.scarlett_api_blob_owners o
+           ON o.org = l.org_id AND o.project_id = l.project_id
+          AND o.run_id = l.run_id AND o.hash = c.final_diff_hash
+         JOIN public.scarlett_api_blobs b ON b.hash = c.final_diff_hash
+         WHERE l.org_id = $1 AND l.project_id = $2 AND l.run_id = $3
+           AND c.final_state = 'captured'
+           AND c.final_sha IS NOT NULL AND c.final_diff_hash IS NOT NULL
+           AND c.concluded_at IS NOT NULL",
     )
     .bind(org_id)
     .bind(project_id)
     .bind(run_id)
-    .bind(&final_metadata.final_diff_hash)
-    .fetch_one(&mut **transaction)
+    .fetch_optional(pool)
     .await?;
-    if !owned {
-        return Err(LineageError::DiffNotOwned {
-            run_id,
-            hash: final_metadata.final_diff_hash.clone(),
-        });
+    Ok(row.map(PullRequestLineage::from))
+}
+
+#[derive(sqlx::FromRow)]
+struct ProjectionRow {
+    repository: String,
+    base_branch: String,
+    base_commit: String,
+    run_branch: String,
+    final_sha: String,
+    final_state: String,
+    final_truncated: bool,
+    concluded_at: chrono::DateTime<chrono::Utc>,
+    content: Vec<u8>,
+}
+
+impl From<ProjectionRow> for PullRequestLineage {
+    fn from(row: ProjectionRow) -> Self {
+        Self {
+            lineage: VerifiedLineage {
+                repository: row.repository,
+                base_branch: row.base_branch,
+                base_commit: row.base_commit,
+                run_branch: row.run_branch,
+            },
+            final_sha: row.final_sha,
+            diff: row.content,
+            final_state: row.final_state,
+            final_truncated: row.final_truncated,
+            concluded_at: row.concluded_at,
+        }
     }
-    let updated = sqlx::query(
-        "UPDATE public.scarlett_api_run_lineage SET
-         final_sha=$4,final_diff_hash=$5,final_state=$6,final_truncated=$7,
-         concluded_at=to_timestamp($8/1000.0)
-         WHERE org_id=$1 AND project_id=$2 AND run_id=$3",
-    )
-    .bind(org_id)
-    .bind(project_id)
-    .bind(run_id)
-    .bind(&final_metadata.final_sha)
-    .bind(&final_metadata.final_diff_hash)
-    .bind(&final_metadata.final_state)
-    .bind(final_metadata.final_truncated)
-    .bind(final_metadata.concluded_at.as_millisecond())
-    .execute(&mut **transaction)
-    .await?;
-    if updated.rows_affected() == 0 {
-        return Err(LineageError::BaseLineageMissing { run_id });
-    }
-    Ok(())
 }
