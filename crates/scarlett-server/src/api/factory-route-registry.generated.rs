@@ -465,6 +465,50 @@ const ROUTES: &[Route] = &[
     },
     Route {
         method: "GET",
+        path: "/api/knowledge",
+    },
+    Route {
+        method: "GET",
+        path: "/api/knowledge/:knowledgeKey/activity",
+    },
+    Route {
+        method: "GET",
+        path: "/api/knowledge/:knowledgeKey/events",
+    },
+    Route {
+        method: "GET",
+        path: "/api/knowledge/:knowledgeKey/graph",
+    },
+    Route {
+        method: "GET",
+        path: "/api/knowledge/:knowledgeKey/link-counts",
+    },
+    Route {
+        method: "GET",
+        path: "/api/knowledge/:knowledgeKey/pages/:pageId",
+    },
+    Route {
+        method: "GET",
+        path: "/api/knowledge/:knowledgeKey/pages/:pageId/item-links",
+    },
+    Route {
+        method: "GET",
+        path: "/api/knowledge/:knowledgeKey/pages/:pageId/links",
+    },
+    Route {
+        method: "GET",
+        path: "/api/knowledge/:knowledgeKey/pages/:pageId/sequence",
+    },
+    Route {
+        method: "GET",
+        path: "/api/knowledge/:knowledgeKey/search",
+    },
+    Route {
+        method: "GET",
+        path: "/api/knowledge/:knowledgeKey/tree",
+    },
+    Route {
+        method: "GET",
         path: "/api/logs",
     },
     Route {

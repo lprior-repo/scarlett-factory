@@ -262,6 +262,9 @@ mod factory_observability_trace_aggregate;
 pub(crate) mod factory_scarlett_api_gate;
 #[path = "factory-scarlett-api-knowledge.rs"]
 mod factory_scarlett_api_knowledge;
+#[cfg(test)]
+#[path = "factory-scarlett-api-knowledge-tests.rs"]
+mod factory_scarlett_api_knowledge_tests;
 #[path = "factory-scarlett-api-logs.rs"]
 mod factory_scarlett_api_logs;
 #[path = "factory-scarlett-api-mcp.rs"]
