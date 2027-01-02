@@ -345,7 +345,8 @@ impl ProvisioningStore for PgProvisioning {
                     (provisioning_claimed_at IS NOT NULL
                      AND provisioning_claimed_at>now()-make_interval(secs=>$4::double precision)) AS leased
              FROM public.scarlett_remote_sandboxes
-             WHERE org_id=$1 AND project_id=$2 AND run_id=$3 AND deleted_at IS NULL
+             WHERE org_id=$1 AND project_id=$2 AND run_id=$3
+               AND deleted_at IS NULL AND delete_requested_at IS NULL
              FOR UPDATE",
         )
         .bind(scope.org_id())
@@ -384,11 +385,6 @@ impl ProvisioningStore for PgProvisioning {
         };
         let id: Uuid = row.try_get("id")?;
         let provider = decode_provider(&row)?;
-        let delete_requested: Option<DateTime<Utc>> = row.try_get("delete_requested_at")?;
-        if delete_requested.is_some() {
-            tx.rollback().await?;
-            return Ok(Claim::Busy);
-        }
         let state: String = row.try_get("state")?;
         let stored: Option<serde_json::Value> = row.try_get("environment")?;
         let saved = match stored {
