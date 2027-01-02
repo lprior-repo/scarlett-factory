@@ -428,6 +428,8 @@ mod factory_workflow_dynamic_invoke;
 #[path = "factory-workflow-live-catalog.rs"]
 mod factory_workflow_live_catalog;
 
+#[path = "factory-cost-reads.rs"]
+mod factory_cost_reads;
 #[path = "factory-goals-route.rs"]
 mod factory_goals_route;
 #[path = "factory-metrics-route.rs"]
