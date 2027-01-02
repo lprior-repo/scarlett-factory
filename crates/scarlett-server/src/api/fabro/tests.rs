@@ -896,7 +896,7 @@ async fn postgres_store_allocates_dense_sequences_and_isolates_projects() {
         .unwrap();
     for migration in [
         "/../../migrations/0150-api-sessions.sql",
-        "/../../migrations/0460-session-turn-leases.sql",
+        "/../../migrations/0461-session-turn-leases.sql",
     ] {
         let path = format!("{}{migration}", env!("CARGO_MANIFEST_DIR"));
         let migration = std::fs::read_to_string(path)
