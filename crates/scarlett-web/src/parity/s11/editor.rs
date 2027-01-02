@@ -1,8 +1,6 @@
-use dioxus::prelude::*;
-use serde::{Deserialize, Serialize};
-
 use super::chart::QueryResultView;
 use super::ports::{ApiError, HistoryEntry, InsightsPort, QueryResult, SavedQuery};
+use dioxus::prelude::*;
 
 pub const DEFAULT_SQL: &str = "SELECT workflow_name, AVG(duration_seconds) as avg_duration,\n       COUNT(*) as run_count\nFROM runs\nGROUP BY workflow_name\nORDER BY avg_duration DESC\nLIMIT 20";
 
@@ -977,7 +975,7 @@ fn retry_operation(
 }
 
 pub fn insights_path(project_id: &str) -> String {
-    format!("/dioxus/factories/{}/insights", super::encode(project_id))
+    format!("/factories/{}/insights", super::encode(project_id))
 }
 
 pub fn insights_new_path(project_id: &str) -> String {
@@ -991,11 +989,4 @@ pub fn template_path(project_id: &str, template: &super::templates::QueryTemplat
         super::encode(template.title),
         super::encode(template.sql)
     )
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct EditorUrlState {
-    pub name: Option<String>,
-    pub sql: Option<String>,
-    pub query: Option<String>,
 }

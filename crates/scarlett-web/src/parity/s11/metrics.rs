@@ -165,7 +165,7 @@ pub fn MetricsDashboard(
     ));
     rsx! {
         section { class: "metrics-dashboard", aria_labelledby: "metrics-heading",
-            nav { aria_label: "Breadcrumb", a { href: format!("/dioxus/factories/{}", super::encode(&project_id)), "Factory" } span { "Metrics" } }
+            nav { aria_label: "Breadcrumb", a { href: format!("/factories/{}", super::encode(&project_id)), "Factory" } span { "Metrics" } }
             h1 { id: "metrics-heading", tabindex: -1, "Metrics" }
             form {
                 aria_label: "Metrics filters",

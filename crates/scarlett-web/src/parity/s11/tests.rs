@@ -337,7 +337,7 @@ fn editor_vdom_renders_accessible_controls() {
     assert!(elements.iter().any(|element| {
         element
             .get("href")
-            .is_some_and(|href| href == "/dioxus/factories/project-a/insights/new")
+            .is_some_and(|href| href == "/factories/project-a/insights/new")
     }));
 }
 
@@ -363,11 +363,10 @@ fn new_query_vdom_links_every_template_to_real_editor() {
         assert!(text.contains(expected), "missing {expected}");
     }
     assert!(
-        elements.iter().any(
-            |element| element.get("href").is_some_and(|href| href.starts_with(
-                "/dioxus/factories/project%2Fa/insights?name=Daily%20failure%20rate&sql="
-            ))
-        )
+        elements
+            .iter()
+            .any(|element| element.get("href").is_some_and(|href| href
+                .starts_with("/factories/project%2Fa/insights?name=Daily%20failure%20rate&sql=")))
     );
 }
 
@@ -387,7 +386,7 @@ fn placeholder_vdom_links_to_local_insights() {
     assert!(elements.iter().any(|element| {
         element
             .get("href")
-            .is_some_and(|href| href == "/dioxus/factories/project-a/insights")
+            .is_some_and(|href| href == "/factories/project-a/insights")
     }));
 }
 
