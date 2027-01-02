@@ -9,6 +9,7 @@ pub mod factory_dispatch_cycle;
 pub mod factory_dispatch_lease_renewal;
 pub mod factory_dispatch_leases;
 pub mod factory_dispatch_settle;
+pub mod cost_control;
 pub mod factory_open_runs;
 pub mod factory_review_verdict;
 pub mod js_json;
