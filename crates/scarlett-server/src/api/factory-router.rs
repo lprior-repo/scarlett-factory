@@ -995,6 +995,7 @@ pub(super) fn router_with_provider_registry(
         .merge(api_root_routes::router())
         .merge(api_discovery_routes::router())
         .merge(agent_api_routes::router())
+        .merge(super::parity::mastra::ma22::router())
         .merge(api_auth_routes::router())
         .merge(api_background_task_routes::stream_router())
         .merge(api_auth_routes::fallback_routes())
@@ -1023,6 +1024,7 @@ pub(super) fn router_with_provider_registry(
         .merge(factory_vector_routes::router())
         .merge(factory_api_agent_builder_routes::router())
         .merge(factory_api_provider_routes::router(provider_registry))
+        .merge(super::parity::mastra::ma21::routes())
         .merge(factory_web_source_control_routes::router())
         .merge(super::fabro::fb07::router(projects.pool.clone()))
         .layer(Extension(Arc::new(
