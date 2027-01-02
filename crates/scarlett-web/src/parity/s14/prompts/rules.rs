@@ -553,6 +553,62 @@ pub(super) fn parse_value(text: &str) -> Value {
     parse_number(trimmed).unwrap_or_else(|| Value::String(text.to_owned()))
 }
 
+pub(super) fn value_problem(kind: &str, value: Option<&Value>) -> Option<&'static str> {
+    let value = value?;
+    if value.is_null() {
+        return None;
+    }
+    let all = |fits: fn(&Value) -> bool| match value {
+        Value::Array(list) => list.iter().all(fits),
+        value => fits(value),
+    };
+    match kind {
+        "number" | "integer" if !all(Value::is_number) => Some("Enter a valid number"),
+        "boolean" if !all(Value::is_boolean) => Some("Enter true or false"),
+        _ => None,
+    }
+}
+
+pub(super) fn invalid_rule(group: &Group, schema: &Value) -> Option<String> {
+    group.conditions.iter().find_map(|node| match node {
+        Node::Rule(rule) => invalid_rule_at(rule, schema),
+        Node::Group(group) => invalid_rule(group, schema),
+    })
+}
+
+fn invalid_rule_at(rule: &Rule, schema: &Value) -> Option<String> {
+    if rule.operator.checks_existence() {
+        return None;
+    }
+    let field = schema::field_at(schema, &rule.field)?;
+    if rule.operator.quantifies() {
+        let items = field.items.as_ref()?;
+        let group = ItemGroup::read(rule.value.as_ref())?;
+        return invalid_items(&group, items);
+    }
+    value_problem(&field.kind, rule.value.as_ref())
+        .map(|problem| format!("{problem} for {}", field.label))
+}
+
+fn invalid_items(group: &ItemGroup, items: &Value) -> Option<String> {
+    group.conditions.iter().find_map(|rule| {
+        if rule.operator.checks_existence() || rule.operator.quantifies() {
+            return None;
+        }
+        let (kind, label) = if schema::primary_type(items) == "object" {
+            let field = schema::field_at(items, &rule.field)?;
+            (field.kind, field.label)
+        } else {
+            (schema::primary_type(items).to_owned(), "item".to_owned())
+        };
+        value_problem(&kind, rule.value.as_ref()).map(|problem| format!("{problem} for {label}"))
+    })
+}
+
+pub(super) fn parse_number_input(text: &str) -> Value {
+    parse_number(text).unwrap_or_else(|| Value::String(text.to_owned()))
+}
+
 pub(super) fn parse_number(text: &str) -> Option<Value> {
     const EXACT: f64 = 9_007_199_254_740_991.0;
     let number = text
@@ -572,14 +628,18 @@ pub(super) fn parse_number(text: &str) -> Option<Value> {
 }
 
 pub(super) fn parse_list(text: &str) -> Value {
+    parse_list_with(text, parse_value)
+}
+
+pub(super) fn parse_string_list(text: &str) -> Value {
+    parse_list_with(text, |item| Value::String(item.to_owned()))
+}
+
+fn parse_list_with(text: &str, parse: impl Fn(&str) -> Value) -> Value {
     if text.trim().is_empty() {
         return Value::Array(Vec::new());
     }
-    Value::Array(
-        text.split(',')
-            .map(|item| parse_value(item.trim()))
-            .collect(),
-    )
+    Value::Array(text.split(',').map(|item| parse(item.trim())).collect())
 }
 
 pub(super) fn show_value(value: Option<&Value>) -> String {

@@ -15,8 +15,12 @@ const DESCRIPTION: &str = "prompt-description";
 pub(super) fn submit(mut draft: Signal<Draft>) -> Option<Form> {
     let form = draft.write().submit();
     if form.is_none() {
-        toast_error("Please fill in all required fields".into());
         let errors = draft.peek().errors();
+        if let Some(error) = &errors.rules {
+            toast_error(error.clone());
+        } else {
+            toast_error("Please fill in all required fields".into());
+        }
         let first = if errors.name.is_some() {
             NAME
         } else if errors.description.is_some() {

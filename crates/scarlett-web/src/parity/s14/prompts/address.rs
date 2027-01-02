@@ -1,4 +1,5 @@
 use super::{api::encode, model::Direction};
+use crate::routes::Route;
 
 pub(super) fn list(project: &str, direction: Option<Direction>) -> String {
     let project = encode(project);
@@ -26,6 +27,11 @@ pub(super) fn edit(project: &str, block: &str, version: Option<&str>) -> String 
     }
 }
 
-pub(super) fn agent(project: &str, agent: &str) -> String {
-    format!("/factories/{}/agents/{}", encode(project), encode(agent))
+pub(super) fn agent(project: &str, agent: &str) -> Route {
+    Route::EditAgent {
+        agent_id: agent.to_owned(),
+        section: Vec::new(),
+        project: Some(project.to_owned()),
+        versionId: None,
+    }
 }

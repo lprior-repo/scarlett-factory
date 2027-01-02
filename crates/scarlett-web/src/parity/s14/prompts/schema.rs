@@ -57,7 +57,7 @@ impl FieldType {
 
     fn from_schema(name: &str) -> Self {
         match name {
-            "number" => Self::Number,
+            "number" | "integer" => Self::Number,
             "boolean" => Self::Boolean,
             "object" => Self::Object,
             "array" => Self::Array,
@@ -79,6 +79,8 @@ pub(super) struct Variable {
     pub(super) optional: bool,
     pub(super) properties: Option<Vec<Variable>>,
     pub(super) items: Option<Box<Variable>>,
+    original: Option<Box<Value>>,
+    original_projection: Option<Box<Value>>,
 }
 
 impl Default for Variable {
@@ -91,12 +93,17 @@ impl Default for Variable {
             optional: false,
             properties: None,
             items: None,
+            original: None,
+            original_projection: None,
         }
     }
 }
 
 impl Variable {
     pub(super) fn set_kind(&mut self, kind: FieldType) {
+        if self.kind != kind {
+            self.drop_unfit_keys(self.kind, kind);
+        }
         self.kind = kind;
         match kind {
             FieldType::Object => {
@@ -128,6 +135,29 @@ impl Variable {
         properties.unwrap_or_default()
     }
 
+    fn drop_unfit_keys(&mut self, previous: FieldType, kind: FieldType) {
+        let Some(original) = self.original.as_deref_mut().and_then(Value::as_object_mut) else {
+            return;
+        };
+        original.retain(|key, value| {
+            if matches!(
+                key.as_str(),
+                "type" | "title" | "description" | "deprecated" | "readOnly" | "writeOnly"
+            ) || key.starts_with("x-")
+            {
+                return true;
+            }
+            match key.as_str() {
+                "format" => previous.schema_type() == kind.schema_type(),
+                "default" | "const" => matches_kind(kind, value),
+                "enum" | "examples" => value
+                    .as_array()
+                    .is_some_and(|values| values.iter().all(|value| matches_kind(kind, value))),
+                key => keyword_fits(kind, key),
+            }
+        });
+    }
+
     fn children_mut(&mut self) -> Option<&mut Vec<Self>> {
         match self.kind {
             FieldType::Object => Some(self.properties.get_or_insert_default()),
@@ -140,6 +170,25 @@ impl Variable {
     }
 
     fn to_schema(&self) -> Value {
+        let current = self.generated_schema();
+        let output = self.schema(true);
+        let (Some(original), Some(projection)) = (
+            self.original.as_deref(),
+            self.original_projection.as_deref(),
+        ) else {
+            return output;
+        };
+        if current == *projection {
+            return original.clone();
+        }
+        merge_schema(original, projection, &current, &output)
+    }
+
+    fn generated_schema(&self) -> Value {
+        self.schema(false)
+    }
+
+    fn schema(&self, preserve: bool) -> Value {
         let base = self.kind.schema_type();
         let mut property = Map::new();
         property.insert(
@@ -156,7 +205,7 @@ impl Variable {
         if self.kind == FieldType::Object
             && let Some(children) = self.properties.as_ref().filter(|list| !list.is_empty())
         {
-            let (properties, required) = properties_and_required(children);
+            let (properties, required) = properties_and_required(children, preserve);
             property.insert("properties".into(), Value::Object(properties));
             if !required.is_empty() {
                 property.insert("required".into(), Value::Array(required));
@@ -165,14 +214,21 @@ impl Variable {
         if self.kind == FieldType::Array
             && let Some(items) = &self.items
         {
-            property.insert("items".into(), items.to_schema());
+            property.insert(
+                "items".into(),
+                if preserve {
+                    items.to_schema()
+                } else {
+                    items.generated_schema()
+                },
+            );
         }
         Value::Object(property)
     }
 
     fn from_property(name: &str, property: &Value, optional: bool) -> Self {
         let (kind, nullable) = property_type(property);
-        Self {
+        let mut variable = Self {
             name: name.to_owned(),
             description: property
                 .get("description")
@@ -186,8 +242,75 @@ impl Variable {
                 .get("items")
                 .filter(|items| items.is_object())
                 .map(|items| Box::new(Self::from_property("", items, false))),
+            original: Some(Box::new(property.clone())),
+            original_projection: None,
+        };
+        variable.original_projection = Some(Box::new(variable.generated_schema()));
+        variable
+    }
+}
+
+fn matches_kind(kind: FieldType, value: &Value) -> bool {
+    match kind {
+        FieldType::Number => value.is_number(),
+        FieldType::Boolean => value.is_boolean(),
+        FieldType::String | FieldType::Text => value.is_string(),
+        FieldType::Object => value.is_object(),
+        FieldType::Array => value.is_array(),
+    }
+}
+
+fn keyword_fits(kind: FieldType, key: &str) -> bool {
+    match kind {
+        FieldType::Number => matches!(
+            key,
+            "minimum" | "maximum" | "exclusiveMinimum" | "exclusiveMaximum" | "multipleOf"
+        ),
+        FieldType::String | FieldType::Text => matches!(
+            key,
+            "minLength" | "maxLength" | "pattern" | "contentEncoding" | "contentMediaType"
+        ),
+        FieldType::Array => matches!(
+            key,
+            "items" | "minItems" | "maxItems" | "uniqueItems" | "contains" | "prefixItems"
+        ),
+        FieldType::Object => matches!(
+            key,
+            "properties"
+                | "required"
+                | "additionalProperties"
+                | "patternProperties"
+                | "minProperties"
+                | "maxProperties"
+                | "propertyNames"
+        ),
+        FieldType::Boolean => false,
+    }
+}
+
+fn merge_schema(original: &Value, before: &Value, current: &Value, output: &Value) -> Value {
+    let (Some(original), Some(before), Some(current), Some(output)) = (
+        original.as_object(),
+        before.as_object(),
+        current.as_object(),
+        output.as_object(),
+    ) else {
+        return output.clone();
+    };
+    let mut merged = original.clone();
+    for key in ["type", "description", "properties", "required", "items"] {
+        if before.get(key) != current.get(key) {
+            match output.get(key) {
+                Some(value) => {
+                    merged.insert(key.into(), value.clone());
+                }
+                None => {
+                    merged.remove(key);
+                }
+            }
         }
     }
+    Value::Object(merged)
 }
 
 fn property_type(property: &Value) -> (&str, bool) {
@@ -205,14 +328,22 @@ fn property_type(property: &Value) -> (&str, bool) {
     }
 }
 
-fn properties_and_required(variables: &[Variable]) -> (Map<String, Value>, Vec<Value>) {
+fn properties_and_required(
+    variables: &[Variable],
+    preserve: bool,
+) -> (Map<String, Value>, Vec<Value>) {
     let mut properties = Map::new();
     let mut required = Vec::new();
     for variable in variables
         .iter()
         .filter(|entry| !entry.name.trim().is_empty())
     {
-        properties.insert(variable.name.clone(), variable.to_schema());
+        let property = if preserve {
+            variable.to_schema()
+        } else {
+            variable.generated_schema()
+        };
+        properties.insert(variable.name.clone(), property);
         if !variable.optional {
             required.push(json!(variable.name));
         }
@@ -220,8 +351,16 @@ fn properties_and_required(variables: &[Variable]) -> (Map<String, Value>, Vec<V
     (properties, required)
 }
 
-pub(super) fn to_schema(variables: &[Variable]) -> Value {
-    let (properties, required) = properties_and_required(variables);
+pub(super) fn patch_schema(original: &Value, before: &Value, variables: &[Variable]) -> Value {
+    let current = editable_schema(variables);
+    if current == *before {
+        return original.clone();
+    }
+    merge_schema(original, before, &current, &to_schema(variables))
+}
+
+fn container_schema(variables: &[Variable], preserve: bool) -> Value {
+    let (properties, required) = properties_and_required(variables, preserve);
     let mut schema = Map::new();
     schema.insert("type".into(), json!("object"));
     schema.insert("properties".into(), Value::Object(properties));
@@ -229,6 +368,14 @@ pub(super) fn to_schema(variables: &[Variable]) -> Value {
         schema.insert("required".into(), Value::Array(required));
     }
     Value::Object(schema)
+}
+
+pub(super) fn editable_schema(variables: &[Variable]) -> Value {
+    container_schema(variables, false)
+}
+
+pub(super) fn to_schema(variables: &[Variable]) -> Value {
+    container_schema(variables, true)
 }
 
 pub(super) fn variables(schema: &Value) -> Vec<Variable> {
