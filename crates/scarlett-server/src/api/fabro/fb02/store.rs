@@ -1,15 +1,18 @@
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use axum::http::{HeaderMap, header};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use ring::rand::{SecureRandom, SystemRandom};
+use scarlett_runtime::api_vault::{SecretType, VaultError, VaultScope, VaultStore};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
-use sqlx::{PgPool, Postgres, Transaction};
+use sqlx::PgPool;
 
 use crate::units::SandboxEnvKey;
 use crate::units::factory_project_patch::NewProject;
 use crate::units::factory_projects;
+use crate::units::parity::principal::tokens_equal;
 
 pub(super) const ORG: &str = "local";
 pub(super) const PROJECT: &str = "local";
@@ -22,6 +25,7 @@ pub(super) struct InstallState {
     pub key: SandboxEnvKey,
     pub client: rig_reqwest::reqwest::Client,
     pub token: Arc<str>,
+    pub config_key: Arc<str>,
     pub upstreams: Arc<Upstreams>,
     pub local_root: Arc<str>,
 }
@@ -82,12 +86,17 @@ impl Upstreams {
 
 impl InstallState {
     pub fn new(pool: PgPool, key: SandboxEnvKey, client: rig_reqwest::reqwest::Client) -> Self {
-        let token = crate::launch_environment::var(TOKEN_ENV).unwrap_or_else(new_token);
+        let token =
+            crate::launch_environment::var(TOKEN_ENV).unwrap_or_else(|| generated_token().clone());
         Self {
             pool,
             key,
             client,
             token: Arc::from(token),
+            config_key: Arc::from(
+                crate::launch_environment::var("FACTORY_CREDENTIAL_ENCRYPTION_KEY")
+                    .unwrap_or_default(),
+            ),
             upstreams: Arc::new(Upstreams::from_environment()),
             local_root: Arc::from(local_root()),
         }
@@ -109,6 +118,7 @@ impl InstallState {
             key,
             client,
             token: Arc::from(token),
+            config_key: Arc::from("AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="),
             upstreams: Arc::new(Upstreams::from_environment()),
             local_root: Arc::from(local_root()),
         }
@@ -140,9 +150,20 @@ impl InstallState {
         &self.token
     }
 
+    pub fn vault(&self) -> Result<VaultStore, StoreError> {
+        VaultStore::from_config_key(self.pool.clone(), &self.config_key).map_err(StoreError::from)
+    }
+
     pub fn bootstrap_url(&self) -> String {
         format!("/install?token={}", self.token)
     }
+}
+
+pub(super) fn generated_bootstrap_url() -> Option<String> {
+    if crate::launch_environment::var(TOKEN_ENV).is_some() {
+        return None;
+    }
+    Some(format!("/install?token={}", generated_token()))
 }
 
 pub(super) async fn closed(pool: &PgPool) -> Result<bool, StoreError> {
@@ -168,6 +189,18 @@ pub(super) enum StoreError {
     Decryption,
     #[error("install session is finished")]
     Finished,
+    #[error("invalid install token")]
+    Unauthorized,
+    #[error("install step '{0}' is incomplete")]
+    MissingStep(String),
+    #[error("{0}")]
+    BadRequest(String),
+    #[error("install backend is not supported: {0}")]
+    Unsupported(String),
+    #[error("secure random generation failed")]
+    Random,
+    #[error("install vault failed")]
+    Vault(#[from] VaultError),
     #[error("{0}")]
     Invalid(String),
 }
@@ -191,6 +224,12 @@ pub(super) struct PendingApp {
     pub state: String,
 }
 
+static GENERATED_TOKEN: LazyLock<String> = LazyLock::new(new_token);
+
+fn generated_token() -> &'static String {
+    &GENERATED_TOKEN
+}
+
 pub(super) fn new_token() -> String {
     let first = uuid::Uuid::new_v4();
     let second = uuid::Uuid::new_v4();
@@ -207,7 +246,11 @@ pub(super) fn token_hash(token: &str) -> String {
     format!("{:x}", Sha256::digest(token.as_bytes()))
 }
 
-pub(super) fn authorized(state: &InstallState, headers: &HeaderMap, query: Option<&str>) -> bool {
+pub(super) fn authorized_token<'a>(
+    state: &InstallState,
+    headers: &'a HeaderMap,
+    query: Option<&'a str>,
+) -> Option<&'a str> {
     let bearer = headers
         .get(header::AUTHORIZATION)
         .and_then(|value| value.to_str().ok())
@@ -218,7 +261,11 @@ pub(super) fn authorized(state: &InstallState, headers: &HeaderMap, query: Optio
     [bearer, query, custom]
         .into_iter()
         .flatten()
-        .any(|candidate| token_hash(candidate) == token_hash(&state.token))
+        .find(|candidate| tokens_equal(candidate, &state.token))
+}
+
+pub(super) fn authorized(state: &InstallState, headers: &HeaderMap, query: Option<&str>) -> bool {
+    authorized_token(state, headers, query).is_some()
 }
 
 pub(super) async fn load(
@@ -357,14 +404,18 @@ pub(super) async fn complete_app(
     Ok(result.rows_affected() == 1)
 }
 
-pub(super) async fn begin_finish(
-    pool: &PgPool,
-    key: &SandboxEnvKey,
-) -> Result<Option<Session>, StoreError> {
-    let mut transaction = pool.begin().await?;
-    let row = sqlx::query_as::<_, (Value, Option<String>, Option<Value>, bool, bool)>(
-        "SELECT state, secrets, pending_github_app, finished_at IS NOT NULL,
-                finish_started_at IS NOT NULL
+pub(super) struct FinishOutcome {
+    pub restart_url: String,
+    pub dev_token: Option<String>,
+}
+
+pub(super) async fn finish(
+    state: &InstallState,
+    candidate: &str,
+) -> Result<FinishOutcome, StoreError> {
+    let mut transaction = state.pool.begin().await?;
+    let row = sqlx::query_as::<_, (Value, Option<String>, String, bool)>(
+        "SELECT state, secrets, token_hash, finished_at IS NOT NULL
          FROM public.scarlett_install_session
          WHERE org_id = $1 AND project_id = $2 AND id = $3 FOR UPDATE",
     )
@@ -373,82 +424,80 @@ pub(super) async fn begin_finish(
     .bind(SESSION)
     .fetch_optional(&mut *transaction)
     .await?;
-    let Some((state, secrets, pending, finished, started)) = row else {
-        transaction.rollback().await?;
-        return Ok(None);
+    let Some((state_value, encrypted, stored_hash, finished)) = row else {
+        return Err(StoreError::Finished);
     };
-    if finished || started {
-        transaction.rollback().await?;
-        return Ok(None);
+    if finished {
+        return Err(StoreError::Finished);
     }
-    sqlx::query(
-        "UPDATE public.scarlett_install_session SET finish_started_at = now()
-         WHERE org_id = $1 AND project_id = $2 AND id = $3",
-    )
-    .bind(ORG)
-    .bind(PROJECT)
-    .bind(SESSION)
-    .execute(&mut *transaction)
-    .await?;
-    transaction.commit().await?;
-    Ok(Some(Session {
-        state,
-        secrets: match secrets {
-            Some(secrets) => key.decrypt(&secrets).map_err(|_| StoreError::Decryption)?,
-            None => json!({}),
-        },
-        pending: pending
-            .map(serde_json::from_value)
-            .transpose()
+    if !tokens_equal(&token_hash(candidate), &stored_hash)
+        || !tokens_equal(&stored_hash, &token_hash(&state.token))
+    {
+        return Err(StoreError::Unauthorized);
+    }
+    let secrets = match encrypted {
+        Some(secrets) => state
+            .key
+            .decrypt(&secrets)
             .map_err(|_| StoreError::Decryption)?,
-        finished,
-    }))
-}
-
-pub(super) async fn clear_finish(pool: &PgPool) -> Result<(), StoreError> {
-    sqlx::query(
-        "UPDATE public.scarlett_install_session SET finish_started_at = NULL
-         WHERE org_id = $1 AND project_id = $2 AND id = $3 AND finished_at IS NULL",
-    )
-    .bind(ORG)
-    .bind(PROJECT)
-    .bind(SESSION)
-    .execute(pool)
-    .await?;
-    Ok(())
-}
-
-pub(super) async fn finish(
-    pool: &PgPool,
-    key: &SandboxEnvKey,
-    state_value: Value,
-    secrets: &Value,
-) -> Result<(), StoreError> {
-    let provider = state_value
-        .get("sandbox")
-        .and_then(|sandbox| sandbox.get("provider"))
+        None => json!({}),
+    };
+    for step in ["server", "object_store", "sandbox", "llm", "github"] {
+        if state_value.get(step).is_none_or(Value::is_null) {
+            return Err(StoreError::MissingStep(step.to_owned()));
+        }
+    }
+    if super::model::nul_secret(&secrets) {
+        return Err(StoreError::BadRequest(
+            "value contains a NUL character".to_owned(),
+        ));
+    }
+    let provider = required_text(&state_value, "/sandbox/provider")?;
+    if provider != "docker" {
+        return Err(StoreError::Unsupported(format!(
+            "sandbox provider {provider}"
+        )));
+    }
+    if state_value
+        .pointer("/sandbox/allow_local")
+        .and_then(Value::as_bool)
+        == Some(false)
+    {
+        return Err(StoreError::Unsupported(
+            "docker sandboxes with allow_local=false".to_owned(),
+        ));
+    }
+    if required_text(&state_value, "/object_store/provider")? != "local" {
+        return Err(StoreError::Unsupported("S3 object storage".to_owned()));
+    }
+    let runtime = runtime_state(&state_value, &secrets)?;
+    let restart_url = required_text(&runtime, "/server/canonical_url")?.to_owned();
+    let token_strategy = state_value
+        .pointer("/github/strategy")
         .and_then(Value::as_str)
-        .ok_or_else(|| StoreError::Invalid("sandbox provider is required".to_owned()))?
-        .to_owned();
-    let mut transaction = pool.begin().await?;
-    finish_in(&mut transaction, key, state_value, secrets, &provider).await?;
-    transaction.commit().await?;
-    Ok(())
-}
-
-async fn finish_in(
-    transaction: &mut Transaction<'_, Postgres>,
-    key: &SandboxEnvKey,
-    state_value: Value,
-    secrets: &Value,
-    provider: &str,
-) -> Result<(), StoreError> {
-    let encrypted = key.encrypt(secrets).map_err(|_| StoreError::Encryption)?;
+        == Some("token");
+    let dev_token = if token_strategy {
+        Some(format!("fabro_dev_{}", random_hex()?))
+    } else {
+        None
+    };
+    let session_secret = random_hex()?;
+    let vault = state.vault()?;
+    let scope = VaultScope::new(ORG, PROJECT)?;
+    persist_secrets(
+        &vault,
+        &mut transaction,
+        &scope,
+        &secrets,
+        &session_secret,
+        dev_token.as_deref(),
+    )
+    .await?;
     let projects = sqlx::query_scalar::<_, String>(
         "SELECT id::text FROM factory_projects WHERE org_id = $1 ORDER BY created_at, id FOR UPDATE",
     )
     .bind(ORG)
-    .fetch_all(&mut **transaction)
+    .fetch_all(&mut *transaction)
     .await?;
     if projects.is_empty() {
         factory_projects::create_in(
@@ -464,25 +513,244 @@ async fn finish_in(
             provider,
         )
         .await?;
-    } else {
-        for project_id in projects {
-            factory_projects::seed_project_default(&mut **transaction, ORG, &project_id, provider)
-                .await?;
-        }
     }
     sqlx::query(
         "UPDATE public.scarlett_install_session
-         SET state = $4, secrets = $5, pending_github_app = NULL,
+         SET state = $4, secrets = NULL, token_hash = '', pending_github_app = NULL,
              finished_at = now(), finish_started_at = NULL, updated_at = now()
          WHERE org_id = $1 AND project_id = $2 AND id = $3 AND finished_at IS NULL",
     )
     .bind(ORG)
     .bind(PROJECT)
     .bind(SESSION)
-    .bind(state_value)
-    .bind(encrypted)
-    .execute(&mut **transaction)
+    .bind(runtime)
+    .execute(&mut *transaction)
     .await?;
+    transaction.commit().await?;
+    Ok(FinishOutcome {
+        restart_url,
+        dev_token,
+    })
+}
+
+fn required_text<'a>(value: &'a Value, pointer: &str) -> Result<&'a str, StoreError> {
+    value
+        .pointer(pointer)
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| StoreError::Invalid(format!("missing install value at {pointer}")))
+}
+
+fn random_hex() -> Result<String, StoreError> {
+    let mut bytes = [0_u8; 32];
+    SystemRandom::new()
+        .fill(&mut bytes)
+        .map_err(|_| StoreError::Random)?;
+    Ok(hex::encode(bytes))
+}
+
+fn runtime_state(state: &Value, secrets: &Value) -> Result<Value, StoreError> {
+    let server = sanitize(state.get("server"), &["canonical_url"]);
+    let object_store = sanitize(
+        state.get("object_store"),
+        &["provider", "root", "bucket", "region", "credential_mode"],
+    );
+    let sandbox = sanitize(state.get("sandbox"), &["provider", "allow_local"]);
+    let github = state.get("github").cloned().unwrap_or(Value::Null);
+    let mut github = sanitize(
+        Some(github),
+        &[
+            "strategy",
+            "username",
+            "owner",
+            "app_name",
+            "slug",
+            "allowed_username",
+        ],
+    );
+    if let Some(target) = github.as_object_mut() {
+        for field in ["app_id", "client_id"] {
+            if let Some(value) = secrets.pointer(&format!("/github/{field}")) {
+                target.insert(field.to_owned(), value.clone());
+            }
+        }
+        target.insert(
+            "token_saved".to_owned(),
+            Value::Bool(saved_text(secrets.pointer("/github/token"))),
+        );
+        target.insert(
+            "app_secrets_saved".to_owned(),
+            Value::Bool(
+                saved_text(secrets.pointer("/github/client_secret"))
+                    && saved_text(secrets.pointer("/github/pem")),
+            ),
+        );
+    }
+    let providers = secrets
+        .pointer("/llm/providers")
+        .and_then(Value::as_array)
+        .map(|providers| {
+            providers
+                .iter()
+                .filter_map(|provider| {
+                    Some(json!({
+                        "provider": provider.get("provider")?.as_str()?,
+                        "configured": saved_text(provider.get("api_key")),
+                    }))
+                })
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    Ok(json!({
+        "server": server,
+        "object_store": object_store,
+        "sandbox": sandbox,
+        "llm": {"providers": providers},
+        "github": github,
+    }))
+}
+
+fn sanitize(value: Option<&Value>, fields: &[&str]) -> Value {
+    let mut target = Map::new();
+    for field in fields {
+        if let Some(value) = value.and_then(|value| value.get(*field)) {
+            target.insert((*field).to_owned(), value.clone());
+        }
+    }
+    Value::Object(target)
+}
+
+fn saved_text(value: Option<&Value>) -> bool {
+    value
+        .and_then(Value::as_str)
+        .is_some_and(|value| !value.is_empty())
+}
+
+async fn persist_secrets(
+    vault: &VaultStore,
+    transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    scope: &VaultScope,
+    secrets: &Value,
+    session_secret: &str,
+    dev_token: Option<&str>,
+) -> Result<(), StoreError> {
+    vault
+        .set_secret_in(
+            transaction,
+            scope,
+            "SCARLETT_SESSION_SECRET",
+            session_secret,
+            SecretType::Token,
+            None,
+        )
+        .await?;
+    if let Some(dev_token) = dev_token {
+        vault
+            .set_secret_in(
+                transaction,
+                scope,
+                "SCARLETT_DEV_TOKEN",
+                dev_token,
+                SecretType::Token,
+                None,
+            )
+            .await?;
+    }
+    if let Some(providers) = secrets.pointer("/llm/providers").and_then(Value::as_array) {
+        for provider in providers {
+            let name = provider
+                .get("provider")
+                .and_then(Value::as_str)
+                .ok_or_else(|| StoreError::Invalid("LLM provider is required".to_owned()))?;
+            let secret_name = super::probes::secret_name(name).map_err(StoreError::Invalid)?;
+            let api_key = required_text(provider, "/api_key")?;
+            vault
+                .set_secret_in(
+                    transaction,
+                    scope,
+                    secret_name,
+                    api_key,
+                    SecretType::Token,
+                    None,
+                )
+                .await?;
+        }
+    }
+    persist_optional(
+        vault,
+        transaction,
+        scope,
+        "GITHUB_ACCESS_TOKEN",
+        secrets.pointer("/github/token"),
+        SecretType::Token,
+    )
+    .await?;
+    persist_optional(
+        vault,
+        transaction,
+        scope,
+        "GITHUB_APP_CLIENT_SECRET",
+        secrets.pointer("/github/client_secret"),
+        SecretType::Token,
+    )
+    .await?;
+    persist_optional(
+        vault,
+        transaction,
+        scope,
+        "GITHUB_APP_WEBHOOK_SECRET",
+        secrets.pointer("/github/webhook_secret"),
+        SecretType::Token,
+    )
+    .await?;
+    persist_optional(
+        vault,
+        transaction,
+        scope,
+        "GITHUB_APP_PRIVATE_KEY",
+        secrets.pointer("/github/pem"),
+        SecretType::File,
+    )
+    .await?;
+    persist_optional(
+        vault,
+        transaction,
+        scope,
+        "SCARLETT_AWS_ACCESS_KEY_ID",
+        secrets.pointer("/object_store/access_key_id"),
+        SecretType::Token,
+    )
+    .await?;
+    persist_optional(
+        vault,
+        transaction,
+        scope,
+        "SCARLETT_AWS_SECRET_ACCESS_KEY",
+        secrets.pointer("/object_store/secret_access_key"),
+        SecretType::Token,
+    )
+    .await?;
+    Ok(())
+}
+
+async fn persist_optional(
+    vault: &VaultStore,
+    transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    scope: &VaultScope,
+    name: &str,
+    value: Option<&Value>,
+    secret_type: SecretType,
+) -> Result<(), StoreError> {
+    if let Some(value) = value
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty())
+    {
+        vault
+            .set_secret_in(transaction, scope, name, value, secret_type, None)
+            .await?;
+    } else {
+        vault.remove_secret_in(transaction, scope, name).await?;
+    }
     Ok(())
 }
 

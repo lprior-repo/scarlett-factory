@@ -371,8 +371,19 @@ pub struct StepOutcome {
 }
 
 pub fn local_redirect_path(restart_url: &str) -> Option<String> {
-    let path = restart_url.trim();
-    (path.starts_with('/') && !path.starts_with("//")).then(|| path.to_string())
+    let url = restart_url.trim();
+    if url.is_empty() || url.chars().any(char::is_whitespace) {
+        return None;
+    }
+    if url.starts_with('/') && !url.starts_with("//") {
+        return Some(url.to_string());
+    }
+    let (scheme, remainder) = url.split_once("://")?;
+    if !scheme.eq_ignore_ascii_case("http") && !scheme.eq_ignore_ascii_case("https") {
+        return None;
+    }
+    let authority = remainder.split(['/', '?', '#']).next()?;
+    (!authority.is_empty() && !authority.contains('@')).then(|| url.to_string())
 }
 
 pub async fn execute_step(

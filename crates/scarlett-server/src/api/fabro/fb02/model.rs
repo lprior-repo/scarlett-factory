@@ -147,7 +147,11 @@ pub(super) fn empty_not_found() -> Response {
 }
 
 pub(super) fn bare_error(status: StatusCode, detail: impl Into<String>) -> Response {
-    (status, axum::Json(json!({"error": detail.into()}))).into_response()
+    let detail = detail.into();
+    let code = (status == StatusCode::NOT_IMPLEMENTED)
+        .then_some("NOT_IMPLEMENTED")
+        .unwrap_or("INSTALL_ERROR");
+    (status, axum::Json(json!({"error": detail, "code": code}))).into_response()
 }
 
 pub(super) fn bad_request(detail: impl Into<String>) -> Response {
@@ -461,19 +465,119 @@ pub(super) fn completed_steps(state: &Value) -> Vec<&'static str> {
         .collect()
 }
 
-pub(super) fn session_body(state: &Value, headers: &HeaderMap, local_root: &str) -> Value {
+pub(super) fn session_body(
+    state: &Value,
+    secrets: &Value,
+    headers: &HeaderMap,
+    local_root: &str,
+) -> Value {
+    let llm_providers = secrets
+        .get("llm")
+        .and_then(|value| value.get("providers"))
+        .and_then(Value::as_array)
+        .map(|providers| {
+            providers
+                .iter()
+                .filter_map(|provider| {
+                    Some(json!({
+                        "provider": provider.get("provider")?.as_str()?,
+                        "configured": provider.get("api_key")?.as_str().is_some_and(|key| !key.is_empty()),
+                    }))
+                })
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    let object_store = state.get("object_store").cloned().map(|value| {
+        sanitize_fields(
+            value,
+            &["provider", "root", "bucket", "region", "credential_mode"],
+        )
+    });
+    let sandbox = state
+        .get("sandbox")
+        .cloned()
+        .map(|value| sanitize_fields(value, &["provider", "allow_local"]));
+    let github = state.get("github").cloned().map(|value| {
+        sanitize_fields(
+            value,
+            &[
+                "strategy",
+                "username",
+                "owner",
+                "app_name",
+                "slug",
+                "allowed_username",
+            ],
+        )
+    });
     json!({
         "completed_steps": completed_steps(state),
-        "llm": state.get("llm").cloned().unwrap_or(Value::Null),
-        "server": state.get("server").cloned().unwrap_or(Value::Null),
-        "object_store": state.get("object_store").cloned().unwrap_or(Value::Null),
-        "sandbox": state.get("sandbox").cloned().unwrap_or(Value::Null),
-        "github": state.get("github").cloned().unwrap_or(Value::Null),
+        "llm": {"providers": llm_providers},
+        "server": state.get("server").cloned().map(|value| {
+            sanitize_fields(value, &["canonical_url"])
+        }),
+        "object_store": with_saved_flag(
+            object_store,
+            "manual_credentials_saved",
+            saved(secrets.pointer("/object_store/access_key_id"))
+                && saved(secrets.pointer("/object_store/secret_access_key")),
+        ),
+        "sandbox": with_saved_flag(
+            sandbox,
+            "api_key_saved",
+            saved(secrets.pointer("/sandbox/api_key")),
+        ),
+        "github": with_github_flags(github, secrets.get("github")),
         "prefill": {
             "canonical_url": detect_canonical_url(headers),
             "object_store_local_root": local_root,
         }
     })
+}
+
+fn saved(value: Option<&Value>) -> bool {
+    value
+        .and_then(Value::as_str)
+        .is_some_and(|value| !value.is_empty())
+}
+
+fn sanitize_fields(value: Value, fields: &[&str]) -> Value {
+    let source = value.as_object();
+    let mut target = serde_json::Map::new();
+    for field in fields {
+        if let Some(value) = source.and_then(|source| source.get(*field)) {
+            target.insert((*field).to_owned(), value.clone());
+        }
+    }
+    Value::Object(target)
+}
+
+fn with_saved_flag(value: Option<Value>, field: &str, saved: bool) -> Value {
+    let mut value = value.unwrap_or(Value::Null);
+    if saved && let Some(target) = value.as_object_mut() {
+        target.insert(field.to_owned(), Value::Bool(true));
+    } else if let Some(target) = value.as_object_mut() {
+        target.insert(field.to_owned(), Value::Bool(false));
+    }
+    value
+}
+
+fn with_github_flags(value: Option<Value>, secrets: Option<&Value>) -> Value {
+    let mut value = with_saved_flag(
+        value,
+        "token_saved",
+        saved(secrets.and_then(|secrets| secrets.get("token"))),
+    );
+    if let Some(target) = value.as_object_mut() {
+        target.insert(
+            "app_secrets_saved".to_owned(),
+            Value::Bool(
+                saved(secrets.and_then(|secrets| secrets.get("client_secret")))
+                    && saved(secrets.and_then(|secrets| secrets.get("pem"))),
+            ),
+        );
+    }
+    value
 }
 
 pub(super) fn llm_state(providers: &[LlmProviderInput]) -> Value {

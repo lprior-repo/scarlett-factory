@@ -256,7 +256,7 @@ async fn session_requires_token_and_redacts_persisted_secrets() -> TestResult {
     );
     assert_eq!(
         body["github"],
-        json!({"strategy": "token", "username": "octocat"})
+        json!({"strategy": "token", "username": "octocat", "token_saved": true, "app_secrets_saved": false})
     );
     assert!(!body.to_string().contains(LLM_KEY));
     assert!(!body.to_string().contains(GITHUB_KEY));
@@ -385,6 +385,26 @@ async fn provider_probes_use_configured_upstreams_and_credentials() -> TestResul
     assert_eq!(status, StatusCode::OK);
     let (status, _, _) = request(&app, Method::POST, "/install/object-store/test", Some(json!({"provider": "s3", "bucket": "artifacts-test", "region": "us-east-1", "credential_mode": "access_key"})), true).await?;
     assert_eq!(status, StatusCode::OK);
+    let root = tempfile::tempdir()?;
+    let app = router_with_state(
+        InstallState::for_test(
+            fixture.pool.clone(),
+            fixture.key.clone(),
+            Default::default(),
+            TOKEN,
+        )
+        .with_local_root(root.path().to_str().ok_or("invalid test path")?),
+    );
+    let (status, _, body) = request(
+        &app,
+        Method::POST,
+        "/install/object-store/test",
+        Some(json!({"provider": "local"})),
+        true,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["ok"], true);
     Ok(())
 }
 #[tokio::test]
@@ -473,11 +493,14 @@ async fn finish_validates_steps_returns_dev_token_and_closes_every_route() -> Te
     assert_eq!(status, StatusCode::ACCEPTED);
     assert_eq!(body["status"], "completing");
     assert_eq!(body["restart_url"], "https://example.com");
-    assert!(
-        body["dev_token"]
-            .as_str()
-            .is_some_and(|token| !token.is_empty())
-    );
+    assert!(body["dev_token"].as_str().is_some_and(|token| {
+        token.strip_prefix("fabro_dev_").is_some_and(|suffix| {
+            suffix.len() == 64
+                && suffix.chars().all(|character| {
+                    character.is_ascii_hexdigit() && !character.is_ascii_uppercase()
+                })
+        })
+    }));
     let (status, _, _) =
         request(&fixture.app, Method::GET, "/install/session", None, false).await?;
     assert_eq!(status, StatusCode::NOT_FOUND);
@@ -490,8 +513,41 @@ async fn finish_validates_steps_returns_dev_token_and_closes_every_route() -> Te
     )
     .await?;
     assert_eq!(status, StatusCode::NOT_FOUND);
-    let finished: bool = sqlx::query_scalar("SELECT finished_at IS NOT NULL FROM public.scarlett_install_session WHERE org_id = $1 AND project_id = $2 AND id = 'default'").bind(ORG).bind(PROJECT).fetch_one(&fixture.pool).await?;
-    assert!(finished);
+    let finished = sqlx::query_as::<_, (bool, Option<String>, String)>(
+        "SELECT finished_at IS NOT NULL, secrets, token_hash FROM public.scarlett_install_session WHERE org_id = $1 AND project_id = $2 AND id = 'default'",
+    )
+    .bind(ORG)
+    .bind(PROJECT)
+    .fetch_one(&fixture.pool)
+    .await?;
+    assert!(finished.0);
+    assert!(finished.1.is_none());
+    assert!(finished.2.is_empty());
+    let vault = scarlett_runtime::api_vault::VaultStore::from_config_key(
+        fixture.pool.clone(),
+        "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+    )?;
+    let scope = scarlett_runtime::api_vault::VaultScope::new(ORG, PROJECT)?;
+    assert_eq!(
+        vault
+            .secret_value(&scope, "GITHUB_ACCESS_TOKEN")
+            .await?
+            .as_deref(),
+        Some(GITHUB_KEY)
+    );
+    assert_eq!(
+        vault
+            .secret_value(&scope, "SCARLETT_DEV_TOKEN")
+            .await?
+            .as_deref(),
+        body["dev_token"].as_str()
+    );
+    assert!(
+        vault
+            .secret_value(&scope, "SCARLETT_SESSION_SECRET")
+            .await?
+            .is_some_and(|secret| secret.len() == 64)
+    );
     Ok(())
 }
 #[tokio::test]
@@ -538,7 +594,7 @@ async fn finish_creates_first_project_and_preserves_existing_environment_edits()
 }
 
 #[tokio::test]
-async fn finish_seeds_existing_projects_without_recreating_deleted_defaults() -> TestResult {
+async fn finish_does_not_seed_existing_projects_or_recreate_deleted_defaults() -> TestResult {
     let fixture = fixture().await?;
     for (id, name) in [
         ("a1000000-0000-4000-8000-000000000001", "Existing one"),
@@ -573,7 +629,7 @@ async fn finish_seeds_existing_projects_without_recreating_deleted_defaults() ->
     .bind(ORG)
     .fetch_one(&fixture.pool)
     .await?;
-    assert_eq!(environments, 2);
+    assert_eq!(environments, 1);
     let edited: String = sqlx::query_scalar(
         "SELECT revision FROM scarlett_api_environments WHERE org_id = $1 AND project_id = 'a1000000-0000-4000-8000-000000000001' AND id = 'default'",
     )
@@ -600,7 +656,7 @@ async fn finish_seeds_existing_projects_without_recreating_deleted_defaults() ->
 }
 
 #[tokio::test]
-async fn finish_uses_daytona_default_image_when_that_provider_is_selected() -> TestResult {
+async fn finish_reports_daytona_as_not_implemented_without_completing_install() -> TestResult {
     let fixture = fixture().await?;
     complete_steps(&fixture.app).await?;
     let (status, _) = put(
@@ -610,20 +666,79 @@ async fn finish_uses_daytona_default_image_when_that_provider_is_selected() -> T
     )
     .await?;
     assert_eq!(status, StatusCode::NO_CONTENT);
-    let (status, _, _) = request(&fixture.app, Method::POST, "/install/finish", None, true).await?;
-    assert_eq!(status, StatusCode::ACCEPTED);
-    let environment = sqlx::query_as::<_, (String, Option<String>, Option<String>)>(
-        "SELECT provider, image_docker, image_dockerfile_inline FROM scarlett_api_environments WHERE org_id = $1 AND id = 'default'",
+    let (status, _, body) =
+        request(&fixture.app, Method::POST, "/install/finish", None, true).await?;
+    assert_eq!(status, StatusCode::NOT_IMPLEMENTED);
+    assert_eq!(body["code"], "NOT_IMPLEMENTED");
+    assert!(!body.to_string().contains(DAYTONA_KEY));
+    let projects: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM factory_projects WHERE org_id = $1")
+            .bind(ORG)
+            .fetch_one(&fixture.pool)
+            .await?;
+    assert_eq!(projects, 0);
+    let finished: bool = sqlx::query_scalar("SELECT finished_at IS NOT NULL FROM public.scarlett_install_session WHERE org_id = $1 AND project_id = $2 AND id = 'default'")
+        .bind(ORG)
+        .bind(PROJECT)
+        .fetch_one(&fixture.pool)
+        .await?;
+    assert!(!finished);
+    Ok(())
+}
+
+#[tokio::test]
+async fn finish_reports_remote_object_storage_as_not_implemented() -> TestResult {
+    let fixture = fixture().await?;
+    complete_steps(&fixture.app).await?;
+    let (status, _) = put(
+        &fixture.app,
+        "/install/object-store",
+        json!({
+            "provider": "s3",
+            "bucket": "install-test",
+            "region": "us-east-1",
+            "credential_mode": "access_key",
+            "access_key_id": "install-access",
+            "secret_access_key": AWS_SECRET,
+        }),
     )
-    .bind(ORG)
-    .fetch_one(&fixture.pool)
     .await?;
-    assert_eq!(environment.0, "daytona");
-    assert_eq!(environment.1, None);
-    assert_eq!(
-        environment.2.as_deref(),
-        Some("FROM buildpack-deps:noble\n")
-    );
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, _, body) =
+        request(&fixture.app, Method::POST, "/install/finish", None, true).await?;
+    assert_eq!(status, StatusCode::NOT_IMPLEMENTED);
+    assert_eq!(body["code"], "NOT_IMPLEMENTED");
+    assert!(!body.to_string().contains(AWS_SECRET));
+    let finished: bool = sqlx::query_scalar("SELECT finished_at IS NOT NULL FROM public.scarlett_install_session WHERE org_id = $1 AND project_id = $2 AND id = 'default'")
+        .bind(ORG)
+        .bind(PROJECT)
+        .fetch_one(&fixture.pool)
+        .await?;
+    assert!(!finished);
+    Ok(())
+}
+
+#[tokio::test]
+async fn finish_reports_disallowed_local_sandbox_as_not_implemented() -> TestResult {
+    let fixture = fixture().await?;
+    complete_steps(&fixture.app).await?;
+    let (status, _) = put(
+        &fixture.app,
+        "/install/sandbox",
+        json!({"provider": "docker", "allow_local": false}),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, _, body) =
+        request(&fixture.app, Method::POST, "/install/finish", None, true).await?;
+    assert_eq!(status, StatusCode::NOT_IMPLEMENTED);
+    assert_eq!(body["code"], "NOT_IMPLEMENTED");
+    let finished: bool = sqlx::query_scalar("SELECT finished_at IS NOT NULL FROM public.scarlett_install_session WHERE org_id = $1 AND project_id = $2 AND id = 'default'")
+        .bind(ORG)
+        .bind(PROJECT)
+        .fetch_one(&fixture.pool)
+        .await?;
+    assert!(!finished);
     Ok(())
 }
 

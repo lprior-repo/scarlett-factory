@@ -1,13 +1,14 @@
 use rig_reqwest::reqwest;
 mod catalog_environment;
+mod connection_metadata;
 mod gitlab_group_review;
 mod gitlab_pacing;
-mod connection_metadata;
-mod request_view;
 mod health_mode;
+mod install_runtime;
 mod launch_environment;
 mod launch_root;
 mod logging;
+mod request_view;
 
 #[path = "api/factory-spa.rs"]
 mod factory_spa;
@@ -562,7 +563,6 @@ async fn main() -> Result<(), Box<dyn Error>> {
             std::process::exit(1);
         }
     };
-    let sandboxes = sandbox_factory()?;
     let Some(sandbox_env_key) = units::SandboxEnvKey::from_config(&raw) else {
         eprintln!("Error: [FactorySecretEncryption] Key \"v1\" must be exactly 32 bytes.");
         std::process::exit(1);
@@ -587,7 +587,6 @@ async fn main() -> Result<(), Box<dyn Error>> {
     } else {
         None
     };
-    let source_control_config = build_source_control_config()?;
     let ui_routes = UiRoutes {
         studio: match launch_environment::var("SCARLETT_UI_DIST") {
             Some(path) if !path.is_empty() => Some(UiDist::open(path).await?),
@@ -635,6 +634,35 @@ async fn main() -> Result<(), Box<dyn Error>> {
     boot::initialize(&ddl)
         .await
         .map_err(std::io::Error::other)?;
+    let mut installed_environment = install_runtime::load(&pool, &raw).await?;
+    if install_runtime::has_completed_install()
+        && install_runtime::managed_names().into_iter().any(|name| {
+            std::env::var(name).ok().as_deref()
+                != installed_environment.get(name).map(String::as_str)
+        })
+    {
+        install_runtime::re_exec(&installed_environment)?;
+        return Ok(());
+    }
+    if install_runtime::mode() == "install" {
+        if let Some(url) = units::fabro::fb02::generated_bootstrap_url() {
+            eprintln!("Scarlett install: http://127.0.0.1:{port}{url}");
+        }
+    }
+    let sandboxes = sandbox_factory()?;
+    let source_control_config = if install_runtime::mode() == "install" {
+        environment::build_source_control_config(
+            |name| {
+                (name != "GITHUB_ACCESS_TOKEN" && !name.starts_with("GITHUB_APP_"))
+                    .then(|| launch_environment::var(name))
+                    .flatten()
+            },
+            || None,
+        )
+        .map_err(std::io::Error::other)?
+    } else {
+        build_source_control_config().map_err(std::io::Error::other)?
+    };
     let mcp_configuration = units::mcp_metadata::discover();
     let fleet_config = scarlett_runtime::fleet_config::FleetConfig::load_from_env()?.map(Arc::new);
     units::observability_store::ensure_schema(&ddl).await?;
@@ -769,6 +797,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let signal = async {
         tokio::select! {
             () = shutdown_signal() => {}
+            () = install_runtime::restart_requested() => {}
             // Every turn would fail without it, so let the supervisor restart us.
             () = router_failure => {}
         }
@@ -1071,6 +1100,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
     dispatch_result?;
     terminal_result?;
     router_result?;
+    if install_runtime::restart_is_requested() {
+        installed_environment = install_runtime::load(&pool, &raw).await?;
+        install_runtime::re_exec(&installed_environment)?;
+    }
     Ok(())
 }
 

@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use rig_reqwest::reqwest::{Client, Response, StatusCode, Url};
+use ring::rand::{SecureRandom, SystemRandom};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::Digest;
@@ -147,7 +148,10 @@ fn endpoint(base: &str, path: &str) -> Result<Url, String> {
 
 async fn read_limited(response: Response) -> Result<(StatusCode, String), String> {
     let status = response.status();
-    let bytes = response.bytes().await.map_err(|error| error.to_string())?;
+    let bytes = tokio::time::timeout(TIMEOUT, response.bytes())
+        .await
+        .map_err(|_| "Upstream response body timed out".to_owned())?
+        .map_err(|error| error.to_string())?;
     if bytes.len() > 2 * 1024 * 1024 {
         return Err("The upstream response is larger than 2 MB".to_owned());
     }
@@ -290,6 +294,56 @@ pub(super) async fn exchange_app_code(
     let (_, body) = read_limited(response).await?;
     serde_json::from_str(&body)
         .map_err(|error| format!("Failed to parse GitHub manifest conversion response: {error}"))
+}
+
+pub(super) async fn probe_docker() -> Result<(), String> {
+    let output = tokio::time::timeout(
+        TIMEOUT,
+        tokio::process::Command::new("docker")
+            .args(["version", "--format", "{{.Server.Version}}"])
+            .output(),
+    )
+    .await
+    .map_err(|_| "Docker validation timed out".to_owned())?
+    .map_err(|error| format!("Docker is not available: {error}"))?;
+    if output.status.success() {
+        Ok(())
+    } else {
+        Err("Docker is installed, but its daemon is not reachable.".to_owned())
+    }
+}
+
+pub(super) async fn probe_local_store(root: &str) -> Result<(), String> {
+    let root = std::path::PathBuf::from(root);
+    let probe = root.join(format!(".install-probe-{}", store_nonce()?));
+    tokio::time::timeout(TIMEOUT, async {
+        tokio::fs::create_dir_all(&root)
+            .await
+            .map_err(|error| format!("Object store directory is not writable: {error}"))?;
+        tokio::fs::write(&probe, b"install")
+            .await
+            .map_err(|error| format!("Object store directory is not writable: {error}"))?;
+        let contents = tokio::fs::read(&probe)
+            .await
+            .map_err(|error| format!("Object store probe could not be read: {error}"))?;
+        if contents != b"install" {
+            return Err("Object store probe returned different contents".to_owned());
+        }
+        tokio::fs::remove_file(&probe)
+            .await
+            .map_err(|error| format!("Object store probe could not be removed: {error}"))?;
+        Ok(())
+    })
+    .await
+    .map_err(|_| "Local object store validation timed out".to_owned())?
+}
+
+fn store_nonce() -> Result<String, String> {
+    let mut bytes = [0_u8; 16];
+    SystemRandom::new()
+        .fill(&mut bytes)
+        .map_err(|_| "Could not generate local object store probe name".to_owned())?;
+    Ok(hex::encode(bytes))
 }
 
 pub(super) async fn probe_daytona(

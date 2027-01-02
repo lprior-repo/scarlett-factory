@@ -151,6 +151,35 @@ pub(crate) const OPERATIONS: &[Operation] = &[
     },
 ];
 
+pub(crate) fn generated_bootstrap_url() -> Option<String> {
+    store::generated_bootstrap_url()
+}
+
+pub(crate) fn runtime_secret_names() -> &'static [(&'static str, &'static str)] {
+    &[
+        ("SESSION_SECRET", "SCARLETT_SESSION_SECRET"),
+        ("FABRO_DEV_TOKEN", "SCARLETT_DEV_TOKEN"),
+        ("GITHUB_ACCESS_TOKEN", "GITHUB_ACCESS_TOKEN"),
+        ("GITHUB_APP_PRIVATE_KEY", "GITHUB_APP_PRIVATE_KEY"),
+        ("GITHUB_APP_CLIENT_SECRET", "GITHUB_APP_CLIENT_SECRET"),
+        ("GITHUB_APP_WEBHOOK_SECRET", "GITHUB_APP_WEBHOOK_SECRET"),
+        ("AWS_ACCESS_KEY_ID", "SCARLETT_AWS_ACCESS_KEY_ID"),
+        ("AWS_SECRET_ACCESS_KEY", "SCARLETT_AWS_SECRET_ACCESS_KEY"),
+        ("ANTHROPIC_API_KEY", "ANTHROPIC_API_KEY"),
+        ("OPENAI_API_KEY", "OPENAI_API_KEY"),
+        ("MOONSHOT_API_KEY", "MOONSHOT_API_KEY"),
+        ("DEEPSEEK_API_KEY", "DEEPSEEK_API_KEY"),
+        ("GROQ_API_KEY", "GROQ_API_KEY"),
+        ("OPENROUTER_API_KEY", "OPENROUTER_API_KEY"),
+        ("XAI_API_KEY", "XAI_API_KEY"),
+        ("MISTRAL_API_KEY", "MISTRAL_API_KEY"),
+        ("TOGETHER_API_KEY", "TOGETHER_API_KEY"),
+        ("FIREWORKS_API_KEY", "FIREWORKS_API_KEY"),
+        ("CEREBRAS_API_KEY", "CEREBRAS_API_KEY"),
+        ("GEMINI_API_KEY", "GEMINI_API_KEY"),
+    ]
+}
+
 pub(crate) fn router(
     pool: sqlx::PgPool,
     key: SandboxEnvKey,
@@ -180,6 +209,10 @@ pub(crate) fn router_with_state(state: InstallState) -> Router {
 fn store_error(error: StoreError) -> Response {
     match error {
         StoreError::Invalid(detail) => m::invalid(detail),
+        StoreError::MissingStep(step) => m::missing_step(&step),
+        StoreError::BadRequest(detail) => m::bad_request(detail),
+        StoreError::Unsupported(detail) => m::bare_error(StatusCode::NOT_IMPLEMENTED, detail),
+        StoreError::Unauthorized => m::unauthorized(),
         StoreError::Finished => m::empty_not_found(),
         other => m::internal(other.to_string()),
     }
@@ -217,7 +250,12 @@ async fn session(
     match guard(&state, &headers, query_token(&query)).await {
         Ok(session) => (
             StatusCode::OK,
-            Json(m::session_body(&session.state, &headers, &state.local_root)),
+            Json(m::session_body(
+                &session.state,
+                &session.secrets,
+                &headers,
+                &state.local_root,
+            )),
         )
             .into_response(),
         Err(response) => response,
@@ -334,7 +372,14 @@ async fn test_object_store(
         Err(detail) => return m::invalid(detail),
     };
     if selection.get("provider").and_then(Value::as_str) == Some("local") {
-        return (StatusCode::OK, Json(json!({"ok": true}))).into_response();
+        let root = selection
+            .get("root")
+            .and_then(Value::as_str)
+            .unwrap_or(state.local_root.as_ref());
+        return match probes::probe_local_store(root).await {
+            Ok(()) => (StatusCode::OK, Json(json!({"ok": true}))).into_response(),
+            Err(detail) => m::invalid(detail),
+        };
     }
     let bucket = selection
         .get("bucket")
@@ -419,7 +464,10 @@ async fn test_sandbox(
         Err(detail) => return m::invalid(detail),
     };
     if selection.get("provider").and_then(Value::as_str) == Some("docker") {
-        return (StatusCode::OK, Json(json!({"ok": true}))).into_response();
+        return match probes::probe_docker().await {
+            Ok(()) => (StatusCode::OK, Json(json!({"ok": true}))).into_response(),
+            Err(detail) => m::invalid(detail),
+        };
     }
     let api_key = secrets
         .get("api_key")
@@ -611,7 +659,10 @@ async fn app_redirect(
     if pending.expires_at <= store::now_seconds() {
         return redirect_error(&state, "expired-install-github-app-state");
     }
-    if store::token_hash(&nonce) != pending.state_hash {
+    if !crate::units::parity::principal::tokens_equal(
+        &store::token_hash(&nonce),
+        &pending.state_hash,
+    ) {
         return redirect_error(&state, "invalid-install-github-app-state");
     }
     let conversion = match probes::exchange_app_code(&state.client, &state.upstreams, &code).await {
@@ -658,52 +709,20 @@ async fn finish(
     headers: HeaderMap,
     Query(query): Query<m::TokenQuery>,
 ) -> Response {
-    if let Err(response) = guard(&state, &headers, query_token(&query)).await {
-        return response;
-    }
-    let session = match store::begin_finish(&state.pool, &state.key).await {
-        Ok(Some(session)) => session,
-        Ok(None) => return m::conflict("install finish already in progress"),
+    let candidate = match store::authorized_token(&state, &headers, query_token(&query)) {
+        Some(candidate) => candidate.to_owned(),
+        None => return m::unauthorized(),
+    };
+    let outcome = match store::finish(&state, &candidate).await {
+        Ok(outcome) => outcome,
         Err(error) => return store_error(error),
     };
-    for step in ["server", "object_store", "sandbox", "llm", "github"] {
-        if session.state.get(step).is_none_or(Value::is_null) {
-            if let Err(error) = store::clear_finish(&state.pool).await {
-                return store_error(error);
-            }
-            return m::missing_step(step);
-        }
-    }
-    if m::nul_secret(&session.secrets) {
-        if let Err(error) = store::clear_finish(&state.pool).await {
-            return store_error(error);
-        }
-        return m::bad_request("value contains a NUL character");
-    }
-    let token_strategy = session
-        .state
-        .get("github")
-        .and_then(|github| github.get("strategy"))
-        .and_then(Value::as_str)
-        == Some("token");
-    let dev_token = token_strategy.then(store::new_token);
-    let restart_url = session
-        .state
-        .get("server")
-        .and_then(|server| server.get("canonical_url"))
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_owned();
-    if let Err(error) =
-        store::finish(&state.pool, &state.key, session.state, &session.secrets).await
-    {
-        if let Err(clear) = store::clear_finish(&state.pool).await {
-            return store_error(clear);
-        }
-        return store_error(error);
-    }
-    let mut body = json!({"status": "completing", "restart_url": restart_url});
-    if let Some(dev_token) = dev_token {
+    crate::install_runtime::request_restart();
+    let mut body = json!({
+        "status": "completing",
+        "restart_url": outcome.restart_url,
+    });
+    if let Some(dev_token) = outcome.dev_token {
         body.as_object_mut()
             .map(|target| target.insert("dev_token".to_owned(), Value::String(dev_token)));
     }
