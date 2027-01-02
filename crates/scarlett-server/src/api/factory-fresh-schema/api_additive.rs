@@ -8,6 +8,7 @@ pub const ADDITIVE_MIGRATIONS: &[&str] = &[
     include_str!("../../../../../migrations/0471-flow-step-attempt-times.sql"),
     include_str!("../../../../../migrations/0472-run-configuration-revisions.sql"),
     include_str!("../../../../../migrations/0479-remote-sandbox-provisioning.sql"),
+    include_str!("../../../../../migrations/0491-run-environment-local-policy.sql"),
 ];
 use sqlx::{Postgres, Transaction};
 
@@ -28,6 +29,7 @@ pub async fn install(transaction: &mut Transaction<'_, Postgres>) -> Result<(), 
         include_str!("../../../../../migrations/0471-flow-step-attempt-times.sql"),
         include_str!("../../../../../migrations/0472-run-configuration-revisions.sql"),
         include_str!("../../../../../migrations/0479-remote-sandbox-provisioning.sql"),
+        include_str!("../../../../../migrations/0491-run-environment-local-policy.sql"),
     ] {
         sqlx::raw_sql(migration).execute(&mut **transaction).await?;
     }

@@ -194,6 +194,7 @@ pub(crate) mod fb15;
 pub(crate) mod fb16;
 pub(crate) mod fb17;
 pub(crate) mod models;
+pub(crate) mod run_environment;
 #[path = "runs.rs"]
 pub(crate) mod runs;
 pub(crate) mod system;

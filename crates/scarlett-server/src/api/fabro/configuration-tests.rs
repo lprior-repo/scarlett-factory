@@ -11,6 +11,7 @@ use super::*;
 fn settings() -> EnvironmentSettings {
     EnvironmentSettings {
         provider: "docker".to_owned(),
+        allow_local: false,
         cwd: Some("/workspace".to_owned()),
         image: ImageSettings {
             docker: Some("alpine:3.20".to_owned()),
@@ -218,4 +219,51 @@ fn identifiers_and_revisions_reject_foreign_grammar_with_literal_errors() {
     assert!(ConfigurationId::new(ConfigurationKind::McpServer, "a-").is_err());
     assert!(ConfigurationRevision::from_str(&"a".repeat(64)).is_ok());
     assert!(ConfigurationRevision::from_str(&"A".repeat(64)).is_err());
+}
+
+#[test]
+fn allow_local_absent_from_legacy_json_deserializes_false_and_keeps_revision() {
+    let legacy = json!({
+        "provider": "docker",
+        "cwd": "/workspace",
+        "image": {"docker": "alpine:3.20", "dockerfile": "FROM alpine"},
+        "resources": {"cpu": 2, "memory": "4GB", "disk": "20GB"},
+        "network": {"mode": "block", "allow": []},
+        "lifecycle": {"preserve": true, "stop_on_terminal": false, "auto_stop": "90m"},
+        "labels": {"z": "last", "a": "first"},
+        "env": {"TOKEN": "${TOKEN}"}
+    });
+    let parsed: EnvironmentSettings = serde_json::from_value(legacy).expect("legacy settings");
+    assert!(!parsed.allow_local);
+    assert_eq!(parsed, settings());
+    assert_eq!(
+        environment_revision(&parsed).expect("legacy revision"),
+        environment_revision(&settings()).expect("explicit revision")
+    );
+}
+
+#[test]
+fn allow_local_true_changes_revision_and_is_rejected_for_remote_providers() {
+    let mut allowed = settings();
+    allowed.provider = "local".to_owned();
+    allowed.allow_local = true;
+    assert_ne!(
+        environment_revision(&allowed).expect("local revision"),
+        environment_revision(&settings()).expect("docker revision")
+    );
+    let canonical = environment_canonical_bytes(&allowed).expect("local canonical");
+    assert!(
+        canonical
+            .windows(b"allow_local = true".len())
+            .any(|window| window == b"allow_local = true")
+    );
+
+    let mut remote = settings();
+    remote.allow_local = true;
+    assert!(
+        validate_environment(&remote)
+            .expect_err("remote allow_local")
+            .to_string()
+            .contains("environment.allow_local")
+    );
 }

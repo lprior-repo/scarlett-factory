@@ -48,6 +48,7 @@ rig-reqwest = "=0.47.1"
 ring = "0.17"
 rustix = { version = "1", features = ["fs", "process"] }
 ryu-js = "=1.0.4"
+sandbox-driver = { git = "https://github.com/lithoscomputer/sandbox-driver", rev = "2eb27bb8fd9bfbfb5f49bce8be419fe0eb1aa2c7", default-features = false }
 saphyr = "=0.0.6"
 saphyr-parser = "=0.0.6"
 sandbox-driver = { git = "https://github.com/lithoscomputer/sandbox-driver", rev = "2eb27bb8fd9bfbfb5f49bce8be419fe0eb1aa2c7", default-features = false }

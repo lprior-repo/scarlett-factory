@@ -13,6 +13,7 @@ fn scope(org_id: &str, project_id: Uuid) -> Scope {
 fn environment_settings() -> EnvironmentSettings {
     EnvironmentSettings {
         provider: "docker".to_owned(),
+        allow_local: false,
         cwd: None,
         image: ImageSettings {
             docker: Some("alpine:3.20".to_owned()),
