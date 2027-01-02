@@ -79,18 +79,16 @@ pub struct SubmitTurnRequest {
 
 #[derive(Debug, Deserialize)]
 pub struct ListParams {
-    #[serde(default)]
-    page: PageParams,
+    #[serde(rename = "page[limit]", default = "default_page_limit")]
+    limit: usize,
+    #[serde(rename = "page[offset]", default)]
+    offset: usize,
     #[serde(default)]
     order: ListOrder,
 }
 
-#[derive(Debug, Default, Deserialize)]
-pub struct PageParams {
-    #[serde(default)]
-    limit: Option<usize>,
-    #[serde(default)]
-    offset: Option<usize>,
+fn default_page_limit() -> usize {
+    20
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -182,14 +180,15 @@ impl SessionService {
                     .then_with(|| right.id.cmp(&left.id))
             }),
         }
-        let limit = params.page.limit.unwrap_or(20).clamp(1, 100);
-        let offset = params.page.offset.unwrap_or(0).min(1_000_000);
-        let has_more = sessions.len().saturating_sub(offset) > limit;
-        let data = sessions
+        let limit = params.limit.clamp(1, 100);
+        let offset = params.offset.min(1_000_000);
+        let mut data = sessions
             .into_iter()
             .skip(offset)
-            .take(limit)
+            .take(limit.saturating_add(1))
             .collect::<Vec<_>>();
+        let has_more = data.len() > limit;
+        data.truncate(limit);
         Ok(json!({ "data": data, "meta": { "has_more": has_more } }))
     }
 

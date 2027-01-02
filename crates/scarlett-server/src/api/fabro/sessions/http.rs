@@ -1,7 +1,7 @@
 use axum::extract::{Path, Query, State};
 use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Response, sse::Event};
-use axum::routing::get;
+use axum::routing::{get, post};
 use axum::{Json, Router};
 
 use super::super::AppState;
@@ -14,14 +14,31 @@ pub fn routes() -> Router<AppState> {
             "/api/v1/runs/{id}/sessions",
             get(list_sessions).post(create_session),
         )
-        .route("/api/v1/sessions/{id}", get(get_session))
+        .route(
+            "/api/v1/sessions/{id}",
+            get(get_session).fallback(session_method_not_found),
+        )
         .route("/api/v1/sessions/{id}/events", get(list_events))
         .route("/api/v1/sessions/{id}/attach", get(attach))
-        .route("/api/v1/sessions/{id}/turns", post(submit))
+        .route(
+            "/api/v1/sessions/{id}/turns",
+            post(submit).fallback(session_method_not_found),
+        )
         .route(
             "/api/v1/sessions/{id}/turns/{turn_id}/interrupt",
             post(interrupt),
         )
+        // Derived per-turn reads never existed: answer 404 rather than 405.
+        .route(
+            "/api/v1/sessions/{id}/turns/{turn_id}",
+            get(session_method_not_found).fallback(session_method_not_found),
+        )
+}
+
+/// Removed session routes answer a bare 404, as upstream does; no handler,
+/// no store access, no project scope resolution.
+async fn session_method_not_found() -> Response {
+    axum::http::StatusCode::NOT_FOUND.into_response()
 }
 
 async fn scope(

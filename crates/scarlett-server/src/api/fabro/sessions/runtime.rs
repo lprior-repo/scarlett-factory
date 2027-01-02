@@ -18,6 +18,11 @@ pub struct TurnRuntimes {
 struct ActiveTurn {
     turn_id: Ulid,
     cancel: CancellationToken,
+    /// Terminal event already persisted; no later completion may append one.
+    terminal_written: bool,
+    /// Lease given up; a new turn may reserve the session even when the old
+    /// turn's task has not finished yet.
+    released: bool,
 }
 
 pub struct TurnLease {
@@ -84,7 +89,7 @@ async fn complete_turn<T, E, F, Fut>(
     active: &ActiveSlot,
     turn_id: &Ulid,
     complete: F,
-    cancel_on_success: bool,
+    interrupt: bool,
 ) -> Option<Result<T, E>>
 where
     F: FnOnce() -> Fut,
@@ -92,16 +97,25 @@ where
 {
     let mut slot = active.lock().await;
     let current = slot.as_ref()?;
-    if current.turn_id != *turn_id {
+    if current.turn_id != *turn_id
+        || current.terminal_written
+        || (interrupt && current.released)
+    {
         return None;
     }
     let cancel = current.cancel.clone();
     let result = complete().await;
-    if result.is_ok() && cancel_on_success {
-        cancel.cancel();
+    let current = slot.as_mut()?;
+    current.released = true;
+    if result.is_ok() {
+        current.terminal_written = true;
     }
-    if result.is_ok() || !cancel_on_success {
-        *slot = None;
+    if interrupt {
+        // The interrupt is no longer pending whether or not its append
+        // succeeded: on success the terminal event is persisted, on failure
+        // the lease is released and the turn is woken so its own completion
+        // still writes the terminal event exactly once.
+        cancel.cancel();
     }
     Some(result)
 }
@@ -154,13 +168,17 @@ impl TurnRuntimes {
     ) -> Result<TurnLease, ReserveTurnError> {
         let active = self.slot(scope, session_id)?;
         let mut slot = active.lock().await;
-        if let Some(current) = slot.as_ref() {
+        if let Some(current) = slot.as_ref()
+            && !current.released
+        {
             return Err(ReserveTurnError::Active(current.turn_id.clone()));
         }
         let cancel = CancellationToken::new();
         *slot = Some(ActiveTurn {
             turn_id: turn_id.clone(),
             cancel: cancel.clone(),
+            terminal_written: false,
+            released: false,
         });
         drop(slot);
         Ok(TurnLease {
@@ -182,11 +200,9 @@ impl TurnRuntimes {
             .ok()?
             .get(&Self::key(scope, session_id))?
             .clone();
-        let matches = active
-            .lock()
-            .await
-            .as_ref()
-            .is_some_and(|current| current.turn_id == *turn_id);
+        let matches = active.lock().await.as_ref().is_some_and(|current| {
+            current.turn_id == *turn_id && !current.released && !current.terminal_written
+        });
         matches.then(|| PendingInterrupt {
             active,
             turn_id: turn_id.clone(),

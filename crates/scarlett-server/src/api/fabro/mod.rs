@@ -13,6 +13,9 @@ pub mod model;
 pub mod pair;
 pub mod sessions;
 
+#[cfg(test)]
+mod tests;
+
 pub use sessions::{AccessControl, AccessKind, ApiError, Scope, SessionService};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
