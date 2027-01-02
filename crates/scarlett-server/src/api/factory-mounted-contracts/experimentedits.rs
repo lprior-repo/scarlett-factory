@@ -159,7 +159,34 @@ async fn mounted_experiment_patch_updates_the_owned_experiment() -> TestResult {
     let (status, reread) = send(&router, Method::GET, path, None).await?;
     assert_eq!(status, StatusCode::OK, "{reread}");
     assert_eq!(reread["name"], "After patch");
+    assert_eq!(reread["description"], "Updated by the mounted route");
     assert_eq!(reread["metadata"], json!({"revision":2,"source":"mounted"}));
+
+    let (status, cleared) = send(
+        &router,
+        Method::PATCH,
+        path,
+        Some(json!({"description":null})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{cleared}");
+    assert!(cleared.get("description").is_none(), "{cleared}");
+    let persisted: Option<String> = sqlx::query_scalar(
+        "SELECT description FROM scarlett_experiments WHERE id='experiment-patch'",
+    )
+    .fetch_one(&fx.pool)
+    .await?;
+    assert_eq!(persisted, None);
+
+    let (status, preserved) = send(
+        &router,
+        Method::PATCH,
+        path,
+        Some(json!({"name":"Description remains clear"})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{preserved}");
+    assert!(preserved.get("description").is_none(), "{preserved}");
     Ok(())
 }
 

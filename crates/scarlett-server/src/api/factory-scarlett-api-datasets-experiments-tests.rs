@@ -1068,6 +1068,95 @@ async fn dataset_experiment_cross_dataset_isolation() -> Result<(), Box<dyn Erro
 }
 
 #[tokio::test]
+async fn delete_experiment_rolls_back_every_cascade_on_late_failure() -> Result<(), Box<dyn Error>>
+{
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let (router, pool) = mounted_fixture(&db, true).await?;
+    crate::units::observability_store::install(&pool).await?;
+    seed_experiment(
+        &pool,
+        "e-rollback",
+        "ds",
+        "rollback experiment",
+        "completed",
+        1,
+        1,
+        0,
+        "2026-01-05 00:00:00",
+        Some("2026-01-05 00:01:00"),
+    )
+    .await?;
+    seed_result(
+        &pool,
+        "r-rollback",
+        "e-rollback",
+        "it-rollback",
+        r#"{"q":"a"}"#,
+        Some(r#"{"answer":"ok"}"#),
+        None,
+        "2026-01-05 00:00:00",
+        "2026-01-05 00:01:00",
+        0,
+        Some(0),
+    )
+    .await?;
+    sqlx::query(
+        r#"UPDATE scarlett_experiment_results SET "traceId"='rollback-trace' WHERE id='r-rollback'"#,
+    )
+    .execute(&pool)
+    .await?;
+    sqlx::query(
+        r#"INSERT INTO public.scarlett_ai_spans
+            ("traceId","spanId",name,"spanType","isEvent","startedAt","createdAt","organizationId","userId","projectId")
+            VALUES ('rollback-trace','rollback-span','Rollback span','agent_run',false,now(),now(),'local','local',$1)"#,
+    )
+    .bind(PROJECT_ID)
+    .execute(&pool)
+    .await?;
+    sqlx::query(
+        r#"INSERT INTO public.scarlett_observability_events(kind,id,payload,"timestamp")
+            VALUES ('score','rollback-score',$1,now())"#,
+    )
+    .bind(json!({"traceId":"rollback-trace","organizationId":"local","userId":"local","projectId":PROJECT_ID}))
+    .execute(&pool)
+    .await?;
+    sqlx::raw_sql(
+        "CREATE FUNCTION fail_experiment_delete() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected delete failure'; END $$; \
+         CREATE TRIGGER fail_experiment_delete BEFORE DELETE ON scarlett_experiments \
+         FOR EACH ROW EXECUTE FUNCTION fail_experiment_delete()",
+    )
+    .execute(&pool)
+    .await?;
+
+    let (status, body) = empty_body_request(
+        &router,
+        Method::DELETE,
+        "/api/datasets/ds/experiments/e-rollback",
+    )
+    .await?;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{body}");
+    for table in ["scarlett_experiments", "scarlett_experiment_results"] {
+        let count: i64 = sqlx::query_scalar(&format!("SELECT count(*) FROM {table}"))
+            .fetch_one(&pool)
+            .await?;
+        assert_eq!(count, 1, "{table} changed despite rollback");
+    }
+    let spans: i64 = sqlx::query_scalar(
+        r#"SELECT count(*) FROM public.scarlett_ai_spans WHERE "traceId"='rollback-trace'"#,
+    )
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(spans, 1);
+    let events: i64 = sqlx::query_scalar(
+        r#"SELECT count(*) FROM public.scarlett_observability_events WHERE id='rollback-score'"#,
+    )
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(events, 1);
+    Ok(())
+}
+
+#[tokio::test]
 async fn delete_experiment_trace_cascade_isolated_by_project() -> Result<(), Box<dyn Error>> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let (router, pool) = mounted_fixture(&db, true).await?;

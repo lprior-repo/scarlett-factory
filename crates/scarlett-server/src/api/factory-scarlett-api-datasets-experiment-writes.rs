@@ -21,7 +21,8 @@ fn experiment_patch_issues(value: &Value) -> Vec<Value> {
         .iter()
         .filter_map(|(field, item)| {
             let expected = match field.as_str() {
-                "name" | "description" if item.is_string() => return None,
+                "name" if item.is_string() => return None,
+                "description" if item.is_string() || item.is_null() => return None,
                 "metadata" if item.is_object() => return None,
                 "name" | "description" => "string",
                 "metadata" => "record",
@@ -79,7 +80,7 @@ pub(in super::super) async fn update_experiment(
             transaction.rollback().await?;
             return Ok(Some(false));
         }
-        let result = sqlx::query("UPDATE scarlett_experiments SET name=COALESCE($3,name),description=COALESCE($4,description),metadata=COALESCE($5::jsonb,metadata),\"updatedAt\"=now(),\"updatedAtZ\"=now() WHERE id=$1 AND \"datasetId\"=$2 AND (\"organizationId\" IS NULL OR \"organizationId\"=$6) AND (\"projectId\" IS NULL OR \"projectId\"=$7)")
+        let result = sqlx::query("UPDATE scarlett_experiments SET name=COALESCE($3,name),description=CASE WHEN $8 ? 'description' THEN $8->>'description' ELSE description END,metadata=COALESCE($5::jsonb,metadata),\"updatedAt\"=now(),\"updatedAtZ\"=now() WHERE id=$1 AND \"datasetId\"=$2 AND (\"organizationId\" IS NULL OR \"organizationId\"=$6) AND (\"projectId\" IS NULL OR \"projectId\"=$7)")
             .bind(experiment_id)
             .bind(dataset_id)
             .bind(value.get("name").and_then(Value::as_str))
@@ -87,6 +88,7 @@ pub(in super::super) async fn update_experiment(
             .bind(json_field(&value, "metadata"))
             .bind(&scope.org_id())
             .bind(&scope.project_key())
+            .bind(Json(value))
             .execute(&mut *transaction).await?;
         transaction.commit().await?;
         Ok(Some(result.rows_affected() > 0))
@@ -183,41 +185,39 @@ pub(in super::super) async fn delete_experiment(
             headers,
         )
     };
-    let target = async {
-        let mut transaction = pool.begin().await?;
-        let target =
-            lock_experiment_for_delete(&mut transaction, scope, dataset_id, experiment_id).await?;
-        transaction.rollback().await?;
-        Ok::<_, sqlx::Error>(target)
-    };
-    let traces = match target.await {
-        Ok(DeleteTarget::Ready(traces)) => traces,
-        Ok(DeleteTarget::Missing) => return experiment_not_found(experiment_id, headers),
-        Ok(DeleteTarget::Managed) => return managed_conflict(headers),
-        Err(error) => return failure(&error),
-    };
-    for chunk in traces.chunks(TRACE_DELETE_CHUNK) {
-        if let Err(error) = observability_trace_delete::cascade(pool, scope, chunk).await {
-            return failure(&error);
-        }
-    }
     let deleted = async {
-        let mut transaction = pool.begin().await?;
-        let target =
-            lock_experiment_for_delete(&mut transaction, scope, dataset_id, experiment_id).await?;
-        if matches!(target, DeleteTarget::Ready(_)) {
-            targeted_scoring::discard(&mut transaction, None, Some(experiment_id), None).await?;
-            sqlx::query(r#"DELETE FROM scarlett_experiment_results WHERE "experimentId"=$1"#)
-                .bind(experiment_id)
-                .execute(&mut *transaction)
-                .await?;
-            sqlx::query("DELETE FROM scarlett_experiments WHERE id=$1")
-                .bind(experiment_id)
-                .execute(&mut *transaction)
-                .await?;
+        let mut transaction = pool.begin().await.map_err(|error| error.to_string())?;
+        let target = lock_experiment_for_delete(&mut transaction, scope, dataset_id, experiment_id)
+            .await
+            .map_err(|error| error.to_string())?;
+        let DeleteTarget::Ready(traces) = &target else {
+            transaction
+                .rollback()
+                .await
+                .map_err(|error| error.to_string())?;
+            return Ok::<_, String>(target);
+        };
+        for chunk in traces.chunks(TRACE_DELETE_CHUNK) {
+            observability_trace_delete::cascade_in(&mut transaction, scope, chunk).await?;
         }
-        transaction.commit().await?;
-        Ok::<_, sqlx::Error>(target)
+        targeted_scoring::discard(&mut transaction, None, Some(experiment_id), None)
+            .await
+            .map_err(|error| error.to_string())?;
+        sqlx::query(r#"DELETE FROM scarlett_experiment_results WHERE "experimentId"=$1"#)
+            .bind(experiment_id)
+            .execute(&mut *transaction)
+            .await
+            .map_err(|error| error.to_string())?;
+        sqlx::query("DELETE FROM scarlett_experiments WHERE id=$1")
+            .bind(experiment_id)
+            .execute(&mut *transaction)
+            .await
+            .map_err(|error| error.to_string())?;
+        transaction
+            .commit()
+            .await
+            .map_err(|error| error.to_string())?;
+        Ok(target)
     };
     match deleted.await {
         Ok(DeleteTarget::Ready(_)) => native_json(StatusCode::OK, json!({"success":true}), headers),
