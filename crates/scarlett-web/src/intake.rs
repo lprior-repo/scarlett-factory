@@ -352,9 +352,11 @@ pub(super) fn IntakePage(
     };
     rsx! {
         main { class: "intake", "data-testid": "intake-page",
-            IntakeRules {
-                key: "{project_id}/{board_id}", project_id: project_id.clone(), board_id,
-                test, rule, navigate, on_edit, on_board_change,
+            for key in [format!("{project_id}/{board_id}")] {
+                IntakeRules {
+                    key: "{key}", project_id: project_id.clone(), board_id: board_id.clone(),
+                    test: test.clone(), rule: rule.clone(), navigate, on_edit, on_board_change,
+                }
             }
             intake_history::IntakeHistory {
                 key: "{project_id}", project_id, show_not_routed,
@@ -394,14 +396,34 @@ fn IntakeRules(
     }));
     let refresh = EventHandler::new(move |()| routes.restart());
     let refresh_boards = EventHandler::new(move |()| boards.restart());
+    let mut last_good = use_signal(|| None::<(String, Rc<RouteList>)>);
+    use_effect(move || {
+        if let Some(Ok((board, list))) = &*routes.read() {
+            last_good.set(Some((board.clone(), list.clone())));
+        }
+    });
+    use_effect(move || {
+        if routes.read().is_some() {
+            reordering.set(false);
+        }
+    });
 
     let current = board_id.clone();
-    let (order, list) = match (&*boards.read(), &*routes.read()) {
+    let (order, list, stale_error) = match (&*boards.read(), &*routes.read()) {
         (Some(Ok(order)), Some(Ok((board, list)))) if *board == current => {
-            (order.clone(), list.clone())
+            (order.clone(), list.clone(), None)
         }
-        (Some(Err(error)), _) | (_, Some(Err(error))) => {
+        (Some(Err(error)), _) => {
             return rsx! { ErrorNotice { message: error.to_string() } };
+        }
+        (_, Some(Err(error))) => {
+            let cached = last_good();
+            match (&*boards.read(), cached) {
+                (Some(Ok(order)), Some((board, list))) if board == current => {
+                    (order.clone(), list, Some(error.to_string()))
+                }
+                _ => return rsx! { ErrorNotice { message: error.to_string() } },
+            }
         }
         _ => return rsx! { p { role: "status", "Loading intake rules…" } },
     };
@@ -480,6 +502,11 @@ fn IntakeRules(
                 RuleForm { project_id: project_id.clone(), board_key: current.clone(), refresh,
                     notice, on_done: move |()| drafting.set(false) }
             }
+            if let Some(message) = stale_error {
+                ErrorNotice { message }
+                crate::ui::Button { test_id: "intake-rules-retry",
+                    onclick: move |_| refresh.call(()), "Retry" }
+            }
             if let Some(message) = notice() { ErrorNotice { message } }
             if let Some(name) = deleted() { p { role: "status", "Deleted “{name}”" } }
             if order_saved() { p { role: "status", "Intake order saved." } }
@@ -536,6 +563,7 @@ fn BoardOrder(
         let mut order = draft.write();
         let moved = order.remove(from);
         order.insert(to, moved);
+        saved.set(false);
     };
     let mut save_order = {
         let project = project_id.clone();
@@ -564,7 +592,10 @@ fn BoardOrder(
     };
     let mut discard = {
         let original = boards.clone();
-        move || draft.set(original.clone())
+        move || {
+            draft.set(original.clone());
+            saved.set(false);
+        }
     };
     rsx! {
         section { class: "intake-board-order", "data-testid": "intake-board-order",
@@ -658,6 +689,12 @@ fn RouteRow(
 ) -> Element {
     let mut busy = use_signal(|| false);
     let mut editing = use_signal(|| focused);
+    use_effect(use_reactive!(|focused| editing.set(focused)));
+    use_effect(move || {
+        if routes.read().is_some() {
+            busy.set(false);
+        }
+    });
     let state = if route.enabled { "Enabled" } else { "Disabled" };
     let order = route.position + 1;
     let target = target_label(&route.target);
@@ -679,8 +716,10 @@ fn RouteRow(
                     expected_revision: revision,
                 };
                 let outcome = update_route(&project, &id, &patch).await;
-                busy.set(false);
-                notice.set(outcome.err().map(|failure| failure.to_string()));
+                if let Err(failure) = outcome {
+                    notice.set(Some(failure.to_string()));
+                    busy.set(false);
+                }
                 routes.restart();
             });
         }

@@ -438,7 +438,7 @@ impl RouteDraft {
             busy,
             mut edited_target_board,
             mut edited_target_phase,
-            edited_target_move,
+            mut edited_target_move,
             ..
         } = self;
         let (missing_phase, missing_move) = self.missing_targets(route, &shown);
@@ -834,13 +834,58 @@ impl RouteDraft {
             conflict,
             edited_name,
             edited_events,
+            enabled,
+            edited_target_board,
+            edited_target_phase,
+            edited_target_move,
+            edited_target_join_closed,
+            condition_rows,
+            condition_operator,
+            conditions_edited,
+            clear_conditions,
             ..
         } = self;
         let (events, saved_events) = event_lists;
         let checked = edited_events();
         let triggers_changed = checked != saved_events;
         let changed = self.changed(&route, &saved_phase_selection, triggers_changed);
-        let preview = triggers_changed && rule_problem(edited_name().trim(), &checked).is_none();
+        let condition_rows_read = condition_rows.read();
+        let conditions_valid = condition_rows_read.is_empty()
+            || condition_rows_read.iter().all(|row| {
+                matches!(row.operator.as_str(), "exists" | "not_exists")
+                    || crate::intake::conditions::condition_value(row).is_some()
+            });
+        drop(condition_rows_read);
+        let preview =
+            changed && rule_problem(edited_name().trim(), &checked).is_none() && conditions_valid;
+        let retest_edit = retest.as_ref().map(|_| {
+            let rows = condition_rows.read();
+            let rows_read = !rows.is_empty();
+            let when = if clear_conditions() {
+                Some(serde_json::Value::Null)
+            } else if conditions_edited() && rows_read {
+                super::retest::when_from_rows(
+                    &rows,
+                    &condition_operator.read(),
+                    clear_conditions(),
+                    conditions_edited(),
+                )
+            } else {
+                route.when.clone()
+            };
+            let move_selection = edited_target_move.read().clone();
+            super::retest::Edit {
+                name: edited_name.read().trim().to_owned(),
+                enabled: enabled(),
+                when,
+                target_board: edited_target_board.read().clone(),
+                phase_key: super::retest::phase_key_from_selection(&edited_target_phase.read()),
+                move_to_board_key: (!move_selection.is_empty()).then_some(move_selection),
+                join_closed_issue: edited_target_join_closed(),
+                on: checked.iter().map(|event| (*event).to_owned()).collect(),
+                saved_board_key: route.target.board_key.clone(),
+            }
+        });
         let catalog = use_board_catalog();
         let reload = self.reload(project_id.clone());
         let discard = self.discard(route.clone(), saved_events.clone(), saved_phase_selection);
@@ -866,7 +911,7 @@ impl RouteDraft {
                 {self.join_field()}
                 {self.condition_fields(&route)}
                 {self.event_fields(&events)}
-                {retest_controls(retest, preview, project_id, checked, busy)}
+                {retest_controls(retest, retest_edit, preview, project_id, busy)}
                 crate::ui::Actions {
                     crate::ui::Button { primary: true, submit: true, disabled: busy() || conflict(), "Save rule" }
                     if changed {
@@ -889,9 +934,9 @@ impl RouteDraft {
 }
 fn retest_controls(
     retest: Option<retest::Subject>,
+    edit: Option<super::retest::Edit>,
     preview: bool,
     project_id: String,
-    checked: Vec<&'static str>,
     busy: Signal<bool>,
 ) -> Element {
     let back_to_test = retest
@@ -906,10 +951,8 @@ fn retest_controls(
                 "Back to test"
             }
         }
-        if preview {
-            if let Some(test) = retest {
-                retest::Comparison { project_id, subject: test, on: checked }
-            }
+        if preview && let (Some(test), Some(edit)) = (retest, edit) {
+            retest::Comparison { project_id, subject: test, edit }
         }
     }
 }

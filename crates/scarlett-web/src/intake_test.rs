@@ -163,7 +163,9 @@ pub(super) fn Tester(
                 }
             }
             if let Some(subject) = &subject {
-                TestRun { key: "{subject}", project_id, subject: subject.clone(), can_edit, on_edit }
+                for key in [subject.clone()] {
+                    TestRun { key: "{key}", project_id: project_id.clone(), subject: subject.clone(), can_edit, on_edit }
+                }
             }
         }
     }
@@ -178,7 +180,7 @@ fn TestRun(
 ) -> Element {
     let mut trial = use_signal(|| None::<Trial>);
     let lookup_project = project_id.clone();
-    let result = use_resource(use_reactive!(|(lookup_project, subject)| {
+    let mut result = use_resource(use_reactive!(|(lookup_project, subject)| {
         let trial = trial();
         async move { run(&lookup_project, &subject, trial.as_ref(), None).await }
     }));
@@ -191,6 +193,8 @@ fn TestRun(
                 Some(Err(error)) => rsx! {
                     ErrorNotice { message: error.to_string() }
                     p { class: "muted", "Test links from GitHub and GitLab repositories linked to this project, paste a link to an item Factory already has, or use Why? on a Not routed item." }
+                    crate::ui::Button { test_id: "intake-test-retry",
+                        onclick: move |_| result.restart(), "Retry" }
                 },
                 Some(Ok(response)) => rsx! {
                     TestResult { project_id: project_id.clone(), result: response.clone(), can_edit, on_edit }
@@ -228,7 +232,7 @@ fn TrialForm(busy: bool, on_try: EventHandler<Trial>) -> Element {
                 label { r#for: "intake-trial-event", "Status event" }
                 select { id: "intake-trial-event", value: "{kind}", onchange: move |event| selected.set(event.value()),
                     for option in STATUS_EVENTS {
-                        option { value: option, "{option}" }
+                        option { value: option, selected: option == kind, "{option}" }
                     }
                 }
                 if kind == "work_item.closed" {
