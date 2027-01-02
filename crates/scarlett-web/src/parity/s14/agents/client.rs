@@ -80,18 +80,20 @@ impl Failure {
     }
 
     pub(crate) fn http(status: u16, body: &Value) -> Self {
-        let message = body["error"]["message"]
-            .as_str()
-            .or(body["message"].as_str())
-            .or(body["error"].as_str())
-            .map_or_else(
-                || match status {
-                    401 => "Your session has expired. Sign in again.".to_owned(),
-                    403 => "You do not have permission to do this.".to_owned(),
-                    _ => format!("The server returned HTTP {status}"),
-                },
-                str::to_owned,
-            );
+        let error = body.get("error");
+        let message = error
+            .and_then(|error| error.get("message"))
+            .and_then(Value::as_str)
+            .or_else(|| body.get("message").and_then(Value::as_str))
+            .or_else(|| error.and_then(Value::as_str));
+        let message = match message {
+            Some(message) => message.to_owned(),
+            None => match status {
+                401 => "Your session has expired. Sign in again.".to_owned(),
+                403 => "You do not have permission to do this.".to_owned(),
+                _ => format!("The server returned HTTP {status}"),
+            },
+        };
         Self {
             status: Some(status),
             message,
@@ -135,7 +137,7 @@ impl Transport for Http {
         .map_err(Failure::offline)?;
         let text = response.text().await.map_err(Failure::offline)?;
         let body = serde_json::from_str(&text);
-        if response.ok() {
+        if response.status().is_success() {
             if text.is_empty() {
                 return Ok(Value::Null);
             }
@@ -144,10 +146,11 @@ impl Transport for Http {
                 message: format!("The server sent an unreadable response: {error}"),
             });
         }
-        Err(Failure::http(
-            response.status(),
-            &body.unwrap_or(Value::Null),
-        ))
+        let body = match body {
+            Ok(body) => body,
+            Err(_) => Value::Null,
+        };
+        Err(Failure::http(response.status(), &body))
     }
 }
 
@@ -224,9 +227,13 @@ fn embedded_versions(details: &Value) -> Option<Versions> {
     if embedded.is_empty() {
         return None;
     }
-    (details.get("hasMore")?.as_bool() == Some(false))
-        .then(|| Versions::deserialize(details).ok())
-        .flatten()
+    if details.get("hasMore")?.as_bool() != Some(false) {
+        return None;
+    }
+    match Versions::deserialize(details) {
+        Ok(versions) => Some(versions),
+        Err(_) => None,
+    }
 }
 
 pub(crate) async fn versions(
@@ -242,23 +249,54 @@ pub(crate) async fn versions(
 
 async fn latest_version(net: &impl Transport, agent: &str) -> Result<Option<String>, Failure> {
     let raw = net.send(Call::get(versions_url(agent, 0, 1))).await?;
-    Ok(raw["versions"][0]["id"].as_str().map(str::to_owned))
+    let Value::Object(mut listed) = raw else {
+        return Ok(None);
+    };
+    let id = match listed.remove("versions") {
+        Some(Value::Array(mut versions)) if !versions.is_empty() => match versions.remove(0) {
+            Value::Object(mut version) => match version.remove("id") {
+                Some(Value::String(id)) => Some(id),
+                _ => None,
+            },
+            _ => None,
+        },
+        _ => None,
+    };
+    Ok(id)
 }
 
 async fn name_clients(net: &impl Transport, draft: &mut Draft) {
     let details = join_all(draft.mcp_clients.iter().map(|client| async move {
-        let id = client.id.as_deref().unwrap_or_default();
+        let id = match client.id.as_deref() {
+            Some(id) => id,
+            None => "",
+        };
         net.send(Call::get(format!("{MCP_CLIENTS}/{}", encode(id))))
             .await
     }))
     .await;
     for (client, details) in draft.mcp_clients.iter_mut().zip(details) {
-        if let Ok(details) = details {
-            if let Some(name) = details["name"].as_str() {
-                client.name = name.into();
+        let Ok(details) = details else {
+            continue;
+        };
+        match details {
+            Value::Object(mut details) => {
+                if let Some(Value::String(name)) = details.remove("name") {
+                    client.name = name;
+                }
+                client.description = match details.remove("description") {
+                    Some(Value::String(description)) => description,
+                    _ => String::new(),
+                };
+                client.servers = match details.remove("servers") {
+                    Some(servers) => servers,
+                    None => Value::Null,
+                };
             }
-            client.description = details["description"].as_str().unwrap_or_default().into();
-            client.servers = details["servers"].clone();
+            _ => {
+                client.description = String::new();
+                client.servers = Value::Null;
+            }
         }
     }
 }
@@ -276,10 +314,17 @@ pub(crate) async fn load(net: &impl Transport, agent: &str) -> Result<Loaded, Fa
         None => versions(net, agent, 0).await?,
     };
     name_clients(net, &mut draft).await;
+    let active = match details {
+        Value::Object(mut details) => match details.remove("activeVersionId") {
+            Some(Value::String(id)) => Some(id),
+            _ => None,
+        },
+        _ => None,
+    };
     Ok(Loaded {
         draft,
         versions,
-        active: details["activeVersionId"].as_str().map(str::to_owned),
+        active,
     })
 }
 
@@ -289,10 +334,9 @@ pub(crate) async fn load_version(
     version: &str,
 ) -> Result<Draft, Failure> {
     let raw = net.send(Call::get(version_url(agent, version))).await?;
-    let snapshot = if raw["snapshot"].is_object() {
-        &raw["snapshot"]
-    } else {
-        &raw
+    let snapshot = match raw.get("snapshot") {
+        Some(snapshot) if snapshot.is_object() => snapshot,
+        _ => &raw,
     };
     let mut draft = Draft::from_agent(snapshot).map_err(|message| Failure {
         status: Some(200),
@@ -302,8 +346,8 @@ pub(crate) async fn load_version(
     Ok(draft)
 }
 
-fn plural(ids: &[String]) -> &'static str {
-    if ids.len() == 1 { "" } else { "s" }
+fn plural(count: usize) -> &'static str {
+    if count == 1 { "" } else { "s" }
 }
 
 pub(crate) async fn prompt_problem(net: &impl Transport, draft: &Draft) -> Option<String> {
@@ -313,16 +357,16 @@ pub(crate) async fn prompt_problem(net: &impl Transport, draft: &Draft) -> Optio
             .map(|id| net.send(Call::get(format!("{PROMPTS}/{}", encode(id))))),
     )
     .await;
-    let unresolved: Vec<String> = ids
+    let unresolved: Vec<&str> = ids
         .iter()
         .zip(&details)
         .filter(|(_, details)| !details.as_ref().is_ok_and(Value::is_object))
-        .map(|(id, _)| id.clone())
+        .map(|(id, _)| id.as_str())
         .collect();
     if !unresolved.is_empty() {
         return Some(format!(
             "Unable to verify referenced prompt block{}: {}. Resolve these references or try again before continuing.",
-            plural(&unresolved),
+            plural(unresolved.len()),
             unresolved.join(", ")
         ));
     }
@@ -330,9 +374,12 @@ pub(crate) async fn prompt_problem(net: &impl Transport, draft: &Draft) -> Optio
         .into_iter()
         .zip(&details)
         .filter(|(_, details)| {
-            details
-                .as_ref()
-                .is_ok_and(|details| details["activeVersionId"].as_str().is_none())
+            details.as_ref().is_ok_and(|details| {
+                details
+                    .get("activeVersionId")
+                    .and_then(Value::as_str)
+                    .is_none()
+            })
         })
         .map(|(id, _)| id)
         .collect();
@@ -346,7 +393,7 @@ pub(crate) async fn prompt_problem(net: &impl Transport, draft: &Draft) -> Optio
     Some(if has_text || unpublished.len() < details.len() {
         format!(
             "Unable to use unpublished referenced prompt block{}: {}. Publish these prompt blocks and try again.",
-            plural(&unpublished),
+            plural(unpublished.len()),
             unpublished.join(", ")
         )
     } else {
@@ -360,12 +407,7 @@ async fn store_clients(net: &impl Transport, draft: &mut Draft) -> Result<(), Fa
             let created = net
                 .send(Call::send(Verb::Post, MCP_CLIENTS, client.create_body()))
                 .await?;
-            client.id = Some(
-                created["id"]
-                    .as_str()
-                    .ok_or_else(|| unreadable("the new MCP client has no ID"))?
-                    .to_owned(),
-            );
+            client.id = Some(take_id(created, "the new MCP client has no ID")?);
         }
     }
     Ok(())
@@ -382,10 +424,17 @@ pub(crate) async fn create(
     let created = net
         .send(Call::send(Verb::Post, AGENTS, draft.create_body()))
         .await?;
-    created["id"]
-        .as_str()
-        .map(|id| Outcome::Done(id.to_owned()))
-        .ok_or_else(|| unreadable("the new agent has no ID"))
+    Ok(Outcome::Done(take_id(created, "the new agent has no ID")?))
+}
+
+fn take_id(created: Value, problem: &str) -> Result<String, Failure> {
+    match created {
+        Value::Object(mut fields) => match fields.remove("id") {
+            Some(Value::String(id)) => Ok(id),
+            _ => Err(unreadable(problem)),
+        },
+        _ => Err(unreadable(problem)),
+    }
 }
 
 pub(crate) struct SaveRequest<'a> {
@@ -416,8 +465,10 @@ pub(crate) async fn save(
     }
     store_clients(net, draft).await?;
     let mut body = draft.save_body(before);
-    if !message.trim().is_empty() {
-        body["changeMessage"] = json!(message.trim());
+    if !message.trim().is_empty()
+        && let Value::Object(fields) = &mut body
+    {
+        fields.insert("changeMessage".into(), json!(message.trim()));
     }
     match net
         .send(Call::send(Verb::Patch, agent_url(agent), body))
@@ -456,7 +507,9 @@ pub(crate) async fn publish(
     let details = net.send(Call::get(agent_url(agent))).await?;
     let latest = latest_version(net, agent).await?;
     match latest {
-        Some(latest) if details["activeVersionId"].as_str() != Some(latest.as_str()) => {
+        Some(latest)
+            if details.get("activeVersionId").and_then(Value::as_str) != Some(latest.as_str()) =>
+        {
             if Some(latest.as_str()) != base {
                 return Ok(Outcome::Conflict);
             }
@@ -501,31 +554,56 @@ pub(crate) struct Choice {
 }
 
 pub(crate) fn read_choices(raw: &Value, key: &str) -> Vec<Choice> {
+    let nested = |entry: &Value, field: &str| {
+        entry
+            .get("scorer")
+            .and_then(|scorer| scorer.get(field))
+            .and_then(Value::as_str)
+    };
+    let configured = |entry: &Value, field: &str| {
+        entry
+            .get("scorer")
+            .and_then(|scorer| scorer.get("config"))
+            .and_then(|config| config.get(field))
+            .and_then(Value::as_str)
+    };
     let choice = |id: &str, entry: &Value| {
-        let name = entry["name"]
-            .as_str()
-            .or(entry["scorer"]["config"]["name"].as_str())
-            .or(entry["scorer"]["name"].as_str())
-            .filter(|name| !name.is_empty())
-            .unwrap_or(id);
+        let name = entry
+            .get("name")
+            .and_then(Value::as_str)
+            .or_else(|| configured(entry, "name"))
+            .or_else(|| nested(entry, "name"))
+            .filter(|name| !name.is_empty());
+        let description = entry
+            .get("description")
+            .and_then(Value::as_str)
+            .or_else(|| configured(entry, "description"))
+            .or_else(|| nested(entry, "description"));
         Choice {
             id: id.to_owned(),
-            name: name.to_owned(),
-            description: entry["description"]
-                .as_str()
-                .or(entry["scorer"]["config"]["description"].as_str())
-                .or(entry["scorer"]["description"].as_str())
-                .unwrap_or_default()
-                .to_owned(),
+            name: match name {
+                Some(name) => name.to_owned(),
+                None => id.to_owned(),
+            },
+            description: match description {
+                Some(description) => description.to_owned(),
+                None => String::new(),
+            },
         }
     };
-    let listed = if raw[key].is_array() { &raw[key] } else { raw };
+    let listed = match raw.get(key) {
+        Some(Value::Array(_)) => raw.get(key),
+        _ => Some(raw),
+    };
     match listed {
-        Value::Array(entries) => entries
+        Some(Value::Array(entries)) => entries
             .iter()
-            .filter_map(|entry| Some(choice(entry["id"].as_str()?, entry)))
+            .filter_map(|entry| {
+                let id = entry.get("id")?.as_str()?;
+                Some(choice(id, entry))
+            })
             .collect(),
-        Value::Object(entries) => entries
+        Some(Value::Object(entries)) => entries
             .iter()
             .filter(|(_, entry)| entry.is_object())
             .map(|(id, entry)| choice(id, entry))
