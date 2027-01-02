@@ -1,6 +1,6 @@
 use std::error::Error;
 
-use super::factory_scarlett_api_conversations::ConversationScope;
+use super::factory_scarlett_api_conversations::{ConversationScope, MountedPrincipal};
 
 const PROJECT: &str = "00000000-0000-4000-8000-000000000001";
 const PROJECT_B: &str = "00000000-0000-4000-8000-000000000002";
@@ -73,7 +73,14 @@ impl Fixture {
             .method(method)
             .uri(path)
             .header("origin", "http://localhost")
-            .header(header::HOST, HeaderValue::from_static("localhost"));
+            .header(header::HOST, HeaderValue::from_static("localhost"))
+            .extension(MountedPrincipal {
+                org_id: "local".to_owned(),
+                projects: vec![
+                    uuid::Uuid::parse_str(PROJECT)?,
+                    uuid::Uuid::parse_str(PROJECT_B)?,
+                ],
+            });
         if let Some(project) = project {
             builder = builder.header("x-scarlett-project", project);
         }
@@ -89,7 +96,17 @@ impl Fixture {
         self.execute(request).await
     }
 
-    async fn execute(&self, request: Request<Body>) -> Result<(StatusCode, Value), Box<dyn Error>> {
+    async fn execute(
+        &self,
+        mut request: Request<Body>,
+    ) -> Result<(StatusCode, Value), Box<dyn Error>> {
+        request.extensions_mut().insert(MountedPrincipal {
+            org_id: "local".to_owned(),
+            projects: vec![
+                uuid::Uuid::parse_str(PROJECT)?,
+                uuid::Uuid::parse_str(PROJECT_B)?,
+            ],
+        });
         let response = timeout(REQUEST_LIMIT, self.router.clone().oneshot(request)).await??;
         let status = response.status();
         let bytes = timeout(REQUEST_LIMIT, to_bytes(response.into_body(), 64 * 1024)).await??;

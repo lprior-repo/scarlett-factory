@@ -67,8 +67,7 @@ pub(super) async fn resolve(
         .to_owned();
     let tool_policy = ToolPolicy::resolve(&config, ToolSupport::TextOnly)
         .map_err(|field| unsupported(headers, field))?;
-    let model = check_config(&config, input.model, input.store)
-        .map_err(|field| unsupported(headers, field))?;
+    let model = check_config(&config, input.model).map_err(|field| unsupported(headers, field))?;
     compose::resolve(
         pool,
         &mut config["instructions"],
@@ -91,11 +90,7 @@ pub(super) async fn resolve(
     })
 }
 
-fn check_config(
-    config: &Value,
-    model_override: Option<&str>,
-    store: bool,
-) -> Result<String, &'static str> {
+fn check_config(config: &Value, model_override: Option<&str>) -> Result<String, &'static str> {
     for field in [
         "modelList",
         "workflows",
@@ -122,7 +117,7 @@ fn check_config(
     if !matches!(config["instructions"], Value::String(_) | Value::Array(_)) {
         return Err("configured instructions");
     }
-    if (store || !config["memory"].is_null()) && !plain_memory(&config["memory"]) {
+    if !config["memory"].is_null() && !plain_memory(&config["memory"]) {
         return Err("supported inline agent memory is required");
     }
     let fields = config["model"].as_object().ok_or("configured model")?;

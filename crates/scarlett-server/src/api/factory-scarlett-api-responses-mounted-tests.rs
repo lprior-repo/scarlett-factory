@@ -13,7 +13,7 @@ use tokio::net::TcpListener;
 use tokio::process::Command;
 use tower::ServiceExt as _;
 
-use super::factory_scarlett_api_conversations::ConversationScope;
+use super::factory_scarlett_api_conversations::{ConversationScope, MountedPrincipal};
 
 const PROJECT: &str = "00000000-0000-4000-8000-000000000001";
 const PROJECT_B: &str = "00000000-0000-4000-8000-000000000002";
@@ -37,6 +37,16 @@ const TEST_REPLY: &str = "Result from the owned loopback provider.";
 const JSON_OBJECT_INJECTION: &str = "JSON schema:\n{\"type\":\"object\",\"additionalProperties\":true}\nYou MUST answer with a JSON object that matches the JSON schema above.";
 const UPSTREAM_ID: &str = "resp_fixture_upstream";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+
+fn mounted_principal() -> TestResult<MountedPrincipal> {
+    Ok(MountedPrincipal {
+        org_id: "local".to_owned(),
+        projects: vec![
+            uuid::Uuid::parse_str(PROJECT)?,
+            uuid::Uuid::parse_str(PROJECT_B)?,
+        ],
+    })
+}
 
 type TestResult<T = ()> = Result<T, Box<dyn Error>>;
 type Captured = Arc<Mutex<Vec<(HeaderMap, Value)>>>;
@@ -85,7 +95,8 @@ impl Fixture {
             .method(method)
             .uri(path)
             .header("origin", "http://localhost")
-            .header(header::HOST, "localhost");
+            .header(header::HOST, "localhost")
+            .extension(mounted_principal()?);
         if let Some(project) = project {
             builder = builder.header("x-scarlett-project", project);
         }
@@ -118,7 +129,8 @@ impl Fixture {
             .header("origin", "http://localhost")
             .header(header::HOST, "localhost")
             .header("x-scarlett-project", PROJECT)
-            .header(header::CONTENT_TYPE, "application/json");
+            .header(header::CONTENT_TYPE, "application/json")
+            .extension(mounted_principal()?);
         if let Some(scope) = scope {
             builder = builder.extension(ConversationScope(scope.to_owned()));
         }
