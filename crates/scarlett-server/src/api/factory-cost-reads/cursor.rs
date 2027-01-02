@@ -50,6 +50,9 @@ fn decode(value: &str, binding: Binding<'_>) -> Result<Cursor, ()> {
         return Err(());
     }
     let cursor: Cursor = serde_json::from_slice(&bytes).map_err(|_| ())?;
+    if serde_json::to_vec(&cursor).map_err(|_| ())? != bytes {
+        return Err(());
+    }
     if cursor.v != 1
         || cursor.kind != binding.kind
         || cursor.project != binding.project

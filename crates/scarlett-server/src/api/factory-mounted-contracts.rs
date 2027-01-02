@@ -261,6 +261,8 @@ mod controllerstate;
 mod datasetgenerate;
 #[path = "factory-mounted-contracts/datasetlife.rs"]
 mod datasetlife;
+#[path = "factory-mounted-contracts/costreads.rs"]
+mod costreads;
 #[path = "factory-mounted-contracts/decisionactions.rs"]
 mod decisionactions;
 #[path = "factory-mounted-contracts/environmentbuild.rs"]
