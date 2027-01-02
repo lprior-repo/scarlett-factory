@@ -456,7 +456,7 @@ async fn loopback_request_resolves_local_principal_without_a_token() -> Result<(
     let principal = ApiPrincipal::resolve(&fixture.pool, &request, Timestamp::now()).await?;
     assert_eq!(principal.org_id(), "local");
     assert_eq!(principal.user_id(), "local");
-    assert_eq!(principal.projects(), &[local_project]);
+    assert!(principal.projects().is_empty());
     assert!(matches!(principal.kind(), PrincipalKind::Local));
     assert_eq!(
         ProjectScope::resolve(&fixture.pool, &principal, None)
@@ -526,6 +526,123 @@ async fn loopback_request_resolves_local_principal_without_a_token() -> Result<(
             .status(),
         StatusCode::NOT_FOUND
     );
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn project_and_credential_access_is_rechecked_on_every_request()
+-> Result<(), Box<dyn Error>> {
+    let fixture = Fixture::new().await?;
+    let local_project = Uuid::new_v4();
+    let insert_local = "INSERT INTO factory_projects \
+         (id, org_id, created_by, name, created_at, updated_at) \
+         VALUES ($1, 'local', 'local', 'local fixture', now(), now())";
+    sqlx::query(insert_local)
+        .bind(local_project)
+        .execute(&fixture.pool)
+        .await?;
+    let mut request = Request::builder()
+        .uri("/api/v1/user")
+        .header("host", "localhost:4111")
+        .header("origin", "http://localhost:4111")
+        .body(Body::empty())?;
+    request.extensions_mut().insert(ConnectionMetadata::new(
+        SocketAddr::new(IpAddr::from([127, 0, 0, 1]), 12345),
+        SocketAddr::new(IpAddr::from([127, 0, 0, 1]), 4111),
+    ));
+    let principal = ApiPrincipal::resolve(&fixture.pool, &request, Timestamp::now()).await?;
+    assert_eq!(
+        ProjectScope::resolve(
+            &fixture.pool,
+            &principal,
+            Some(&local_project.to_string())
+        )
+        .await?
+        .project_id(),
+        local_project
+    );
+    let unknown = Uuid::new_v4();
+    let unknown_error =
+        ProjectScope::resolve(&fixture.pool, &principal, Some(&unknown.to_string()))
+            .await
+            .unwrap_err();
+    assert_eq!(unknown_error.status(), StatusCode::NOT_FOUND);
+    assert_eq!(error_code(&unknown_error), Some("project_not_found"));
+    sqlx::query("DELETE FROM factory_projects WHERE id = $1")
+        .bind(local_project)
+        .execute(&fixture.pool)
+        .await?;
+    let deleted = ProjectScope::resolve(
+        &fixture.pool,
+        &principal,
+        Some(&local_project.to_string()),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(deleted.status(), StatusCode::NOT_FOUND);
+    sqlx::query(insert_local)
+        .bind(local_project)
+        .execute(&fixture.pool)
+        .await?;
+    assert!(
+        ProjectScope::resolve(
+            &fixture.pool,
+            &principal,
+            Some(&local_project.to_string())
+        )
+        .await
+        .is_ok()
+    );
+
+    let now = Timestamp::now();
+    let store = CredentialStore::new(fixture.pool.clone());
+    let credential = fixture
+        .insert(
+            "rechecked-session",
+            CredentialKind::Session,
+            &[fixture.project],
+            None,
+            now.checked_add(1.hours())?,
+        )
+        .await?;
+    let token_principal = store.authenticate_session("rechecked-session", now).await?;
+    assert_eq!(
+        ProjectScope::resolve(
+            &fixture.pool,
+            &token_principal,
+            Some(&fixture.project.to_string())
+        )
+        .await?
+        .project_id(),
+        fixture.project
+    );
+    let foreign = ProjectScope::resolve(
+        &fixture.pool,
+        &token_principal,
+        Some(&fixture.other_project.to_string()),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(foreign.status(), StatusCode::NOT_FOUND);
+    sqlx::query("DELETE FROM factory_projects WHERE id = $1")
+        .bind(fixture.project)
+        .execute(&fixture.pool)
+        .await?;
+    let deleted = ProjectScope::resolve(
+        &fixture.pool,
+        &token_principal,
+        Some(&fixture.project.to_string()),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(deleted.status(), StatusCode::NOT_FOUND);
+    assert!(store.revoke_session(credential, "org", "user", now).await?);
+    let revoked = store
+        .authenticate_session("rechecked-session", now)
+        .await
+        .unwrap_err();
+    assert_eq!(revoked.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(error_code(&revoked), Some("access_token_invalid"));
     Ok(())
 }
 
