@@ -671,6 +671,12 @@ fn FilesystemPanel(
     let crumbs = breadcrumbs(&directory.read());
     let crumb_count = crumbs.len();
     let listing_result = listing.read().as_ref().cloned();
+    let preview = selected.read().as_ref().map(|entry| {
+        (
+            entry.clone(),
+            entry.path.clone().unwrap_or_else(|| entry.name.clone()),
+        )
+    });
     rsx! {
         section { class: "flex min-h-0 flex-1 flex-col gap-3", aria_label: "Filesystem",
             h2 { class: "text-sm font-medium", "Filesystem" }
@@ -711,13 +717,12 @@ fn FilesystemPanel(
                     }
                 }
                 div { class: "min-w-0 overflow-auto border-line lg:border-l lg:pl-4",
-                    if let Some(entry) = selected.read().as_ref() {
-                        let preview_path = entry.path.clone().unwrap_or_else(|| entry.name.clone());
+                    if let Some((entry, preview_path)) = preview {
                         FilePreviewPane {
                             key: "{run_id}/{preview_path}",
                             registration: registration.clone(),
                             run_id: run_id.clone(),
-                            entry: entry.clone(),
+                            entry,
                         }
                     } else {
                         {empty_state("No file selected", "Select a file from the directory listing to preview its contents.")}

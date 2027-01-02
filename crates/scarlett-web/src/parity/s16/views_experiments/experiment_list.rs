@@ -65,7 +65,7 @@ fn ExperimentsList(context: ScreenContext) -> Element {
             }
             if *creating.read() {
                 NewExperimentForm {
-                    key: "new-experiment-{context.project_id}"
+                    key: "new-experiment-{context.project_id}",
                     context: context.clone(),
                     initial: None,
                     datasets: experiments_snapshot.as_ref().and_then(|result| result.as_ref().ok()).map(|data| data.datasets.clone()).unwrap_or_default(),
@@ -280,7 +280,7 @@ fn ExperimentsList(context: ScreenContext) -> Element {
                                                         onclick: {
                                                             let id = experiment.id.clone();
                                                             move |_| delete_candidate.set(Some(id.clone()))
-                                                        }
+                                                        },
                                                         "Delete"
                                                     }
                                                 }
