@@ -50,74 +50,88 @@ pub enum AssetError {
     },
 }
 
-pub fn compile_asset(
-    source: impl AsRef<Path>,
-    output: impl AsRef<Path>,
-) -> Result<(), AssetError> {
+pub fn compile_asset(source: impl AsRef<Path>, output: impl AsRef<Path>) -> Result<(), AssetError> {
     let source = source.as_ref();
-    let asset = || source.to_owned();
     let text = fs::read_to_string(source).map_err(|error| AssetError::Read {
-        asset: asset(),
+        asset: PathBuf::from(source),
         error,
     })?;
     let mut parser = Parser::new_from_str(&text);
     let mut aliases = AliasReceiver::default();
-    parser.load(&mut aliases, true).map_err(|error| AssetError::Parse {
-        asset: asset(),
-        message: error.to_string(),
-    })?;
-    if aliases.found {
-        return Err(AssetError::Alias { asset: asset() });
+    if let Err(error) = parser.load(&mut aliases, true) {
+        return Err(parse_error(source, error));
     }
-    let documents = Yaml::load_from_str(&text).map_err(|error| AssetError::Parse {
-        asset: asset(),
-        message: error.to_string(),
-    })?;
+    if aliases.found {
+        return Err(AssetError::Alias {
+            asset: PathBuf::from(source),
+        });
+    }
+    let documents = match Yaml::load_from_str(&text) {
+        Ok(documents) => documents,
+        Err(error) => return Err(parse_error(source, error)),
+    };
     if documents.len() != 1 {
         return Err(AssetError::DocumentCount {
-            asset: asset(),
+            asset: PathBuf::from(source),
             found: documents.len(),
         });
     }
-    let document = documents.first().ok_or_else(|| AssetError::DocumentCount {
-        asset: asset(),
-        found: 0,
-    })?;
-    let value = json_value(document).map_err(|message| AssetError::Conversion {
-        asset: asset(),
-        message,
-    })?;
-    let encoded = serde_json::to_vec(&value).map_err(|error| AssetError::Encode {
-        asset: asset(),
+    let Some(document) = documents.first() else {
+        return Err(AssetError::DocumentCount {
+            asset: PathBuf::from(source),
+            found: 0,
+        });
+    };
+    let value = match json_value(document) {
+        Ok(value) => value,
+        Err(message) => {
+            return Err(AssetError::Conversion {
+                asset: PathBuf::from(source),
+                message,
+            });
+        }
+    };
+    let encoded = serde_json::to_string(&value).map_err(|error| AssetError::Encode {
+        asset: PathBuf::from(source),
         error,
     })?;
-    fs::write(output, encoded).map_err(|error| AssetError::Write {
-        asset: asset(),
+    fs::write(output, encoded.into_bytes()).map_err(|error| AssetError::Write {
+        asset: PathBuf::from(source),
         error,
     })
+}
+
+fn parse_error(source: &Path, error: saphyr_parser::ScanError) -> AssetError {
+    AssetError::Parse {
+        asset: PathBuf::from(source),
+        message: error.to_string(),
+    }
 }
 
 fn json_value(node: &Yaml<'_>) -> Result<serde_json::Value, String> {
     match node {
         Yaml::Value(value) if value.is_null() => Ok(serde_json::Value::Null),
-        Yaml::Value(value) if value.is_boolean() => value
-            .as_bool()
-            .map(serde_json::Value::Bool)
-            .ok_or_else(|| "invalid boolean".to_owned()),
-        Yaml::Value(value) if value.is_integer() => value
-            .as_integer()
-            .map(serde_json::Number::from)
-            .map(serde_json::Value::Number)
-            .ok_or_else(|| "integer is out of range".to_owned()),
-        Yaml::Value(value) if value.is_floating_point() => value
-            .as_floating_point()
-            .and_then(serde_json::Number::from_f64)
-            .map(serde_json::Value::Number)
-            .ok_or_else(|| "invalid floating point number".to_owned()),
-        Yaml::Value(value) if value.is_string() => value
-            .as_str()
-            .map(|value| serde_json::Value::String(value.to_owned()))
-            .ok_or_else(|| "invalid string".to_owned()),
+        Yaml::Value(value) if value.is_boolean() => match value.as_bool() {
+            Some(value) => Ok(serde_json::Value::Bool(value)),
+            None => Err(String::from("invalid boolean")),
+        },
+        Yaml::Value(value) if value.is_integer() => match value.as_integer() {
+            Some(value) => Ok(serde_json::Value::Number(serde_json::Number::from(value))),
+            None => Err(String::from("integer is out of range")),
+        },
+        Yaml::Value(value) if value.is_floating_point() => {
+            let Some(value) = value.as_floating_point() else {
+                return Err(String::from("invalid floating point number"));
+            };
+            match serde_json::Number::from_f64(value) {
+                Some(value) => Ok(serde_json::Value::Number(value)),
+                None => Err(String::from("invalid floating point number")),
+            }
+        }
+        Yaml::Value(value) if value.is_string() => match value.as_str() {
+            Some(value) => Ok(serde_json::Value::String(String::from(value))),
+            None => Err(String::from("invalid string")),
+        },
         Yaml::Sequence(values) => values
             .iter()
             .map(json_value)
@@ -126,24 +140,30 @@ fn json_value(node: &Yaml<'_>) -> Result<serde_json::Value, String> {
         Yaml::Mapping(values) => values
             .iter()
             .map(|(key, value)| {
-                let key = key
-                    .as_str()
-                    .ok_or_else(|| "JSON object keys must be strings".to_owned())?;
-                Ok((key.to_owned(), json_value(value)?))
+                let Some(key) = key.as_str() else {
+                    return Err(String::from("JSON object keys must be strings"));
+                };
+                Ok((String::from(key), json_value(value)?))
             })
             .collect::<Result<serde_json::Map<_, _>, String>>()
             .map(serde_json::Value::Object),
         Yaml::Tagged(_, value) => json_value(value),
-        Yaml::Alias(_) => Err("YAML aliases are unsupported in embedded assets".to_owned()),
+        Yaml::Alias(_) => Err(String::from(
+            "YAML aliases are unsupported in embedded assets",
+        )),
         Yaml::Value(_) | Yaml::Representation(..) | Yaml::BadValue => {
-            Err("invalid or unresolved YAML value".to_owned())
+            Err(String::from("invalid or unresolved YAML value"))
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::{fs, path::PathBuf, time::{SystemTime, UNIX_EPOCH}};
+    use std::{
+        fs,
+        path::PathBuf,
+        time::{SystemTime, UNIX_EPOCH},
+    };
 
     use serde_json::json;
 
@@ -174,7 +194,9 @@ mod tests {
             match compile_asset(&source, &output) {
                 Ok(()) => fs::read(&output)
                     .map_err(|error| error.to_string())
-                    .and_then(|bytes| serde_json::from_slice(&bytes).map_err(|error| error.to_string())),
+                    .and_then(|bytes| {
+                        serde_json::from_slice(&bytes).map_err(|error| error.to_string())
+                    }),
                 Err(error) => Err(error.to_string()),
             }
         }
@@ -189,7 +211,9 @@ mod tests {
     #[test]
     fn rejects_aliases() {
         let scratch = Scratch::new();
-        let error = scratch.compile("base: &base value\ncopy: *base\n").expect_err("alias must fail");
+        let error = scratch
+            .compile("base: &base value\ncopy: *base\n")
+            .expect_err("alias must fail");
         assert!(error.contains("asset.yaml"));
         assert!(error.contains("YAML aliases are unsupported"));
     }
@@ -197,7 +221,9 @@ mod tests {
     #[test]
     fn rejects_non_string_keys() {
         let scratch = Scratch::new();
-        let error = scratch.compile("1: value\n").expect_err("numeric key must fail");
+        let error = scratch
+            .compile("1: value\n")
+            .expect_err("numeric key must fail");
         assert!(error.contains("asset.yaml"));
         assert!(error.contains("JSON object keys must be strings"));
     }
@@ -205,7 +231,9 @@ mod tests {
     #[test]
     fn rejects_multiple_documents() {
         let scratch = Scratch::new();
-        let error = scratch.compile("---\none\n---\ntwo\n").expect_err("multiple documents must fail");
+        let error = scratch
+            .compile("---\none\n---\ntwo\n")
+            .expect_err("multiple documents must fail");
         assert!(error.contains("asset.yaml"));
         assert!(error.contains("exactly one document"));
     }
@@ -227,12 +255,15 @@ mod tests {
         let value = scratch
             .compile("null_value: null\nbool_value: true\ninteger_value: 42\nfloat_value: 1.5\nstring_value: hello\n")
             .expect("scalar YAML must convert");
-        assert_eq!(value, json!({
-            "null_value": null,
-            "bool_value": true,
-            "integer_value": 42,
-            "float_value": 1.5,
-            "string_value": "hello",
-        }));
+        assert_eq!(
+            value,
+            json!({
+                "null_value": null,
+                "bool_value": true,
+                "integer_value": 42,
+                "float_value": 1.5,
+                "string_value": "hello",
+            })
+        );
     }
 }
