@@ -1,10 +1,10 @@
-mastra-routes:GET /auth/capabilities | pending | auth | packages/server/src/server/handlers/auth.ts:237 | - | - | -
-mastra-routes:GET /auth/me | pending | auth | packages/server/src/server/handlers/auth.ts:325 | - | - | -
-mastra-routes:GET /auth/permission-patterns | pending | auth | packages/server/src/server/handlers/auth.ts:847 | - | - | -
-mastra-routes:GET /auth/roles/:roleId/permissions | pending | auth | packages/server/src/server/handlers/auth.ts:807 | - | - | -
-mastra-routes:GET /auth/sso/callback | pending | auth | packages/server/src/server/handlers/auth.ts:452 | - | - | -
-mastra-routes:GET /auth/sso/login | pending | auth | packages/server/src/server/handlers/auth.ts:392 | - | - | -
-mastra-routes:POST /auth/credentials/sign-in | pending | auth | packages/server/src/server/handlers/auth.ts:687 | - | - | -
-mastra-routes:POST /auth/credentials/sign-up | pending | auth | packages/server/src/server/handlers/auth.ts:744 | - | - | -
-mastra-routes:POST /auth/logout | pending | auth | packages/server/src/server/handlers/auth.ts:555 | - | - | -
-mastra-routes:POST /auth/refresh | pending | auth | packages/server/src/server/handlers/auth.ts:627 | - | - | -
+mastra-routes:GET /auth/capabilities | pending | auth | packages/server/src/server/handlers/auth.ts:237 | MA19 GET_AUTH_CAPABILITIES_ROUTE | - | -
+mastra-routes:GET /auth/me | pending | auth | packages/server/src/server/handlers/auth.ts:325 | MA19 GET_CURRENT_USER_ROUTE | - | -
+mastra-routes:GET /auth/permission-patterns | pending | auth | packages/server/src/server/handlers/auth.ts:847 | MA19 GET_PERMISSION_PATTERNS_ROUTE | - | -
+mastra-routes:GET /auth/roles/:roleId/permissions | pending | auth | packages/server/src/server/handlers/auth.ts:807 | MA19 GET_ROLE_PERMISSIONS_ROUTE | - | -
+mastra-routes:GET /auth/sso/callback | pending | auth | packages/server/src/server/handlers/auth.ts:452 | MA19 GET_SSO_CALLBACK_ROUTE | - | -
+mastra-routes:GET /auth/sso/login | pending | auth | packages/server/src/server/handlers/auth.ts:392 | MA19 GET_SSO_LOGIN_ROUTE | - | -
+mastra-routes:POST /auth/credentials/sign-in | pending | auth | packages/server/src/server/handlers/auth.ts:687 | MA19 POST_CREDENTIALS_SIGN_IN_ROUTE | - | -
+mastra-routes:POST /auth/credentials/sign-up | pending | auth | packages/server/src/server/handlers/auth.ts:744 | MA19 POST_CREDENTIALS_SIGN_UP_ROUTE | - | -
+mastra-routes:POST /auth/logout | pending | auth | packages/server/src/server/handlers/auth.ts:555 | MA19 POST_LOGOUT_ROUTE | - | -
+mastra-routes:POST /auth/refresh | pending | auth | packages/server/src/server/handlers/auth.ts:627 | MA19 POST_REFRESH_ROUTE | - | -

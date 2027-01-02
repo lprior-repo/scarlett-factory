@@ -239,6 +239,7 @@ async fn fetch_existing(
          LEFT JOIN flow.inbox i ON i.run_id = r.run_id AND i.dedupe_key = 'start'
          WHERE r.project_id = $1 AND r.start_key = $2 FOR SHARE OF r",
     )
+    .persistent(false)
     .bind(project)
     .bind(key)
     .fetch_optional(&mut **tx)
