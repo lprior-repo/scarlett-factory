@@ -1201,13 +1201,19 @@ mod tests {
             }
         );
         assert_eq!(
-            route("/factories/f1/runs/run1/ask?run%40x=1%262"),
+            route("/factories/f1/runs/run1/ask?name=a%2541b"),
             Route::RunAskFabro {
                 project_id: "f1".into(),
                 run_id: "run1".into(),
-                query: "run@x=1&2".into(),
+                query: "name=a%41b".into(),
             }
         );
+        let spaced = Route::RunAskFabro {
+            project_id: "project one".into(),
+            run_id: "run 2".into(),
+            query: "view=events&tag=a b".into(),
+        };
+        assert_eq!(route(&spaced.to_string()), spaced);
         let filtered = Route::RunDetail {
             project_id: "f1".into(),
             run_id: "run@1".into(),

@@ -17,11 +17,11 @@ fn insight_params(query: &str) -> (Option<String>, Option<String>, Option<String
     let mut sql = None;
     let mut name = None;
     let mut saved_query = None;
-    for (key, value) in parity::s11::decode_query(query) {
-        match key.as_str() {
-            "sql" => sql = Some(value),
-            "name" => name = Some(value),
-            "query" => saved_query = Some(value),
+    for (key, value) in query.split('&').filter_map(|part| part.split_once('=')) {
+        match key {
+            "sql" => sql = Some(value.to_owned()),
+            "name" => name = Some(value.to_owned()),
+            "query" => saved_query = Some(value.to_owned()),
             _ => {}
         }
     }
@@ -37,13 +37,10 @@ fn parity_context(
 ) -> parity::s4::ScreenContext {
     let mut values = std::collections::BTreeMap::<String, Vec<String>>::new();
     for (key, value) in query.split('&').filter_map(|part| part.split_once('=')) {
-        let key = percent_encoding::percent_decode_str(key)
-            .decode_utf8_lossy()
-            .into_owned();
-        let value = percent_encoding::percent_decode_str(value)
-            .decode_utf8_lossy()
-            .into_owned();
-        values.entry(key).or_default().push(value);
+        values
+            .entry(key.to_owned())
+            .or_default()
+            .push(value.to_owned());
     }
     parity::s4::ScreenContext {
         project_id,
@@ -1558,32 +1555,38 @@ mod legacy_address_tests {
     use super::*;
 
     #[test]
-    fn v2_insights_decodes_editor_filters() {
+    fn v2_insights_reads_router_decoded_editor_filters() {
         assert_eq!(
-            insight_params("sql=SELECT%20%27a%26b%27&name=Daily+report&query=saved%2F1"),
+            insight_params("sql=SELECT 'a'&name=Daily+report&query=saved/1"),
             (
-                Some("SELECT 'a&b'".to_owned()),
-                Some("Daily report".to_owned()),
+                Some("SELECT 'a'".to_owned()),
+                Some("Daily+report".to_owned()),
                 Some("saved/1".to_owned()),
             )
         );
         assert_eq!(insight_params(""), (None, None, None));
+        assert_eq!(
+            insight_params("sql=a%41b"),
+            (Some("a%41b".to_owned()), None, None)
+        );
+        assert_eq!(insight_params("sql"), (None, None, None));
     }
 
     #[test]
-    fn run_context_keeps_repeated_and_encoded_filters() {
+    fn run_context_keeps_repeated_router_decoded_filters() {
         let context = parity_context(
             "project".to_owned(),
             Some("run".to_owned()),
             None,
             None,
-            "tag=a%26b&tag=c",
+            "tag=a&tag=c&view=a%41b",
         );
-        assert_eq!(context.first("tag"), Some("a&b"));
+        assert_eq!(context.first("tag"), Some("a"));
         assert_eq!(
             context.query.get("tag").map(Vec::as_slice),
-            Some(&["a&b".to_owned(), "c".to_owned()][..])
+            Some(&["a".to_owned(), "c".to_owned()][..])
         );
+        assert_eq!(context.first("view"), Some("a%41b"));
     }
 
     #[test]
@@ -1593,7 +1596,7 @@ mod legacy_address_tests {
             Some("run/1".to_owned()),
             None,
             None,
-            "view=events%2F1",
+            "view=events/1",
         );
         assert_eq!(context.project_id, "project one");
         assert_eq!(context.run_id.as_deref(), Some("run/1"));
