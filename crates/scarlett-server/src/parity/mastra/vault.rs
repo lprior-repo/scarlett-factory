@@ -12,13 +12,14 @@ use axum::{
     response::{IntoResponse, Response},
     routing::post,
 };
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use regex::Regex;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::units::add_cors;
+
 pub const SUBMIT_VAULT_REQUEST_PATH: &str = "/api/vault/requests/submit";
-pub const SUBMIT_VAULT_REQUEST_METHOD: &str = "POST";
 pub const SUBMIT_VAULT_REQUEST_BODY_LIMIT: usize = 4_718_592;
 pub const SCARLETT_PROJECT_HEADER: &str = "x-scarlett-project";
 
@@ -42,7 +43,7 @@ pub struct VaultCredentialRequest {
     pub label: String,
     pub hosts: Vec<String>,
     pub fields: Vec<String>,
-    pub expires_at: DateTime<Utc>,
+    pub expires_at: Timestamp,
     pub header: Option<String>,
     pub format: Option<String>,
 }
@@ -72,6 +73,7 @@ pub enum VaultPortError {
     Unavailable,
     Rejected,
     Invalid(String),
+    TypeError(String),
 }
 
 pub trait VaultPort: Send + Sync + 'static {
@@ -101,25 +103,6 @@ impl<V> Clone for VaultState<V> {
     }
 }
 
-#[derive(Clone, Copy)]
-pub struct RouteMetadata {
-    pub method: &'static str,
-    pub path: &'static str,
-    pub body_limit: usize,
-    pub requires_auth: bool,
-    pub permission: &'static str,
-    pub project_header: &'static str,
-}
-
-pub const SUBMIT_VAULT_REQUEST_ROUTE: RouteMetadata = RouteMetadata {
-    method: SUBMIT_VAULT_REQUEST_METHOD,
-    path: SUBMIT_VAULT_REQUEST_PATH,
-    body_limit: SUBMIT_VAULT_REQUEST_BODY_LIMIT,
-    requires_auth: true,
-    permission: "agents:execute",
-    project_header: SCARLETT_PROJECT_HEADER,
-};
-
 pub fn router<V: VaultPort>(vault: Option<Arc<V>>) -> Router {
     Router::new()
         .route(SUBMIT_VAULT_REQUEST_PATH, post(submit::<V>))
@@ -137,20 +120,22 @@ enum SubmitError {
     Status(StatusCode, String),
 }
 
-fn response_error(status: StatusCode, message: &str, headers: &HeaderMap) -> Response {
-    let mut response = (status, Json(json!({"error": message}))).into_response();
-    response.headers_mut().extend(headers.clone());
+fn response_json(status: StatusCode, body: Value, headers: &HeaderMap) -> Response {
+    let mut response = (status, Json(body)).into_response();
+    add_cors(headers, response.headers_mut());
     response
 }
 
+fn response_error(status: StatusCode, message: &str, headers: &HeaderMap) -> Response {
+    response_json(status, json!({"error": message}), headers)
+}
+
 fn validation_response(issues: Vec<Value>, headers: &HeaderMap) -> Response {
-    let mut response = (
+    response_json(
         StatusCode::BAD_REQUEST,
-        Json(json!({"error": "Invalid request body", "issues": issues})),
+        json!({"error": "Invalid request body", "issues": issues}),
+        headers,
     )
-        .into_response();
-    response.headers_mut().extend(headers.clone());
-    response
 }
 
 fn issue(field: &str, message: impl Into<String>) -> Value {
@@ -169,14 +154,15 @@ fn kind(value: Option<&Value>) -> &'static str {
     }
 }
 
+fn utf16_len(value: &str) -> usize {
+    value.encode_utf16().count()
+}
+
 fn string_issue(value: Option<&Value>, field: &str) -> Option<Value> {
     (!matches!(value, Some(Value::String(_)))).then(|| {
         issue(
             field,
-            format!(
-                "Invalid input: expected string, received {}",
-                kind(value)
-            ),
+            format!("Invalid input: expected string, received {}", kind(value)),
         )
     })
 }
@@ -202,7 +188,7 @@ fn validate_value(body: &Value) -> Result<SubmitBody, Vec<Value>> {
                 "Too small: expected string to have >=1 characters",
             ));
         }
-        if ticket.len() > 32_768 {
+        if utf16_len(ticket) > 32_768 {
             issues.push(issue(
                 "ticket",
                 "Too big: expected string to have <=32768 characters",
@@ -218,14 +204,16 @@ fn validate_value(body: &Value) -> Result<SubmitBody, Vec<Value>> {
                     issues.push(issue);
                     continue;
                 }
-                let value = value.as_str().unwrap_or_default();
+                let Some(value) = value.as_str() else {
+                    continue;
+                };
                 if value.is_empty() {
                     issues.push(issue(
                         &field,
                         "Too small: expected string to have >=1 characters",
                     ));
                 }
-                if value.len() > 16_384 {
+                if utf16_len(value) > 16_384 {
                     issues.push(issue(
                         &field,
                         "Too big: expected string to have <=16384 characters",
@@ -235,10 +223,7 @@ fn validate_value(body: &Value) -> Result<SubmitBody, Vec<Value>> {
         }
         value => issues.push(issue(
             "values",
-            format!(
-                "Invalid input: expected record, received {}",
-                kind(value)
-            ),
+            format!("Invalid input: expected record, received {}", kind(value)),
         )),
     }
     match object.get("hosts") {
@@ -251,10 +236,7 @@ fn validate_value(body: &Value) -> Result<SubmitBody, Vec<Value>> {
                 ));
             }
             if hosts.len() > 10 {
-                issues.push(issue(
-                    "hosts",
-                    "Too big: expected array to have <=10 items",
-                ));
+                issues.push(issue("hosts", "Too big: expected array to have <=10 items"));
             }
             for (index, host) in hosts.iter().enumerate() {
                 if let Some(issue) = string_issue(Some(host), &format!("hosts.{index}")) {
@@ -264,10 +246,7 @@ fn validate_value(body: &Value) -> Result<SubmitBody, Vec<Value>> {
         }
         value => issues.push(issue(
             "hosts",
-            format!(
-                "Invalid input: expected array, received {}",
-                kind(value)
-            ),
+            format!("Invalid input: expected array, received {}", kind(value)),
         )),
     }
     if !issues.is_empty() {
@@ -276,12 +255,11 @@ fn validate_value(body: &Value) -> Result<SubmitBody, Vec<Value>> {
     serde_json::from_value(body.clone()).map_err(|_| vec![issue("root", "Invalid request body")])
 }
 
-fn host_regex() -> &'static Regex {
-    static HOST: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"^((\*\.)?[a-z0-9-]+(\.[a-z0-9-]+)+\.?|[a-z0-9-]+|\[[0-9a-f:.]+\])$")
-            .unwrap_or_else(|_| unreachable!())
+fn host_regex() -> Option<&'static Regex> {
+    static HOST: LazyLock<Option<Regex>> = LazyLock::new(|| {
+        Regex::new(r"^((\*\.)?[a-z0-9-]+(\.[a-z0-9-]+)+\.?|[a-z0-9-]+|\[[0-9a-f:.]+\])$").ok()
     });
-    &HOST
+    HOST.as_ref()
 }
 
 fn validate_hosts(hosts: &[String]) -> Result<(), SubmitError> {
@@ -292,7 +270,10 @@ fn validate_hosts(hosts: &[String]) -> Result<(), SubmitError> {
         ));
     }
     for host in hosts {
-        if host.len() > 253 || !host_regex().is_match(host) || host.starts_with("*.[") {
+        if host.len() > 253
+            || !host_regex().is_some_and(|regex| regex.is_match(host))
+            || host.starts_with("*.[")
+        {
             let shown = host.chars().take(80).collect::<String>();
             return Err(SubmitError::Status(
                 StatusCode::BAD_REQUEST,
@@ -366,23 +347,22 @@ async fn submit<V: VaultPort>(State(state): State<VaultState<V>>, request: Reque
     let parsed = match serde_json::from_slice::<Value>(&bytes) {
         Ok(parsed) => parsed,
         Err(_) => {
-            return response_error(StatusCode::BAD_REQUEST, "Invalid request body", &parts.headers);
+            return validation_response(
+                vec![issue("body", "Invalid request body")],
+                &parts.headers,
+            );
         }
     };
     let submission = match validate_value(&parsed) {
         Ok(submission) => submission,
         Err(issues) => return validation_response(issues, &parts.headers),
     };
-    match submit_validated(vault.as_ref(), &caller, submission, Utc::now()).await {
-        Ok(grant) => {
-            let mut response = (
-                StatusCode::OK,
-                Json(json!({"grantId": grant.id, "hosts": grant.hosts})),
-            )
-                .into_response();
-            response.headers_mut().extend(parts.headers);
-            response
-        }
+    match submit_validated(vault.as_ref(), &caller, submission, Timestamp::now()).await {
+        Ok(grant) => response_json(
+            StatusCode::OK,
+            json!({"grantId": grant.id, "hosts": grant.hosts}),
+            &parts.headers,
+        ),
         Err(SubmitError::Status(status, message)) => {
             response_error(status, &message, &parts.headers)
         }
@@ -393,7 +373,7 @@ async fn submit_validated<V: VaultPort>(
     vault: &V,
     caller: &VaultCaller,
     submission: SubmitBody,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Result<VaultGrant, SubmitError> {
     let request = vault
         .open(&submission.ticket)
@@ -429,7 +409,10 @@ async fn submit_validated<V: VaultPort>(
             format!("Submit exactly these fields: {expected}"),
         ));
     }
-    let hosts = submission.hosts.unwrap_or_else(|| request.hosts.clone());
+    let hosts = match submission.hosts {
+        Some(hosts) => hosts,
+        None => request.hosts.clone(),
+    };
     validate_hosts(&hosts)?;
     let extra = hosts
         .iter()
@@ -453,24 +436,27 @@ async fn submit_validated<V: VaultPort>(
         hosts: hosts.clone(),
         values: submission.values,
         header: request.header.clone(),
-        format: request.header.is_some().then(|| request.format.clone()).flatten(),
+        format: match request.header {
+            Some(_) => request.format.clone(),
+            None => None,
+        },
     };
     let created = vault.create_grant(grant).await;
     match created {
         Ok(grant) => Ok(grant),
         Err(error) => {
-            let answered = vault.answer(&request).await.unwrap_or(false);
-            if answered {
+            if matches!(vault.answer(&request).await, Ok(true)) {
                 return Err(SubmitError::Status(
                     StatusCode::CONFLICT,
                     "Credential request was already answered".to_owned(),
                 ));
             }
             let message = match error {
-                VaultPortError::Invalid(message) => message,
-                VaultPortError::Rejected | VaultPortError::Unavailable => {
-                    "Could not store the credential".to_owned()
-                }
+                VaultPortError::Invalid(message) if message.starts_with("A Vault grant") => message,
+                VaultPortError::TypeError(message) => message,
+                VaultPortError::Invalid(_)
+                | VaultPortError::Rejected
+                | VaultPortError::Unavailable => "Could not store the credential".to_owned(),
             };
             Err(SubmitError::Status(StatusCode::BAD_REQUEST, message))
         }
