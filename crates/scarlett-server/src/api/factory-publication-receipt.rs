@@ -20,7 +20,7 @@ pub(super) enum Finding {
     Retry,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Receipt {
     pub(super) effect: Effect,
     pub(super) tree: String,

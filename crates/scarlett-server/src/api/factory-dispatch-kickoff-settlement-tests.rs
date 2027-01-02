@@ -51,6 +51,26 @@ fn retry(_: &Receipt) -> Pin<Box<dyn Future<Output = Finding> + Send + '_>> {
     Box::pin(async { Finding::Retry })
 }
 
+static SLOW_PROBE_STARTED: tokio::sync::Notify = tokio::sync::Notify::const_new();
+static CHANGING_PROBE_STARTED: tokio::sync::Notify = tokio::sync::Notify::const_new();
+static CHANGING_PROBE_RELEASE: tokio::sync::Notify = tokio::sync::Notify::const_new();
+
+fn slow_published(_: &Receipt) -> Pin<Box<dyn Future<Output = Finding> + Send + '_>> {
+    Box::pin(async {
+        SLOW_PROBE_STARTED.notify_one();
+        tokio::time::sleep(Duration::from_secs(6)).await;
+        Finding::Published
+    })
+}
+
+fn changing_published(_: &Receipt) -> Pin<Box<dyn Future<Output = Finding> + Send + '_>> {
+    Box::pin(async {
+        CHANGING_PROBE_STARTED.notify_one();
+        CHANGING_PROBE_RELEASE.notified().await;
+        Finding::Published
+    })
+}
+
 type TestResult = Result<(), Box<dyn std::error::Error + Send + Sync>>;
 
 struct Fixture {
@@ -2218,20 +2238,24 @@ async fn unconfirmed_provider_recovers_a_sealed_publication() -> TestResult {
 }
 
 #[tokio::test]
-async fn publication_recovery_leaves_a_moved_tip_to_normal_failure_settlement() -> TestResult {
+async fn publication_recovery_defers_an_unproven_remote_without_settling() -> TestResult {
     let fixture = Fixture::start().await?;
     fixture.seal().await?;
-    assert_eq!(fixture.recover_with(OWNER, unproven).await?, Recovery::Settled);
-    assert_eq!(fixture.pending().await?, ("failed".into(), 1, None));
-    let (run, ends, receipt) = fixture.stored().await?;
-    assert_eq!(run[0], OWNER);
-    assert!(run[1].is_null());
-    assert!(run[2].is_null());
-    assert!(run[3].as_i64().is_some());
-    assert_eq!(ends.len(), 1);
-    assert_eq!(ends[0][7], "unknown");
-    assert!(!receipt);
+    fixture.stage(bare_end(RunOutcome::Error)).await?;
+    let snapshot = fixture.stored().await?;
+    assert!(matches!(
+        fixture.recover_with(OWNER, unproven).await,
+        Err(Error::PublicationUnreachable)
+    ));
+    assert_eq!(fixture.stored().await?, snapshot);
+    assert_eq!(fixture.pending().await?, ("leased".into(), 1, Some(OWNER.into())));
     assert!(publication_events(&fixture).await?.is_empty());
+    assert_eq!(
+        fixture.recover_with(OWNER, published).await?,
+        Recovery::Complete(FIRST.into())
+    );
+    assert_eq!(publication_events(&fixture).await?.len(), 1);
+    assert!(!fixture.stored().await?.2);
     Ok(())
 }
 
@@ -2250,6 +2274,73 @@ async fn publication_recovery_defers_an_unreachable_remote_without_settling() ->
     );
     assert!(publication_events(&fixture).await?.is_empty());
     assert_eq!(fixture.pending().await?, ("leased".into(), 1, Some(OWNER.into())));
+    assert_eq!(
+        fixture.recover_with(OWNER, published).await?,
+        Recovery::Complete(FIRST.into())
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn publication_probe_runs_outside_the_claim_transaction() -> TestResult {
+    let fixture = Fixture::start().await?;
+    fixture.seal().await?;
+    let started = std::time::Instant::now();
+    let recovery = fixture
+        .attempt(OWNER)
+        .resume_with(&fixture.pool, RESUMED, false, slow_published);
+    tokio::pin!(recovery);
+    tokio::select! {
+        _ = &mut recovery => panic!("recovery finished before the slow probe started"),
+        _ = SLOW_PROBE_STARTED.notified() => {}
+    }
+    tokio::time::timeout(
+        Duration::from_secs(1),
+        sqlx::query("UPDATE factory_pending_starts SET updated_at=updated_at WHERE id=$1::uuid")
+            .bind(ID)
+            .execute(&fixture.pool),
+    )
+    .await??;
+    let (tx, result) = recovery.await?;
+    tx.commit().await?;
+    assert_eq!(result, Recovery::Complete(FIRST.into()));
+    assert!(started.elapsed() >= Duration::from_secs(5));
+    assert_eq!(publication_events(&fixture).await?.len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn publication_recovery_revalidates_a_receipt_changed_during_the_probe() -> TestResult {
+    let fixture = Fixture::start().await?;
+    fixture.seal().await?;
+    fixture.stage(bare_end(RunOutcome::Error)).await?;
+    let snapshot = fixture.stored().await?;
+    let recovery = fixture
+        .attempt(OWNER)
+        .resume_with(&fixture.pool, RESUMED, false, changing_published);
+    tokio::pin!(recovery);
+    tokio::select! {
+        _ = &mut recovery => panic!("recovery finished before the probe started"),
+        _ = CHANGING_PROBE_STARTED.notified() => {}
+    }
+    sqlx::query("UPDATE factory_publication_receipts SET revision=$2 WHERE run_id=$1")
+        .bind(FIRST)
+        .bind("3333333333333333333333333333333333333333")
+        .execute(&fixture.pool)
+        .await?;
+    CHANGING_PROBE_RELEASE.notify_one();
+    assert!(matches!(
+        recovery.await,
+        Err(Error::PublicationUnreachable)
+    ));
+    assert_eq!(fixture.stored().await?, snapshot);
+    assert_eq!(fixture.pending().await?, ("leased".into(), 1, Some(OWNER.into())));
+    assert!(publication_events(&fixture).await?.is_empty());
+    sqlx::query("UPDATE factory_publication_receipts SET revision=$2 WHERE run_id=$1")
+        .bind(FIRST)
+        .bind(REVISION)
+        .execute(&fixture.pool)
+        .await?;
     assert_eq!(
         fixture.recover_with(OWNER, published).await?,
         Recovery::Complete(FIRST.into())

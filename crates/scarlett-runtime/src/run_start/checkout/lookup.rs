@@ -17,7 +17,7 @@ pub enum Seen {
 
 pub async fn find(effect: &Effect) -> Seen {
     let Some(path) = std::env::var_os(MAP_ENV) else {
-        return Seen::Unproven;
+        return Seen::Unreachable;
     };
     let Ok(Some(mapping)) = find_mapping(
         PathBuf::from(path),
@@ -25,12 +25,12 @@ pub async fn find(effect: &Effect) -> Seen {
         &effect.project_id,
         effect.repository_id.as_deref(),
     ) else {
-        return Seen::Unproven;
+        return Seen::Unreachable;
     };
     if mapping.remote_url.as_deref() != Some(effect.remote.as_str())
         || validate_mapping_source(&mapping).is_err()
     {
-        return Seen::Unproven;
+        return Seen::Unreachable;
     }
     let Ok(home) = tempfile::tempdir() else {
         return Seen::Unreachable;
@@ -38,7 +38,7 @@ pub async fn find(effect: &Effect) -> Seen {
     let Ok(command) = Git::new(home.path(), home.path())
         .and_then(|git| git.command(Some((&mapping, effect.remote.as_str()))))
     else {
-        return Seen::Unproven;
+        return Seen::Unreachable;
     };
     let started = Instant::now();
     let refs = publication::run_bounded(
